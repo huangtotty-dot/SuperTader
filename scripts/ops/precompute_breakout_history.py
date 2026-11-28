@@ -159,6 +159,12 @@ def main():
                     bd = str(board_of(code) or "")
                 except Exception:
                     bd = ""
+                if not bd or bd == "未分类":
+                    try:
+                        from core.board_overrides import board_for as _bf
+                        bd = str(_bf(code) or bd)
+                    except Exception:
+                        pass
                 for i in range(MIN_BARS + 1, len(df)):
                     d = dates[i]
                     if d not in need_set:
