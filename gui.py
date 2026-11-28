@@ -13063,6 +13063,35 @@ class Api:
                 self._kick_pb_struct_warm(codes)
             except Exception:
                 _swallow("gui._compute")  # 原裸 pass：计数化（P1-6），行为等价
+            # 2026-11-28 owner：「个股技术标签里给出最新 PE 与 PB」
+            # 走 QuoteBus 批量取（共享档 60s 内复用，不逐只出网）；PE=市盈率(TTM)、PB=市净率。
+            try:
+                from core.market_data import quote_bus as _qb
+                _qs = _qb.get_quotes([str(c) for c in codes], 60.0) or {}
+                for _c, _t in result.items():
+                    if not isinstance(_t, dict):
+                        continue
+                    _q = _qs.get(str(_c)) or {}
+                    try:
+                        _pe = float(_q.get("pe") or 0)
+                        _pb = float(_q.get("pb") or 0)
+                    except Exception:
+                        _pe = _pb = 0.0
+                    _tags = _t.setdefault("tags", [])
+                    if _pe > 0:
+                        _tags.insert(1 if _tags else 0,
+                                     {"label": f"PE {_pe:.1f}", "color": "neutral",
+                                      "title": "市盈率(TTM) · 腾讯实时快照"})
+                    elif _pe < 0:
+                        _tags.append({"label": "PE 亏损", "color": "neutral",
+                                      "title": "市盈率为负（亏损）· 腾讯实时快照"})
+                    if 0 < _pb < 9999:
+                        _tags.append({"label": f"PB {_pb:.2f}", "color": "neutral",
+                                      "title": "市净率 · 腾讯实时快照"})
+                    _t["pe"] = _pe if _pe else None
+                    _t["pb"] = _pb if _pb else None
+            except Exception:
+                _swallow("gui._compute.valuation")
             return result
 
         def _cache_store(tags):
@@ -13418,7 +13447,7 @@ class Api:
         disk_fp = self._breakout_disk_path(today)
         if disk_fp.exists():
             disk = _load_json(disk_fp, None)
-            if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
+            if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2                         and not disk.get("partial"):
                 self._bk_cache_put(cache_key, disk)
                 return disk
 
@@ -13465,7 +13494,7 @@ class Api:
             disk_fp = self._breakout_disk_path(today)
             if disk_fp.exists():
                 disk = _load_json(disk_fp, None)
-                if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
+                if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2                         and not disk.get("partial"):
                     self._bk_cache_put(cache_key, disk)
                     return {"status": "done", "date": today, "total": 0, "done": 0,
                             "found": disk.get("count", 0), "stocks": disk.get("stocks", []),
@@ -13593,7 +13622,7 @@ class Api:
         disk_fp = self._reclaim_disk_path(today)
         if disk_fp.exists():
             disk = _load_json(disk_fp, None)
-            if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
+            if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2                         and not disk.get("partial"):
                 self._rc_cache_put(cache_key, disk)
                 return disk
         codes = self._breakout_pool_codes()
@@ -13633,7 +13662,7 @@ class Api:
             disk_fp = self._reclaim_disk_path(today)
             if disk_fp.exists():
                 disk = _load_json(disk_fp, None)
-                if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
+                if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2                         and not disk.get("partial"):
                     self._rc_cache_put(cache_key, disk)
                     return {"status": "done", "date": today, "total": 0, "done": 0,
                             "found": disk.get("count", 0), "stocks": disk.get("stocks", []),

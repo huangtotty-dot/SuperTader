@@ -1088,7 +1088,8 @@ class TencentProvider:
                     except (ValueError, IndexError):
                         return d
                 out[base] = {"price": price, "open": _f(5), "high": _f(33), "low": _f(34),
-                             "volume": _f(6), "ts_date": ts_date}
+                             "volume": _f(6), "ts_date": ts_date,
+                             "pe": _f(39), "pb": _f(46)}
             except Exception:
                 continue
         return out
@@ -1135,6 +1136,9 @@ class TencentProvider:
                              # 猎手要加「市值」列；历史 market_{date}.csv 里没有换手率可反推
                              # （实测全 0），只能走实时快照这条。
                              "float_mktcap": _f(44), "mktcap": _f(45),
+                             # 2026-11-28 owner：技术标签要显示 PE/PB。腾讯 qt 字段
+                             # 39=市盈率(TTM)、46=市净率（亏损股 PE 可能为 0 或负数）
+                             "pe": _f(39), "pb": _f(46),
                              "limit_up": _f(47), "limit_down": _f(48), "vol_ratio": _f(49),
                              "ts_raw": ts, "ts_date": ts_date}
         except Exception:
