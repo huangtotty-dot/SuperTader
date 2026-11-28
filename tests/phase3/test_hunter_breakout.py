@@ -5,8 +5,9 @@
 30 分钟轮询本来就存在（`should_poll`，2026-10-11 上线），本轮只新增突破提示。
 
 守四条：
-  ① 判定口径与 GUI「突破箱体」卡**同源**：四道闸（昨收≤上沿<现价 / 幅度 0.3~3% /
-     当日涨幅 ≤7% / ≥30 根历史）一个都不能少，常量不许与 `gui.Api._BK_*` 漂移；
+  ① 判定口径与 GUI「突破箱体」卡**同源**：五道闸（昨收≤上沿<现价 / 幅度 0.3~3% /
+     当日涨幅 ≤7% / ≥30 根历史 / **箱体横盘 ≥20 个交易日**）一个都不能少，
+     常量不许与 `gui.Api._BK_*` 漂移；
   ② 「刚刚」= **一天一只只提示一次**（去重文件按日期存 code）；
   ③ 提示**并进本轮那张卡**（心跳/异常卡各一份），不额外多发一条 ——
      owner 2026-10-12 定的「每轮恰好一条消息」；
@@ -56,15 +57,21 @@ class TestBreakoutDetect(unittest.TestCase):
         self._tmp = tempfile.mkdtemp(prefix="bk_")
         self._fp = HP._BK_DEDUP_FP
         self._ld = cc.load_daily_display
-        self._top = SC._box_top_for
+        self._box = SC._box_for
+        self._cons = SC._cons_bars
         HP._BK_DEDUP_FP = os.path.join(self._tmp, "bk.json")
         cc.load_daily_display = lambda code: _hist()
-        SC._box_top_for = lambda hist, min_bars=30: 11.60   # 昨收 11.30 在箱内，现价 11.90 破沿 +2.6%
+        # 昨收 11.30 在箱内，现价 11.90 破沿 +2.6%；横盘 25 日（过 ≥20 闸）
+        SC._box_for = lambda hist, min_bars=30: {
+            "high": 11.60, "low": 10.90, "width": 6.4, "days": 75,
+            "quality_score": 7.0, "touches": (2, 2)}
+        SC._cons_bars = lambda hist, box: 25
 
     def tearDown(self):
         HP._BK_DEDUP_FP = self._fp
         cc.load_daily_display = self._ld
-        SC._box_top_for = self._top
+        SC._box_for = self._box
+        SC._cons_bars = self._cons
 
     def test_命中(self):
         r = HP.find_box_breakouts(_wl(), TODAY)
@@ -85,6 +92,19 @@ class TestBreakoutDetect(unittest.TestCase):
         # ④ 当日涨幅 > 7%
         self.assertEqual(HP.find_box_breakouts(_wl(现价=11.90, 昨收=10.9, 涨跌幅=9.2), TODAY), [])
 
+    def test_长箱体闸(self):
+        """2026-11-28 owner：横盘 <20 个交易日的突破不算数。"""
+        SC._cons_bars = lambda hist, box: 19
+        self.assertEqual(HP.find_box_breakouts(_wl(), TODAY), [])
+        SC._cons_bars = lambda hist, box: 20          # 恰好 20 日可报
+        self.assertEqual(len(HP.find_box_breakouts(_wl(), TODAY)), 1)
+        # 箱体太新（<60 自然日）同样不算
+        SC._cons_bars = lambda hist, box: 25
+        SC._box_for = lambda hist, min_bars=30: {
+            "high": 11.60, "low": 10.90, "width": 6.4, "days": 59,
+            "quality_score": 7.0, "touches": (2, 2)}
+        self.assertEqual(HP.find_box_breakouts(_wl(), TODAY), [])
+
     def test_一天只提示一次(self):
         self.assertEqual(len(HP.find_box_breakouts(_wl(), TODAY)), 1)
         self.assertEqual(HP.find_box_breakouts(_wl(), TODAY), [], "同一只票当天第二次不该再报")
@@ -101,6 +121,8 @@ class TestBreakoutDetect(unittest.TestCase):
         self.assertAlmostEqual(HP.BK_MAX_PCT, gui.Api._BK_MAX_PCT)
         self.assertAlmostEqual(HP.BK_MAX_CHG, gui.Api._BK_MAX_CHG)
         self.assertEqual(HP.BK_MIN_BARS, gui.Api._BK_MIN_BARS)
+        self.assertEqual(HP.BK_MIN_CONS_BARS, gui.Api._BK_MIN_CONS_BARS)
+        self.assertEqual(HP.BK_MIN_BOX_DAYS, gui.Api._BK_MIN_BOX_DAYS)
 
 
 class TestBreakoutCard(unittest.TestCase):

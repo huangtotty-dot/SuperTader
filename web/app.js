@@ -2604,6 +2604,8 @@ function starRiseColor(up) {
    实测最长的连续严格提升只有 3 天，所以口径必须放宽到"过半天数在变好 + 最终确实上去了"。 */
 let _starSustainedOnly = false;
 let _starFocusOnly = false;                 // 「该关注」= 排名 ≥ STAR_FOCUS_RANK_MIN
+let _starBoxOnly = false;                   // 「箱体震荡」筛选（后端 box.osc）
+let _sectorBoxRetry = null;                 // 箱体数据未就绪时的短重试
 let _starLast = null;
 
 /* 「该关注」的阈值与依据（2026-10-17 实验，判词见 doc/research/2026-10-17_板块排名_前向收益_星空图判词.md）：
@@ -2615,13 +2617,20 @@ const STAR_FOCUS_RANK_MIN = 11;
 
 function toggleStarSustained() {
   _starSustainedOnly = !_starSustainedOnly;
-  if (_starSustainedOnly) _starFocusOnly = false;      // 两个筛选互斥
+  if (_starSustainedOnly) { _starFocusOnly = false; _starBoxOnly = false; }
   if (_starLast) renderSectorStars(_starLast);
 }
 
 function toggleStarFocus() {
   _starFocusOnly = !_starFocusOnly;
-  if (_starFocusOnly) _starSustainedOnly = false;
+  if (_starFocusOnly) { _starSustainedOnly = false; _starBoxOnly = false; }
+  if (_starLast) renderSectorStars(_starLast);
+}
+
+/* 2026-11-28 owner：「板块扫描增加一个扫描：处在箱体内震荡」 */
+function toggleStarBox() {
+  _starBoxOnly = !_starBoxOnly;
+  if (_starBoxOnly) { _starSustainedOnly = false; _starFocusOnly = false; }
   if (_starLast) renderSectorStars(_starLast);
 }
 
@@ -2690,6 +2699,14 @@ async function loadSectorStars(force) {
     const d = await apiCall("load_sector_constellation", 10, _panelDate());
     _sectorStarsCache = { key: _key, ts: Date.now(), data: d };
     echGuard("板块星轨图", () => renderSectorStars(d));
+    // 箱体状态由后端后台计算（~10s）：未就绪时 6 秒后强制重取，就绪后停
+    if (d && d.box_ready === false) {
+      if (!_sectorBoxRetry) {
+        _sectorBoxRetry = setTimeout(() => { _sectorBoxRetry = null; loadSectorStars(true); }, 6000);
+      }
+    } else if (_sectorBoxRetry) {
+      clearTimeout(_sectorBoxRetry); _sectorBoxRetry = null;
+    }
   } catch (e) {
     console.error("[图表] 板块星轨图 取数失败：", e);
     echClear("echSectorStars");
@@ -2715,7 +2732,9 @@ function renderSectorStars(d) {
   // 两个筛选互斥：连续提升 / 该关注（排名 ≥11）。开启时只画命中的板块，其余整条隐藏。
   const sust = d.sectors.filter(s => s.sustained);
   const focus = d.sectors.filter(s => (s.last_rank || 0) >= STAR_FOCUS_RANK_MIN);
-  const shownSecs = _starSustainedOnly ? sust : (_starFocusOnly ? focus : d.sectors);
+  const boxHit = d.sectors.filter(s => s.box && s.box.osc);
+  const shownSecs = _starBoxOnly ? boxHit
+    : (_starSustainedOnly ? sust : (_starFocusOnly ? focus : d.sectors));
   const _sbtn = document.getElementById("oscSustainedBtn");
   if (_sbtn) {
     _sbtn.textContent = `📈 连续提升 (${sust.length})`;
@@ -2725,6 +2744,12 @@ function renderSectorStars(d) {
   if (_fbtn) {
     _fbtn.textContent = `🔍 该关注 (${focus.length})`;
     _fbtn.classList.toggle("primary", _starFocusOnly);
+  }
+  const _bbtn = document.getElementById("oscBoxBtn");
+  if (_bbtn) {
+    _bbtn.textContent = d.box_ready === false
+      ? "📦 箱体震荡 (计算中…)" : `📦 箱体震荡 (${boxHit.length})`;
+    _bbtn.classList.toggle("primary", _starBoxOnly);
   }
   const maxS = Math.max(1e-9, d.max_score || 1);
   // 面积编码：size ∝ √score（面积≈得分），最小 8px 满足标记下限
@@ -2900,6 +2925,16 @@ function renderSectorStars(d) {
         + (sust.map(s => `${esc(s.name)} <b>+${s.delta}</b>（改善 ${s.ups} 天）`).join(" · ") || "无")
         + `<br>${roseNote}`
         + `<br><span class="cell-dim">⚠ 实验结论：这条轨迹**没有**前瞻增量（前进 vs 不变 t&lt;1），仅作观察。</span>`;
+    } else if (_starBoxOnly) {
+      line = `● <b>只看箱体震荡</b>：${boxHit.length} 个板块`
+        + (boxHit.length ? "—— " + boxHit.map(s => {
+            const b = s.box || {};
+            return `${esc(s.name)}（位置 ${b.pos}% · 振幅 ${b.amp}% · 斜率 ${b.slope}%/日）`;
+          }).join(" · ") : "（当前没有板块满足）")
+        + `<br><span class="cell-dim">口径：板块等权指数 <b>前 30 日</b>箱体振幅 ≤20%、`
+        + `日斜率 ≤0.2%、<b>最近 10 日未突破</b>箱体（上下各 1% 缓冲）、现价位于箱体中部 8%~92%。`
+        + `「位置」= 现价在箱体内的分位（0=下沿，100=上沿）。仅描述形态，不是买卖信号。</span>`
+        + `<br>${roseNote}`;
     } else if (_starFocusOnly) {
       // 依据直接写在这儿 —— 这个按钮的意义就是"照实验结论筛"，必须让人看见凭什么
       line = `● <b>该关注</b>：${focus.length} 个板块（最新排名 ≥ ${STAR_FOCUS_RANK_MIN} 名）—— `
@@ -2924,13 +2959,16 @@ function renderSectorStars(d) {
     const rows = shownSecs.map(s => `<tr>
       <td><a href="javascript:void(0)" style="color:inherit;text-decoration:underline dotted"
              onclick='selectStarBoard(${JSON.stringify(s.name)})'>${esc(s.name)}</a></td>
+      <td class="num" title="${s.box ? esc(`箱体位置 ${s.box.pos}% · 振幅 ${s.box.amp}% · 斜率 ${s.box.slope}%/日 · 距上沿 ${s.box.up_dist}% / 下沿 ${s.box.dn_dist}%`) : "箱体计算中"}">${
+        s.box ? `${s.box.osc ? "📦 " : ""}${s.box.pos}%｜${s.box.amp}%` : "—"
+      }</td>
       ${ymds.map((ymd, xi) => {
         const p = at(s, xi);
         return `<td class="num">${p ? `#${p.rank} <span class="cell-dim">${p.score.toFixed(1)}</span>` : "—"}</td>`;
       }).join("")}
       <td class="num">${s.delta == null ? "—" : (s.delta > 0 ? "+" : "") + s.delta}</td>
     </tr>`).join("");
-    tblEl.innerHTML = `<table><thead><tr><th>板块</th>`
+    tblEl.innerHTML = `<table><thead><tr><th>板块</th><th class="num">箱体</th>`
       + labels.map(l => `<th class="num">${esc(l)}</th>`).join("")
       + `<th class="num">五日变化</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
@@ -4566,6 +4604,79 @@ function _renderSentComposite(series, d) {
     },
   });
   sentCompositeInst.resize();
+}
+
+/* ── 箱体震荡板块表（2026-11-28 owner：板块扫描增加「处在箱体内震荡」）────────
+   后端 `load_sector_box_table`（日频缓存；实算在后台单飞，调用线程只排序）。 */
+const SECTOR_BOX_TTL_MS = 300000;
+let _sectorBoxTable = { data: null, ts: 0, inflight: false };
+
+function renderSectorBoxTable(d) {
+  const el = document.getElementById("sectorBoxBody");
+  const meta = document.getElementById("sectorBoxMeta");
+  if (!el) return;
+  const rows = (d && d.rows) || [];
+  if (!rows.length) {
+    el.innerHTML = '<div class="empty">箱体扫描计算中…（首次约 10~15 秒，算完自动出现）</div>';
+    return;
+  }
+  if (meta) {
+    meta.textContent = `计算 ${(d && d.computed_at) || ""} · 共 ${rows.length} 个板块 · `
+      + `其中震荡 ${rows.filter(r => r.osc).length} 个 · 跨日重算（今天 ${(d && d.date) || ""}）`;
+  }
+  const ST = {
+    osc: ['📦 震荡', '#f0b90b'], above: ['突破上沿', '#f85149'], below: ['跌破下沿', '#3fb950'],
+    break: ['异动', '#f0883e'], up: ['上行', '#f0883e'], down: ['下行', '#3fb950'],
+    edge: ['箱内偏边', '#8b949e'],
+  };
+  const posTxt = (r) => {
+    if (r.pos == null) return "—";
+    if (r.pos > 100) return "破上沿";
+    if (r.pos < 0) return "破下沿";
+    return r.pos + "%";
+  };
+  const cls = v => (v > 0 ? "up" : v < 0 ? "down" : "cell-dim");
+  el.innerHTML = `<table class="h-table"><thead><tr>
+      <th>板块</th><th style="text-align:center">状态</th>
+      <th class="num" title="现价在箱体内的分位（0=下沿 100=上沿）">位置</th>
+      <th class="num" title="前 30 日箱体振幅 (hi-lo)/lo">振幅</th>
+      <th class="num" title="前 30 日箱体拟合日斜率（%/日）">斜率</th>
+      <th class="num" title="现价距箱体上沿 / 下沿的距离">距上沿/下沿</th>
+    </tr></thead><tbody>` + rows.map(r => {
+      const st = ST[r.state] || ST.edge;
+      return `<tr>
+        <td><a href="javascript:void(0)" style="color:inherit;text-decoration:underline dotted"
+               onclick='selectStarBoard(${JSON.stringify(r.board)})'>${esc(r.board)}</a></td>
+        <td style="text-align:center;color:${st[1]};font-weight:${r.osc ? 700 : 400}">${st[0]}</td>
+        <td class="num">${posTxt(r)}</td>
+        <td class="num ${r.osc ? "" : "cell-dim"}">${r.amp != null ? r.amp + "%" : "—"}</td>
+        <td class="num ${cls(r.slope)}">${r.slope != null ? (r.slope > 0 ? "+" : "") + r.slope + "%/日" : "—"}</td>
+        <td class="num cell-dim">${r.up_dist != null ? r.up_dist + "% / " + r.dn_dist + "%" : "—"}</td>
+      </tr>`;
+    }).join("") + `</tbody></table>
+    <div class="cell-dim" style="font-size:10px;margin-top:3px">
+      判据：箱体由<b>前 30 日</b>建立（振幅 ≤20%、日斜率 ≤0.2%），最近 10 日未突破（上下 1% 缓冲），
+      现价在箱体内 8%~92% ⇒ <b style="color:#f0b90b">📦 震荡</b>。仅描述形态，不是买卖信号。
+    </div>`;
+}
+
+async function loadSectorBoxTable(force) {
+  const el = document.getElementById("sectorBoxBody");
+  if (!el || _sectorBoxTable.inflight) return;
+  const now = Date.now();
+  if (!force && _sectorBoxTable.data && now - _sectorBoxTable.ts < SECTOR_BOX_TTL_MS) {
+    renderSectorBoxTable(_sectorBoxTable.data);
+    return;
+  }
+  _sectorBoxTable.inflight = true;
+  try {
+    const d = await apiCall("load_sector_box_table");
+    _sectorBoxTable.data = d || null;
+    _sectorBoxTable.ts = Date.now();
+    renderSectorBoxTable(d || {});
+    if (d && d.warming) setTimeout(() => loadSectorBoxTable(true), 6000);
+  } catch (e) { /* 静默，下一轮再试 */ }
+  finally { _sectorBoxTable.inflight = false; }
 }
 
 /* ── 板块 × 情绪周期（顺/逆）表（2026-11-28 owner）──────────────────────────
@@ -12855,6 +12966,7 @@ function renderBreakout(b) {
       + "</div>";
     return;
   }
+  _bkLastStocks = stocks;   // 批量「全部入选建仓扫描」用
   // 按行业分组（2026-09-29 owner：平铺不直观）。组按只数降序，组内按超出幅度降序。
   // 每组一个 <tbody> ⇒ 折叠只需切换该 tbody 的 class（表格允许多个 tbody）。
   const groups = {};
@@ -12870,14 +12982,17 @@ function renderBreakout(b) {
       (x, y) => (y.pct_above || 0) - (x.pct_above || 0));
     return `<tbody class="bk-group">
     <tr class="bk-group-head" onclick="toggleBkGroup(this)" title="点击收起/展开">
-      <td colspan="8"><span class="bk-arrow">▼</span> <b>${esc(k)}</b>
+      <td colspan="9"><span class="bk-arrow">▼</span> <b>${esc(k)}</b>
         <span class="cell-dim">· ${arr.length} 只</span></td>
     </tr>
     ${arr.map(s => `<tr class="bk-member h-expand-row" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
       <td class="mono cell-dim" title="双击看技术分析">${esc(s.code)}</td>
       <td title="双击看技术分析">${esc(s.name)} <button class="mini-btn" style="font-size:10px;padding:0 5px"
-        onclick="event.stopPropagation();addToWatchlist('${esc(s.code)}','${esc(s.name)}',this)" title="加入建仓股池监控买点">+股池</button></td>
+        onclick="event.stopPropagation();addToWatchlist('${esc(s.code)}','${esc(s.name)}',this)" title="加入建仓股池 → 出现在「建仓信号扫描」表">＋建仓扫描</button></td>
       <td class="num">${s.box_top != null ? fmt(s.box_top, 2) : '—'}</td>
+      <td class="num" style="${s.cons_bars != null && s.cons_bars >= 30 ? 'color:#f0b90b;font-weight:600' : ''}"
+          title="近 60 个交易日里在箱体内 ${s.cons_bars != null ? s.cons_bars + ' 天' : '—'}（≥20 才报，≥30 高亮）；连续在箱内 ${s.cons_run != null ? s.cons_run : '—'} 天；箱体跨度 ${s.box_days != null ? s.box_days : '—'} 自然日（≥60 才报）；宽度 ${s.box_width != null ? s.box_width : '—'}%；边界触及 ${s.box_touches != null ? s.box_touches : '—'} 次；箱体质量 ${s.box_quality != null ? s.box_quality : '—'}/10。长时间震荡后的突破才算数（owner 2026-11-28）">${
+            s.cons_bars != null ? `${s.cons_bars}日` : '—'}</td>
       <td class="num cell-dim">${s.prev_close != null ? fmt(s.prev_close, 2) : '—'}</td>
       <td class="num">${s.price != null ? fmt(s.price, 2) : '—'}</td>
       <td class="num up" title="超出箱体上沿的幅度${s.day_chg != null ? `；当日涨幅 ${s.day_chg}%` : ""}${s.vol_ratio != null ? `；量比 ${s.vol_ratio}（缩量=当日量/20日均量<1）` : ""}${s.quality != null ? `；质量分 ${s.quality}` : ""}">+${s.pct_above != null ? fmt(s.pct_above, 2) : '—'}%</td>
@@ -12891,14 +13006,32 @@ function renderBreakout(b) {
   }).join("");
 
   body.innerHTML = `<table class="h-table"><thead><tr>
-    <th>代码</th><th>名称</th><th class="num">箱体上沿</th><th class="num">昨收</th>
+    <th>代码</th><th>名称</th><th class="num">箱体上沿</th><th class="num">震荡</th><th class="num">昨收</th>
     <th class="num">现价</th><th class="num">超出</th><th>标签</th><th>概念</th>
   </tr></thead>${bodyHtml}</table>
-  <div class="cell-dim" style="font-size:10px;margin-top:3px">共 ${gkeys.length} 个行业 · 组按只数降序 · 组内按质量分排序（缩量>放量、小幅>大幅）· 双击看技术分析</div>
+  <div class="cell-dim" style="font-size:10px;margin-top:3px">共 ${gkeys.length} 个行业 · 组按只数降序 · 组内按质量分排序（缩量>放量、小幅>大幅、<b>横盘≥30日优先</b>）· <b>箱体跨度 &lt;60 天或近60日磨盘 &lt;20 天的突破已剔除</b> · 双击看技术分析</div>
   <div class="cell-dim" style="font-size:10px;margin-top:2px">概念为离线口径（概念板块 + 东财板块概念段），仅覆盖约一半股票；无概念的显示「—」，双击看技术分析可点「📋 公司资料」拉东财全量板块</div>
   ${bjNd ? `<div class="cell-dim" style="font-size:10px;margin-top:2px">另有 ${bjNd} 只北交所股无日线、未参与判定（当前环境取不到）</div>` : ""}
   ${restNd ? `<div class="cell-dim" style="font-size:10px;margin-top:2px;color:var(--warn,#d29922)">⚠ 另有 ${restNd} 只非北交所取数失败、未参与判定，结果可能漏报</div>` : ""}`;
 }
+let _bkLastStocks = [];
+async function addAllBreakoutToPool(btn) {
+  const list = _bkLastStocks || [];
+  if (!list.length) { toast("当前没有突破结果可加入", "warn"); return; }
+  if (btn) { btn.disabled = true; btn.textContent = `⏳ 加入中 0/${list.length}`; }
+  let ok = 0, fail = 0;
+  for (let i = 0; i < list.length; i++) {
+    try {
+      const r = await apiCall("add_to_watchlist", list[i].code, list[i].name || "");
+      if (r && r.ok) ok++; else fail++;
+    } catch (e) { fail++; }
+    if (btn) btn.textContent = `⏳ 加入中 ${i + 1}/${list.length}`;
+  }
+  if (btn) { btn.disabled = false; btn.textContent = "➕ 全部入选建仓扫描"; }
+  toast(`已加入建仓股池 ${ok} 只${fail ? `，失败 ${fail} 只` : ""}；建仓信号扫描已刷新`, ok ? "ok" : "warn");
+  try { if (state.date) { const pb = await apiCall("refresh_pb", state.date); renderPB(pb || {}); } } catch (e) { }
+}
+
 function toggleBkGroup(headEl) {
   const tb = headEl.closest("tbody");
   if (!tb) return;
@@ -12952,18 +13085,272 @@ DIM_RULES.forEach(r => { DIM_NAME[r[0]] = r[1]; });
    owner 反馈"没发现突破箱体"——原来它只在这张表有数据时才渲染，而刚打开页面/当日还没跑
    「运行今日数据」时整块都不出现，看上去就像功能没了。它是**独立按钮触发**的扫描，不该被
    主表的空状态连坐。 */
+/* 2026-11-28 owner 澄清：要的是**个股**箱体震荡检索，不是板块表。
+   后端 `load_box_osc(date)`：长箱体（跨度≥60天、振幅≤20%、近60日磨≥20天）+ 现价在箱体中部 12%~88%。 */
+const BOX_OSC_TTL_MS = 300000;
+let _boxOscCache = { day: null, ts: 0, inflight: false };
+let _boxOscOnlyA = false;
+function toggleBoxOscOnlyA() {
+  _boxOscOnlyA = !_boxOscOnlyA;
+  const b = document.getElementById("hunterBoxOscABtn");
+  if (b) b.classList.toggle("primary", _boxOscOnlyA);
+  if (_boxOscCache.data) renderBoxOscStocks(_boxOscCache.data);
+}
+
+function hunterBoxOscCard(dateStr) {
+  return `
+    <div class="card" style="margin-bottom:10px;padding:10px 14px">
+      <div class="card-title">📦 箱体震荡个股（跨度 ≥90 天｜振幅 5~20%｜近 60 日磨盘 ≥55 天｜斜率 ≤0.2%/日｜现价在箱体中部 12%~88%）
+        <input type="date" id="hunterBoxOscDate" value="${esc(dateStr || todayStr())}"
+          style="margin-left:8px;background:transparent;color:inherit;border:1px solid var(--border-soft);border-radius:4px;padding:1px 4px;font-size:12px"
+          title="选任意交易日查看当日箱体震荡个股（按日缓存）">
+        <button class="mini-btn" id="hunterBoxOscBtn" style="margin-left:8px"
+          onclick="loadBoxOscStocks(true, document.getElementById('hunterBoxOscDate').value)">🔄 扫描该日</button>
+        <button class="mini-btn" id="hunterBoxOscABtn" style="margin-left:4px"
+          onclick="toggleBoxOscOnlyA()" title="只看 A 级（酝酿评分 ≥90：磨盘满 60 天 + 跨度 90~119 天优先 + 振幅 10~15%）">🅰 只看A级</button>
+        <span class="cell-dim" id="hunterBoxOscMeta" style="font-size:11px"></span>
+      </div>
+      <div class="cell-dim" style="font-size:11px;line-height:1.8;margin:2px 0 6px">
+        <b style="color:#f85149">A 级（≥90 分）</b>：磨盘接近满 60 天 + 跨度 90~119 天优先 + 振幅 10~15%（最优组合）　
+        <b style="color:#f0b90b">B 级（80~89 分）</b>：磨盘/跨度/振幅中有一项偏弱　
+        <b style="color:#8b949e">C 级（&lt;80 分）</b>：刚过门槛（跨度 ≥90 天、振幅 5~20%、近 60 日磨盘 ≥55 天）<br>
+        <span style="font-size:10px">评分 = 磨盘 35% + 跨度 30% + 振幅 20% + 平坦度 15%（按 38,605 个样本实证校准；
+        跨度 90-119 天最强、60-89 天已剔除、≥240 天爆发力偏弱）</span>
+      </div>
+      <div id="hunterBoxOscBody"><div class="empty">箱体震荡个股扫描中…（全池 5000+ 只，首次约 20~40 秒；之后按日缓存秒回）</div></div>
+      <div class="cell-dim" style="font-size:11px;margin:12px 0 4px">
+        <b>📊 近 3 年 A/B/C 数量分布（按年分图）</b>
+        <span style="font-size:10px">（精确口径·逐日扫全池；<b>细线</b>=当日数量，<b>实线</b>=该数量的 5 日均线；
+          <b style="color:#58a6ff">蓝线</b>=综合情绪温度（右轴 0~100，与「市场情绪」面板同源））</span>
+      </div>
+      <div id="boxOscHistChart" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
+      <div id="boxOscHistNote" class="cell-dim" style="font-size:10px"></div>
+    </div>`;
+}
+
+const BOX_OSC_HIST_TTL_MS = 300000;
+let _boxOscHist = { data: null, ts: 0, inflight: false };
+
+function _ma5arr(a) {
+  return a.map((v, i) => {
+    if (i < 4) return null;
+    const w = a.slice(i - 4, i + 1);
+    return w.reduce((x, y) => x + y, 0) / 5;
+  });
+}
+
+function renderBoxOscHist(d) {
+  const el = document.getElementById("boxOscHistChart");
+  const note = document.getElementById("boxOscHistNote");
+  if (!el) return;
+  const dates = (d && d.dates) || [];
+  if (!dates.length) {
+    el.innerHTML = '<div class="empty">历史数量序列准备中…（首次构建约 1~2 分钟）</div>';
+    return;
+  }
+  const A = d.A || [], B = d.B || [], C = d.C || [], temp = d.temp || [];
+  if (note) {
+    note.innerHTML = `构建 ${d.built_at || ""} · ${dates.length} 个交易日 · `
+      + `${d.approx ? "近似口径" : "精确口径（逐日扫全池）"} · 按年分图（每图独立放大）`
+      + ` · 最新 ${dates[dates.length - 1]}：A ${A[A.length - 1]} / B ${B[B.length - 1]} / C ${C[C.length - 1]}`
+      + `　<b style="color:#f85149">■</b> A均线　<b style="color:#f0b90b">■</b> B均线　`
+      + `<b style="color:#8b949e">■</b> C均线　<b style="color:#58a6ff">■</b> 综合温度(右轴)`;
+  }
+  // 2026-11-28 owner「每年独立开，放大显示，现在太密」⇒ 按年拆成多张图（2 列网格）。
+  // 当日数量仍是极淡背景线（细节见 tooltip），主角是三色 5 日均线 + 温度。
+  const mk = (name, arr, color) => ([
+    { name: name + " 当日数量", type: "line", data: arr, smooth: false, symbol: "none",
+      lineStyle: { width: 0.8, opacity: .15, color }, itemStyle: { color }, z: 1,
+      emphasis: { disabled: true } },
+    { name: name + " 5日均线", type: "line", data: _ma5arr(arr), smooth: false, symbol: "none",
+      lineStyle: { width: 2, color }, itemStyle: { color }, z: 3 },
+  ]);
+  const years = [...new Set(dates.map(x => String(x).slice(0, 4)))];
+  el.innerHTML = years.map(y => {
+    const n = dates.filter(x => String(x).slice(0, 4) === y).length;
+    return `<div style="border:1px solid rgba(139,148,158,.25);border-radius:4px;padding:4px 6px">
+      <div class="cell-dim" style="font-size:10px;margin-bottom:2px">${y} 年 · ${n} 个交易日</div>
+      <div id="boxOscHistY${y}" style="height:200px"></div></div>`;
+  }).join("");
+  years.forEach(y => {
+    const elY = document.getElementById("boxOscHistY" + y);
+    if (!elY) return;
+    const idx = [];
+    dates.forEach((x, i) => { if (String(x).slice(0, 4) === y) idx.push(i); });
+    const dts = idx.map(i => dates[i]);
+    const a = idx.map(i => A[i]), b = idx.map(i => B[i]), c = idx.map(i => C[i]);
+    const t = idx.map(i => (temp[i] === undefined ? null : temp[i]));
+    const series = [...mk("A", a, "#f85149"), ...mk("B", b, "#f0b90b"), ...mk("C", c, "#8b949e")];
+    if (t.some(v => v != null)) {
+      series.push({ name: "综合温度", type: "line", yAxisIndex: 1, data: t,
+        smooth: true, symbol: "none", connectNulls: false, z: 4,
+        lineStyle: { width: 1.2, color: "#58a6ff", opacity: .85 }, itemStyle: { color: "#58a6ff" } });
+    }
+    echGuard("箱体震荡A/B/C-" + y, () => {
+      const inst = echarts.getInstanceByDom(elY) || echarts.init(elY);
+      inst.setOption({
+        animation: false,
+        grid: { left: 38, right: 42, top: 12, bottom: 22 },
+        tooltip: { trigger: "axis", confine: true },
+        xAxis: { type: "category", data: dts,
+          axisLabel: { fontSize: 9, color: "#8b949e", interval: Math.max(0, Math.ceil(dts.length / 6) - 1),
+                       formatter: (v) => String(v).slice(5) } },
+        yAxis: [
+          { type: "value", name: "只数", nameTextStyle: { fontSize: 9, color: "#8b949e" },
+            axisLabel: { fontSize: 9, color: "#8b949e" },
+            splitLine: { lineStyle: { color: "rgba(139,148,158,.15)" } } },
+          { type: "value", name: "温度", min: 0, max: 100, position: "right", splitNumber: 4,
+            nameTextStyle: { fontSize: 9, color: "#58a6ff" },
+            axisLabel: { fontSize: 9, color: "#58a6ff", formatter: (v) => String(Math.round(v)) },
+            splitLine: { show: false } },
+        ],
+        series,
+      }, true);
+      inst.resize();
+    });
+  });
+}
+
+async function loadBoxOscHist(force) {
+  const el = document.getElementById("boxOscHistChart");
+  if (!el || _boxOscHist.inflight) return;
+  const now = Date.now();
+  if (!force && _boxOscHist.data && now - _boxOscHist.ts < BOX_OSC_HIST_TTL_MS) {
+    renderBoxOscHist(_boxOscHist.data);
+    return;
+  }
+  _boxOscHist.inflight = true;
+  try {
+    await _ensureEcharts();
+    const d = await Promise.race([
+      apiCall("load_box_osc_hist"),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000)),
+    ]);
+    _boxOscHist.data = d || null;
+    _boxOscHist.ts = Date.now();
+    renderBoxOscHist(d || {});
+    if (d && d.warming) setTimeout(() => loadBoxOscHist(true), 8000);
+  } catch (e) { /* 静默重试 */ }
+  finally { _boxOscHist.inflight = false; }
+}
+
+function renderBoxOscStocks(d) {
+  const body = document.getElementById("hunterBoxOscBody");
+  const meta = document.getElementById("hunterBoxOscMeta");
+  if (!body) return;
+  const _all = (d && d.stocks) || [];
+  const rows = _boxOscOnlyA ? _all.filter(x => x.tier === "A") : _all;
+  if (!rows.length) {
+    body.innerHTML = _all.length
+      ? '<div class="empty">当前没有 A 级个股（点「🅰 只看A级」取消筛选）</div>'
+      : '<div class="empty">当日没有满足「长时间箱体震荡」的个股</div>';
+    if (meta) meta.textContent = d && d.computed_at ? `计算 ${d.computed_at} · ${d.date || ""}` : "";
+    return;
+  }
+  if (meta) {
+    const _t = { A: 0, B: 0, C: 0 };
+    _all.forEach(x => { _t[x.tier || "C"] = (_t[x.tier || "C"] || 0) + 1; });
+    const ab = document.getElementById("hunterBoxOscABtn");
+    if (ab) ab.textContent = `🅰 只看A级 (${_t.A})`;
+    meta.textContent = `计算 ${(d && d.computed_at) || ""} · 扫描 ${(d && d.scanned) || "—"} 只 · `
+      + `命中 ${_all.length} 只（A ${_t.A} / B ${_t.B} / C ${_t.C}）`
+      + (_boxOscOnlyA ? ` · 当前只看 A 级 ${rows.length} 只` : "")
+      + ` · ${(d && d.date) || ""}`;
+  }
+  body.innerHTML = `<table class="h-table"><thead><tr>
+      <th>代码</th><th>名称</th><th>板块</th>
+      <th class="num">现价</th><th class="num">涨跌</th>
+      <th class="num" title="箱体下沿 / 上沿（前 30 日分位边界）">箱体下沿 / 上沿</th>
+      <th class="num" title="现价在箱体内的分位（0=下沿 100=上沿）">位置</th>
+      <th class="num" title="箱体振幅 (hi−lo)/lo">振幅</th>
+      <th class="num" title="箱体跨度（自然日）：实证 90-119 天最优（r20 +3.26%），60-89 天最差（+0.66%，已剔除）">横盘</th>
+      <th class="num" title="近 60 个交易日中在箱体内的天数：满 60 天最好（r20 +2.15%），45-59 天最差（+0.05%，已剔除）">磨盘</th>
+      <th class="num" title="箱体拟合日斜率（%/日，越接近 0 越平）">斜率</th>
+      <th class="num" title="酝酿质量评分 = 磨盘35% + 跨度30% + 振幅20% + 平坦度15%（0~100）；A ≥90 / B ≥80 / C 其余（按 38,605 样本实证校准）">酝酿评分</th>
+      <th>操作</th>
+    </tr></thead><tbody>` + rows.map(x => `<tr class="h-expand-row" ondblclick="openStockChart('${esc(x.code)}','${esc(x.name)}')">
+      <td class="mono cell-dim">${esc(x.code)}</td>
+      <td>${esc(x.name)}</td>
+      <td class="cell-dim">${esc(x.board || "—")}</td>
+      <td class="num">${fmt(x.price, 2)}</td>
+      <td class="num ${x.chg >= 0 ? "up" : "down"}">${x.chg >= 0 ? "+" : ""}${fmt(x.chg, 2)}%</td>
+      <td class="num cell-dim">${fmt(x.box_lo, 2)} / ${fmt(x.box_hi, 2)}</td>
+      <td class="num">${x.pos}%</td>
+      <td class="num cell-dim">${x.amp}%</td>
+      <td class="num">${x.days}天</td>
+      <td class="num cell-dim">${x.cons}天</td>
+      <td class="num ${Math.abs(x.slope) <= 0.1 ? "cell-dim" : ""}">${x.slope > 0 ? "+" : ""}${x.slope}%/日</td>
+      <td class="num" title="A ≥90 分（磨盘满 + 跨度适中 + 振幅 10~15%）/ B ≥80 / C 其余">${(() => {
+        const t = x.tier || "C";
+        const col = t === "A" ? "#f85149" : t === "B" ? "#f0b90b" : "#8b949e";
+        return `<b style="color:${col}">${t}</b> ${x.score != null ? x.score : "—"}`;
+      })()}</td>
+      <td><button class="mini-btn" style="font-size:10px;padding:0 5px"
+        onclick="event.stopPropagation();addToWatchlist('${esc(x.code)}','${esc(x.name)}',this)" title="加入建仓股池监控买点">+股池</button></td>
+    </tr>`).join("") + `</tbody></table>
+    <div class="cell-dim" style="font-size:10px;margin-top:3px">
+      按<b>酝酿评分</b>降序（<b style="color:#f85149">A</b>≥70 / <b style="color:#f0b90b">B</b>≥50 / C）；
+      评分 = 磨盘 35% + 跨度 30% + 振幅 20% + 平坦度 15%（按 38,605 个样本实证校准）。
+      <b>跨度 90-119 天最优</b>；60-89 天最差已剔除；超长（≥240 天）爆发力反而偏弱。
+      双击看技术分析；形态筛选，不是买卖信号。
+    </div>`;
+}
+
+async function loadBoxOscStocks(force, date) {
+  const body = document.getElementById("hunterBoxOscBody");
+  const meta = document.getElementById("hunterBoxOscMeta");
+  const btn = document.getElementById("hunterBoxOscBtn");
+  if (!body || _boxOscCache.inflight) return;
+  const day = date || (document.getElementById("hunterBoxOscDate") || {}).value || todayStr();
+  const now = Date.now();
+  if (!force && _boxOscCache.day === day && now - _boxOscCache.ts < BOX_OSC_TTL_MS) return;
+  _boxOscCache.inflight = true;
+  const t0 = Date.now();
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ 扫描中…"; }
+  body.innerHTML = '<div class="empty">箱体震荡个股扫描中…（后台全池扫描，约 30~60 秒；完成后自动出现）</div>';
+  try {
+    // 桥接卡死保护：20 秒没回包就放弃这一拍（下一拍重试），避免按钮永远"无反应"
+    const d = await Promise.race([
+      apiCall("load_box_osc", day),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 20000)),
+    ]);
+    if (d && d.warming) {
+      const pg = d.progress || {};
+      if (meta) {
+        meta.textContent = pg.total
+          ? `扫描中… ${pg.done || 0} / ${pg.total} 只（已用 ${Math.round((Date.now() - t0) / 1000)}s）`
+          : "扫描中…（后台计算，完成后自动刷新）";
+      }
+      setTimeout(() => loadBoxOscStocks(true, day), 4000);
+      return;
+    }
+    _boxOscCache = { day, ts: Date.now(), inflight: false };
+    renderBoxOscStocks(d || {});
+  } catch (e) {
+    if (meta) meta.textContent = `扫描失败（${e && e.message ? e.message : e}），4 秒后自动重试`;
+    setTimeout(() => loadBoxOscStocks(true, day), 4000);
+  } finally {
+    _boxOscCache.inflight = false;
+    if (btn) { btn.disabled = false; btn.textContent = "🔄 扫描该日"; }
+  }
+}
+
 function hunterBreakoutCard(dateStr) {
   return `
     <div class="card" style="margin-bottom:10px;padding:10px 14px">
-      <div class="card-title">🚀 突破箱体·有效突破（昨收 ≤ 箱体上沿 &lt; 今价，幅度 0.3~3%｜剔除当日涨幅&gt;7%｜缩量优先）
+      <div class="card-title">🚀 突破箱体·有效突破（昨收 ≤ 箱体上沿 &lt; 今价，幅度 0.3~3%｜剔除当日涨幅&gt;7%｜长箱体优先｜**近 1 年半已预跑，选日期直接显示**）
+        <button class="mini-btn" style="margin-left:8px"
+          onclick="addAllBreakoutToPool(this)"
+          title="把下方当前结果里的全部股票加入建仓股池，随后自动刷新「建仓信号扫描」">➕ 全部入选建仓扫描</button>
         <input type="date" id="hunterBreakoutDate" value="${esc(dateStr || todayStr())}"
           style="margin-left:8px;background:transparent;color:inherit;border:1px solid var(--border-soft);border-radius:4px;padding:1px 4px;font-size:12px"
-          title="选择任意交易日扫描（结果按日保存）；选日期不会自动扫，点右侧按钮">
+          title="近 1 年半已预跑缓存：选日期直接显示；范围外会现场扫描（约 1~2 分钟）"
+          onchange="loadBreakoutStocks(false, this.value)">
         <button class="mini-btn" id="hunterBreakoutBtn" style="margin-left:8px"
           onclick="loadBreakoutStocks(true, document.getElementById('hunterBreakoutDate').value)">🔄 扫描该日</button>
         <span class="cell-dim" id="hunterBreakoutMeta" style="font-size:11px"></span>
       </div>
-      <div id="hunterBreakoutBody"><div class="empty">选日期后点「🔄 扫描该日」（全池 5000+ 只，约 1~2 分钟）；结果会按日保存，再选同一天直接秒回。</div></div>
+      <div id="hunterBreakoutBody"><div class="empty">近 1 年半结果已预跑：上方选日期即直接显示；范围外日期会现场扫描（全池 5000+ 只，约 1~2 分钟）。</div></div>
     </div>`;
 }
 
@@ -13386,6 +13773,7 @@ function renderHunter(h) {
   }).join("");
 
   const breakoutCard = hunterBreakoutCard(h.date || todayStr());
+  const boxOscCard = hunterBoxOscCard(h.date || todayStr());
 
   // ── 猎手总览（2026-10-15，owner：「选股猎手完成后在头部有一个总览」）──────────────
   // 口径：**只给结论**（三个数 + 最强三块 + 两个计数），**刻意不重复下表**——下表已经把
@@ -13445,6 +13833,8 @@ function renderHunter(h) {
 
     ${breakoutCard}
 
+    ${boxOscCard}
+
     <div class="card" style="margin-bottom:10px;padding:10px 14px">
       <div class="card-title">📐 D1~D12 打分规则
         <span class="cell-dim" style="font-weight:normal;font-size:11px">概念原始评分（满分 47 · D3/D10 未启用）· 与「得分」列的建仓综合得分 0~100 是两套口径</span>
@@ -13465,6 +13855,10 @@ function renderHunter(h) {
 
     <div class="cell-dim" style="font-size:10px;margin-top:6px">数据源: stock_hunter (概念板块打分) · 点击方格展开个股明细(D5/D6异常) · 热度趋势vs前日</div>`;
 
+
+  // 箱体震荡个股：卡片刚渲染出来 → 按 TTL 自动取（后台日频缓存；不点也能看到）
+  setTimeout(() => { try { loadBoxOscStocks(false, h.date || todayStr()); } catch (e) { } }, 60);
+  setTimeout(() => { try { loadBoxOscHist(false); } catch (e) { } }, 120);
 
   // 分页/重渲染后恢复此前展开的板块（避免跳页收起），并重填已缓存的技术标签
   if (hunterOpenSectors.size) {
@@ -15224,7 +15618,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261128a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261128s", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

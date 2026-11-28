@@ -97,6 +97,18 @@ _TTL_REGISTRY = [
          poll_re=r"INTRADAY_POLL_MS\s*=\s*(\d+)",
          exempt=None),                       # 3s ≤ 0.8×5s：拍内去重；历史 600s +
                                              # 今日 tail 都在后台单飞，js_api 只读内存
+    dict(endpoint="load_box_osc", ttl_name="_BOX_OSC_TTL",
+         ttl_re=r"_BOX_OSC_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"BOX_OSC_TTL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 86400s > 300s：日频个股扫描；实算在后台单飞
+    dict(endpoint="load_box_osc_hist", ttl_name="_BOX_OSC_HIST_TTL",
+         ttl_re=r"_BOX_OSC_HIST_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"BOX_OSC_HIST_TTL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 86400s > 300s：3 年历史序列；日频，后台单飞构建
+    dict(endpoint="load_sector_box_table", ttl_name="_SECTOR_BOX_TTL",
+         ttl_re=r"_SECTOR_BOX_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"SECTOR_BOX_TTL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 86400s > 300s：日频表；调用线程只排序，实算在后台
     dict(endpoint="load_sector_cycle", ttl_name="_SECTOR_CYCLE_TTL",
          ttl_re=r"_SECTOR_CYCLE_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"SECTOR_CYCLE_TTL_MS\s*=\s*(\d+)",

@@ -76,23 +76,70 @@ def _bk_cached_df(code, days, target=None, *, cache_dir, min_bars, load_json, td
         return None
 
 
-def _box_top_for(hist, *, min_bars=30):
-    """as-of 上一交易日的箱体上沿：取**含昨收**那只箱体（rel==0）的 high。
+def _box_for(hist, *, min_bars=30):
+    """as-of 上一交易日的**当前箱体**（rel==0，含昨收）→ 箱体 dict；无则 None。
 
-    `_detect_boxes` 在 `low <= last_close <= high` 时置 rel=0；此处 last_close 即昨收，
-    故 rel==0 的箱体正是"昨收还在里面"的那只 —— 它的上沿就是今日要突破的线。
     必须用**排除当日**的切片：带上当日跳空的话上沿会被抬高，今天反而判不出突破。
     """
     if hist is None or len(hist) < min_bars:
         return None
-    for b in _detect_boxes(hist):
-        if b.get("rel") == 0 and b.get("high"):
-            return float(b["high"])
+    try:
+        for b in _detect_boxes(hist):
+            if b.get("rel") == 0 and b.get("high"):
+                return b
+    except Exception:
+        return None
     return None
 
 
+def _box_top_for(hist, *, min_bars=30):
+    """as-of 上一交易日的箱体上沿（`_box_for` 的 high 快捷取法）。"""
+    b = _box_for(hist, min_bars=min_bars)
+    return float(b["high"]) if b else None
+
+
+def _cons_bars(hist, box, lookback=60, buffer=0.02):
+    """箱体**占据天数**：近 `lookback` 根里收盘落在 [low×(1−2%), high×(1+2%)] 的根数。
+
+    2026-11-28 owner「经过长时间震荡突破后才真正有价值」⇒ 用"在箱体里待了多久"当质量闸。
+    为什么不用"连续在箱内"：突破前价格常在箱体边缘反复擦边（连续段可能只有 1~2 根），
+    但那仍是**长时间震荡**；占据天数才反映"这只票有没有真的在箱里磨"。
+    """
+    if hist is None or box is None:
+        return 0
+    try:
+        lo, hi = float(box["low"]), float(box["high"])
+        closes = [float(c) for c in hist["close"].astype(float).tolist()][-int(lookback):]
+    except Exception:
+        return 0
+    if not closes or hi <= lo:
+        return 0
+    pad = (hi - lo) * 0.5          # 上下各半个箱体宽度（约 ±宽度/2，宽箱≈±10%）
+    b = max(pad, (hi + lo) / 2 * buffer)
+    return sum(1 for c in closes if lo - b <= c <= hi + b)
+
+
+def _cons_run(hist, box):
+    """连续在箱内的根数（从昨收往前数）—— 只做展示，不做闸。"""
+    if hist is None or box is None:
+        return 0
+    try:
+        lo, hi = float(box["low"]), float(box["high"])
+        closes = hist["close"].astype(float).tolist()
+    except Exception:
+        return 0
+    n = 0
+    for c in reversed(closes):
+        if lo <= c <= hi:
+            n += 1
+        else:
+            break
+    return n
+
+
 def _breakout_probe_one(code, df, date=None, *, min_bars=30, min_pct=0.3,
-                        max_pct=3.0, max_chg=0.07):
+                        max_pct=3.0, max_chg=0.07, min_cons_bars=20,
+                        min_box_days=60):
     """单只「当日有效突破」判定，命中返回 dict，否则 None。
 
     口径（owner 2026-09-29）：上沿取自 as-of 上一交易日的箱体，命中条件
@@ -115,9 +162,21 @@ def _breakout_probe_one(code, df, date=None, *, min_bars=30, min_pct=0.3,
         return None
     if len(df) < min_bars + 1:
         return None
-    box_top = _box_top_for(df.iloc[:-1], min_bars=min_bars)
-    if not box_top:
+    _hist = df.iloc[:-1]
+    _box = _box_for(_hist, min_bars=min_bars)
+    if not _box:
         return None
+    box_top = float(_box["high"])
+    # 2026-11-28：**长箱体双闸** —— ①箱体自然日跨度 ≥min_box_days（默认 60 天，约 3 个月）；
+    # ②近 60 个交易日在箱体区间内的占据天数 ≥min_cons_bars（默认 20）。
+    # 刚形成就突破的短箱体多数是趋势中继/噪声，历史研究里没有稳定正超额。
+    _box_days = int(_box.get("days") or 0)
+    if _box_days < int(min_box_days):
+        return None
+    cons = _cons_bars(_hist, _box)
+    if cons < int(min_cons_bars):
+        return None
+    cons_run = _cons_run(_hist, _box)
     prev_close = float(df["close"].iloc[-2])
     cur = float(df["close"].iloc[-1])
     # 对 rel==0 的箱体 `low ≤ 昨收 ≤ high` 恒成立 ⇒ `prev_close <= box_top` 恒真，
@@ -155,9 +214,29 @@ def _breakout_probe_one(code, df, date=None, *, min_bars=30, min_pct=0.3,
         q += 2
     if chg <= 0.03:
         q += 1
+    # 横盘时长/质量加权（不足闸已在上面剔除）：箱体越老、在箱内磨得越久越靠前
+    if _box_days >= 120:
+        q += 2
+    elif _box_days >= 90:
+        q += 1
+    if cons >= 45:
+        q += 2
+    elif cons >= 30:
+        q += 1
+    try:
+        _touches = _box.get("touches") or (0, 0)
+        _touch_n = int(_touches[0]) + int(_touches[1])
+    except Exception:
+        _touch_n = 0
     return {"price": round(cur, 3), "prev_close": round(prev_close, 3),
             "box_top": round(box_top, 3), "pct_above": round(pct, 2),
-            "day_chg": round(chg * 100, 2), "vol_ratio": vol_ratio, "quality": q}
+            "day_chg": round(chg * 100, 2), "vol_ratio": vol_ratio, "quality": q,
+            "cons_bars": cons,                                   # 近 60 日箱内占据天数（质量闸）
+            "cons_run": cons_run,                                # 连续在箱内天数（展示）
+            "box_days": int(_box.get("days") or 0),              # 箱体自然日跨度
+            "box_width": round(float(_box.get("width") or 0), 1),
+            "box_touches": _touch_n,
+            "box_quality": float(_box.get("quality_score") or 0)}
 
 
 def _scan_breakout(codes, state, date=None, *, jy, daily_many, retry_daily_many,

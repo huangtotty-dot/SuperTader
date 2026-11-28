@@ -465,6 +465,8 @@ BK_MIN_PCT = 0.3
 BK_MAX_PCT = 3.0
 BK_MAX_CHG = 0.07
 BK_MIN_BARS = 30
+BK_MIN_CONS_BARS = 20      # 2026-11-28：近 60 日在箱内占据 ≥20 个交易日
+BK_MIN_BOX_DAYS = 60       # 箱体跨度 ≥60 自然日（约 3 个月）—— 长时间震荡后的突破才报
 _BK_MAX_PROBE = 1200          # 单轮探测上限（防御性：预筛异常时不至于把轮询拖到几分钟）
 _BK_DEDUP_FP = os.path.join(_BASE, "t_io", "state", "hunter_breakout_alerts.json")
 
@@ -513,7 +515,7 @@ def find_box_breakouts(wl, date_str: str) -> list:
         return []
     try:
         import pandas as _pd
-        from core.scanners import _box_top_for
+        from core.scanners import _box_for, _cons_bars, _cons_run
         import core.chart_cache as _cc
     except Exception:
         return []
@@ -543,9 +545,16 @@ def find_box_breakouts(wl, date_str: str) -> list:
             hist = df[df["date"].astype(str) < today]        # 只用**昨天及以前**的 bar 定箱体
             if len(hist) < BK_MIN_BARS:
                 continue
-            box_top = _box_top_for(hist, min_bars=BK_MIN_BARS)
-            if not box_top:
+            _box = _box_for(hist, min_bars=BK_MIN_BARS)
+            if not _box:
                 continue
+            if int(_box.get("days") or 0) < BK_MIN_BOX_DAYS:
+                continue
+            cons = _cons_bars(hist, _box)
+            if cons < BK_MIN_CONS_BARS:
+                continue
+            cons_run = _cons_run(hist, _box)
+            box_top = float(_box["high"])
             price = float(px.loc[r.name])
             prev_close = float(pc.loc[r.name])
             if not (prev_close <= box_top < price):
@@ -561,6 +570,9 @@ def find_box_breakouts(wl, date_str: str) -> list:
                         "price": round(price, 3), "prev_close": round(prev_close, 3),
                         "box_top": round(float(box_top), 3),
                         "pct": round(pct, 2), "chg": round(_chg, 2),
+                        "cons_bars": cons, "cons_run": cons_run,
+                        "box_days": int(_box.get("days") or 0),
+                        "box_width": round(float(_box.get("width") or 0), 1),
                         "vol_ratio": (round(float(vr), 2) if _pd.notna(vr) else None)})
         except Exception:
             continue
@@ -601,6 +613,8 @@ def _breakout_lines(res: dict, limit: int = 0) -> list:
     for i, b in enumerate(show, 1):
         bits = [f"现价 {b['price']}", f"箱体上沿 {b['box_top']}（突破 +{b['pct']:.1f}%）",
                 f"今日 {b['chg']:+.1f}%"]
+        if b.get("cons_bars"):
+            bits.append(f"横盘 {b['cons_bars']}日")
         if b.get("vol_ratio"):
             bits.append(f"量比 {b['vol_ratio']}")
         lines.append(f"{i}. {b['code']} {b['name']}　" + "　".join(bits))

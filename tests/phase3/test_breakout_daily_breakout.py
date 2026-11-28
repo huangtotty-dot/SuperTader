@@ -68,11 +68,12 @@ def _band_frame(n=200):
     箱体上沿由 `_detect_boxes` 自己算（分位数法），测试不写死数值——
     写死会随检测器调参而脆断。
     """
+    # 2026-11-28：每根间隔 2.2 自然日 ⇒ 30 根箱体跨度 ≈66 天，满足"长箱体 ≥60 天"闸
     rows = []
-    t0 = datetime.now() - timedelta(days=int(n * 1.5))
+    t0 = datetime.now() - timedelta(days=int(n * 2.2))
     for i in range(n):
         px = 10.0 + (0.2 if i % 2 else -0.2)
-        rows.append({"date": (t0 + timedelta(days=int(i * 1.5))).strftime("%Y-%m-%d"),
+        rows.append({"date": (t0 + timedelta(days=int(i * 2.2))).strftime("%Y-%m-%d"),
                      "open": px, "high": px + 0.03, "low": px - 0.03,
                      "close": px, "volume": 1000.0})
     rows[-1]["date"] = datetime.now().strftime("%Y-%m-%d")
@@ -114,6 +115,10 @@ class TestDailyBreakoutRule(unittest.TestCase):
         self.assertIsNotNone(r, "今日首次站上箱体上沿 2% 应当命中")
         self.assertEqual(r["box_top"], round(self.box_top, 3))
         self.assertAlmostEqual(r["pct_above"], 2.0, places=1)
+        # 2026-11-28：长箱体质量字段必须随命中一起返回，且过闸（跨度 ≥60 天、磨盘 ≥20 日）
+        self.assertGreaterEqual(r["box_days"], self.api._BK_MIN_BOX_DAYS)
+        self.assertGreaterEqual(r["cons_bars"], self.api._BK_MIN_CONS_BARS)
+        self.assertIn("cons_run", r)
 
     def test_陈旧突破不得再报(self):
         """核心回归闸（需求 5）：近 25 天就已在箱体上沿之上 ⇒ 今天不是"当天突破"。"""

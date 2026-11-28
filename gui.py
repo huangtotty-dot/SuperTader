@@ -5455,6 +5455,434 @@ class Api:
     # 这里补一条**独立**盘中读数：同花顺涨停池 limit=1 计数（与日频同源、零缓存写入），
     # 只在交易时段发起、~60s 内存缓存；前端标「今日盘中（实时，未定型）」。
     # **不写进日频 series** —— 60 日分位 / 5 日均值不能被一根未定型的盘中数污染。
+    # ── 板块「箱体震荡」扫描（2026-11-28 owner：「板块扫描增加一个扫描：处在箱体内震荡」）──
+    # 口径：板块**等权指数**（成分股日收益均值 → 累计）最近 40 个交易日：
+    #   · 箱体振幅 (hi−lo)/lo ≤ 15%
+    #   · 趋势斜率（首末 5 日均值差 / 均值 / 天数）|≤| 0.15%/日
+    #   · 现价在箱体内部（距上下沿都 ≥2%，即 pos∈[5%,95%] 且最近 5 日未创新高/新低）
+    # 结果日频缓存，后台单飞计算（全池日线一遍 ~10s）；星轨接口只做合并。
+    _SECTOR_BOX_TTL = 86400.0
+    _SECTOR_BOX_FP = BASE / "t_io" / "cache" / "sector_box.json"
+    _SECTOR_BOX_MEM: dict = {"ts": 0.0, "key": None, "val": None}
+    _SECTOR_BOX_RUN: dict = {"running": False}
+    _SECTOR_BOX_LOCK = threading.Lock()
+
+    def load_sector_box(self):
+        """板块箱体状态（SWR）：日频缓存 + 后台单飞重算。返回 {date, computed_at, rows:{板块:{...}}}。"""
+        today = datetime.now().strftime("%Y-%m-%d")
+        now = _time_mod.time()
+        with self._SECTOR_BOX_LOCK:
+            mem = self._SECTOR_BOX_MEM
+            val = mem.get("val") if (mem.get("key") == today
+                                     and (now - float(mem.get("ts") or 0.0)) < self._SECTOR_BOX_TTL) else None
+            running = bool(self._SECTOR_BOX_RUN.get("running"))
+        if val is None:
+            try:
+                d = json.loads(self._SECTOR_BOX_FP.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and d.get("date") == today:
+                    val = d
+                    with self._SECTOR_BOX_LOCK:
+                        self._SECTOR_BOX_MEM = {"ts": now, "key": today, "val": d}
+            except Exception:
+                val = None
+        if (val is None or str(val.get("date") or "") != today) and not running:
+            with self._SECTOR_BOX_LOCK:
+                self._SECTOR_BOX_RUN["running"] = True
+
+            def _bg():
+                try:
+                    out = self._compute_sector_box()
+                    if out.get("rows"):
+                        self._SECTOR_BOX_FP.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = self._SECTOR_BOX_FP.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(_clean(out), ensure_ascii=False), encoding="utf-8")
+                        tmp.replace(self._SECTOR_BOX_FP)
+                        with self._SECTOR_BOX_LOCK:
+                            self._SECTOR_BOX_MEM = {"ts": _time_mod.time(), "key": today,
+                                                    "val": _clean(out)}
+                except Exception:
+                    _swallow("gui._compute_sector_box")
+                finally:
+                    with self._SECTOR_BOX_LOCK:
+                        self._SECTOR_BOX_RUN["running"] = False
+            _th.Thread(target=_bg, daemon=True, name="sector-box").start()
+        return _clean(val or {"date": today, "rows": {}})
+
+    # ── 箱体震荡**个股**扫描（2026-11-28 owner 澄清：要的是个股检索，不是板块表）──
+    # 口径（全离线，读本地日线）：当前箱体（rel=0）满足
+    #   · 箱体跨度 ≥60 自然日、振幅 ≤20%、近 60 日箱内占据 ≥20 天
+    #   · 现价在箱体中部 12%~88%（排除贴上沿/下沿的"准突破/准破位"）
+    #   · 当日涨跌幅 |≤9.5%|（涨停/跌停不算震荡）
+    # 结果按日缓存到 `t_io/cache/box_osc_{date}.json`；首次后台计算 ~15~30s。
+    _BOX_OSC_TTL = 86400.0
+    _BOX_OSC_MEM: dict = {"ts": 0.0, "key": None, "val": None}
+    _BOX_OSC_RUN: dict = {"running": False}
+    _BOX_OSC_PROG: dict = {}          # {date: {"done","total","t0"}} —— 前端进度条用
+    _BOX_OSC_LOCK = threading.Lock()
+
+    def load_box_osc(self, date=None):
+        """箱体震荡个股表 → {available, date, computed_at, count, stocks, warming}。SWR。"""
+        day = str(date) if date else datetime.now().strftime("%Y-%m-%d")
+        key = day
+        now = _time_mod.time()
+        with self._BOX_OSC_LOCK:
+            mem = self._BOX_OSC_MEM
+            val = mem.get("val") if (mem.get("key") == key
+                                     and (now - float(mem.get("ts") or 0.0)) < self._BOX_OSC_TTL) else None
+            running = bool(self._BOX_OSC_RUN.get("running"))
+        fp = BASE / "t_io" / "cache" / f"box_osc_{day}.json"
+        _BOX_OSC_SCHEMA = 2      # v2 = 长箱体门槛 + 评分/分档（旧档没有 tier，必须重算）
+        if val is None:
+            try:
+                d = json.loads(fp.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and d.get("date") == day                         and int(d.get("schema") or 0) == _BOX_OSC_SCHEMA:
+                    val = d
+                    with self._BOX_OSC_LOCK:
+                        self._BOX_OSC_MEM = {"ts": now, "key": key, "val": d}
+            except Exception:
+                val = None
+        stale = val is None or str(val.get("date") or "") != day
+        if stale and not running:
+            with self._BOX_OSC_LOCK:
+                self._BOX_OSC_RUN["running"] = True
+
+            def _bg():
+                try:
+                    out = self._compute_box_osc(day)
+                    if out.get("stocks") is not None:
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = fp.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(_clean(out), ensure_ascii=False), encoding="utf-8")
+                        tmp.replace(fp)
+                        with self._BOX_OSC_LOCK:
+                            self._BOX_OSC_MEM = {"ts": _time_mod.time(), "key": key, "val": _clean(out)}
+                except Exception:
+                    _swallow("gui._compute_box_osc")
+                finally:
+                    with self._BOX_OSC_LOCK:
+                        self._BOX_OSC_RUN["running"] = False
+                        self._BOX_OSC_PROG.pop(day, None)
+            _th.Thread(target=_bg, daemon=True, name="box-osc").start()
+        if val is None:
+            prog = dict(self._BOX_OSC_PROG.get(day) or {})
+            return _clean({"available": False, "warming": True, "date": day,
+                           "stocks": [], "count": 0, "progress": prog})
+        return _clean(val)
+
+    def _compute_box_osc(self, day):
+        """全池扫描"处在箱体震荡"的个股（后台线程）。"""
+        try:
+            from core import chart_cache as _cc
+            from core.scanners import _box_for, _cons_bars
+            from core.breadth_daily import is_stock
+        except Exception:
+            return {"available": False, "date": day, "stocks": [], "count": 0, "error": "依赖不可用"}
+        jy = _load_json(HUNTER_DIR / "watchlist_concept.json", {}) or {}
+        bmap = _concept_board()
+        codes = [c for c in sorted({str(x) for x in jy.keys() if str(x).isdigit()} | set(bmap.keys()))
+                 if is_stock(c)]
+        total = len(codes)
+        with self._BOX_OSC_LOCK:
+            self._BOX_OSC_PROG[day] = {"done": 0, "total": total, "t0": _time_mod.time()}
+        out, seen = [], 0
+        _dir = BASE / "t_io" / "cache" / "daily_kline"
+        for _i, code in enumerate(codes):
+            if _i and _i % 100 == 0:
+                with self._BOX_OSC_LOCK:
+                    _pg = self._BOX_OSC_PROG.setdefault(day, {})
+                    _pg.update({"done": _i, "total": total})
+                _time_mod.sleep(0.003)             # 让出 GIL（UI 线程/桥接不被饿死）
+            # ── 原始 JSON 预筛（不建 DataFrame，快 ~10 倍）──
+            # 条件都很宽松，只用来砍掉明显不是箱体的：60 日振幅 >28%、|斜率| >0.6%/日、
+            # 现价 <2 元、当日涨跌停、行数 <80。
+            try:
+                raw = _load_json(_dir / f"{code}.json", {}) or {}
+                rows = raw.get("rows") or []
+            except Exception:
+                continue
+            if len(rows) < 45:
+                continue
+            rows = [r for r in rows if str(r.get("date") or "")[:10] <= day]
+            if len(rows) < 45:
+                continue
+            try:
+                _cl = [float(r.get("close") or 0) for r in rows[-60:]]
+            except Exception:
+                continue
+            if len(_cl) < 35 or min(_cl) <= 2.0:
+                continue
+            _hi, _lo = max(_cl), min(_cl)
+            if _lo <= 0 or (_hi - _lo) / _lo > 0.35:
+                continue
+            _a = sum(_cl[-5:]) / 5
+            _z = sum(_cl[:5]) / 5
+            _mean = (_a + _z) / 2 or 1e-9
+            if abs((_z - _a) / _mean / max(1, len(_cl) - 5)) > 0.008:
+                continue
+            if abs(_cl[-1] / _cl[-2] - 1) > 0.10:
+                continue
+            try:
+                df = _cc.load_daily_display(code)
+            except Exception:
+                df = None
+            if df is None or getattr(df, "empty", True) or len(df) < 60:
+                continue
+            try:
+                _dates = df["date"].astype(str)
+                _today = datetime.now().strftime("%Y-%m-%d")
+                if str(_dates.iloc[-1]) != day:        # 按 as-of 截断
+                    df = df[_dates <= day]
+                    if df.empty:
+                        continue
+                    # 历史日期扫描必须**真有那一天的 bar**：本地缓存末根早于目标日
+                    # （停牌/未更新）时，拿更旧的 bar 当"那天"会把历史数量算多
+                    # （2026-11-28 实测：11-27 因此虚增到 258，真实 151）。
+                    if day < _today and str(df["date"].astype(str).iloc[-1]) != day:
+                        continue
+                seen += 1
+                # 统一口径：门槛/评分/分档全部走 core.box_osc.evaluate（与历史统计同源）
+                from core.box_osc import evaluate as _eval_box_osc
+                _m = _eval_box_osc(df)
+                if not _m:
+                    continue
+                info = jy.get(code) if isinstance(jy.get(code), dict) else {}
+                _prev = float(df["close"].iloc[-2]) if len(df) >= 2 else 0
+                _chg = (_m["close"] / _prev - 1) * 100 if _prev > 0 else 0.0
+                out.append({"code": code,
+                            "name": str((info or {}).get("name") or code),
+                            "board": str(bmap.get(code) or ""),
+                            "price": _m["close"], "chg": round(_chg, 2),
+                            "pos": _m["pos"], "amp": _m["amp"],
+                            "slope": _m["slope"],
+                            "days": _m["days"], "cons": _m["cons"],
+                            "score": _m["score"], "tier": _m["tier"],
+                            "box_hi": _m["hi"], "box_lo": _m["lo"]})
+            except Exception:
+                continue
+        with self._BOX_OSC_LOCK:
+            self._BOX_OSC_PROG.pop(day, None)
+        # 按酝酿质量评分降序（时长权重最大），同分再按振幅
+        out.sort(key=lambda x: (-x.get("score", 0), x["amp"]))
+        return {"available": True, "date": day, "schema": 2,
+                "computed_at": datetime.now().strftime("%H:%M:%S"),
+                "scanned": seen, "count": len(out), "stocks": out}
+
+    # ── 箱体震荡 A/B/C 数量历史（近 3 年，2026-11-28 owner）──────────────────
+    # 口径为**近似**（30 日分位箱体向量化，见 core/box_osc_hist.py 模块 docstring）；
+    # 日频缓存 + 后台单飞重建（全池 ~1~2 分钟），调用线程只读文件。
+    _BOX_OSC_HIST_TTL = 86400.0
+    _BOX_OSC_HIST_MEM: dict = {"ts": 0.0, "val": None}
+    _BOX_OSC_HIST_RUN: dict = {"running": False}
+    _BOX_OSC_HIST_LOCK = threading.Lock()
+
+    def load_box_osc_hist(self):
+        """近 3 年箱体震荡 A/B/C 数量 → {dates, A, B, C, built_at, approx, warming}。"""
+        import core.box_osc_hist as _boh
+        now = _time_mod.time()
+        with self._BOX_OSC_HIST_LOCK:
+            mem = self._BOX_OSC_HIST_MEM
+            val = mem.get("val") if (now - float(mem.get("ts") or 0.0)) < self._BOX_OSC_HIST_TTL else None
+            running = bool(self._BOX_OSC_HIST_RUN.get("running"))
+        if val is None:
+            d = _boh.read_cache()
+            if d:
+                val = d
+                with self._BOX_OSC_HIST_LOCK:
+                    self._BOX_OSC_HIST_MEM = {"ts": now, "val": d}
+        fresh = bool(val) and str(val.get("built_at") or "")[:10] == datetime.now().strftime("%Y-%m-%d")
+        if (not fresh) and not running:
+            with self._BOX_OSC_HIST_LOCK:
+                self._BOX_OSC_HIST_RUN["running"] = True
+
+            def _bg():
+                try:
+                    out = _boh.build()
+                    if out:
+                        with self._BOX_OSC_HIST_LOCK:
+                            self._BOX_OSC_HIST_MEM = {"ts": _time_mod.time(), "val": _clean(out)}
+                except Exception:
+                    _swallow("gui._compute_box_osc_hist")
+                finally:
+                    with self._BOX_OSC_HIST_LOCK:
+                        self._BOX_OSC_HIST_RUN["running"] = False
+            _th.Thread(target=_bg, daemon=True, name="box-osc-hist").start()
+        if not val:
+            return _clean({"available": False, "warming": True, "dates": [], "A": [], "B": [], "C": []})
+        out = dict(val)
+        out["available"] = True
+        out["warming"] = bool(not fresh and running)
+        # 综合情绪温度（2026-11-28 owner：与 A/B/C 同图画在右轴）
+        out["temp"] = self._sent_comp_for_dates(out.get("dates") or [])
+        return _clean(out)
+
+    def _sent_comp_for_dates(self, dates):
+        """综合温度 = 0.5×涨停/跌停温度(5日均) + 0.5×上涨家数占比(5日均)，按日期对齐。
+
+        数据源与「市场情绪」面板完全同源（`load_market_sentiment`，两段合并 + breadth 合并）；
+        缺失日期给 None（前端断线，不插值）。
+        """
+        if not dates:
+            return []
+        try:
+            rows = (self.load_market_sentiment(1200) or {}).get("series") or []
+        except Exception:
+            return [None] * len(dates)
+        ratio = []
+        for r in rows:
+            u, n = r.get("up"), r.get("dn")
+            ratio.append((u / (u + n) * 100) if (u is not None and n is not None and (u + n) > 0) else None)
+        bre = []
+        for i in range(len(ratio)):
+            w = [v for v in ratio[max(0, i - 4):i + 1] if v is not None]
+            bre.append(sum(w) / len(w) if len(w) >= 3 else None)
+        comp = {}
+        for i, r in enumerate(rows):
+            sv = r.get("sent_ma")
+            if sv is None or bre[i] is None:
+                continue
+            comp[str(r.get("date"))[:10]] = round(0.5 * float(sv) + 0.5 * bre[i], 1)
+        return [comp.get(str(d0)[:10]) for d0 in dates]
+
+    def load_sector_box_table(self):
+        """箱体震荡板块表（前端卡片用）：读日频缓存 → 按 震荡优先/振幅升序 排序。
+
+        SWR：不在调用线程上算（`load_sector_box` 会踢后台单飞），这里只做排序与状态标注。
+        """
+        d = self.load_sector_box() or {}
+        rows = d.get("rows") or {}
+        out = []
+        for name, b in rows.items():
+            if not isinstance(b, dict):
+                continue
+            try:
+                osc = bool(b.get("osc"))
+                amp = float(b.get("amp") or 0)
+                slope = float(b.get("slope") or 0)
+            except Exception:
+                continue
+            pos_v = b.get("pos")
+            try:
+                pos_v = float(pos_v) if pos_v is not None else None
+            except Exception:
+                pos_v = None
+            if osc:
+                state = "osc"
+            elif not b.get("no_break", True) and pos_v is not None and pos_v >= 95:
+                state = "above"            # 站上箱体上沿（突破）
+            elif not b.get("no_break", True) and pos_v is not None and pos_v <= 5:
+                state = "below"            # 跌破箱体下沿
+            elif pos_v is not None and pos_v > 100:
+                state = "above"
+            elif pos_v is not None and pos_v < 0:
+                state = "below"
+            elif not b.get("no_break", True):
+                state = "break"
+            elif slope >= 0.20:
+                state = "up"
+            elif slope <= -0.20:
+                state = "down"
+            else:
+                state = "edge"
+            out.append({"board": name, "state": state, "osc": osc,
+                        "pos": b.get("pos"), "amp": round(amp, 1),
+                        "slope": b.get("slope"), "up_dist": b.get("up_dist"),
+                        "dn_dist": b.get("dn_dist"), "days": b.get("days")})
+        out.sort(key=lambda x: (0 if x["osc"] else 1, x["amp"]))
+        return _clean({"available": bool(out), "date": d.get("date") or "",
+                       "computed_at": d.get("computed_at") or "",
+                       "n": len(out), "n_osc": sum(1 for x in out if x["osc"]),
+                       "rows": out,
+                       "warming": not bool(out)})
+
+    def _compute_sector_box(self, lookback=80, win=40):
+        """实算：板块等权指数 → 箱体指标（后台线程用）。"""
+        try:
+            from core import chart_cache as _cc
+        except Exception:
+            return {"date": datetime.now().strftime("%Y-%m-%d"), "rows": {}}
+        # 交易日：指数日线缓存
+        try:
+            _rows = (_load_json(_DAILY_KLINE_DIR / "index_sh000001.json", {}) or {}).get("rows") or []
+            tdays = [str(r.get("date"))[:10] for r in _rows if r.get("date")][-int(lookback):]
+        except Exception:
+            tdays = []
+        if len(tdays) < win:
+            return {"date": datetime.now().strftime("%Y-%m-%d"), "rows": {}}
+        bmap = _concept_board()
+        boards = {}
+        for c, b in bmap.items():
+            b = str(b or "").strip()
+            if b:
+                boards.setdefault(b, []).append(c)
+        base = BASE / "t_io" / "cache" / "daily_kline"
+        reten = {}
+        for codes in boards.values():
+            for c in codes:
+                if c in reten:
+                    continue
+                try:
+                    ds, cl = _cc.daily_close_series(base / f"{c}.json")
+                except Exception:
+                    continue
+                if len(cl) < 20:
+                    continue
+                m = {}
+                for i in range(1, len(cl)):
+                    if cl[i - 1] > 0:
+                        m[ds[i]] = cl[i] / cl[i - 1] - 1
+                reten[c] = m
+        out = {}
+        for b, codes in boards.items():
+            acc = []
+            idx = 100.0
+            covered = 0
+            for d0 in tdays:
+                rs = [reten[c][d0] for c in codes if c in reten and d0 in reten[c]]
+                if len(rs) < 3:
+                    acc.append(None)
+                    continue
+                covered += 1
+                idx *= (1 + sum(rs) / len(rs))
+                acc.append(idx)
+            closes = [v for v in acc if v is not None][-int(win):]
+            if len(closes) < int(win) * 0.8 or covered < int(win) * 0.8:
+                continue
+            # 箱体用**前 30 日**建立，最近 10 日只做"是否仍在箱内"的检验 ——
+            # 若 hi/lo 把最后 10 天也算进去，价格按构造永远在箱内，就失去"突破检测"的意义。
+            n = len(closes)
+            nb = max(20, n - 10)
+            box, tail = closes[:nb], closes[nb:]
+            if len(box) < 20 or not tail:
+                continue
+            hi, lo = max(box), min(box)
+            if lo <= 0:
+                continue
+            amp = (hi - lo) / lo
+            c_now = closes[-1]
+            pos = (c_now - lo) / (hi - lo) if hi > lo else 0.5
+            k = min(5, nb)
+            a = sum(box[:k]) / k
+            z = sum(box[-k:]) / k
+            mean = (a + z) / 2 or 1e-9
+            slope = (z - a) / mean / max(1, nb - k)     # 日斜率（相对）
+            # 未突破：最近 10 日的高低点都在 [lo*0.99, hi*1.01] 内（1% 缓冲）
+            no_break = max(tail) <= hi * 1.01 and min(tail) >= lo * 0.99
+            middle = 0.08 <= pos <= 0.92
+            osc = bool(amp <= 0.20 and abs(slope) <= 0.0020 and no_break and middle)
+            out[b] = {
+                "osc": osc,
+                "pos": round(pos * 100, 1),            # 箱体位置 %（0=下沿 100=上沿）
+                "amp": round(amp * 100, 1),            # 箱体振幅 %（前 30 日）
+                "slope": round(slope * 100, 3),        # 日斜率 %/日
+                "up_dist": round((hi - c_now) / c_now * 100, 1),   # 距箱体上沿 %
+                "dn_dist": round((c_now - lo) / c_now * 100, 1),   # 距箱体下沿 %
+                "no_break": bool(no_break),
+                "days": n,
+            }
+        return {"date": datetime.now().strftime("%Y-%m-%d"),
+                "computed_at": datetime.now().strftime("%H:%M:%S"),
+                "rows": out}
+
     # ── 板块 × 情绪周期（顺/逆）表（2026-11-28 owner）────────────────────────
     # 研究口径：综合温度 = 0.5×涨停/跌停温度 + 0.5×涨跌家数温度（上涨占比5日均值）。
     # 板块收益 = 成分股等权日收益；市场基准 = 全池等权日收益。
@@ -12740,6 +13168,10 @@ class Api:
     _BK_MAX_PCT = 3.0
     _BK_MAX_CHG = 0.07
     _BK_MIN_BARS = 30      # _detect_boxes 在 <30 根时静默返回 []，必须显式挡在前面
+    # 2026-11-28 owner：「经过长时间震荡突破后才真正有价值」⇒ 长箱体双闸：
+    # 箱体跨度 ≥60 自然日 + 近 60 日在箱内占据 ≥20 个交易日
+    _BK_MIN_CONS_BARS = 20
+    _BK_MIN_BOX_DAYS = 60
     _BK_SCAN_BARS = 200    # 取数窗口：_detect_boxes 只用 tail(150)，200 根足够且能开大 batch
     # 2026-10-08：900 → 200。900 只×200 根 ≈ 18 万行，GM SDK 里 pandas 由 list-of-dicts 拼表 +
     # 逐码 groupby 会**长时间持 GIL**，实测把 pywebview 主线程饿死（freeze 看门狗抓到主线程卡在
@@ -12941,7 +13373,8 @@ class Api:
         return _scanners._breakout_probe_one(
             code, df, date, min_bars=self._BK_MIN_BARS,
             min_pct=self._BK_MIN_PCT, max_pct=self._BK_MAX_PCT,
-            max_chg=self._BK_MAX_CHG)
+            max_chg=self._BK_MAX_CHG, min_cons_bars=self._BK_MIN_CONS_BARS,
+            min_box_days=self._BK_MIN_BOX_DAYS)
 
     def _breakout_disk_path(self, today):
         return BASE / "t_io" / "cache" / f"breakout_{today}.json"
@@ -12985,7 +13418,7 @@ class Api:
         disk_fp = self._breakout_disk_path(today)
         if disk_fp.exists():
             disk = _load_json(disk_fp, None)
-            if disk and isinstance(disk, dict) and "stocks" in disk:
+            if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
                 self._bk_cache_put(cache_key, disk)
                 return disk
 
@@ -12994,7 +13427,7 @@ class Api:
             return {"stocks": [], "count": 0}
         st = {}
         breakouts = self._scan_breakout(codes, st, today)
-        result = _clean({"date": today, "stocks": breakouts, "count": len(breakouts),
+        result = _clean({"date": today, "schema": 2, "stocks": breakouts, "count": len(breakouts),
                          "no_data": st.get("no_data", 0),
                          "rest_no_data": st.get("rest_no_data", 0),
                          "bj_no_data": st.get("bj_no_data", 0),
@@ -13032,7 +13465,7 @@ class Api:
             disk_fp = self._breakout_disk_path(today)
             if disk_fp.exists():
                 disk = _load_json(disk_fp, None)
-                if disk and isinstance(disk, dict) and "stocks" in disk:
+                if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
                     self._bk_cache_put(cache_key, disk)
                     return {"status": "done", "date": today, "total": 0, "done": 0,
                             "found": disk.get("count", 0), "stocks": disk.get("stocks", []),
@@ -13066,7 +13499,7 @@ class Api:
         def run():
             try:
                 breakouts = self._scan_breakout(codes, state, today)
-                result = _clean({"date": today, "stocks": breakouts, "count": len(breakouts),
+                result = _clean({"date": today, "schema": 2, "stocks": breakouts, "count": len(breakouts),
                                  "no_data": state.get("no_data", 0),
                                  "rest_no_data": state.get("rest_no_data", 0),
                                  "bj_no_data": state.get("bj_no_data", 0),
@@ -13160,7 +13593,7 @@ class Api:
         disk_fp = self._reclaim_disk_path(today)
         if disk_fp.exists():
             disk = _load_json(disk_fp, None)
-            if disk and isinstance(disk, dict) and "stocks" in disk:
+            if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
                 self._rc_cache_put(cache_key, disk)
                 return disk
         codes = self._breakout_pool_codes()
@@ -13200,7 +13633,7 @@ class Api:
             disk_fp = self._reclaim_disk_path(today)
             if disk_fp.exists():
                 disk = _load_json(disk_fp, None)
-                if disk and isinstance(disk, dict) and "stocks" in disk:
+                if disk and isinstance(disk, dict) and "stocks" in disk                         and int(disk.get("schema") or 0) == 2:
                     self._rc_cache_put(cache_key, disk)
                     return {"status": "done", "date": today, "total": 0, "done": 0,
                             "found": disk.get("count", 0), "stocks": disk.get("stocks", []),
@@ -13515,12 +13948,24 @@ class Api:
             })
         # 有最新一日成绩的排前面（最后一天没上榜的排后面），再按最新排名升序
         sectors.sort(key=lambda s: (s["points"][-1]["ymd"] != keys[-1], s["last_rank"], s["name"]))
+        # 板块箱体状态（2026-11-28）：日频缓存合并进来（缺/计算中 → box=None）
+        _box_ready = False
+        try:
+            _bx = self.load_sector_box() or {}
+            _bm = _bx.get("rows") or {}
+            for _s0 in sectors:
+                _s0["box"] = _bm.get(_s0["name"])
+            _box_ready = bool(_bm)
+        except Exception:
+            _swallow("gui.load_sector_constellation.box")
         return _clean({
             "available": True,
             "dates": [{"ymd": k, "label": f"{k[4:6]}-{k[6:]}"} for k in keys],
             "max_rank": max((p["rank"] for s in sectors for p in s["points"]), default=0),
             "max_score": max((s["max_score"] for s in sectors), default=0.0),
             "sectors": sectors,
+            "box_ready": _box_ready,
+            "box_computed_at": "",
             "note": f"{len(keys)} 个交易日（周末/法定休市日的猎手快照不画 —— 那些天的行情"
                     "就是上一交易日收盘，画进去只是一段假平线）。"
                     "全部用当前池子重算（含 D12 趋势性），不是各日当天的池子 ⇒ 分数可跨日比较，"
