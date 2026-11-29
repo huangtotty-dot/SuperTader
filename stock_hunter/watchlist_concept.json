@@ -740,7 +740,7 @@
   "primary_source": "legacy",
   "sector": "通信设备/AI手机/汽车电子/6G概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:09",
   "concept_desc": {
    "芯片设计-CPU/GPU/AI计算": "CPU、GPU、AI训练推理和数据中心计算芯片设计。"
   },
@@ -778,15 +778,10 @@
    "verdict": "相关",
    "reason": "公司具备自研芯片能力，真实产品边界包括服务器及数据中心相关的中央处理器、人工智能计算等芯片研发，并服务于自身通信和算力产品体系；这与单纯采购芯片组装服务器不同，但也不能把整机或方案收入当作芯片收入。iFinD二〇二五年运营商网络收入六百二十八点五七亿元，占百分之四十六点九四，政企业务三百七十二点二二亿元，占百分之二十七点八零，消费者业务三百三十八点一六亿元，占百分之二十五点二六，芯片没有独立收入分部。半导体能力真实存在，但从上市公司收入结构看仍依附于通信设备与算力系统主业，因此定为相关而非核心。旧标签若把整个公司归为AI芯片核心股、晶圆制造或虚构独立芯片收入，均需纠正。"
   },
-  "category": "半导体|液冷|同花顺漂亮100",
-  "concept": "芯片设计-CPU/GPU/AI计算|液冷服务器|成分股",
-  "category1": "半导体",
-  "concept1": "芯片设计-CPU/GPU/AI计算",
-  "category2": "液冷",
-  "concept2": "液冷服务器",
-  "category3": "同花顺漂亮100",
-  "concept3": "成分股",
-  "industry_group": "通信"
+  "category": "光通信|液冷|同花顺漂亮100",
+  "concept": "通信设备|液冷服务器|成分股",
+  "industry_group": "光通信",
+  "audit_20261129": "中兴通讯：通信设备主业"
  },
  "000065": {
   "business_summary": "专注于国际市场的国际工程承包商",
@@ -1563,7 +1558,7 @@
   "primary_source": "legacy",
   "sector": "农化制品/磷化工/化肥/煤化工概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'煤化工|尿素|龙头-尿素磷肥龙头' → '煤化工|尿素'",
   "concept_desc": {
    "尿素": "煤头尿素为主，看煤价与粮价"
@@ -1579,9 +1574,10 @@
   "category2": "大农业",
   "concept2": "尿素",
   "category3": "半导体",
-  "concept3": "光刻机",
-  "category": "煤化工|大农业|半导体",
-  "concept": "煤化工|尿素|光刻机"
+  "category": "煤化工|大农业",
+  "concept": "煤化工|尿素",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "000423": {
   "business_summary": "主营中药Ⅱ",
@@ -2251,13 +2247,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药|同花顺漂亮100",
+  "category": "医药|同花顺漂亮100",
   "concept": "中药品牌|成分股",
   "name": "云南白药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'种植|民族药|百年老字号|中药饮片|中军-白药平台中军' → '种植|民族药|百年老字号|中药饮片'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -3119,13 +3115,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "古汉医药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -3205,13 +3201,13 @@
   "business_summary": "主营酒、饮料和精制茶制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "大消费|大消费",
+  "category": "大消费",
   "concept": "大消费_酒类|白酒",
   "name": "古井贡酒",
   "primary_source": "legacy",
   "sector": "酒、饮料和精制茶制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-09 22:26:11",
+  "updated_at": "2026-11-29 19:21:36",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -3467,13 +3463,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "种植",
   "name": "吉林敖东",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "相关",
   "concept_reason": {
    "种植": "吉林敖东：中药+人参种植"
@@ -3864,13 +3860,15 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "芯片分销",
+  "concept": "芯片设计/分销",
   "name": "盈方微",
   "primary_source": "legacy",
   "sector": "其他电子Ⅱ/存储芯片/芯片概念/小米概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-28 15:42:32",
-  "tag_source": "owner 2026-10-28 午盘涨停复盘简图"
+  "updated_at": "2026-11-29 19:21:09",
+  "tag_source": "owner 2026-10-28 午盘涨停复盘简图",
+  "industry_group": "半导体",
+  "audit_20261129": "盈方微：芯片设计与分销"
  },
  "000672": {
   "business_summary": "主营非金属矿物制品业",
@@ -5492,13 +5490,13 @@
   "business_summary": "馥郁香型白酒系列产品的生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "大消费|大消费",
+  "category": "大消费",
   "concept": "大消费_酒类|白酒",
   "name": "酒鬼酒",
   "primary_source": "legacy",
   "sector": "白酒Ⅱ/白酒概念/国企改革/央企国企改革",
   "sector_type": "legacy",
-  "updated_at": "2026-11-09 22:26:11",
+  "updated_at": "2026-11-29 19:21:36",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -6247,15 +6245,16 @@
   "business_summary": "高分子功能膜材料、光电新材料、聚酰亚胺材料、绿色环保木塑新材料、新能源汽车轻量化材料的研发、采购、生产、销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "国风新材",
   "primary_source": "legacy",
   "sector": "塑料/光刻胶/芯片概念/柔性屏(折叠屏)",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "000860": {
   "business_summary": "主营酒、饮料和精制茶制造业",
@@ -6339,13 +6338,13 @@
   "business_summary": "火电、水电、新能源的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力",
+  "category": "同花顺中特估100|电力",
   "concept": "电力运营",
   "name": "电投绿能",
   "primary_source": "legacy",
   "sector": "电力/抽水蓄能/超超临界发电/绿色电力",
   "sector_type": "legacy",
-  "updated_at": "2026-11-08 19:32:26",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -6969,13 +6968,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "种植",
   "name": "金陵药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "边缘",
   "concept_reason": {
    "种植": "金陵药业：药品制造（脉络宁），种植无实质业务"
@@ -7482,13 +7481,13 @@
   "business_summary": "主营零售业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "华东医药",
   "primary_source": "legacy",
   "sector": "零售业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'GLP|自身免疫|医美|中军-GLP-1医美中军' → 'GLP|自身免疫|医美'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -7831,13 +7830,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "九芝堂",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：百年老字号→中药品牌",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -7891,13 +7890,13 @@
   "business_summary": "主营酒、饮料和精制茶制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "大消费|大消费",
+  "category": "大消费",
   "concept": "大消费_酒类|白酒",
   "name": "皇台酒业",
   "primary_source": "legacy",
   "sector": "酒、饮料和精制茶制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-09 22:26:11",
+  "updated_at": "2026-11-29 19:21:36",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -8951,13 +8950,13 @@
   "business_summary": "主营碳交易",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|同花顺漂亮100",
+  "category": "同花顺中特估100|同花顺漂亮100",
   "concept": "成分股",
   "name": "龙源电力",
   "primary_source": "legacy",
   "sector": "碳交易/绿色电力",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "category1": "央企",
   "category2": "同花顺漂亮100",
   "concept2": "成分股",
@@ -9618,13 +9617,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "基础化工|半导体材料-光刻胶与配套试剂",
+  "category": "化工",
+  "concept": "基础化工",
   "name": "兴欣新材",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-13 15:56:04",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -9634,8 +9633,9 @@
   "category1": "化工",
   "concept1": "基础化工",
   "category2": "半导体",
-  "concept2": "半导体材料-光刻胶与配套试剂",
-  "recap_20261113": "2026-11-13 15:56:04 涨停复盘补充 → 半导体/半导体材料-光刻胶与配套试剂"
+  "recap_20261113": "2026-11-13 15:56:04 涨停复盘补充 → 半导体/半导体材料-光刻胶与配套试剂",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "001359": {
   "business_summary": "主营非金属矿物制品业",
@@ -10266,13 +10266,13 @@
   "business_summary": "智能制造装备及其关键器件的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "光伏|半导体",
-  "concept": "设备|光刻胶",
+  "category": "光伏",
+  "concept": "设备",
   "name": "大族激光",
   "primary_source": "legacy",
   "sector": "自动化设备/光纤概念/光刻机/PCB概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'太空光伏设备|中军-激光设备中军' → '太空光伏设备'",
   "concept_desc": {
    "太空光伏设备": "太空光伏产线设备（电池片/组件制造设备）"
@@ -10286,9 +10286,10 @@
   "category1": "光伏",
   "concept1": "设备",
   "category2": "半导体",
-  "concept2": "光刻胶",
   "role": "中军",
-  "role_reason": "板块内流通市值/成交额最大档之一；激光精密装备龙头，光刻链属激光退火/精密加工配套"
+  "role_reason": "板块内流通市值/成交额最大档之一；激光精密装备龙头，光刻链属激光退火/精密加工配套",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "002009": {
   "business_summary": "智能装备业务、具身智能业务以及锂电池循环业务。",
@@ -12225,13 +12226,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "沃华医药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -12708,7 +12709,7 @@
   "primary_source": "legacy",
   "sector": "光伏设备/TOPCON电池/BC电池/HJT电池",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:09",
   "concept_desc": {
    "太空光伏组件": "空间用太阳能电池与组件（砷化镓等）",
    "半导体材料-硅片与硅部件": "半导体硅片、硅棒、硅电极和硅结构部件。"
@@ -12748,16 +12749,11 @@
    "verdict": "核心",
    "reason": "公司半导体业务的真实产品是半导体硅片等硅材料，服务集成电路及功率器件等制造环节；光伏硅片虽然也属硅材料，却不能与半导体硅片混为同一终端口径。iFinD二〇二五年半导体材料收入五十七点零七亿元，占营业收入百分之十九点六四，光伏硅片收入一百二十二点三八亿元，占百分之四十二点一三，组件收入九十三点二四亿元，占百分之三十二点一零，显示公司仍是混合业务结构。半导体材料已达到重要收入规模，故可由一般相关提升为核心，但核心不代表全部营收来自半导体。旧标签若只列光伏、把全部硅片收入归入半导体，或误写为芯片制造，应纠正为半导体硅片与硅部件并明确光伏边界。"
   },
-  "category": "半导体|光伏|同花顺漂亮100",
-  "concept": "半导体材料-硅片与硅部件|硅料硅片|成分股",
+  "category": "光伏|同花顺漂亮100",
+  "concept": "硅料硅片|半导体材料-硅片与硅部件|成分股",
   "pv_reagg_20261109": "2026-11-09 18:43:42 光伏聚合 → 硅料硅片",
-  "category1": "半导体",
-  "concept1": "半导体材料-硅片与硅部件",
-  "category2": "光伏",
-  "concept2": "硅料硅片",
-  "category3": "同花顺漂亮100",
-  "concept3": "成分股",
-  "industry_group": "光伏"
+  "industry_group": "光伏",
+  "audit_20261129": "TCL中环：光伏硅片主业（半导体硅片为延伸）"
  },
  "002130": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -13761,13 +13757,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "基础化工|半导体材料-光刻胶与配套试剂",
+  "category": "化工",
+  "concept": "基础化工",
   "name": "红宝丽",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-19 15:29:49",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -13776,7 +13772,8 @@
   "category1": "化工",
   "concept1": "基础化工",
   "category2": "半导体",
-  "concept2": "半导体材料-光刻胶与配套试剂"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "002166": {
   "business_summary": "主营医药制造业",
@@ -15892,13 +15889,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药|医药",
+  "category": "医药",
   "concept": "中药品牌|中药",
   "name": "桂林三金",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-30 21:40:08",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'驰名药品|龙头-三金片龙头' → '驰名药品'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -16155,13 +16152,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "民族药",
   "name": "奇正藏药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'种植|民族药|龙头-藏药龙头' → '种植|民族药'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -16697,13 +16694,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "众生药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "核心",
   "concept_reason": {
    "中药品牌": "众生药业：中成药+化药"
@@ -17341,13 +17338,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "精华制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -18792,7 +18789,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/国家大基金持股/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:08:05",
+  "updated_at": "2026-11-29 19:21:36",
   "concept_note": "剔除存储标签：前驱体/电子特气材料商口径（供存储厂但非存储厂）",
   "tag_evidence": "text",
   "tag_verdict": "相关",
@@ -18807,12 +18804,6 @@
   "category3": "液冷",
   "concept3": "冷却液",
   "category1": "半导体",
-  "concept1": [
-   "半导体材料-其他关键材料",
-   "半导体材料-光刻胶与配套试剂",
-   "半导体材料-电子特气与湿化学品",
-   "半导体材料-封装材料"
-  ],
   "concept_desc": {
    "半导体材料-其他关键材料": "有真实半导体应用和供货证据的其他关键材料，潜在用途不计入。",
    "半导体材料-光刻胶与配套试剂": "半导体光刻胶、显影液、剥离液和配套功能试剂。",
@@ -18892,8 +18883,10 @@
   },
   "role": "中军",
   "role_reason": "电子材料平台（前驱体/电子特气/面板光刻胶），总市值约400亿",
-  "category": "半导体",
-  "concept": "半导体"
+  "category": "消费电子",
+  "concept": "半导体",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "002410": {
   "business_summary": "主营软件和信息技术服务业",
@@ -18961,13 +18954,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "汉森制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -19465,17 +19458,13 @@
   "primary_source": "legacy",
   "sector": "元件/PCB概念/共封装光学(CPO)/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:22",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
    "ABF载板": "兴森科技：PCB/封装基板，半导体材料延伸",
    "IC载板": "公司真实半导体产品是IC封装基板，包括面向芯片封装的高端有机载板，并经营半导体测试板；普通印制电路板虽同属公司主业，却不能因服务电子客户而自动归入IC载板。iFinD二〇二五年IC封装基板收入十六点七零亿元，占营业收入百分之二十三点二二，半导体测试板收入二点三九亿元，占百分之三点三三，PCB收入四十八点九七亿元，占百分之六十八点零七，反映封装基板已有重要独立规模但仍属混合业务。基于真实载板产品、收入体量与持续产业化地位列为核心，核心不表示全部PCB收入均属半导体。旧标签若只写普通PCB、误写芯片封装测试或把测试板收入并入载板，应纠正为IC载板并保留测试板边界。"
   },
-  "category2": "超节点",
-  "concept2": "ABF载板",
-  "category1": "半导体",
-  "concept1": "IC载板",
   "concept_desc": {
    "IC载板": "IC封装基板、FC-BGA、BT载板及相关制造，普通PCB不自动计入。"
   },
@@ -19507,8 +19496,10 @@
    "verdict": "核心",
    "reason": "公司真实半导体产品是IC封装基板，包括面向芯片封装的高端有机载板，并经营半导体测试板；普通印制电路板虽同属公司主业，却不能因服务电子客户而自动归入IC载板。iFinD二〇二五年IC封装基板收入十六点七零亿元，占营业收入百分之二十三点二二，半导体测试板收入二点三九亿元，占百分之三点三三，PCB收入四十八点九七亿元，占百分之六十八点零七，反映封装基板已有重要独立规模但仍属混合业务。基于真实载板产品、收入体量与持续产业化地位列为核心，核心不表示全部PCB收入均属半导体。旧标签若只写普通PCB、误写芯片封装测试或把测试板收入并入载板，应纠正为IC载板并保留测试板边界。"
   },
-  "category": "消费电子",
-  "concept": "元件"
+  "category": "PCB",
+  "concept": "IC载板|PCB-快件与样板",
+  "industry_group": "PCB",
+  "audit_20261129": "兴森科技：PCB/IC 载板（封装基板）主业"
  },
  "002437": {
   "business_summary": "主营医药制造业",
@@ -19903,15 +19894,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "百川股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "002456": {
   "business_summary": "光学摄像头模组、光学镜头、指纹识别模组、机器视觉深度相机、驾驶域、车身域、座舱域和智能门锁等相关产品的设计、研发、生产和销售。",
@@ -21979,15 +21971,16 @@
   "business_summary": "主营通用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "亚威股份",
   "primary_source": "legacy",
   "sector": "通用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "002560": {
   "business_summary": "主营电网设备",
@@ -22087,13 +22080,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "益盛药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -22416,13 +22409,13 @@
   "business_summary": "化学试剂的研发、生产、销售，以及原料药及食品添加剂生产、销售，并从事部分化工原料贸易等业务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "煤化工|半导体",
-  "concept": "煤化工|半导体材料-光刻胶与配套试剂",
+  "category": "煤化工",
+  "concept": "煤化工",
   "name": "西陇科学",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/光刻胶/消毒剂/氟化工概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 16:31:27",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -22431,7 +22424,8 @@
   "category1": "煤化工",
   "concept1": "煤化工",
   "category2": "半导体",
-  "concept2": "半导体材料-光刻胶与配套试剂"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "002585": {
   "business_summary": "高性能功能性高分子材料研发制造。",
@@ -22760,13 +22754,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "以岭药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'创新药|驰名药品|中军-创新中药中军' → '创新药|驰名药品'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -23427,16 +23421,18 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻机",
+  "concept": "光刻胶|光刻机",
   "name": "万润股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
   "concept1": "光刻机",
   "role": "中军",
-  "role_reason": "光刻胶单体/OLED材料供应商，材料端龙头之一"
+  "role_reason": "光刻胶单体/OLED材料供应商，材料端龙头之一",
+  "concept_purity": "核心",
+  "concept_purity_note": "万润股份：光刻胶单体/OLED 材料"
  },
  "002644": {
   "business_summary": "主营医药制造业",
@@ -23569,27 +23565,27 @@
   "business_summary": "主营金属制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "洁净室工程",
+  "category": "地产",
+  "concept": "洁净室工程|建材",
   "name": "扬子新材",
   "primary_source": "legacy",
   "sector": "金属制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-30 21:40:08",
-  "category1": "半导体",
-  "concept1": "洁净室工程"
+  "updated_at": "2026-11-29 19:21:09",
+  "industry_group": "地产",
+  "audit_20261129": "扬子新材：有机涂层板/建材，非半导体"
  },
  "002653": {
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "海思科",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'小分子创新药|龙头-创新转型' → '小分子创新药'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -24791,13 +24787,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "葵花药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'驰名药品|龙头-儿童药龙头' → '驰名药品'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -25317,13 +25313,13 @@
   "business_summary": "主营橡胶和塑料制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "改性材料|光刻机",
+  "category": "化工",
+  "concept": "改性材料",
   "name": "国恩股份",
   "primary_source": "legacy",
   "sector": "橡胶和塑料制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -25332,7 +25328,8 @@
   "category1": "化工",
   "concept1": "改性材料",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "002769": {
   "business_summary": "主营商务服务业",
@@ -25382,13 +25379,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "康弘药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'种植|创新药|龙头-康柏西普龙头' → '种植|创新药'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -25567,13 +25564,15 @@
   "business_summary": "包装产品的研发、生产及销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
+  "category": "大消费",
   "concept": "包装印刷",
   "name": "华源控股",
   "primary_source": "legacy",
   "sector": "包装印刷/液冷服务器/芯片概念/锂电池概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:40"
+  "updated_at": "2026-11-29 19:21:09",
+  "industry_group": "大消费",
+  "audit_20261129": "华源控股：金属包装主业"
  },
  "002788": {
   "business_summary": "主营批发业",
@@ -26818,13 +26817,13 @@
   "business_summary": "主营计算机、通信和其他电子设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "消费电子|消费电子",
+  "category": "消费电子",
   "concept": "消费电子|AI眼镜",
   "name": "瀛通通讯",
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-11 15:45:31",
+  "updated_at": "2026-11-29 19:21:36",
   "concept_reason": {
    "消费电子": "瀛通通讯：声学/线材（2026-11-10 涨幅榜归类）",
    "AI眼镜": "瀛通通讯：复盘·端侧AI：智能眼镜/AI耳机（2026-11-11 复盘补充）"
@@ -26905,13 +26904,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "种植",
   "name": "盘龙药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "相关",
   "concept_reason": {
    "种植": "盘龙药业：中药（盘龙七片），有药材种植基地"
@@ -27094,13 +27093,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "新天药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -27679,13 +27678,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "华森制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -27951,7 +27950,7 @@
   "primary_source": "legacy",
   "sector": "元件/PCB概念/富士康概念/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 19:00:50",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -28032,15 +28031,10 @@
    "verdict": "核心",
    "reason": "公司同时经营印制电路板、封装基板和电子装联，PCB包含数据中心、服务器及通信用高多层高速产品，封装基板属于IC载板，电子装联则提供PCBA和SMT相关制造服务，三项均为实际规模化业务。2025年PCB收入143.5927亿元、占60.72%，封装基板41.4779亿元、占17.54%，电子装联30.7496亿元，另有其他及其他业务收入，合计营业收入约236.4703亿元。三类产品必须分别核算，不能把普通PCB收入并入IC载板，也不能把电子装联当作裸板销售。PCB及直接相关服务占绝对主体，定级为核心。旧“AI服务器相关、ABF载板”混淆板型与用途，应改为高多层与服务器板、PCB-IC载板及PCB设计与SMT服务。"
   },
-  "category1": "半导体",
-  "concept1": "IC载板",
-  "category2": "PCB",
-  "concept2": "PCB-高多层与服务器板|PCB-IC载板|PCB设计与SMT服务",
-  "category3": "超节点",
-  "concept3": "PCB",
-  "category": "半导体|PCB|超节点",
-  "concept": "IC载板|PCB-高多层与服务器板|PCB-IC载板|PCB设计与SMT服务|PCB",
-  "audit_20261129": "算力租赁已剔除：算力硬件供应商（PCB），非算力租赁"
+  "category": "PCB|超节点",
+  "concept": "IC载板|PCB-高多层与服务器板|PCB-IC载板|PCB",
+  "audit_20261129": "深南电路：PCB/封装基板主业",
+  "industry_group": "PCB"
  },
  "002917": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -29886,13 +29880,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "电池|半导体",
-  "concept": "其他关键材料及设备|光刻机",
+  "category": "电池",
+  "concept": "其他关键材料及设备",
   "name": "联泓新科",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -29901,7 +29895,8 @@
   "category1": "电池",
   "concept1": "其他关键材料及设备",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "003023": {
   "business_summary": "主营三胎概念",
@@ -30279,13 +30274,13 @@
   "business_summary": "主营科技推广和应用服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力",
+  "category": "同花顺中特估100|电力",
   "concept": "电力运营",
   "name": "南网能源",
   "primary_source": "legacy",
   "sector": "科技推广和应用服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-08 19:50:33",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -30406,27 +30401,28 @@
   "business_summary": "高端精密金属零部件的研发、生产和销售以及生产物流智能化方案的设计与优化和相关智能装备系统的研发、制造、集成和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "华亚智能",
   "primary_source": "legacy",
   "sector": "半导体/专精特新/高铁/光刻机",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "003816": {
   "business_summary": "建设、运营及管理核电站，销售该等核电站所发电力，组织开发核电站的设计及科研工作。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|可控核聚变|同花顺中特估100",
+  "category": "同花顺中特估100|电力|可控核聚变",
   "concept": "电力运营|聚变更新|成分股",
   "name": "中国广核",
   "primary_source": "legacy",
   "sector": "电力/绿色电力/同花顺中特估100/央企国企改革",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -31690,7 +31686,7 @@
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:22",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -31748,7 +31744,9 @@
   "role": "中军",
   "role_reason": "CMP抛光垫国产龙头，半导体光刻胶(KrF/ArF)在研布局，总市值约550亿",
   "category": "半导体",
-  "concept": "电子化学品Ⅱ"
+  "concept": "光刻胶|电子化学品Ⅱ",
+  "concept_purity": "核心",
+  "concept_purity_note": "鼎龙股份：光刻胶+抛光材料"
  },
  "300055": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -31903,7 +31901,7 @@
   "primary_source": "legacy",
   "sector": "商务服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -31943,9 +31941,10 @@
   "category1": "AI应用",
   "concept1": "AI营销",
   "category2": "半导体",
-  "concept2": "光刻机",
-  "category": "AI应用|半导体",
-  "concept": "AI营销|光刻机"
+  "category": "AI应用",
+  "concept": "AI营销",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=社会服务），已剔除"
  },
  "300065": {
   "business_summary": "主营航海装备Ⅱ",
@@ -33540,13 +33539,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "种植",
   "name": "振东制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -34234,15 +34233,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "高盟新材",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300201": {
   "business_summary": "特种车辆产品的研发、生产、销售和服务业务。",
@@ -34260,27 +34260,28 @@
   "business_summary": "主营仪器仪表制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "聚光科技",
   "primary_source": "legacy",
   "sector": "仪器仪表制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "300204": {
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "舒泰神",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "创新药": "自己有创新药管线的公司——小分子靶向药、单抗/双抗、ADC、GLP-1 等都算。看得懂的一句话：靠「自己研发的新药」赚钱，赌的是管线临床数据和获批放量。高弹性高风险：一个关键临床数据读出能涨 50%，也能跌 50%。仿创结合的公司（华东医药、复星医药）也归这里，因为市场给它们的估值锚是创新管线。"
@@ -34412,15 +34413,16 @@
   "business_summary": "LED半导体封装和LED汽车照明。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "鸿利智汇",
   "primary_source": "legacy",
   "sector": "光学光电子/MicroLED概念/MiniLED/柔性屏(折叠屏)",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "300220": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -34787,7 +34789,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/中芯国际概念/光刻胶/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:22",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -34845,7 +34847,9 @@
   "role": "中军",
   "role_reason": "ArF光刻胶+电镀液/清洗液平台，晶圆制造材料国产主力",
   "category": "半导体",
-  "concept": "电子化学品Ⅱ"
+  "concept": "光刻胶|电子化学品Ⅱ",
+  "concept_purity": "核心",
+  "concept_purity_note": "上海新阳：ArF/KrF 光刻胶"
  },
  "300238": {
   "business_summary": "主营专用设备制造业",
@@ -36005,7 +36009,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/光刻机/新型工业化/工业母机",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "semiconductor_audited_at": "2026-10-27",
   "semiconductor_evidence": {
    "title": "蓝英装备：2025年年度报告",
@@ -36027,9 +36031,10 @@
    "reason": "公司2025年披露的主营是工业清洗系统及表面处理、智能装备制造，真实应用集中在医疗、机械电子、汽车、新能源、精密光学和高精纯部件等领域。工业清洗及表面处理收入11.7260亿元，占总收入97.5463%，但这一高占比只能证明通用清洗主业规模，年报未给出晶圆清洗设备、半导体制程客户、订单或半导体收入的可核验拆分，不能把高精纯或精密光学用途外推为半导体设备收入。边界上，工业清洗与晶圆去胶、湿法清洗在工艺、客户和验证体系上并不等同，即使技术存在潜在迁移可能，也不满足本分类真实产品和供货证据要求。此次纠错对旧“半导体设备”及原相关定级一并摘除，pairs置空，避免以光刻机或高精纯概念替代正式经营证据。"
   },
   "category1": "半导体",
-  "concept1": "光刻胶",
-  "category": "半导体",
-  "concept": "光刻胶"
+  "category": "机器人",
+  "concept": "半导体",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "300294": {
   "business_summary": "主营医药制造业",
@@ -36792,12 +36797,12 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "光通信|半导体",
-  "concept": "光芯片与光器件|光刻胶",
+  "concept": "光刻机|光芯片与光器件|光刻胶",
   "name": "苏大维格",
   "primary_source": "legacy",
   "sector": "光学光电子/光刻机/中芯国际概念/OLED",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "concept_reason": {
    "光芯片与光器件": "苏大维格：光通信材料-光学与晶体（光芯片与光器件）"
   },
@@ -36806,7 +36811,9 @@
   "category1": "光通信",
   "concept1": "光芯片与光器件",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept2": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "苏大维格：光刻/纳米压印设备与微纳光学"
  },
  "300332": {
   "business_summary": "主营燃气生产和供应业",
@@ -37026,7 +37033,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/光刻胶/中芯国际概念/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-11-09 18:43:42",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -37081,10 +37088,12 @@
   "category2": "光伏",
   "concept2": "电池与组件",
   "category": "半导体|光伏",
-  "concept": "半导体材料-电子特气与湿化学品|半导体材料-光刻胶与配套试剂|半导体材料-其他关键材料|电池与组件",
+  "concept": "光刻胶|半导体材料-电子特气与湿化学品|半导体材料-光刻胶与配套试剂|半导体材料-其他关键材料|电池与组件",
   "pv_reagg_20261109": "2026-11-09 18:43:42 光伏聚合 → 电池与组件",
   "role": "龙头",
-  "role_reason": "国内唯一28nm ArF光刻胶规模量产（良率约99.7%），通过中芯国际/长江存储等头部晶圆厂认证"
+  "role_reason": "国内唯一28nm ArF光刻胶规模量产（良率约99.7%），通过中芯国际/长江存储等头部晶圆厂认证",
+  "concept_purity": "核心",
+  "concept_purity_note": "南大光电：ArF 光刻胶（国产龙头）"
  },
  "300347": {
   "business_summary": "主营研究和试验发展",
@@ -38157,7 +38166,7 @@
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -38196,13 +38205,14 @@
    "verdict": "核心",
    "reason": "公司的紫外固化光纤涂覆材料用于光纤制造过程中的涂覆与保护，是直接影响光纤机械性能和长期可靠性的关键材料，与光通信产业存在明确且直接的产品关系，不能因公司同时经营显示材料而弱化为泛材料概念。2025年紫外固化光纤涂覆材料收入6.9918亿元，总收入32.2565亿元，占比21.67%，独立披露的收入和较高占比支持核心定级。边界是显示材料、半导体材料及有机合成材料均不能混入光通信，光纤涂覆材料也不能被包装成光模块封装胶的全部市场或延伸出光芯片业务。此次纠错将旧“相关、光材料”提升为核心，并改成白名单中的光通信材料封装与胶材，纠正概念过宽和定级偏低，同时保留其他三大材料板块不可归属的限制。"
   },
-  "category": "光通信|半导体",
-  "concept": "光连接与配套|光刻机",
+  "category": "光通信",
+  "concept": "光连接与配套",
   "optic_reagg_20261111": "2026-11-11 15:34:22 光通信聚合 → 光连接与配套",
   "category1": "光通信",
   "concept1": "光连接与配套",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300399": {
   "business_summary": "主营软件和信息技术服务业",
@@ -38537,15 +38547,16 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "迦南科技",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "300413": {
   "business_summary": "主营互联网和相关服务",
@@ -38607,15 +38618,16 @@
   "business_summary": "主营计算机、通信和其他电子设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "中光防雷",
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "300415": {
   "business_summary": "主营专用设备制造业",
@@ -38968,16 +38980,18 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻机",
+  "concept": "光刻胶|光刻机",
   "name": "强力新材",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/光刻胶/芯片概念/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
   "concept1": "光刻机",
   "role": "中军",
-  "role_reason": "光刻胶专用光引发剂全球主要供应商，并向单体/树脂延伸"
+  "role_reason": "光刻胶专用光引发剂全球主要供应商，并向单体/树脂延伸",
+  "concept_purity": "核心",
+  "concept_purity_note": "强力新材：光刻胶光引发剂（关键原料）"
  },
  "300432": {
   "business_summary": "汽车发动机零部件、新能源汽车智能电控和新能源锂电正极材料的研发、生产和销售。",
@@ -39127,13 +39141,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "广生堂",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "创新药": "自己有创新药管线的公司——小分子靶向药、单抗/双抗、ADC、GLP-1 等都算。看得懂的一句话：靠「自己研发的新药」赚钱，赌的是管线临床数据和获批放量。高弹性高风险：一个关键临床数据读出能涨 50%，也能跌 50%。仿创结合的公司（华东医药、复星医药）也归这里，因为市场给它们的估值锚是创新管线。"
@@ -39329,15 +39343,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "航天智造",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300447": {
   "business_summary": "军用光电线缆及组件、光电元器件、FC光纤网络通信系统、光电集成设备等系列产品的研发、生产和销售。",
@@ -39641,15 +39656,16 @@
   "business_summary": "主营半导体",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "赛微电子",
   "primary_source": "legacy",
   "sector": "半导体/光刻机/共封装光学(CPO)/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "300457": {
   "business_summary": "主营电池",
@@ -40574,13 +40590,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "电池|半导体",
-  "concept": "电解液|光刻机",
+  "category": "电池",
+  "concept": "电解液",
   "name": "富祥股份",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "边缘",
   "concept_reason": {
@@ -40589,7 +40605,8 @@
   "category1": "电池",
   "concept1": "电解液",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=医药生物），已剔除"
  },
  "300498": {
   "business_summary": "主营畜牧业",
@@ -41038,13 +41055,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "新光药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -41087,7 +41104,7 @@
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_verdict": "相关",
   "concept_reason": {
    "树脂-环氧与碳氢": "公司电子级碳氢树脂已形成小批量供货，正式公告明确主要应用于M6至M8级高速覆铜板，具有真实PCB材料收入；但针对M9或更高等级产品仍处研发储备，尚未落地量产，旧标签必须纠正。2025年公司合并营业收入7.18482亿元，电子级碳氢树脂收入325.97万元、约占0.45%，出货仅7.3吨，设计产能利用率3.3%；着色剂5.7158亿元、特种添加剂1.0904亿元等仍是主要混合业务，树脂类宽口径也不能全部视为电子级碳氢树脂。基于真实销售但占比极低、仍处市场开拓期，定级为相关。旧“碳氢树脂M9”把研发能力误写成量产产品，应改为不加M9限定的树脂-环氧与碳氢，并保留低占比边界。"
@@ -41127,9 +41144,10 @@
   "category1": "PCB",
   "concept1": "树脂-环氧与碳氢",
   "category2": "半导体",
-  "concept2": "光刻机",
-  "category": "PCB|半导体",
-  "concept": "树脂-环氧与碳氢|光刻机"
+  "category": "PCB",
+  "concept": "树脂-环氧与碳氢",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300523": {
   "business_summary": "主营软件和信息技术服务业",
@@ -41274,13 +41292,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "陇神戎发",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -41291,15 +41309,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "达威股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300536": {
   "business_summary": "主营土木工程建筑业",
@@ -41318,26 +41337,28 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻机",
+  "concept": "光刻胶|光刻机",
   "name": "广信材料",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/光刻胶/PCB概念/5G",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept1": "光刻机",
+  "concept_purity": "核心",
+  "concept_purity_note": "广信材料：光刻胶"
  },
  "300538": {
   "business_summary": "主营批发业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "塑料制品|光刻机",
+  "category": "化工",
+  "concept": "塑料制品",
   "name": "同益股份",
   "primary_source": "legacy",
   "sector": "批发业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "concept_reason": {
    "塑料制品": "同益股份：工程塑料分销（2026-11-11 涨幅榜归类）"
   },
@@ -41345,7 +41366,8 @@
   "category1": "化工",
   "concept1": "塑料制品",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=商贸零售），已剔除"
  },
  "300539": {
   "business_summary": "主营橡胶和塑料制品业",
@@ -41711,13 +41733,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "贝达药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'肺癌靶向药|龙头-肺癌靶向龙头' → '肺癌靶向药'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -42091,7 +42113,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/OLED/光刻胶/第三代半导体",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:23",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -42133,7 +42155,9 @@
   "role": "龙头",
   "role_reason": "PCB光刻胶国产龙头，并向显示/半导体光刻胶延伸",
   "category": "半导体",
-  "concept": "电子化学品Ⅱ"
+  "concept": "光刻胶|电子化学品Ⅱ",
+  "concept_purity": "核心",
+  "concept_purity_note": "容大感光：PCB/半导体光刻胶"
  },
  "300577": {
   "business_summary": "主营皮革、毛皮、羽毛及其制品和制鞋业",
@@ -43843,7 +43867,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/中芯国际概念/国家大基金持股/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:23",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -43894,7 +43918,9 @@
   "role": "龙头",
   "role_reason": "子公司瑞红G/I线国内约30%份额，KrF已量产、ArF小批量送样，全品类布局",
   "category": "半导体",
-  "concept": "电子化学品Ⅱ"
+  "concept": "光刻胶|电子化学品Ⅱ",
+  "concept_purity": "核心",
+  "concept_purity_note": "晶瑞电材：KrF/ArF 光刻胶"
  },
  "300656": {
   "business_summary": "AiDC设备的研发、生产和销售业务，以及功率半导体晶圆代工、设计和分销业务。",
@@ -44937,15 +44963,16 @@
   "business_summary": "主营非金属矿物制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "地产",
+  "concept": "半导体",
   "name": "岱勒新材",
   "primary_source": "legacy",
   "sector": "非金属矿物制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=建筑材料），已剔除"
  },
  "300701": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -45264,15 +45291,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "怡达股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300722": {
   "business_summary": "主营其他制造业",
@@ -46989,15 +47017,16 @@
   "business_summary": "主营专业技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "大消费",
+  "concept": "半导体",
   "name": "钢研纳克",
   "primary_source": "legacy",
   "sector": "专业技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=社会服务），已剔除"
  },
  "300798": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -47032,13 +47061,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "电池|半导体",
-  "concept": "电解液|光刻机",
+  "category": "电池",
+  "concept": "电解液",
   "name": "泰和科技",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_verdict": "边缘",
   "concept_reason": {
    "电解液": "泰和科技：水处理药剂为主，锂电添加剂为延伸"
@@ -47046,7 +47075,8 @@
   "category1": "电池",
   "concept1": "电解液",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300802": {
   "business_summary": "机器视觉设备、控制线缆组件、控制单元及设备的研发、生产和销售。",
@@ -47111,15 +47141,16 @@
   "business_summary": "主营橡胶和塑料制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "斯迪克",
   "primary_source": "legacy",
   "sector": "橡胶和塑料制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300807": {
   "business_summary": "主营计算机设备",
@@ -47178,7 +47209,7 @@
   "primary_source": "legacy",
   "sector": "通用设备/工业母机/人形机器人",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'丝杠设备|龙头-丝杠磨床设备' → '丝杠设备'",
   "role": "龙头",
   "role_reason": "丝杠磨床'卖铲人'：国内轧辊磨床市占第一（全球前三），P0级丝杠磨床打破海外垄断，2025年3月获福立旺100台订单约1.8亿元（2025年东吴/浙商/华创研报）",
@@ -47221,14 +47252,15 @@
    "reason": "公司主营高端磨削装备，机器人关联产品为精密内外螺纹磨床，直接用于行星滚柱丝杠等零件的螺纹加工，本身是制造设备而非丝杠；已与福立旺签订100台设备订单，具有明确商业订单和交付基础，但属于新拓展的上游设备业务，占公司整体业务仍有限，故保留相关。"
   },
   "tag_evidence": "text",
-  "category": "机器人|半导体",
-  "concept": "智能装备与机床|光刻胶",
+  "category": "机器人",
+  "concept": "智能装备与机床",
   "robot_reagg_20261109": "2026-11-09 18:53:14 机器人聚合 → 设备与集成",
   "robot_rename_20261109": "2026-11-09 19:00:21 设备与集成 → 智能装备与机床",
   "category1": "机器人",
   "concept1": "智能装备与机床",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "300810": {
   "business_summary": "主营软件和信息技术服务业",
@@ -47464,13 +47496,15 @@
   "business_summary": "以功率控制电源、特种电源为代表的工业电源设备的研发、生产与销售以及新能源汽车充电桩/站的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
+  "category": "电力",
   "concept": "其他电源设备Ⅱ",
   "name": "英杰电气",
   "primary_source": "legacy",
   "sector": "其他电源设备Ⅱ/第三代半导体/芯片概念/专精特新",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:41"
+  "updated_at": "2026-11-29 19:21:09",
+  "industry_group": "电力",
+  "audit_20261129": "英杰电气：电源设备（光伏/半导体电源），非半导体"
  },
  "300821": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -48557,13 +48591,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "维康药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -49056,15 +49090,16 @@
   "business_summary": "主营橡胶和塑料制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "宝丽迪",
   "primary_source": "legacy",
   "sector": "橡胶和塑料制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "300906": {
   "business_summary": "主营铁路、船舶、航空航天和其他运输设备制造业",
@@ -50385,13 +50420,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "液冷|可控核聚变|超节点|半导体",
-  "concept": "浸没式液冷|热管理/制冷|液冷散热|光刻胶",
+  "category": "液冷|可控核聚变|超节点",
+  "concept": "浸没式液冷|热管理/制冷|液冷散热",
   "name": "同飞股份",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -50407,7 +50442,8 @@
   "category3": "超节点",
   "concept3": "液冷散热",
   "category4": "半导体",
-  "concept4": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=其他），已剔除"
  },
  "300991": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -51182,15 +51218,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "双乐股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "301037": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -52092,15 +52129,16 @@
   "business_summary": "集成电路制造、设计、提供从EDA软件、测试芯片设计服务、电性测试设备到数据分析等一系列产品与服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "AI应用",
+  "concept": "半导体",
   "name": "广立微",
   "primary_source": "legacy",
   "sector": "软件开发/光刻机/共封装光学(CPO)/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=计算机），已剔除"
  },
  "301096": {
   "business_summary": "主营研究和试验发展",
@@ -52579,7 +52617,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/液冷服务器/华为海思概念股/富士康概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -52592,9 +52630,10 @@
   "category2": "超节点",
   "concept2": "液冷散热",
   "category3": "半导体",
-  "concept3": "光刻胶",
-  "category": "液冷|超节点|半导体",
-  "concept": "快换接头|液冷散热|光刻胶"
+  "category": "液冷|超节点",
+  "concept": "快换接头|液冷散热",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "301129": {
   "business_summary": "主营仪器仪表制造业",
@@ -53908,14 +53947,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体材料-光刻胶与配套试剂",
+  "concept": "光刻胶|半导体材料-光刻胶与配套试剂",
   "name": "联合化学",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-05 15:10:21",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "半导体材料-光刻胶与配套试剂"
+  "concept1": "半导体材料-光刻胶与配套试剂",
+  "concept_purity": "核心",
+  "concept_purity_note": "联合化学：光刻胶配套试剂"
  },
  "301210": {
   "business_summary": "主营电气机械和器材制造业",
@@ -54586,15 +54627,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "华融化学",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "301257": {
   "business_summary": "主营研究和试验发展",
@@ -56949,12 +56991,12 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "消费电子|半导体",
-  "concept": "光学显示|光刻胶",
+  "concept": "光刻机|光学显示|光刻胶",
   "name": "波长光电",
   "primary_source": "legacy",
   "sector": "光学光电子/光刻机/PCB概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -56963,7 +57005,9 @@
   "category1": "消费电子",
   "concept1": "光学显示",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept2": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "波长光电：精密光学镜头"
  },
  "301428": {
   "business_summary": "为金融机构、电信运营商、互联网公司、高速公路集团等拥有众多C端用户的大型企业客户提供用户增值和拓展服务。",
@@ -58258,15 +58302,16 @@
   "business_summary": "三维锡膏印刷检测设备（3D SPI）、三维自动光学检测设备（3D AOI）",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机|光刻胶",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "思泰克",
   "primary_source": "legacy",
   "sector": "自动化设备/PCB概念/富士康概念/5G",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机|光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "301571": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -58573,15 +58618,16 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "理奇智能",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "301600": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -58691,16 +58737,18 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻胶",
+  "concept": "光刻机|光刻胶",
   "name": "珂玛科技",
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/光刻机/第三代半导体",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
   "concept1": "光刻胶",
   "role": "中军",
-  "role_reason": "先进陶瓷零部件细分龙头，供刻蚀/光刻设备的陶瓷结构件"
+  "role_reason": "先进陶瓷零部件细分龙头，供刻蚀/光刻设备的陶瓷结构件",
+  "concept_purity": "核心",
+  "concept_purity_note": "珂玛科技：光刻机用陶瓷部件（AMB/陶瓷加热）"
  },
  "301613": {
   "business_summary": "主营其他",
@@ -59535,13 +59583,13 @@
   "business_summary": "主营电力、热力生产和供应业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|同花顺漂亮100",
+  "category": "同花顺中特估100|电力|同花顺漂亮100",
   "concept": "电力运营|成分股",
   "name": "华能水电",
   "primary_source": "legacy",
   "sector": "电力、热力生产和供应业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -60958,13 +61006,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "种植",
   "name": "太极集团",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "相关",
   "concept_reason": {
    "种植": "太极集团：中成药（藿香正气）"
@@ -61902,13 +61950,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "复星医药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'CAR|创新药转型|中军-CAR-T中军' → 'CAR|创新药转型'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -62912,13 +62960,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药|同花顺漂亮100",
+  "category": "医药|同花顺漂亮100",
   "concept": "创新药|成分股",
   "name": "恒瑞医药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'ADC|双特异性抗体|GLP|肿瘤免疫|中军-创新药一哥中军' → 'ADC|双特异性抗体|GLP|肿瘤免疫'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -63518,13 +63566,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "百年老字号",
   "name": "达仁堂",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'百年老字号|龙头-速效救心丸' → '百年老字号'",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -63924,7 +63972,7 @@
   "primary_source": "legacy",
   "sector": "其他电子Ⅱ/第三代半导体/光刻机/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -63970,13 +64018,14 @@
    "verdict": "核心",
    "reason": "公司军工业务具有明确产品载体：航空航天飞行器精密结构件直接用于飞行器机体或设备结构配套，智能嵌入式计算机用于装备机载计算与控制场景，均不是以普通真空灭弧室的潜在军用价值来贴标。输入2025年分部明确列出军工行业收入3.9414亿元、占24.1073%，毛利率37.0512%；其中精密结构件2.4361亿元、嵌入式计算机1.5053亿元，两项合计恰与军工行业收入对应。军工已形成数亿元收入和重要利润来源，虽电力设备收入8.7345亿元、占53.4239%仍为最大板块，仍符合重要收入的核心标准。旧“军工电子”只覆盖计算机而漏掉结构件，需按产品实质拆分细化。"
   },
-  "category": "军工|半导体",
-  "concept": "航空装备|光刻胶",
+  "category": "军工",
+  "concept": "航空装备",
   "mil_reagg_20261109": "2026-11-09 21:32:22 军工聚合 → 航空装备",
   "category1": "军工",
   "concept1": "航空装备",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "600354": {
   "business_summary": "主营农、林、牧、渔专业及辅助性活动",
@@ -65147,13 +65196,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药|同花顺漂亮100",
+  "category": "医药|同花顺漂亮100",
   "concept": "百年老字号|成分股",
   "name": "片仔癀",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'百年老字号|中军-绝密配方中军' → '百年老字号'",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -65569,13 +65618,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "千金药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -66383,13 +66432,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "种植",
   "name": "康美药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -67131,13 +67180,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "济川药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'驰名药品|中军-中成药大品种中军' → '驰名药品'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -67206,13 +67255,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "康恩贝",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -67501,15 +67550,16 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "新华医疗",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "600588": {
   "business_summary": "主营软件和信息技术服务业",
@@ -67806,13 +67856,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "益佰制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编；⚠️ 核心产品艾迪注射液2024年起停产，连续亏损，高风险状态",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -68195,13 +68245,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "神奇制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "核心",
   "concept_reason": {
    "中药品牌": "神奇制药：中成药"
@@ -69037,13 +69087,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "天目药业",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编；⚠️ 青岛国资入主已摘帽，主业中成药制剂，体量小",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -69459,13 +69509,13 @@
   "business_summary": "主营酒、饮料和精制茶制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "大消费|大消费",
+  "category": "大消费",
   "concept": "大消费_酒类|白酒",
   "name": "舍得酒业",
   "primary_source": "legacy",
   "sector": "酒、饮料和精制茶制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-09 22:26:11",
+  "updated_at": "2026-11-29 19:21:36",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -69754,7 +69804,7 @@
   "primary_source": "legacy",
   "sector": "研究和试验发展",
   "sector_type": "legacy",
-  "updated_at": "2026-10-30 21:40:08",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编；⚠️ 仿制药CRO（公告明确不涉创新药研发），2026-06实控人变更金华国资委",
   "concept_desc": {
    "临床CRO": "创新药的「临床试验外包」：新药进入人体试验阶段（I/II/III期）后的运营服务——招募受试者、数据管理、统计分析、注册申报。看得懂的一句话：帮药企「管临床试验」的公司。人力密集型，看在手订单和人员扩张。",
@@ -69770,7 +69820,7 @@
   "concept1": "临床CRO",
   "category2": "医药",
   "concept2": "临床CRO",
-  "category": "创新药|医药",
+  "category": "医药",
   "concept": "临床CRO|临床CRO"
  },
  "600722": {
@@ -70136,13 +70186,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "华润江中",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -70504,13 +70554,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "百年老字号",
   "name": "广誉远",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "核心",
   "concept_reason": {
    "百年老字号": "广誉远：百年老字号中药"
@@ -70660,13 +70710,13 @@
   "business_summary": "主营酒、饮料和精制茶制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "大消费|大消费",
+  "category": "大消费",
   "concept": "大消费_酒类|白酒",
   "name": "水井坊",
   "primary_source": "legacy",
   "sector": "酒、饮料和精制茶制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-09 22:26:11",
+  "updated_at": "2026-11-29 19:21:36",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -71521,13 +71571,13 @@
   "business_summary": "数字化产品、行业数字化和数字新基建。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "超节点|半导体",
-  "concept": "其他|光刻胶",
+  "category": "超节点",
+  "concept": "其他",
   "name": "电科数字",
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/华为盘古/华为昇腾/华为鲲鹏",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_verdict": "相关",
   "concept_reason": {
    "其他": "电科数字：数字化产品/信创集成，算力基础设施承接方"
@@ -71535,7 +71585,8 @@
   "category1": "超节点",
   "concept1": "其他",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=计算机），已剔除"
  },
  "600851": {
   "business_summary": "主营医药制造业",
@@ -72244,13 +72295,13 @@
   "business_summary": "各类型能源电力项目的全生命周期投资、开发、建设与运营管理。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|同花顺中特估100",
+  "category": "同花顺中特估100|电力",
   "concept": "电力运营|成分股",
   "name": "国投电力",
   "primary_source": "legacy",
   "sector": "电力/同花顺中特估100/证金持股/绿色电力",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -72504,13 +72555,13 @@
   "business_summary": "中国综合实力最优质的电力企业，运行管理三峡、葛洲坝等电站",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|同花顺漂亮100|同花顺中特估100",
+  "category": "同花顺中特估100|电力|同花顺漂亮100",
   "concept": "电力运营|成分股|成分股",
   "name": "长江电力",
   "primary_source": "legacy",
   "sector": "电力/高股息精选/同花顺中特估100/同花顺漂亮100",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -72566,7 +72617,7 @@
   "primary_source": "legacy",
   "sector": "电力/同花顺中特估100/绿色电力/碳交易",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -72575,7 +72626,7 @@
   "power_reason_20261108": "2026-11-08 20:01:08",
   "power_type": "风光",
   "power_type_20261108": "2026-11-08 20:45:36",
-  "category": "央企|电力|同花顺漂亮100|同花顺中特估100",
+  "category": "同花顺中特估100|电力|同花顺漂亮100",
   "concept": "电力运营|成分股|成分股",
   "category1": "央企",
   "category2": "电力",
@@ -73228,13 +73279,13 @@
   "business_summary": "主营批发业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "健民集团",
   "primary_source": "legacy",
   "sector": "批发业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -74880,7 +74931,7 @@
   "primary_source": "legacy",
   "sector": "塑料/PET铜箔/PCB概念/苹果概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_verdict": "核心",
   "concept_reason": {
    "其他": "东材科技：绝缘与环氧材料，可用于磁体绝缘",
@@ -74926,7 +74977,9 @@
   "category3": "半导体",
   "concept3": "光刻机",
   "category": "PCB|可控核聚变|半导体",
-  "concept": "树脂-环氧与碳氢|其他|光刻机"
+  "concept": "光刻胶|树脂-环氧与碳氢|其他|光刻机",
+  "concept_purity": "核心",
+  "concept_purity_note": "东材科技：光刻胶用树脂"
  },
  "601211": {
   "business_summary": "财富管理业务、投资银行业务、机构与交易业务、投资管理业务和国际业务。",
@@ -76192,13 +76245,13 @@
   "business_summary": "主营土木工程建筑业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|同花顺漂亮100|同花顺中特估100",
+  "category": "同花顺中特估100|电力|同花顺漂亮100",
   "concept": "电力建设|成分股|成分股",
   "name": "中国电建",
   "primary_source": "legacy",
   "sector": "土木工程建筑业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -76939,13 +76992,13 @@
   "business_summary": "主营土木工程建筑业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|同花顺中特估100",
+  "category": "同花顺中特估100|电力",
   "concept": "电力建设|成分股",
   "name": "中国能建",
   "primary_source": "legacy",
   "sector": "土木工程建筑业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -77224,7 +77277,7 @@
   "primary_source": "legacy",
   "sector": "贵金属/黄金概念/金属铅/金属锌",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:36",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'铜|中军-铜金全球龙头' → '铜'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -77232,7 +77285,7 @@
    "铜": "主营：金；与本标签一致",
    "黄金_金矿": "主营：金；与本标签一致"
   },
-  "category": "有色金属|有色金属|同花顺漂亮100|同花顺中特估100",
+  "category": "有色金属|同花顺漂亮100|同花顺中特估100",
   "concept": "铜|黄金_金矿|成分股|成分股",
   "category1": "有色金属",
   "concept1": "铜",
@@ -77606,13 +77659,13 @@
   "business_summary": "电力（包括核能发电与风、光发电）销售业务、核电相关技术服务与咨询业务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力|可控核聚变|同花顺中特估100",
+  "category": "同花顺中特估100|电力|可控核聚变",
   "concept": "电力运营|中核集团控股|成分股",
   "name": "中国核电",
   "primary_source": "legacy",
   "sector": "电力/同花顺中特估100/证金持股/绿色电力",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -77986,13 +78039,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "基础化工|半导体材料-光刻胶与配套试剂",
+  "category": "化工",
+  "concept": "基础化工",
   "name": "鼎龙科技",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-20 15:26:25",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -78001,21 +78054,23 @@
   "category1": "化工",
   "concept1": "基础化工",
   "category2": "半导体",
-  "concept2": "半导体材料-光刻胶与配套试剂"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603005": {
   "business_summary": "全球第二大能为影像传感芯片提供WLCSP量产服务的专业封测服务商",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "晶方科技",
   "primary_source": "legacy",
   "sector": "半导体/先进封装/光刻机/光刻胶",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "603006": {
   "business_summary": "主营其他",
@@ -79195,7 +79250,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/存储芯片/中芯国际概念/光刻胶",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:25",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -79246,7 +79301,9 @@
   "role": "中军",
   "role_reason": "光刻胶配套试剂（显影液/剥离液）与湿电子化学品平台",
   "category": "半导体",
-  "concept": "电子化学品Ⅱ"
+  "concept": "光刻胶|电子化学品Ⅱ",
+  "concept_purity": "核心",
+  "concept_purity_note": "江化微：湿电子化学品（光刻胶配套）"
  },
  "603079": {
   "business_summary": "主营食品制造业",
@@ -80052,13 +80109,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "催化剂|光刻机",
+  "category": "化工",
+  "concept": "催化剂",
   "name": "肯特催化",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -80067,7 +80124,8 @@
   "category1": "化工",
   "concept1": "催化剂",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603121": {
   "business_summary": "主营汽车制造业",
@@ -80184,13 +80242,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "基础化工|光刻机",
+  "category": "化工",
+  "concept": "基础化工",
   "name": "常青科技",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -80199,7 +80257,8 @@
   "category1": "化工",
   "concept1": "基础化工",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603126": {
   "business_summary": "主营专业技术服务业",
@@ -80424,13 +80483,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "康惠股份",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -80483,13 +80542,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "有机硅|半导体",
-  "concept": "功能性硅烷|光刻机",
+  "category": "有机硅",
+  "concept": "功能性硅烷",
   "name": "新亚强",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "concept_desc": {
    "功能性硅烷": "硅烷偶联剂，橡胶/复材/半导体的界面处理剂"
   },
@@ -80501,7 +80560,8 @@
   "category1": "有机硅",
   "concept1": "功能性硅烷",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603156": {
   "business_summary": "主营酒、饮料和精制茶制造业",
@@ -82159,7 +82219,7 @@
   "primary_source": "legacy",
   "sector": "研究和试验发展",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'CXO|中军-CXO全球龙头' → 'CXO'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -82174,7 +82234,7 @@
    "临床CRO": "主营：新药研发和生产服务；与本标签一致",
    "CDMO": "主营：新药研发和生产服务；与本标签一致"
   },
-  "category": "创新药|同花顺漂亮100",
+  "category": "医药|同花顺漂亮100",
   "concept": "临床前CRO|成分股",
   "category1": "创新药",
   "concept1": "临床前CRO",
@@ -83081,10 +83141,10 @@
   "primary_source": "legacy",
   "sector": "汽车零部件/共封装光学(CPO)/芯片概念/光刻胶",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_removed_20261025": "半导体/半导体材料（实际主营：汽车安全气囊布）",
   "category": "汽车|半导体",
-  "concept": "零部件|光刻机",
+  "concept": "光刻胶|零部件|光刻机",
   "tag_verdict": "核心",
   "concept_reason": {
    "零部件": "华懋科技：汽车安全气囊布"
@@ -83094,7 +83154,9 @@
   "category2": "半导体",
   "concept2": "光刻机",
   "role": "龙头",
-  "role_reason": "参股徐州博康约26%（单体-树脂-成品胶全链、光刻胶单体全球主要供应商）——光刻胶属于其参股映射，主业为汽车安全部件"
+  "role_reason": "参股徐州博康约26%（单体-树脂-成品胶全链、光刻胶单体全球主要供应商）——光刻胶属于其参股映射，主业为汽车安全部件",
+  "concept_purity": "核心",
+  "concept_purity_note": "华懋科技：参股徐州博康（光刻胶）"
  },
  "603307": {
   "business_summary": "主营纺织业",
@@ -84007,15 +84069,16 @@
   "business_summary": "异噻唑啉酮类工业杀菌剂原药剂的研发、生产和销售，在此基础上生产、销售工业杀菌剂复配产品。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "化工",
+  "concept": "半导体",
   "name": "百傲化学",
   "primary_source": "legacy",
   "sector": "农化制品/存储芯片/机器人概念/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603363": {
   "business_summary": "主营农副食品加工业",
@@ -85468,13 +85531,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "珍宝岛",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "中药品牌": "拥有知名中成药大单品的公司——老字号、OTC龙头、独家品种都算。看得懂的一句话：卖的是「牌子药」，如999感冒灵、云南白药、连花清瘟、健胃消食片。生意特征是现金流稳、品牌壁垒高、增长看大单品放量与渠道。"
@@ -86303,7 +86366,7 @@
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 18:49:41",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -86353,7 +86416,10 @@
   },
   "role": "龙头",
   "role_reason": "控股北京科华（KrF国内市占约40%+、半导体光刻胶收入国内第一、ArF已实现销售），另控股面板胶北旭电子",
-  "category": "化工"
+  "category": "化工",
+  "concept_purity": "核心",
+  "concept_purity_note": "彤程新材：参股北京科华（半导体光刻胶）",
+  "concept": "光刻胶"
  },
  "603655": {
   "business_summary": "主营橡胶和塑料制品业",
@@ -87665,7 +87731,7 @@
   "primary_source": "legacy",
   "sector": "元件/共封装光学(CPO)/光刻机/6G概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'石英晶振|龙头-晶振龙头' → '石英晶振'",
   "tag_evidence": "text",
   "tag_verdict": "相关",
@@ -87704,13 +87770,14 @@
    "verdict": "相关",
    "reason": "公司生产石英晶体谐振器和振荡器，年报明确其超高频产品已面向光模块等场景稳定量产，80MHz、96MHz、100MHz、156.25MHz、212.5MHz及312.5MHz以上产品已批量供货，并围绕光通信和服务器开展国产替代配套，属于经过实际应用核验的频率器件，而非仅凭晶振通用性联想。2025年晶体谐振器收入9.0684亿元、占96.0900%，但该产品同时服务汽车、物联网、工业控制、网络通信等众多终端，无法拆出光模块专用收入，也不能把全部谐振器收入算作光通信。光通信是多个下游之一且占比未披露，故维持相关；旧“石英晶振”细化为时钟晶振与频率器件，CPO行业标签不等于公司具有CPO产品。"
   },
-  "category": "光通信|半导体",
-  "concept": "光连接与配套|光刻胶",
+  "category": "光通信",
+  "concept": "光连接与配套",
   "optic_reagg_20261111": "2026-11-11 15:34:22 光通信聚合 → 光连接与配套",
   "category1": "光通信",
   "concept1": "光连接与配套",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "603739": {
   "business_summary": "主营食品制造业",
@@ -87840,19 +87907,20 @@
   "primary_source": "legacy",
   "sector": "光学光电子/MicroLED概念/MiniLED/共封装光学(CPO)",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_verdict": "边缘",
   "concept_reason": {
    "太阳翼结构": "沃格光电：显示业务，太空光伏辅材为延伸",
    "辅材与结构": "沃格光电：太空光伏辅材（辅材与结构）"
   },
-  "category": "光伏|半导体",
-  "concept": "辅材与结构|光刻胶",
+  "category": "光伏",
+  "concept": "辅材与结构",
   "pv_reagg_20261109": "2026-11-09 18:43:42 光伏聚合 → 辅材与结构",
   "category1": "光伏",
   "concept1": "辅材与结构",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "603776": {
   "business_summary": "主营公共自行车及共享出行，兼营氢能业务，在两轮氢能领域掌握了一系列核心技术",
@@ -88034,13 +88102,13 @@
   "business_summary": "电解铜箔高端生产装备制造业务、超精密真空镀膜设备制造业务、精密光学设备制造业务和油气钻采设备制造业务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "电池|PCB|半导体",
-  "concept": "其他关键材料及设备|PCB设备-曝光与成像|光刻胶",
+  "category": "电池|PCB",
+  "concept": "其他关键材料及设备|PCB设备-曝光与成像",
   "name": "洪田股份",
   "primary_source": "legacy",
   "sector": "专用设备/PET铜箔/PCB概念/光刻机",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -88083,7 +88151,8 @@
   "category2": "PCB",
   "concept2": "PCB设备-曝光与成像",
   "category3": "半导体",
-  "concept3": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "603801": {
   "business_summary": "主营家具制造业",
@@ -88341,13 +88410,13 @@
   "business_summary": "有机颜料的生产及销售。国内有机颜料行业综合竞争力领先的龙头企业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "涂料颜料|光刻机",
+  "category": "化工",
+  "concept": "涂料颜料",
   "name": "百合花",
   "primary_source": "legacy",
   "sector": "化学制品/光刻胶/PEEK材料/钠离子电池",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -88356,7 +88425,8 @@
   "category1": "化工",
   "concept1": "涂料颜料",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603826": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -89396,13 +89466,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "化工|半导体",
-  "concept": "基础化工|半导体材料-光刻胶与配套试剂",
+  "category": "化工",
+  "concept": "基础化工",
   "name": "兴业股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-13 15:56:04",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -89412,8 +89482,9 @@
   "category1": "化工",
   "concept1": "基础化工",
   "category2": "半导体",
-  "concept2": "半导体材料-光刻胶与配套试剂",
-  "recap_20261113": "2026-11-13 15:56:04 涨停复盘补充 → 半导体/半导体材料-光刻胶与配套试剂"
+  "recap_20261113": "2026-11-13 15:56:04 涨停复盘补充 → 半导体/半导体材料-光刻胶与配套试剂",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "603929": {
   "business_summary": "IC半导体、光电等高科技电子产业及食品医药、云计算中心等相关领域的建厂工程提供洁净室工程、机电工程及建筑工程等服务，包括洁净厂房建造规划、设计建议、设备配置、洁净室环境系统集成工程及维护服务等。",
@@ -89474,7 +89545,7 @@
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:08:07",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -89526,7 +89597,9 @@
   "role": "中军",
   "role_reason": "显影液（光刻胶配套湿电子化学品）国产龙头",
   "category": "化工",
-  "concept": "电子化学品Ⅱ"
+  "concept": "光刻胶|电子化学品Ⅱ",
+  "concept_purity": "核心",
+  "concept_purity_note": "格林达：显影液（光刻胶配套）"
  },
  "603933": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -90307,13 +90380,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "中药",
+  "category": "医药",
   "concept": "中药品牌",
   "name": "方盛制药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 01:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_verdict": "核心",
   "concept_reason": {
    "中药品牌": "方盛制药：中成药+化药"
@@ -92421,7 +92494,7 @@
   "primary_source": "legacy",
   "sector": "塑料/超级电容/PCB概念/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'环氧树脂|碳氢树脂M9|中军-树脂平台中军' → '环氧树脂|碳氢树脂M9'",
   "tag_evidence": "text",
   "tag_verdict": "相关",
@@ -92465,7 +92538,9 @@
   "category2": "半导体",
   "concept2": "光刻机",
   "category": "PCB|半导体",
-  "concept": "树脂-环氧与碳氢|光刻机"
+  "concept": "光刻胶|树脂-环氧与碳氢|光刻机",
+  "concept_purity": "核心",
+  "concept_purity_note": "圣泉集团：光刻胶用树脂"
  },
  "605598": {
   "business_summary": "主营土木工程建筑业",
@@ -92809,14 +92884,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻胶",
+  "concept": "光刻机|光刻胶",
   "name": "福光股份",
   "primary_source": "legacy",
   "sector": "光学光电子/光刻机/MicroLED概念/机器视觉",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept1": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "福光股份：光学镜头（含光刻相关光学）"
  },
  "688011": {
   "business_summary": "主营军工电子Ⅱ",
@@ -93695,7 +93772,7 @@
   "primary_source": "legacy",
   "sector": "半导体/中国AI 50/东数西算(算力)/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-16 22:12:39",
+  "updated_at": "2026-11-29 19:21:09",
   "cleanup_note_2026_10_19": "去掉分层标签：'算力芯片|中军-国产算力中军' → '算力芯片'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -93735,11 +93812,8 @@
   },
   "category": "半导体|同花顺中特估100",
   "concept": "芯片设计-CPU/GPU/AI计算|成分股",
-  "category1": "半导体",
-  "concept1": "芯片设计-CPU/GPU/AI计算",
-  "category2": "同花顺中特估100",
-  "concept2": "成分股",
-  "industry_group": "科技算力"
+  "industry_group": "半导体",
+  "audit_20261129": "海光信息：CPU/GPU 设计，归半导体（原挂在科技算力）"
  },
  "688045": {
   "business_summary": "主营软件和信息技术服务业",
@@ -94001,15 +94075,16 @@
   "business_summary": "实验分析仪器研发、生产和销售、提供洁净环保型实验室解决方案以及实验室耗材和相关服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "莱伯泰科",
   "primary_source": "legacy",
   "sector": "通用设备/食品安全/核污染防治/光刻胶",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "688057": {
   "business_summary": "主营生态保护和环境治理业",
@@ -94075,13 +94150,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "迈威生物-U",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "创新药": "自己有创新药管线的公司——小分子靶向药、单抗/双抗、ADC、GLP-1 等都算。看得懂的一句话：靠「自己研发的新药」赚钱，赌的是管线临床数据和获批放量。高弹性高风险：一个关键临床数据读出能涨 50%，也能跌 50%。仿创结合的公司（华东医药、复星医药）也归这里，因为市场给它们的估值锚是创新管线。"
@@ -94381,15 +94456,16 @@
   "business_summary": "半导体声光学、半导体微纳电路（主要为MEMS）、半导体封测、精密光学、微纳光学及智慧终端等的研发、制造和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻胶",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "美迪凯",
   "primary_source": "legacy",
   "sector": "光学光电子/MicroLED概念/光刻机/第三代半导体",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "688080": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -94765,15 +94841,16 @@
   "business_summary": "主营其他电子Ⅱ",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "消费电子",
+  "concept": "半导体",
   "name": "世华科技",
   "primary_source": "legacy",
   "sector": "其他电子Ⅱ/苹果概念/消费电子概念/OLED",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "688095": {
   "business_summary": "主营其他",
@@ -95582,15 +95659,16 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "name": "安达智能",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "688126": {
   "business_summary": "半导体硅片及其他高端半导体材料的研发、生产与销售。",
@@ -95649,14 +95727,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻胶",
+  "concept": "光刻机|光刻胶",
   "name": "蓝特光学",
   "primary_source": "legacy",
   "sector": "光学光电子/共封装光学(CPO)/光刻机/同花顺果指数",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept1": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "蓝特光学：光学棱镜/元件"
  },
  "688128": {
   "business_summary": "主营其他",
@@ -95934,13 +96014,13 @@
   "business_summary": "电子特种气体及三氟甲磺酸系列产品的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "电池|半导体",
-  "concept": "电解液|光刻胶",
+  "category": "电池",
+  "concept": "电解液",
   "name": "中船特气",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/光刻机/中船系/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_verdict": "边缘",
   "concept_reason": {
    "电解液": "中船特气：电子特气为主，与电解液只是氟化学同源"
@@ -95948,9 +96028,10 @@
   "category1": "电池",
   "concept1": "电解液",
   "category2": "半导体",
-  "concept2": "光刻胶",
   "role": "中军",
-  "role_reason": "电子特气龙头（含光刻气），大体量平台型"
+  "role_reason": "电子特气龙头（含光刻气），大体量平台型",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "688147": {
   "business_summary": "先进微、纳米级薄膜沉积设备的研发、生产和销售，向半导体和泛半导体客户提供先进薄膜沉积设备和技术服务。",
@@ -96176,15 +96257,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "松井股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "688158": {
   "business_summary": "主营互联网和相关服务",
@@ -96409,13 +96491,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "博瑞医药",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'GLP|龙头-GLP原料龙头' → 'GLP'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -96432,14 +96514,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻胶",
+  "concept": "光刻机|光刻胶",
   "name": "炬光科技",
   "primary_source": "legacy",
   "sector": "半导体/光纤概念/共封装光学(CPO)/光刻机",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept1": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "炬光科技：光刻用激光/光学模块"
  },
  "688168": {
   "business_summary": "主营软件和信息技术服务业",
@@ -96651,15 +96735,16 @@
   "business_summary": "主营研究和试验发展",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "",
+  "concept": "半导体",
   "name": "阿拉丁",
   "primary_source": "legacy",
   "sector": "研究和试验发展",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:53",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=未分类），已剔除"
  },
  "688180": {
   "business_summary": "主营医药制造业",
@@ -96678,14 +96763,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻机",
+  "concept": "光刻胶|光刻机",
   "name": "八亿时空",
   "primary_source": "legacy",
   "sector": "光学光电子/光刻胶/OLED/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept1": "光刻机",
+  "concept_purity": "核心",
+  "concept_purity_note": "八亿时空：光刻胶树脂/液晶材料"
  },
  "688182": {
   "business_summary": "主营通信设备",
@@ -96939,14 +97026,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻胶",
+  "concept": "光刻机|光刻胶",
   "name": "腾景科技",
   "primary_source": "legacy",
   "sector": "光学光电子/共封装光学(CPO)/光纤概念/光刻机",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept1": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "腾景科技：精密光学元件（光刻照明/成像）"
  },
  "688196": {
   "business_summary": "主营废弃资源综合利用业",
@@ -96994,9 +97083,11 @@
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻机|光刻胶"
+  "concept1": "光刻机|光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "久日新材：光引发剂（光刻胶原料）"
  },
  "688200": {
   "business_summary": "主营半导体",
@@ -97775,13 +97866,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "百济神州",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'创新药国际化|泽布替尼|中军-创新药国际化中军' → '创新药国际化|泽布替尼'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -97987,13 +98078,13 @@
   "business_summary": "主营虚拟电厂",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "央企|电力",
+  "category": "同花顺中特估100|电力",
   "concept": "储能",
   "name": "南网科技",
   "primary_source": "legacy",
   "sector": "虚拟电厂/柔性直流输电",
   "sector_type": "legacy",
-  "updated_at": "2026-11-08 19:50:33",
+  "updated_at": "2026-11-29 19:21:53",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -98362,13 +98453,13 @@
   "business_summary": "主营医药制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "泽璟制药-U",
   "primary_source": "legacy",
   "sector": "医药制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
    "创新药": "自己有创新药管线的公司——小分子靶向药、单抗/双抗、ADC、GLP-1 等都算。看得懂的一句话：靠「自己研发的新药」赚钱，赌的是管线临床数据和获批放量。高弹性高风险：一个关键临床数据读出能涨 50%，也能跌 50%。仿创结合的公司（华东医药、复星医药）也归这里，因为市场给它们的估值锚是创新管线。"
@@ -99199,14 +99290,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻胶",
+  "concept": "光刻机|光刻胶",
   "name": "中润光学",
   "primary_source": "legacy",
   "sector": "光学光电子/光刻机/专精特新/机器视觉",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻胶"
+  "concept1": "光刻胶",
+  "concept_purity": "核心",
+  "concept_purity_note": "中润光学：精密光学镜头"
  },
  "688308": {
   "business_summary": "数控刀具产品和硬质合金制品的研发、生产和销售。",
@@ -100015,13 +100108,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "创新药",
+  "category": "医药",
   "concept": "创新药",
   "name": "三生国健",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-25 15:00:00",
+  "updated_at": "2026-11-29 19:21:53",
   "concept_desc": {
    "创新药": "自己有创新药管线的公司——小分子靶向药、单抗/双抗、ADC、GLP-1 等都算。看得懂的一句话：靠「自己研发的新药」赚钱，赌的是管线临床数据和获批放量。高弹性高风险：一个关键临床数据读出能涨 50%，也能跌 50%。仿创结合的公司（华东医药、复星医药）也归这里，因为市场给它们的估值锚是创新管线。"
   },
@@ -100791,13 +100884,13 @@
   "business_summary": "OLED关键功能材料（含有机发光材料及配套功能材料）与蒸发源设备的研发、生产及销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "光伏|半导体",
-  "concept": "设备|光刻机",
+  "category": "光伏",
+  "concept": "设备",
   "name": "奥来德",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/OLED/柔性屏(折叠屏)/AI眼镜",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "边缘",
   "concept_reason": {
@@ -100807,7 +100900,8 @@
   "category1": "光伏",
   "concept1": "设备",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电子），已剔除"
  },
  "688379": {
   "business_summary": "主营共封装光学",
@@ -102170,13 +102264,15 @@
   "business_summary": "轨道交通减振降噪技术研发、产品制造、工程设计、市场推广、测试咨询以及轨道运维管理工程技术服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
+  "category": "军工",
   "concept": "轨交设备Ⅱ",
   "name": "九州一轨",
   "primary_source": "legacy",
   "sector": "环境治理/芯片概念/专精特新/京津冀一体化",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:21:09",
+  "industry_group": "军工",
+  "audit_20261129": "九州一轨：轨交减振，非半导体"
  },
  "688486": {
   "business_summary": "主营软件和信息技术服务业",
@@ -102425,11 +102521,13 @@
   "primary_source": "legacy",
   "sector": "光学光电子/光刻机/光刻胶/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
   "concept1": "光刻机|光刻胶",
   "role": "龙头",
-  "role_reason": "DUV投影物镜/棱镜/匀光模组的国产核心供货方（多份产业链梳理列为SMEE物镜组主要国产供应商），光学环节辨识度第一"
+  "role_reason": "DUV投影物镜/棱镜/匀光模组的国产核心供货方（多份产业链梳理列为SMEE物镜组主要国产供应商），光学环节辨识度第一",
+  "concept_purity": "核心",
+  "concept_purity_note": "茂莱光学：光刻机用精密光学镜头/模组"
  },
  "688503": {
   "business_summary": "研发、生产及销售应用于太阳能光伏、显示/照明与半导体等领域高性能导电浆料。",
@@ -102439,7 +102537,7 @@
   "primary_source": "legacy",
   "sector": "光伏设备/BC电池/光刻胶/OLED",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "semiconductor_audited_at": "2026-10-27",
   "semiconductor_evidence": {
    "title": "聚和材料：2025年年度报告",
@@ -102461,9 +102559,10 @@
    "reason": "公司2025年的真实规模化收入仍来自光伏导电银浆，主要产品为TOPCon、HJT、X-BC等太阳能电池用浆料，不能因经营范围出现“半导体材料”或后来布局空白掩膜版，就把既有收入改写为半导体收入。2025年正面银浆收入144.2219亿元，约占总收入145.9270亿元的98.83%；电子专用材料行业收入145.1504亿元同样是包含光伏浆料的宽口径，并非半导体材料收入。年报虽讨论空白掩膜版国产替代，但未披露其2025年形成可识别规模收入，属于新业务培育和潜在用途边界，不能与成熟主业等量齐观。因此本次摘除旧“半导体材料”标签，不保留任何半导体概念。"
   },
   "category1": "半导体",
-  "concept1": "光刻机",
-  "category": "半导体",
-  "concept": "光刻机"
+  "category": "电力",
+  "concept": "半导体",
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电力设备），已剔除"
  },
  "688505": {
   "business_summary": "主营医药制造业",
@@ -103404,12 +103503,12 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "电池|半导体",
-  "concept": "电解液|光刻机",
+  "concept": "光刻胶|电解液|光刻机",
   "name": "瑞联新材",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_verdict": "边缘",
   "concept_reason": {
    "电解液": "瑞联新材：显示材料/医药为主，锂电添加剂占比低"
@@ -103419,7 +103518,9 @@
   "category2": "半导体",
   "concept2": "光刻机",
   "role": "中军",
-  "role_reason": "光刻胶单体与OLED前端材料，单体环节核心供应商"
+  "role_reason": "光刻胶单体与OLED前端材料，单体环节核心供应商",
+  "concept_purity": "核心",
+  "concept_purity_note": "瑞联新材：光刻胶单体"
  },
  "688551": {
   "business_summary": "测试电源、氢能、功率半导体三大业务板块。",
@@ -103918,15 +104019,16 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "杭华股份",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "688573": {
   "business_summary": "主营专用设备制造业",
@@ -104482,13 +104584,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "电池|半导体",
-  "concept": "电解液|光刻机",
+  "category": "电池",
+  "concept": "电解液",
   "name": "康鹏科技",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_verdict": "相关",
   "concept_reason": {
    "电解液": "康鹏科技：含氟精细化学品，锂电电解液添加剂"
@@ -104496,7 +104598,8 @@
   "category1": "电池",
   "concept1": "电解液",
   "category2": "半导体",
-  "concept2": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=其他），已剔除"
  },
  "688603": {
   "business_summary": "国内领先的PCB专用功能性湿电子化学品供应商，沉铜电镀专用化学品国内市占率领先",
@@ -105860,15 +105963,16 @@
   "business_summary": "主营橡胶和塑料制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "name": "聚石化学",
   "primary_source": "legacy",
   "sector": "橡胶和塑料制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "688670": {
   "business_summary": "主营医药制造业",
@@ -106744,7 +106848,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -106786,7 +106890,9 @@
   "category2": "半导体",
   "concept2": "光刻机",
   "category": "PCB|半导体",
-  "concept": "PCB化学品-电镀与湿制程|光刻机"
+  "concept": "光刻胶|PCB化学品-电镀与湿制程|光刻机",
+  "concept_purity": "核心",
+  "concept_purity_note": "艾森股份：电镀液+光刻胶配套材料"
  },
  "688721": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -106881,14 +106987,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "光刻机",
+  "concept": "光刻胶|光刻机",
   "name": "恒坤新材",
   "primary_source": "legacy",
   "sector": "半导体/科创次新股/存储芯片/光刻胶",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:09",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept1": "光刻机",
+  "concept_purity": "核心",
+  "concept_purity_note": "恒坤新材：光刻胶/前驱体"
  },
  "688728": {
   "business_summary": "主营半导体",
@@ -107067,15 +107175,16 @@
   "business_summary": "主营半导体第三方检测分析，在失效分析及材料分析领域国内市占率居前",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "大消费",
+  "concept": "半导体",
   "name": "胜科纳米",
   "primary_source": "legacy",
   "sector": "专业服务/先进封装/存储芯片/共封装光学(CPO)",
   "sector_type": "legacy",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=社会服务），已剔除"
  },
  "688758": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -109030,14 +109139,15 @@
   "business_summary": "",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "化工",
+  "concept": "半导体",
   "sector": "其他化学制品/基础化工/化学制品/浙江板块/光刻胶/专精特新/有机硅概念/半导体概念/央国企改革/融资融券",
   "sector_type": "sync_20260929",
   "primary_source": "sync_20260929",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "920016": {
   "name": "中草香料",
@@ -109808,14 +109918,15 @@
   "business_summary": "",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "机器人",
+  "concept": "半导体",
   "sector": "其他通用设备/机械设备/通用设备/江苏板块/光刻胶/动力电池回收/钠离子电池/固态电池/MLCC/氟化工概念/石墨烯/融资融券/光伏概念/锂电池概念/次新股",
   "sector_type": "sync_20260929",
   "primary_source": "sync_20260929",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=机械设备），已剔除"
  },
  "920118": {
   "name": "太湖远大",
@@ -110376,14 +110487,15 @@
   "business_summary": "",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "光刻机",
+  "category": "电力",
+  "concept": "半导体",
   "sector": "电池化学品/电力设备/电池/湖北板块/光刻胶/2026中报预增/新能源车/国产芯片/PCB/融资融券/光伏概念/锂电池概念/新材料/次新股",
   "sector_type": "sync_20260929",
   "primary_source": "sync_20260929",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "光刻机"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=电力设备），已剔除"
  },
  "920195": {
   "name": "三祥科技",
@@ -111478,14 +111590,15 @@
   "business_summary": "",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "半导体材料-光刻胶与配套试剂",
+  "category": "化工",
+  "concept": "半导体",
   "sector": "其他化学原料/基础化工/化学原料/安徽板块/光刻胶/专精特新/央国企改革/融资融券",
   "sector_type": "sync_20260929",
   "primary_source": "sync_20260929",
-  "updated_at": "2026-11-17 16:31:27",
+  "updated_at": "2026-11-29 19:21:36",
   "category1": "半导体",
-  "concept1": "半导体材料-光刻胶与配套试剂"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=基础化工），已剔除"
  },
  "920491": {
   "name": "奥迪威",
@@ -111983,12 +112096,12 @@
   "business_summary": "",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "汽车|半导体",
-  "concept": "零部件|光刻胶",
+  "category": "汽车",
+  "concept": "零部件",
   "sector": "汽车零部件/汽车/车身附件及饰件/浙江板块/人形机器人/低空经济/飞行汽车(eVTOL)/小米汽车/机器人概念/IGBT概念/专精特新/华为汽车/半导体概念/国产芯片/特斯拉概念/融资融券/军工",
   "sector_type": "sync_20260929",
   "primary_source": "sync_20260929",
-  "updated_at": "2026-11-17 18:57:11",
+  "updated_at": "2026-11-29 19:21:28",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -111997,7 +112110,8 @@
   "category1": "汽车",
   "concept1": "零部件",
   "category2": "半导体",
-  "concept2": "光刻胶"
+  "concept_purity": "剔除",
+  "audit_20261129": "光刻机/光刻胶 非核心（主营非光刻胶/光刻机部件），已剔除该概念；半导体 亦不成立（主业=汽车），已剔除"
  },
  "920693": {
   "name": "阿为特",
