@@ -3325,7 +3325,7 @@ function renderSectorMaBreadth(d) {
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
       + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
       + ` · <span class="cell-dim">鼠标滚轮缩放 / 拖动平移 · <b>双击某格单独最大化，再双击还原</b></span>`
-      + (_expandedName ? ` · <b style="color:#58a6ff">已放大：${esc(_expandedName)}</b>` : "")
+      + (sectorMaExpanded ? ` · <b style="color:#58a6ff">已放大：${esc(sectorMaExpanded)}</b>` : "")
       + `<br>口径：站上 N 日线 = 当日收盘 &gt; N 日简单均线（含当日），与得分里 −70 悬崖 / 20日线观察列同源；`
       + `每只个股只归一个概念主板块，不重复计数。`
       + `<br><span style="color:${SECMA_BULL}">▬</span> 多头占比 = 当日该板块里 <b>MA60 近 20 交易日上涨 &gt; 3%</b>（日线三态的「多头」）的个股占比`
@@ -15656,7 +15656,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
