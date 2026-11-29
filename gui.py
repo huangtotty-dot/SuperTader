@@ -11201,6 +11201,11 @@ class Api:
     def _load_hunter_impl(self, date=None):
         """运行 stock_hunter 打分管线，返回 DataLoader 原生产出的表格数据。
         与 Excel 报告 Sheet 1/2/3 数据结构对齐。"""
+        # 2026-11-29：细分概念以**当前** watchlist 为准（快照里的"概念板块"是当时口径）
+        try:
+            _WL_FOR_HUNTER = _load_json(HUNTER_DIR / "watchlist_concept.json", {}) or {}
+        except Exception:
+            _WL_FOR_HUNTER = {}
         if not date:
             date = datetime.now().strftime("%Y-%m-%d")
         out = {"date": date, "available": False, "error": ""}
@@ -11406,11 +11411,20 @@ class Api:
                         # 2026-10-17：逐只 D1~D11 打分明细（概念原始评分，与「得分」列的
                         # 建仓综合得分 0~100 是两回事）。此前只带 d5/d6/d9、且只用于板块级
                         # 「D5×N」计数 ⇒ 展开个股后看不到明细，表尾却在解释 D5/D6/D9。
+                        # 2026-11-29：细分概念优先取**当前 watchlist**（概念表随时在修，
+                        # 快照里的"概念板块"是当时口径 ⇒ 改完必须重跑才生效，owner 报"没生效"）。
+                        # watchlist 没有该票时才回退快照列。
+                        try:
+                            _wl_info = (_WL_FOR_HUNTER.get(code) or {})
+                        except Exception:
+                            _wl_info = {}
+                        _con_live = (_concept_concepts(_wl_info) if _wl_info else "") or ""
                         stocks.append({
                             "name": d.get("名称", ""), "code": code,
                             "dims": self._score_dims(sm),
                             # 细分（概念板块，| 分隔多分类）——供前端展开板块后按下一级分类分组
-                            "concepts": [c.strip() for c in str(d.get("概念板块", "") or "").split("|") if c.strip()],
+                            "concepts": [c.strip() for c in str(
+                                _con_live or d.get("概念板块", "")).split("|") if c.strip()],
                             "score": total, "d5": d5, "d6": d6, "d9": d9,
                             "change_pct": round(float(d.get("涨跌幅", 0) or 0), 2) if str(d.get("涨跌幅")) not in ("nan", "None", "") else 0.0,
                             "limit_up": int(float(d.get("涨停", 0) or 0)) if str(d.get("涨停")) not in ("nan", "None", "") else 0,
