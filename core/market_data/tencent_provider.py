@@ -275,6 +275,14 @@ def save_daily_cache(code: str, df, days: int = 800, forming_date: str = None):
     for r in df.itertuples():
         recs.append({"date": r.date, "open": float(r.open), "close": float(r.close),
                      "high": float(r.high), "low": float(r.low), "volume": float(r.volume)})
+    # 2026-11-29：成交量单位归一（科创板的「股」vs 历史的「手」会差 100 倍，量柱被压扁）。
+    # 按与既有缓存的量级一致性自动判别，正常行不动。
+    try:
+        from core.daily_units import normalize_rows
+        _ref = (_read_json(os.path.join(_DAILY_CACHE_DIR, f"{code}.json")) or {}).get("rows") or []
+        normalize_rows(recs, _ref)
+    except Exception:
+        pass
     try:
         from core.utils import write_json_atomic
         write_json_atomic(os.path.join(_DAILY_CACHE_DIR, f"{code}.json"), {
@@ -336,6 +344,12 @@ def merge_daily_cache(code: str, df, cap: int = 800, forming_date: str = None):
             by_date[d] = {"date": d, "open": float(r.open), "close": float(r.close),
                           "high": float(r.high), "low": float(r.low), "volume": float(r.volume)}
         rows = [by_date[k] for k in sorted(by_date)]
+        # 2026-11-29：同上——合并进来的当日行可能是「股」，按量级一致性归一（只改异常行）
+        try:
+            from core.daily_units import normalize_rows
+            normalize_rows(rows, old_rows)
+        except Exception:
+            pass
         if cap and len(rows) > cap:
             rows = rows[-cap:]
         # 旧标记一律作废：没被确认的已被丢弃（上面 continue），被确认的已用真数据覆盖。
