@@ -127,5 +127,49 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         self.assertEqual(preview, self.data)
 
 
+    def test_10_reason_helper_runs_without_category_global(self):
+        """真实执行理由聚合函数，防止再次读取逐板块回调的局部 category。"""
+        import os
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("需要 Node 执行前端辅助函数")
+        # 本机 node 是 .CMD 包装器；长内联脚本可能被_cmd_展开后静默丢掉输出。
+        # 先问出底层运行时，再以 ELECTRON_RUN_AS_NODE 直跑，兼容普通 Node 与 Kimi Electron。
+        executable = subprocess.run(
+            [node, "-p", "process.execPath"], check=True, capture_output=True,
+            text=True, encoding="utf-8").stdout.strip()
+        env = os.environ.copy()
+        env["ELECTRON_RUN_AS_NODE"] = "1"
+        js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("const _whyAll = gkReasons(gk, category);", js)
+        start = js.index("    const _keyIn = (obj, gk) => {")
+        end = js.index("    function trendSpark", start)
+        helpers = js[start:end]
+        # 刻意不定义全局 category：修复前这里必抛 ReferenceError。
+        script = """
+const conceptDescs = {"半导体设备": "设备释义", "半导体设备-刻蚀": "刻蚀释义"};
+const conceptReasons = {
+  "半导体设备-刻蚀": [["中微公司", "刻蚀设备理由", "核心"]],
+  "半导体设备-薄膜沉积": [["拓荆科技", "薄膜沉积理由", "核心"]],
+  "网络安全": [["三六零", "安全业务理由", "核心"]]
+};
+""" + helpers + """
+const semi = gkReasons("半导体设备", "半导体");
+const other = gkReasons("网络安全", "网络安全");
+process.stdout.write(JSON.stringify({semi, other}));
+"""
+        result = subprocess.run(
+            [executable, "-e", script], check=True, capture_output=True,
+            text=True, encoding="utf-8", env=env)
+        rendered = json.loads(result.stdout)
+        self.assertEqual(["中微公司", "拓荆科技"], [row[0] for row in rendered["semi"]])
+        self.assertEqual("刻蚀设备理由", rendered["semi"][0][1])
+        self.assertEqual("薄膜沉积理由", rendered["semi"][1][1])
+        self.assertEqual("安全业务理由", rendered["other"][0][1])
+
+
 if __name__ == "__main__":
     unittest.main()

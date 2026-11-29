@@ -2,6 +2,7 @@
 """选股猎手一级板块指南的数据契约、前端位置与转义测试（全离线）。"""
 import ast
 import json
+import os
 import shutil
 import subprocess
 import unittest
@@ -111,8 +112,15 @@ class TestCategoryGuideFrontend(unittest.TestCase):
             f"const hostile = {json.dumps(hostile, ensure_ascii=False)};",
             "process.stdout.write(JSON.stringify({hostile: hunterCategoryGuideHtml(hostile), empty: hunterCategoryGuideHtml(null)}));",
         ))
+        # 与半导体专项一致：绕过本机 .CMD 包装器，直接调用底层 Node/Electron 运行时。
+        executable = subprocess.run(
+            [shutil.which("node"), "-p", "process.execPath"], check=True,
+            capture_output=True, text=True, encoding="utf-8").stdout.strip()
+        env = os.environ.copy()
+        env["ELECTRON_RUN_AS_NODE"] = "1"
         result = subprocess.run(
-            ["node", "-e", script], check=True, capture_output=True, text=True, encoding="utf-8")
+            [executable, "-e", script], check=True, capture_output=True,
+            text=True, encoding="utf-8", env=env)
         rendered = json.loads(result.stdout)
         self.assertEqual(rendered["empty"], "")
         self.assertNotIn("<script>", rendered["hostile"])

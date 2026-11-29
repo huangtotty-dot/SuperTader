@@ -13611,7 +13611,8 @@ function renderHunter(h) {
       const k = _keyIn(conceptDescs, gk);
       return k ? conceptDescs[k] : "";
     };
-    const gkReasons = gk => {
+    // category 由 sumRows 的逐板块回调显式传入；此处处于回调外，不能读取其局部变量。
+    const gkReasons = (gk, category) => {
       if (category === "半导体" && SEMI_SECOND_LEVEL.has(gk)) {
         // 二级组不能只取第一个三级概念的理由：聚合同组全部三级，并按行内容去重。
         const rows = [], seen = new Set();
@@ -13813,7 +13814,7 @@ function renderHunter(h) {
       const _gDesc = gkDesc(gk);
       // 2026-10-24：本组各股「为什么算这个概念」。悬停版被 owner 否掉（截断、看不清），
       // 改成**可折叠面板**：分组头一个按钮，点开列出全组成员 + 每只的入选理由。
-      const _whyAll = gkReasons(gk);
+      const _whyAll = gkReasons(gk, category);
       const _nameOf = s => s.name || s["名称"] || s.code;
       const _reasonMap = new Map(_whyAll.map(x => [x[0], x]));
       const _members = gs.map(s => {
