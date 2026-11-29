@@ -215,7 +215,7 @@
   "primary_source": "legacy",
   "sector": "消费电子/存储芯片/先进封装/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:04",
   "role": "龙头",
   "role_reason": "存储封测龙头：沛顿承接长鑫超半数委外封测，大基金二期参股合肥沛顿",
   "tag_evidence": "text",
@@ -255,7 +255,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实半导体业务是存储芯片封装测试及高端制造中的相关制造服务，具备存储封测量产与客户交付基础，并非存储晶圆设计或存储颗粒制造。iFinD二〇二五年分部显示，存储半导体收入四十点九一亿元，占营业收入百分之二十五点九八；高端制造收入八十五点三五亿元，占百分之五十四点二零，后者还含其他电子制造，不能全部并入半导体口径。收入规模和独立分部足以支持核心定级，但必须保留混合业务边界。旧标签若把公司泛化为芯片设计、晶圆制造或全部高端制造均属半导体，均应纠正为封装测试，仅以已披露的存储封测主业作为归类依据。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "消费电子"
  },
  "000025": {
   "business_summary": "主营综合Ⅱ",
@@ -426,7 +428,7 @@
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/算力租赁/华为昇腾/东数西算(算力)",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 10:49:00",
+  "updated_at": "2026-11-29 15:08:04",
   "concept_desc": {
    "云平台与多云管理": "提供私有云、混合云、多云纳管、云迁移、资源编排和持续运维，不等同普通系统集成。"
   },
@@ -467,7 +469,9 @@
    ],
    "verdict": "相关",
    "reason": "公司主营仍以IT分销及增值服务为主，真实云业务是面向企业客户的云管理、云迁移、云原生改造和持续运维服务，并非旧标签暗示的通用SaaS软件。2025年数云服务及软件收入36.73亿元、同比增长23.87%，已持续商业化且覆盖医疗、制造、汽车、零售等客户，但该板块仅占总营收2.56%，且还包含非云数字化方案，故改标云平台与多云管理并维持相关。"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "000035": {
   "business_summary": "主营环境治理",
@@ -680,7 +684,7 @@
   "primary_source": "legacy",
   "sector": "其他电子Ⅱ/存储芯片/华为海思概念股",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:05",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'APN伙伴|中军-元器件分销龙头' → 'APN伙伴'",
   "concept_note": "追加：2026H1存储出货额+330%，占分销收入超40%",
   "tag_evidence": "text",
@@ -723,7 +727,9 @@
    ],
    "verdict": "核心",
    "reason": "公司的真实定位是电子元器件授权分销、交易及供应链服务，向客户销售存储、处理器等器件并提供技术与物流支持，不从事这些芯片的设计或晶圆制造。iFinD二〇二五年电子元器件交易收入二百四十点八零亿元，占营业收入百分之九十六点六七，交易服务收入五点五六亿元，占百分之二点二三，存储产品未单独披露收入，故不能把全部交易额机械归入某一芯片品类。鉴于分销是收入绝对主体且规模突出，可列半导体核心分销标的，但核心是主营重要性和规模判断，不代表自研芯片。旧标签若出现芯片设计、存储芯片制造或把分销收入等同于半导体产品收入，均应纠正为半导体分销与供应链。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "其他电子Ⅱ"
  },
  "000063": {
   "business_summary": "主营通信设备",
@@ -804,7 +810,7 @@
   "primary_source": "legacy",
   "sector": "计算机设备/中国AI 50/AI PC/东数西算(算力)",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:05",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -845,7 +851,9 @@
    ],
    "verdict": "相关",
    "reason": "公司与半导体的真实联系主要是持有飞腾等产业链企业股权，整机产品采购或搭载飞腾处理器并不等同于中国长城自身设计中央处理器。iFinD二〇二五年网络安全与信息化收入一百一十九点零五亿元，占营业收入百分之七十五点三一，高新电子收入三十点八七亿元，占百分之十九点五三，芯片未形成独立经营分部；飞腾收入二十五点三四亿元属于参股公司，不能并入上市公司半导体收入。基于股权联系而非自身芯片产品收入，定为相关更恰当。旧标签若写芯片设计、国产CPU制造或把飞腾全部业绩并表，均应纠正为半导体股权与产业投资，并保留整机业务与参股芯片企业的边界。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "计算机设备"
  },
  "000068": {
   "business_summary": "海绵城市建设、水务工程、智慧水务建设运营、EPC总承包和工程咨询设计及新开展的设备和大宗商品贸易等相关业务。",
@@ -1605,7 +1613,7 @@
   "primary_source": "legacy",
   "sector": "贵金属/金属铅/金属锌/黄金概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:07:39",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'铜|锡|龙头-银锡矿龙头' → '铜|锡'",
   "concept_desc": {
    "铜": "铜矿与铜加工，看铜价与加工费"
@@ -1616,7 +1624,9 @@
    "锡": "兴业银锡：银/锡/锌多金属矿，锡为主"
   },
   "category1": "有色金属",
-  "concept1": "铜"
+  "concept1": "铜",
+  "category": "有色金属",
+  "concept": "贵金属"
  },
  "000428": {
   "business_summary": "主营酒店餐饮",
@@ -3307,14 +3317,16 @@
   "primary_source": "legacy",
   "sector": "有色金属矿采选业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:08:05",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
    "黄金_金矿": "主营：原生矿山业务、固体废物资源化综合利用业务；与本标签一致"
   },
   "category1": "有色金属",
-  "concept1": "黄金_金矿"
+  "concept1": "黄金_金矿",
+  "category": "有色金属",
+  "concept": "贵金属"
  },
  "000605": {
   "business_summary": "主营水的生产和供应业",
@@ -3599,13 +3611,13 @@
   "business_summary": "研制、生产、销售电子元器件及电子材料等。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "消费电子",
+  "concept": "元件",
   "name": "风华高科",
   "primary_source": "legacy",
   "sector": "元件/超级电容/共封装光学(CPO)/5G",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:05",
   "pcb_audited_at": "2026-10-27",
   "pcb_evidence": {
    "title": "广东风华高新科技股份有限公司2025年度审计报告",
@@ -3710,7 +3722,7 @@
   "primary_source": "legacy",
   "sector": "小金属/金属钴/金属铜/小金属概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:07:39",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -3756,7 +3768,9 @@
    ],
    "verdict": "核心",
    "reason": "公司旗下金洲公司直接生产PCB微型钻针等精密加工刀具，产品用于印制电路板微孔钻削，并非仅提供钨粉或硬质合金原料，具备真实规模化产品和经营收入。2025年集团营业收入176.3851亿元，切削刀具及工具收入36.1144亿元、占20.47%，其中还包含数控刀片和其他刀具；金洲公司营业收入约14.2亿元、约占集团8.05%，净利润约3.6亿元，该主体口径比刀具大类更接近PCB微钻业务，但也不能把集团全部钨产业链收入计入PCB。基于直接产品、独立经营主体及规模，定级为核心。旧“钨上游、微钻原料”明显低估业务环节，应纠正为PCB微钻及直接加工刀具，而非保留泛有色金属解释。"
-  }
+  },
+  "category": "有色金属",
+  "concept": "小金属"
  },
  "000659": {
   "business_summary": "主营其他",
@@ -7156,13 +7170,13 @@
   "business_summary": "主营非金属矿物制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "金融",
+  "concept": "多元金融",
   "name": "四川双马",
   "primary_source": "legacy",
   "sector": "非金属矿物制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:05"
  },
  "000936": {
   "business_summary": "主营化学纤维制造业",
@@ -7202,13 +7216,13 @@
   "business_summary": "主营IT服务Ⅱ",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
+  "category": "AI应用",
   "concept": "数据要素_数据存储",
   "name": "紫光股份",
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/算力租赁/中国AI 50/东数西算(算力)",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 10:49:00",
+  "updated_at": "2026-11-29 15:08:05",
   "category1": "液冷",
   "concept1": "液冷服务器",
   "concept_desc": {
@@ -7281,7 +7295,7 @@
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:07:39",
   "concept_desc": {
    "数据要素_数据治理": "数据资源普查、目录管理、质量控制、标准化和资产管理，把分散数据整理成可管理、可使用的数据资产；通常以软件许可、实施和运维交付。"
   },
@@ -7303,7 +7317,9 @@
    "url": "https://www.nantian.com.cn/case-detail/2375.html",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "软件开发"
  },
  "000949": {
   "business_summary": "主营国企改革",
@@ -7446,14 +7462,16 @@
   "primary_source": "legacy",
   "sector": "小金属/超导概念/超级电容",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:07:39",
   "tag_verdict": "核心",
   "concept_reason": {
    "第一壁材料": "东方钽业：钽铌材料，聚变第一壁/偏滤器用材",
    "其他": "东方钽业：钽铌材料，聚变第一壁/偏滤器用材"
   },
   "category1": "可控核聚变",
-  "concept1": "第一壁材料"
+  "concept1": "第一壁材料",
+  "category": "有色金属",
+  "concept": "小金属"
  },
  "000963": {
   "business_summary": "主营零售业",
@@ -8110,7 +8128,7 @@
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:07:39",
   "pcb_audited_at": "2026-10-27",
   "pcb_evidence": {
    "title": "中旗新材关于硅微粉应用领域的投资者互动回复",
@@ -8130,7 +8148,9 @@
    "new_pairs": [],
    "verdict": "摘除",
    "reason": "公司现有人造石英石板材和台面是真实主营产品，高纯砂或石英砂粉也不能仅凭化学成分就自动认定为覆铜板用硅微粉。2025年板材收入3.2807亿元、占约78.58%，台面0.8177亿元、占约19.59%，高纯砂约0.0527亿元、占约1.26%，合计营业收入4.1751亿元；砂粉收入占比很小，且公司正式互动回复明确相关硅微粉尚未在PCB领域应用，因此没有真实供货或收入可支撑PCB标签。混合口径中绝大多数为建材产品，不能当作电子填料业务。按只有潜在用途即排除的规则定级为摘除。旧“硅微粉”虽指出材料形态，却错误暗示PCB应用，本次删除该标签，不另行扩展石英材料分类。"
-  }
+  },
+  "category": "地产",
+  "concept": "装修建材"
  },
  "001213": {
   "business_summary": "主营铁路运输业",
@@ -9085,7 +9105,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/AI PC/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:39",
   "cleanup_note_2026_10_19": "去掉分层标签：'存储模组|龙头-主控+模组' → '存储模组'",
   "role": "中军",
   "role_reason": "主控自研+AI服务器SSD，模组第二梯队",
@@ -9135,7 +9155,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括固态硬盘、嵌入式存储、移动存储和内存条，并已有自研存储主控芯片量产应用；因此兼具存储模组与主控设计属性，但不等于开展NAND或DRAM存储晶圆设计制造。iFinD二〇二五年固态硬盘收入四十五点八二亿元，占百分之四十二点四六，嵌入式存储三十六点六三亿元，占百分之三十三点九五，移动存储十四点七四亿元，占百分之十三点六六，内存条十点五一亿元，占百分之九点七四，自研主控收入未单列。模组收入占绝对主体，核心定级明确，但主控标签仅对应真实设计能力。旧标签若写成存储芯片、存储晶圆或把模组全部视作芯片设计收入，必须按上述边界纠正。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "001311": {
   "business_summary": "主营汽车制造业",
@@ -9747,13 +9769,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "消费电子",
+  "concept": "光学光电子",
   "name": "翔腾新材",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:39"
  },
  "001376": {
   "business_summary": "主营电力、热力生产和供应业",
@@ -9905,7 +9927,7 @@
   "primary_source": "legacy",
   "sector": "元件/PCB概念/共封装光学(CPO)/AI PC",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_desc": {
    "PCB-高多层与服务器板": "高多层、高速、服务器、交换机和AI算力设备用PCB，须有真实产品或客户证据。",
    "PCB-HDI与任意层互连": "HDI、任意层互连、类载板和高密度互连PCB。"
@@ -9952,7 +9974,9 @@
    ],
    "verdict": "核心",
    "reason": "公司主营多高层印制电路板，真实产品覆盖服务器用高多层板及HDI等高密度互连产品，服务器板已有规模销售而非研发储备。2025年PCB板收入51.0189亿元，占营业收入93.0090%，其他业务收入3.8348亿元；年报进一步说明服务器用PCB约占产品收入八成，因此服务器板是公司最重要应用方向，但该比例口径是产品收入而非含其他业务的合并营收，不能机械把全部PCB都称为AI服务器板。PCB收入占绝对主导且服务器产品规模化，定级为核心。旧“PCB、多高层”方向正确但粒度过粗，应细化为高多层与服务器板，并按实际产品补充HDI与任意层互连，保留普通服务器、其他算力设备及非服务器板之间的收入边界。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "001390": {
   "business_summary": "主营皮革、毛皮、羽毛及其制品和制鞋业",
@@ -12410,7 +12434,7 @@
   "primary_source": "legacy",
   "sector": "半导体/先进封装/存储芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:39",
   "concept_desc": {
    "半导体材料-封装材料": "引线框架、键合丝、塑封料、底填胶和先进封装材料。"
   },
@@ -12448,7 +12472,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品为半导体封装用引线框架和键合丝，分别承担芯片封装中的承载互连与电气连接功能，属于封装关键材料，不是封装设备、芯片设计或晶圆制造。iFinD二〇二五年引线框架收入十三点二二亿元，占营业收入百分之六十点一二，键合丝收入五点四四亿元，占百分之二十四点七四，两项合计占绝大部分收入，产品用途和收入结构均直接支持半导体核心定级。引线框架、键合丝内部还可能有不同规格与应用，但不改变其封装材料属性，亦不应虚构为前道材料。旧标签若把公司归入封装测试服务、半导体设备或泛化为全部金属材料，应纠正为半导体封装材料，并以两项实际产品收入为边界。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "002120": {
   "business_summary": "主营邮政业",
@@ -13115,13 +13141,13 @@
   "business_summary": "主营纺织业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "纺织制造",
   "name": "宏达高科",
   "primary_source": "legacy",
   "sector": "纺织业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:39"
  },
  "002145": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -13363,7 +13389,7 @@
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_desc": {
    "数据要素_数据运营": "对获授权的公共数据或行业数据开展治理、融合、产品孵化、上架和持续运营；交付物是可使用、可流通的数据产品，而非单纯云资源或信息化项目。"
   },
@@ -13385,7 +13411,9 @@
    "url": "https://www.grgbanking.com/cn/news/detail.html?id=2308",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "消费电子",
+  "concept": "计算机设备"
  },
  "002153": {
   "business_summary": "主营软件和信息技术服务业",
@@ -13498,7 +13526,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:05",
   "cleanup_note_2026_10_19": "去掉分层标签：'封测|龙头-AMD封测主力' → '封测'",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -13537,7 +13565,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实业务是为集成电路企业提供封装与测试代工服务，覆盖多种封装形式和先进封装制造环节，不承担客户芯片产品设计，也不等同于上游晶圆制造。iFinD二〇二五年集成电路封装测试收入二百七十二点四八亿元，占营业收入百分之九十七点五九，主营集中度和收入规模均十分明确，半导体核心定级不存在依赖概念推演的问题。少量其他业务不能扩大解释为芯片设计，客户产品涉及中央处理器或人工智能芯片时，也应只确认公司提供封测服务。旧标签若出现芯片设计、晶圆代工、半导体设备，或把客户芯片收入归为公司产品收入，均应纠正为封装测试，并以独立封测分部收入作为归类依据。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "002157": {
   "business_summary": "主营畜牧业",
@@ -14195,7 +14225,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/国家大基金持股/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:40",
   "reassign_note_2026_10_19": "owner 指定新增：半导体/封测",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -14234,7 +14264,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品与服务是集成电路封装、测试及相关先进封装加工，处于芯片制造后道，不是芯片设计、晶圆代工或封装材料供应。iFinD二〇二五年集成电路封装收入约一百七十二点一一亿元，占营业收入约百分之九十九点九八；年报审计主营口径另列封装收入一百六十八点二二亿元、占百分之九十七点七二，两者统计范围不同但均证明封测为绝对主业，不能混用造成虚假差异。公司收入结构足以支持核心定级，客户芯片类型不改变公司自身产业位置。旧标签若把其归入芯片设计、半导体设备、材料或把全部先进封装概念延伸为自研芯片，均应统一纠正为封装测试。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "002186": {
   "business_summary": "主营餐饮业",
@@ -14721,7 +14753,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/汽车芯片/WiFi 6",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:40",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -14759,7 +14791,9 @@
    ],
    "verdict": "核心",
    "reason": "公司半导体板块的真实业务为存储模组及相关存储产品销售，包括固态硬盘、嵌入式存储等应用形态，不属于NAND或DRAM晶圆设计制造，也不能因产品含存储芯片便自称芯片设计企业。iFinD二〇二五年半导体存储收入十点九八亿元，占营业收入百分之八十九点八一，已成为收入和经营的绝对主体，故核心定级有主营和规模依据；其余汽车零部件、锂电等业务不应并入半导体收入。模组中采购的存储颗粒、主控等器件仍须与自研产品区分，年报未单列芯片设计收入即不能虚构。旧标签若写存储芯片设计、晶圆制造或泛化为半导体全链条，应纠正为存储模组与系统。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "002214": {
   "business_summary": "",
@@ -16136,13 +16170,13 @@
   "business_summary": "主营电气机械和器材制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "家电零部件Ⅱ",
   "name": "禾盛新材",
   "primary_source": "legacy",
   "sector": "电气机械和器材制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:32:05"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002291": {
   "business_summary": "主营互联网和相关服务",
@@ -16886,7 +16920,7 @@
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/ETC/数字乡村",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_desc": {
    "数据要素_交通数据": "汇聚车辆、路况、客流、停车或港航数据并提供平台、分析、运营服务；纯ETC、雷达、路侧设备等上游感知硬件不按交通数据产品处理。"
   },
@@ -16905,7 +16939,9 @@
    "url": "http://www.wantong-tech.net/detail/21_2165",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "002332": {
   "business_summary": "主营医药制造业",
@@ -17025,7 +17061,7 @@
   "primary_source": "legacy",
   "sector": "仪器仪表制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_desc": {
    "半导体股权与产业投资": "实际持有半导体企业股权或基金份额，须与自身经营业务区分。"
   },
@@ -17064,7 +17100,9 @@
    "verdict": "相关",
    "reason": "二次复核认为初审将公司整体摘除过度。公司2025年收入仍来自光电测控仪器、光栅编码器及复合材料，本地分部复算分别为3.0050亿元、1.6888亿元和3.0510亿元，占总收入7.9964亿元的37.58%、21.12%和38.15%；未见公司自身半导体精密部件形成可独立确认的收入，超光滑特种反射元件仍处研制阶段，半导体核心光学、机械部组件及光栅尺属于2026年能力建设、验证和订单目标，因此不能恢复半导体设备前道或设备核心零部件产品标签。另一方面，2025年年报明确披露公司参股长光辰芯，后者主营光电芯片及传感器，2025年实现收入8.5651亿元、净利润2.9314亿元，构成真实的半导体股权与产业投资关系；参股公司收入不得并入奥普光电营业收入，也不据此把奥普光电自身定为核心。综合自身产品边界与参股证据，建议由摘除改为相关，仅保留半导体股权与产业投资标签。",
    "borderline_review": "2026-10-27二次复核修正"
-  }
+  },
+  "category": "军工",
+  "concept": "军工电子Ⅱ"
  },
  "002339": {
   "business_summary": "主营电气机械和器材制造业",
@@ -17178,13 +17216,13 @@
   "business_summary": "主营商务服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "一般零售",
   "name": "海宁皮城",
   "primary_source": "legacy",
   "sector": "商务服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002345": {
   "business_summary": "主营文教、工美、体育和娱乐用品制造业",
@@ -18661,8 +18699,10 @@
   "primary_source": "legacy",
   "sector": "汽车零部件/长安汽车概念/新能源汽车/机器人概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-24 21:00:00",
-  "tag_removed_20261024": "超节点/昇腾部件伙伴（实际主营：传动轴）"
+  "updated_at": "2026-11-29 15:07:40",
+  "tag_removed_20261024": "超节点/昇腾部件伙伴（实际主营：传动轴）",
+  "category": "汽车",
+  "concept": "汽车零部件"
  },
  "002407": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -18732,7 +18772,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/国家大基金持股/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_note": "剔除存储标签：前驱体/电子特气材料商口径（供存储厂但非存储厂）",
   "tag_evidence": "text",
   "tag_verdict": "相关",
@@ -18831,7 +18871,9 @@
    "reason": "公司实际生产硅微粉等功能粉体，可用于覆铜板和电子封装树脂体系，具备真实PCB材料应用，但同一产品也服务半导体封装等下游，不能全部归入PCB。2025年硅微粉收入2.8824亿元，约占营业收入86.14亿元的3.35%；半导体化学材料21.1076亿元、光刻胶及配套19.5966亿元、电子特气4.1737亿元、LNG板材23.7044亿元构成其他主要混合收入，硅微粉虽单列金额，却未按覆铜板与封装用途进一步拆分。考虑直接材料真实、收入占比不高且下游混合，定级为相关。旧“硅微粉”可保留实质，但应规范为填料-硅微粉与功能粉体，并纠正以公司整体电子材料收入证明PCB核心地位的做法。"
   },
   "role": "中军",
-  "role_reason": "电子材料平台（前驱体/电子特气/面板光刻胶），总市值约400亿"
+  "role_reason": "电子材料平台（前驱体/电子特气/面板光刻胶），总市值约400亿",
+  "category": "半导体",
+  "concept": "半导体"
  },
  "002410": {
   "business_summary": "主营软件和信息技术服务业",
@@ -20670,13 +20712,13 @@
   "business_summary": "主营装卸搬运和仓储业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "物流",
   "name": "恒基达鑫",
   "primary_source": "legacy",
   "sector": "装卸搬运和仓储业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002493": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -22132,13 +22174,13 @@
   "business_summary": "主营批发业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "综合Ⅱ",
   "name": "群兴玩具",
   "primary_source": "legacy",
   "sector": "批发业",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:15:16"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002576": {
   "business_summary": "主营电气机械和器材制造业",
@@ -23112,13 +23154,13 @@
   "business_summary": "木地板及定制家具等大家居产品的研发、生产和销售；石墨烯制备设备的研发、生产和销售，以及石墨烯等新材料相关产品的应用推广。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "家居用品",
   "name": "德尔未来",
   "primary_source": "legacy",
   "sector": "家居用品/石墨烯/长三角一体化/柔性屏(折叠屏)",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:05"
  },
  "002632": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -23181,7 +23223,7 @@
   "primary_source": "legacy",
   "sector": "元件/PCB概念/2025年报预增/医疗器械概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:05",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -23236,7 +23278,9 @@
    ],
    "verdict": "核心",
    "reason": "公司形成电子级玻纤布、覆铜板及PCB的实际产业链，覆铜板含半固化片，电子布既保障自用也有销售，PCB则是独立下游产品，三类均有经营证据。2025年覆铜板及相关产品收入41.2092亿元，占营业收入44.8024亿元的约91.98%；PCB收入1.1061亿元、占约2.47%，医疗器械和医药等其余业务不能纳入PCB。电子布未单列收入，不能把覆铜板收入重复解释为电子布外销收入，也不能把全部产品宣称为AI高速板。覆铜板占绝对主导，定级为核心。旧“电子布”并非虚假但严重遗漏主业，应补为覆铜板与粘结片、电子布与玻纤材料及通用刚性板，且不使用未经证实的高频高速或服务器标签。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "002637": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -23324,7 +23368,7 @@
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_desc": {
    "数据要素_数据存储": "IDC、云存储、存储阵列、容灾和备份等数据承载基础设施，按机柜、云资源、软硬件或项目收费；数据库软件单列为“数据库”，数据运营单列为“数据运营”。"
   },
@@ -23343,7 +23387,9 @@
    "url": "https://static.cninfo.com.cn/finalpage/2026-03-28/1225043883.PDF",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "002643": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -23989,13 +24035,13 @@
   "business_summary": "主营纺织服装、服饰业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "服装家纺",
   "name": "乔治白",
   "primary_source": "legacy",
   "sector": "纺织服装、服饰业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002688": {
   "business_summary": "主营医药制造业",
@@ -24619,13 +24665,13 @@
   "business_summary": "智慧矿山业务、防爆电气业务、电力设备业务、驱动设备业务、算力服务业务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "专用设备",
   "name": "电光科技",
   "primary_source": "legacy",
   "sector": "专用设备/算力租赁/电力物联网",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002732": {
   "business_summary": "主营食品制造业",
@@ -25043,7 +25089,7 @@
   "primary_source": "legacy",
   "sector": "算力租赁/东数西算",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 10:49:00",
+  "updated_at": "2026-11-29 15:07:40",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -25090,7 +25136,9 @@
    ],
    "verdict": "核心",
    "reason": "子公司唯一网络实际运营自建及租用数据中心，并提供公有云、私有云、混合云、云联网、云管理和自动化运维服务，兼有80余个边缘节点，不是仅有家具装备或普通系统集成。2025年IDC及云计算收入19.66亿元、同比增长29.79%，占总营收57.62%，首次超过传统专用设备成为第一大收入来源，已形成规模化持续经营，故由相关升级为核心，并用IDC及多云管理标签替代笼统IaaS。"
-  }
+  },
+  "category": "机器人",
+  "concept": "专用设备"
  },
  "002758": {
   "business_summary": "主营批发业",
@@ -25462,13 +25510,13 @@
   "business_summary": "主营非金属矿物制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "地产",
+  "concept": "装修建材",
   "name": "万里石",
   "primary_source": "legacy",
   "sector": "非金属矿物制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002786": {
   "business_summary": "以精密模具及结构件为基石，聚焦先进半导体装备领域，为客户提供从研发设计到量产的一站式制造服务。",
@@ -25486,13 +25534,13 @@
   "business_summary": "包装产品的研发、生产及销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "包装印刷",
   "name": "华源控股",
   "primary_source": "legacy",
   "sector": "包装印刷/液冷服务器/芯片概念/锂电池概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002788": {
   "business_summary": "主营批发业",
@@ -26338,7 +26386,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/液冷服务器/中国AI 50/英伟达概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:07:40",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -26349,7 +26397,9 @@
   "category1": "液冷",
   "concept1": "快换接头",
   "category2": "超节点",
-  "concept2": "液冷散热"
+  "concept2": "液冷散热",
+  "category": "机器人",
+  "concept": "专用设备"
  },
  "002838": {
   "business_summary": "主营橡胶和塑料制品业",
@@ -26566,7 +26616,7 @@
   "primary_source": "legacy",
   "sector": "电池/PEEK材料/减速器/人形机器人",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 09:30:00",
+  "updated_at": "2026-11-29 15:07:40",
   "tag_evidence": "text",
   "tag_verdict": "已摘牌",
   "concept_reason": {
@@ -26595,7 +26645,9 @@
    "verdict": "摘除",
    "category_verdicts": {},
    "reason": "公司主业仍是锂电池精密结构件，机器人方向布局减速器旋转关节、丝杠直线关节和灵巧手，但2025年谐波减速器仍处样品测试验证阶段，尚无充分量产、订单或收入支撑。按仅研发送样退出的统一口径摘除，避免把技术布局当作已落地业务。"
-  }
+  },
+  "category": "电池",
+  "concept": "电池"
  },
  "002851": {
   "business_summary": "主营其他电源设备Ⅱ",
@@ -26605,14 +26657,16 @@
   "primary_source": "legacy",
   "sector": "其他电源设备Ⅱ/第三代半导体/中国AI 50/数据中心",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:08:05",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
    "高压直流电源HVDC": "麦格米特：电源产品"
   },
   "category1": "电力",
-  "concept1": "高压直流电源HVDC"
+  "concept1": "高压直流电源HVDC",
+  "category": "电力",
+  "concept": "其他电源设备Ⅱ"
  },
  "002852": {
   "business_summary": "主营农副食品加工业",
@@ -26686,13 +26740,13 @@
   "business_summary": "电子封装材料和电子级薄膜材料的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "消费电子",
+  "concept": "其他电子Ⅱ",
   "name": "洁美科技",
   "primary_source": "legacy",
   "sector": "其他电子Ⅱ/消费电子概念/超导概念/PET铜箔",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:05",
   "pcb_audited_at": "2026-10-27",
   "pcb_evidence": {
    "title": "洁美科技：2025年年度报告",
@@ -27549,13 +27603,13 @@
   "business_summary": "数控磨削设备、拉削设备及智能装备的研发、生产、销售与服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "通用设备",
   "name": "宇环数控",
   "primary_source": "legacy",
   "sector": "通用设备/工业母机/富士康概念/苹果概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:05"
  },
  "002905": {
   "business_summary": "主营广播、电视、电影和录音制作业",
@@ -28144,13 +28198,13 @@
   "business_summary": "主营装卸搬运和仓储业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "物流",
   "name": "宏川智慧",
   "primary_source": "legacy",
   "sector": "装卸搬运和仓储业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:40"
  },
  "002931": {
   "business_summary": "园林机械零部件、汽车零部件和液压零部件的研发、生产和销售。",
@@ -28292,7 +28346,7 @@
   "primary_source": "legacy",
   "sector": "元件/同花顺果指数/PCB概念/共封装光学(CPO)",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:05",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'AI服务器相关|中军-PCB全球龙头' → 'AI服务器相关'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -28347,7 +28401,9 @@
    ],
    "verdict": "核心",
    "reason": "公司研发、设计和制造各类印制电路板，真实产品包括FPC、刚挠结合板、HDI及高多层板，并覆盖通讯、消费电子、计算机、汽车和服务器等应用，属于全品类PCB规模制造商。2025年通讯用板收入254.3674亿元、占64.98%，消费电子及计算机用板112.8697亿元、占28.83%，汽车、服务器用板及其他用板21.1885亿元、占5.41%，印制电路板合计占99.2223%。通讯板包含大量手机等非服务器产品，最后一大类又混合汽车和其他用途，不能全部认作AI服务器收入。基于PCB绝对主业定级为核心。旧“AI服务器相关”不能概括公司产品结构，应改为高多层与服务器板、HDI及FPC与刚挠结合，并保留混合下游口径。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "002939": {
   "business_summary": "主营资本市场服务",
@@ -28826,7 +28882,7 @@
   "primary_source": "legacy",
   "sector": "化学制品/氟化工概念/有机硅概念/天然气",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:05",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -28864,19 +28920,21 @@
    ],
    "verdict": "相关",
    "reason": "公司真实半导体相关产品包括电子特种气体及电子化学品，可服务晶圆制造和电子工业的清洗、刻蚀、沉积等场景；其大宗氧氮氩、氢气等气体则广泛服务多个行业，不能整体映射为半导体材料。iFinD二〇二五年电子特气及电子化学品收入约零点六八九亿元，占营业收入百分之四点一四，大宗气体收入七点九一亿元，占百分之四十七点五三，显示电子类业务已有收入但占比仍低，且分部还可能含非半导体电子应用。基于真实产品与已确认收入保留标签，但定为相关而非核心，待半导体收入和占比显著提升再调整。旧标签若把公司全部气体业务列为半导体核心、混淆电子特气与大宗气体或误写设备制造，应纠正为电子特气与湿化学品。"
-  }
+  },
+  "category": "化工",
+  "concept": "化学制品"
  },
  "002972": {
   "business_summary": "围绕轨道交通领域提供产品、服务和系统解决方案。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "军工",
+  "concept": "轨交设备Ⅱ",
   "name": "科安达",
   "primary_source": "legacy",
   "sector": "轨交设备Ⅱ/高铁/专精特新/粤港澳大湾区",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "002973": {
   "business_summary": "主营公共设施管理业",
@@ -29179,7 +29237,7 @@
   "primary_source": "legacy",
   "sector": "有色金属冶炼和压延加工业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 09:30:00",
+  "updated_at": "2026-11-29 15:07:41",
   "robot_physicalai_verdicts": {},
   "robot_physicalai_audited_at": "2026-10-27",
   "robot_physicalai_evidence": {
@@ -29201,7 +29259,9 @@
    "verdict": "摘除",
    "category_verdicts": {},
    "reason": "公司现有产品主要是汽车轻量化、建筑及工业铝型材。2025年仅提出加强机器人等新兴领域材料研发、为进入新领域创造条件，未披露具体机器人结构件产品、订单或量产交付；研发方向不能直接等同于机器人业务和商业化收入，故摘除原结构件标签。"
-  }
+  },
+  "category": "有色金属",
+  "concept": "工业金属"
  },
  "002989": {
   "business_summary": "国内领先的精装修服务提供商",
@@ -29467,7 +29527,7 @@
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:05",
   "concept_desc": {
    "数据要素_教育数据": "围绕教学、考务、课堂质量和产业需求形成教育数据库、诊断及分析服务；须有明确教育数据产品，不把一般教育信息化或系统安全组件混入。"
   },
@@ -29486,7 +29546,9 @@
    "url": "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-04-29/19917dfc-97c1-477c-a9f1-85880ace76cc.PDF",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "003006": {
   "business_summary": "主营造纸和纸制品业",
@@ -29837,7 +29899,7 @@
   "primary_source": "legacy",
   "sector": "半导体/芯片概念/汽车电子/传感器",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:41",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -29884,7 +29946,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括半导体硅棒、硅片以及功率芯片和器件，前者属于上游硅材料，后者对应功率半导体设计或器件业务，不能笼统写成存储芯片或晶圆代工。iFinD二〇二五年硅片收入二点二五亿元，占营业收入百分之五十二点四八，硅棒收入零点五五六亿元，占百分之十二点九七，功率芯片及器件收入一点四零六亿元，占百分之三十二点七八，三类业务合计构成主要收入，核心定级有直接数据支持。功率器件与硅材料虽存在产业链协同，仍须分别保留产品和收入边界，不能把全部硅片用途再扩张为其他芯片设计。旧标签若仅保留材料而遗漏功率业务，或误标晶圆制造、存储设计，应按两类真实标签纠正。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "003027": {
   "business_summary": "主营生态保护和环境治理业",
@@ -30203,13 +30267,13 @@
   "business_summary": "高端纺织机械装备的研发和制造。(电子布纺织机)",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "专用设备",
   "name": "泰坦股份",
   "primary_source": "legacy",
   "sector": "专用设备/固态电池/锂电池概念/新型工业化",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:05"
  },
  "003037": {
   "business_summary": "主营地下管网",
@@ -31400,13 +31464,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "软件开发",
   "name": "天源迪科",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300048": {
   "business_summary": "主营电气机械和器材制造业",
@@ -32230,7 +32294,7 @@
   "primary_source": "legacy",
   "sector": "软件开发/华为鲲鹏/数据确权/信创",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:06",
   "dataelement_verdict": "边缘",
   "concept_reason": {
    "金融IT": "主营：金融信息技术；与本标签一致"
@@ -32253,7 +32317,9 @@
     "数据要素_其他行业数据"
    ],
    "reason": "金融软件、数据中台为银行处理业务数据并按软件和设备交付，征信逻辑主要来自联营及参股机构。上市公司自身未见独立征信数据主产品，且其他业务占比较大，严格口径下不再纳入数据要素。"
-  }
+  },
+  "category": "AI应用",
+  "concept": "软件开发"
  },
  "300086": {
   "business_summary": "主营医药制造业",
@@ -34024,13 +34090,13 @@
   "business_summary": "主营教育",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "教育",
   "name": "科德教育",
   "primary_source": "legacy",
   "sector": "教育",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:32:05"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300193": {
   "business_summary": "主营通用设备制造业",
@@ -36732,7 +36798,7 @@
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/华为欧拉/MLOps概念/ERP概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 10:49:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -36759,7 +36825,9 @@
    "new_pairs": [],
    "verdict": "摘除",
    "reason": "公司主营为金融科技、智能物联、智慧能源等软件技术服务与行业解决方案，交付方式主要包括研发项目整包、人力技术服务及软硬件项目。2025年披露的HopeOS数据中心AI版、云边协同操作系统、算力调度和私有云定制，本质是服务器操作系统及云基础设施建设配套，并非公司自营IaaS、通用PaaS或在线SaaS；云桌面和DeepSeek适配也不能单独证明云服务商业化。未见独立云计算产品收入或规模云客户证据，故摘除原SaaS标签。"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "300340": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -37558,13 +37626,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "软件开发",
   "name": "赢时胜",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300378": {
   "business_summary": "基于“领先的数据和智能方案提供商”的业务定位，运用数据和智能技术创新生产力，为客户与合作伙伴提供数智化综合解决方案。",
@@ -39620,13 +39688,13 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "自动化设备",
   "name": "田中精机",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300463": {
   "business_summary": "主营医药制造业",
@@ -40036,7 +40104,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/存储芯片/第三代半导体/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:41",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -40074,7 +40142,9 @@
    ],
    "verdict": "核心",
    "reason": "公司半导体板块真实产品为晶圆划片机、封测精密加工设备及相关核心零部件和耗材，直接用于封装前后晶圆切割与精密加工，产业位置明确。2025年半导体行业收入3.6187亿元，占总收入53.9926%，其中半导体精密加工设备收入3.5261亿元；煤矿安全监控业务收入3.0835亿元，半导体已成为最大收入板块，核心定级有实际经营规模支撑。边界上，煤矿安全监控及物联网业务不能并入半导体，零部件和耗材也不应与整机收入重复累加；划片设备属于后道加工，但旧“后道”过宽，不能由此延伸为全部封装设备供应商。此次纠错将旧“半导体设备-后道”精确改为白名单“半导体设备-划片与切割”，保留核心并收窄到真实产品。"
-  }
+  },
+  "category": "机器人",
+  "concept": "专用设备"
  },
  "300481": {
   "business_summary": "顺酐酸酐衍生物、功能材料中间体等精细化学品的研发、生产、销售。",
@@ -41679,7 +41749,7 @@
   "primary_source": "legacy",
   "sector": "通用设备/国家大基金持股/中芯国际概念/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -41717,7 +41787,9 @@
    ],
    "verdict": "核心",
    "reason": "公司半导体真实产品包括前道膜厚、OCD、电子束及缺陷检测等量测检测设备，已实现规模交付，后道ATE虽占比较低但不改变前道设备主业证据。2025年半导体业务收入13.1777亿元，占总收入39.3643%，显示业务收入17.5476亿元，新能源业务收入1.6883亿元；半导体在手订单25.33亿元，收入绝对规模和订单储备支持由相关上调为核心。边界上，显示检测与新能源检测收入不得并入半导体，前道量测检测与后道ATE也不能混为同一收入；在手订单是后续交付指标，不可当作2025年已实现收入。此次纠错将白名单外旧“半导体设备-测试设备”改为“半导体设备-量测与检测”，纠正设备类型及旧相关定级，同时保留三大业务的收入边界。"
-  }
+  },
+  "category": "机器人",
+  "concept": "通用设备"
  },
  "300568": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -42446,13 +42518,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "软件开发",
   "name": "诚迈科技",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300599": {
   "business_summary": "主营橡胶和塑料制品业",
@@ -42540,7 +42612,7 @@
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:41",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -42602,7 +42674,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品覆盖集成电路测试机、分选机、探针台及AOI设备，其中测试和分选产品已形成大规模销售，是明确的半导体后道测试装备供应商。2025年集成电路专用设备收入52.9154亿元，占总收入100%，其中测试机收入32.0297亿元，分选机收入15.6847亿元，主业集中度和收入规模均足以支持由旧边缘定级上调为核心。边界上，探针台和AOI虽真实存在，但本次主标签应匹配收入最大的测试机与分选机，不将全部设备收入重复拆成多个细分产品收入，也不能因后道属性泛化为所有封装设备。此次纠错删除白名单外旧“半导体设备-测试设备”和过宽的“半导体设备-后道”，统一规范为“半导体设备-测试机与分选机”，并纠正明显偏低的定级。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "300605": {
   "business_summary": "主营软件和信息技术服务业",
@@ -43876,13 +43950,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "软件开发",
   "name": "科蓝软件",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300664": {
   "business_summary": "主营生态保护和环境治理业",
@@ -43916,7 +43990,7 @@
   "primary_source": "legacy",
   "sector": "半导体/中芯国际概念/光刻机/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体材料|龙头-超高纯靶材龙头' → '半导体材料'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -43966,7 +44040,9 @@
    "reason": "公司真实产品是超高纯铝、钛、钽、铜等金属溅射靶材以及半导体设备精密零部件，分别服务晶圆制造PVD材料和装备核心部件环节，客户与量产经营基础明确。2025年超高纯靶材收入28.4993亿元，约占总收入46.0410亿元的61.90%；精密零部件收入10.8388亿元，约占23.54%，两项合计约85.44%，主业规模和集中度充分支持核心定级。边界上，靶材与零部件属于不同产业环节，不能把两项收入重复归为半导体材料，也不能因零部件用于设备就把公司改标为整机设备商。此次纠错将旧笼统“半导体材料”拆为“半导体材料-靶材与蒸镀材料”和“设备核心零部件”，保留核心并补回原标签遗漏的十亿元级零部件业务。"
   },
   "role": "中军",
-  "role_reason": "超高纯溅射靶材+半导体精密零部件，总市值约400亿，材料与零部件双卡位"
+  "role_reason": "超高纯溅射靶材+半导体精密零部件，总市值约400亿，材料与零部件双卡位",
+  "category": "半导体",
+  "concept": "半导体"
  },
  "300667": {
   "business_summary": "主营仪器仪表制造业",
@@ -44042,7 +44118,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/汽车芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "concept_note": "剔除存储标签：2026H1固态存储仅占营收0.56%，主业已转智慧视觉/端侧AI",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -44090,7 +44166,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括超高清解码、智慧视觉、端侧AI SoC、无线局域网芯片及固态存储控制器，属于多产品线集成电路设计企业。2025年集成电路收入17.9110亿元，占总收入100%；智能视频收入7.9976亿元，广电视频收入7.1307亿元，物联网收入1.9050亿元，固态存储收入0.4512亿元，主业纯度和芯片销售规模充分支持核心定级。边界上，固态存储控制器只负责存储设备控制与接口，不是NAND或DRAM存储晶圆，0.4512亿元也不能写成存储芯片制造收入；机顶盒和视觉终端应用不等于下游整机业务。此次纠错将过窄旧“端侧AI芯片”规范为“芯片设计-SoC与端侧AI”，并补充“芯片设计-存储主控与接口”，明确主控与存储介质差异。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "300673": {
   "business_summary": "主营农副食品加工业",
@@ -44352,7 +44430,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/共封装光学(CPO)/富士康概念/AI PC",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -44362,7 +44440,9 @@
   "category1": "液冷",
   "concept1": "热交换",
   "category2": "超节点",
-  "concept2": "液冷散热"
+  "concept2": "液冷散热",
+  "category": "化工",
+  "concept": "电子化学品Ⅱ"
  },
  "300685": {
   "business_summary": "主营医药制造业",
@@ -47223,13 +47303,13 @@
   "business_summary": "以功率控制电源、特种电源为代表的工业电源设备的研发、生产与销售以及新能源汽车充电桩/站的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "其他电源设备Ⅱ",
   "name": "英杰电气",
   "primary_source": "legacy",
   "sector": "其他电源设备Ⅱ/第三代半导体/芯片概念/专精特新",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300821": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -47626,13 +47706,13 @@
   "business_summary": "电子连接器及精密零组件的研发、生产及销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "消费电子",
+  "concept": "消费电子",
   "name": "胜蓝股份",
   "primary_source": "legacy",
   "sector": "消费电子/铜缆高速连接/富士康概念/液冷服务器",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:06"
  },
  "300844": {
   "business_summary": "主营专业技术服务业",
@@ -48077,13 +48157,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "通用设备",
   "name": "蓝盾光电",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300863": {
   "business_summary": "汽车线缆的研发、生产和销售。",
@@ -49139,13 +49219,13 @@
   "business_summary": "提供专业软件技术和解决方案服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "软件开发",
   "name": "法本信息",
   "primary_source": "legacy",
   "sector": "软件开发/华为盘古/ChatGPT概念/智谱AI",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "300926": {
   "business_summary": "主营汽车制造业",
@@ -52062,13 +52142,13 @@
   "business_summary": "通用汽油机及终端核心零部件的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "通用设备",
   "name": "瑜欣电子",
   "primary_source": "legacy",
   "sector": "通用设备/传感器/机器人概念/专精特新",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "301108": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -53032,7 +53112,7 @@
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/算力租赁/东数西算(算力)/数据中心(AIDC)",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:06",
   "concept_desc": {
    "数据要素_数据确权": "数据产权登记、确权与合规流通——版权登记、数字水印、人民数据体系。一句话：给数据「发证」的，确权是交易的前置条件。"
   },
@@ -53051,7 +53131,9 @@
    "url": "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=301178&id=11412299",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "301179": {
   "business_summary": "电力设计、系统集成和工程施工的开发、设计、服务。",
@@ -54134,7 +54216,7 @@
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/华为欧拉/华为昇腾/华为盘古",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -54145,7 +54227,9 @@
   "category1": "金融",
   "concept1": "金融IT",
   "category2": "超节点",
-  "concept2": "昇腾部件伙伴"
+  "concept2": "昇腾部件伙伴",
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "301237": {
   "business_summary": "主营橡胶和塑料制品业",
@@ -54342,13 +54426,13 @@
   "business_summary": "主营生态保护和环境治理业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "电力",
+  "concept": "环境治理",
   "name": "艾布鲁",
   "primary_source": "legacy",
   "sector": "生态保护和环境治理业",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:32:05"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "301260": {
   "business_summary": "外销型新能源园林机械生产商，割草机、清洗机等产品在北美有较高市占率",
@@ -56446,13 +56530,13 @@
   "business_summary": "主营通用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "专用设备",
   "name": "汇成真空",
   "primary_source": "legacy",
   "sector": "通用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:24:46"
+  "updated_at": "2026-11-29 15:08:06"
  },
  "301393": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -59818,13 +59902,13 @@
   "business_summary": "主营仪器仪表制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "光学光电子",
   "name": "凤凰光学",
   "primary_source": "legacy",
   "sector": "仪器仪表制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "600072": {
   "business_summary": "主营土木工程建筑业",
@@ -60009,13 +60093,13 @@
   "business_summary": "主营资本市场服务",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "金融",
+  "concept": "证券Ⅱ",
   "name": "湘财股份",
   "primary_source": "legacy",
   "sector": "资本市场服务",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "600096": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -60378,13 +60462,13 @@
   "business_summary": "粉末冶金新材料研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "通用设备",
   "name": "东睦股份",
   "primary_source": "legacy",
   "sector": "通用设备/人形机器人/减速器",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:41"
  },
  "600115": {
   "business_summary": "主营航空运输业",
@@ -61350,7 +61434,7 @@
   "primary_source": "legacy",
   "sector": "元件/PCB概念/共封装光学(CPO)/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:06",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'硅微粉|覆铜板|中军-覆铜板全球龙头' → '硅微粉|覆铜板'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -61399,7 +61483,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实主营是覆铜板、粘结片和印制线路板，覆铜板产品包括半固化片、绝缘层压板、金属基覆铜箔板和涂树脂铜箔等，直接服务高多层、服务器及高算力PCB，并非硅微粉生产企业。2025年覆铜板和粘结片收入177.7410亿元、占62.5163%，印制线路板收入91.4401亿元、占32.1620%，两项合计约94.68%；废弃资源综合利用、其他业务和房地产收入均有独立口径，不得混入PCB产业链。如此高的直接收入占比明确支持核心定级。旧“硅微粉”与公司主营产品不符，现纠正为覆铜板与粘结片，并补充年报已有真实收入的印制线路板及高多层服务器板方向，不能把上游填料标签错误贴在覆铜板龙头身上。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "600184": {
   "business_summary": "主营专用设备制造业",
@@ -61701,7 +61787,7 @@
   "primary_source": "legacy",
   "sector": "半导体/光纤概念/国家大基金持股/稀土永磁",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:41",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -61739,7 +61825,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实半导体相关产品是高纯金属及合金溅射靶材等集成电路用薄膜材料，用于晶圆制造薄膜沉积环节；稀土材料、红外光学、生物医用材料和贵金属业务不能因同属新材料板块就全部计为半导体。2025年薄膜材料收入22.8763亿元，约占总收入95.4213亿元的23.97%，已形成较大规模；电子新材料分部收入75.4018亿元、占79.02%，但该分部还含铂族等混合业务，不能把75.4018亿元全部视为靶材收入。稀土金属冶炼收入19.1406亿元亦须单独排除。基于薄膜材料的真实产品和显著收入规模，列核心而非仅相关。旧“半导体材料”过宽，按白名单纠正为“半导体材料-靶材与蒸镀材料”，并纠正把稀土或全部电子新材料混入半导体的口径。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "600207": {
   "business_summary": "光伏玻璃、浮法玻璃、药用玻璃及管道天然气业务。",
@@ -62223,7 +62311,7 @@
   "primary_source": "legacy",
   "sector": "房地产业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:41",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -62261,7 +62349,9 @@
    ],
    "verdict": "相关",
    "reason": "收购已经实际落地，不再是拟收购预期：公司通过增资及股权转让取得数渡科技控制权，数渡科技自2025年9月30日纳入合并报表，第四季度实现PCIe Gen5 Switch芯片SD85104量产。2025年10月至12月芯片、IP及相关技术服务收入0.4568亿元，数字科技分部占总收入4.6326亿元的9.8610%；房地产销售和物业出租合计仍占约90.08%，且芯片收入仅并表一个季度并混合IP及服务，不能全部算作芯片销售。数渡产品是PCIe高速互连交换芯片，并非执行AI训练推理的GPU或算力处理器，因此按真实互连属性列“芯片设计-存储主控与接口”，基于量产和收入已落地但占比较低定相关。旧“算力芯片”产品类型不准确，也不能继续以收购未落地为由摘除，本次予以纠正。"
-  }
+  },
+  "category": "地产",
+  "concept": "房地产开发"
  },
  "600248": {
   "business_summary": "主营土木工程建筑业",
@@ -65061,7 +65151,7 @@
   "primary_source": "legacy",
   "sector": "半导体/汽车芯片/国家大基金持股/MCU芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:42",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -65108,7 +65198,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实业务覆盖硅基集成电路、分立器件以及SiC、GaN等化合物半导体器件的设计、制造和封装，拥有晶圆制造及封装产线，属于典型IDM；功率器件是重要组成，但不能概括全部集成电路和LED业务。2025年分立器件收入63.7942亿元，占总收入130.5157亿元的48.88%；集成电路49.2354亿元，占37.72%；发光二极管7.6522亿元，占5.86%，其他业务4.9463亿元。电子元器件分部占96.21%，设计制造主业规模明确，故列核心。各分部是宽口径，不能将全部分立器件或集成电路收入都认定为SiC功率产品。旧“功率半导体”忽略IDM属性且容易过窄，纠正并补充为“芯片设计-功率半导体”和“晶圆制造与IDM”，保留LED及集成电路收入不可混算的边界。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "600461": {
   "business_summary": "主营水的生产和供应业",
@@ -66099,7 +66191,7 @@
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:42",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -66137,7 +66229,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括半导体塑封压机、切筋成型系统、电子塑封模具、自动封装系统及精密备件，直接用于集成电路后道封装，不是泛指专用设备或仅提供模具的潜在外协企业。2025年半导体封装模具及设备行业收入3.0729亿元，占总收入约3.7852亿元的81.1829%；其中塑封压机1.5619亿元、T/F系统0.6511亿元、电子塑封模具0.5561亿元。塑料异型材模具收入0.2893亿元和其他业务必须排除在半导体口径之外。半导体封装设备及模具已形成占主导的规模收入，核心定级明确。旧“半导体设备-封装设备”与白名单同义但缺少产品和混合收入边界，本次规范保留该概念，并纠正把塑料模具等其他专用设备收入一并计入半导体设备的做法。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "600521": {
   "business_summary": "主营医药制造业",
@@ -66345,13 +66439,13 @@
   "business_summary": "主营IT服务Ⅱ",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ",
   "name": "中国软件",
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/华为欧拉/电子身份证/智慧政务",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:06"
  },
  "600538": {
   "business_summary": "主营批发业",
@@ -66824,13 +66918,13 @@
   "business_summary": "主营造纸和纸制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
+  "category": "大消费",
   "concept": "",
   "name": "山鹰国际",
   "primary_source": "legacy",
   "sector": "造纸和纸制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:09:52"
  },
  "600569": {
   "business_summary": "主营黑色金属冶炼和压延加工业",
@@ -66866,13 +66960,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ",
   "name": "信雅达",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:42"
  },
  "600572": {
   "business_summary": "主营医药制造业",
@@ -67089,7 +67183,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:42",
   "cleanup_note_2026_10_19": "去掉分层标签：'封测|中军-封测全球前三' → '封测'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -67128,7 +67222,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实业务是为集成电路和分立器件提供封装设计、晶圆中测、芯片封装、成品测试、认证及配送等一站式芯片成品制造服务，涵盖传统封装和先进封装，并不等同于存储芯片设计或晶圆代工。2025年芯片封测收入387.1419亿元，占总收入388.7130亿元的99.5957%，其他业务收入仅1.5716亿元，封测是绝对主业且规模明确，核心定级没有歧义。芯片封测分部为综合口径，不能进一步把其中全部收入归入先进封装、HBM或存储封测，也不能依据下游应用想象追加算力芯片标签。旧“封测”方向正确但不符合白名单标准名称，纠正为“封装测试”，并明确公司的产业位置是封装测试代工服务，而非芯片产品设计、晶圆制造或存储模组销售。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "600585": {
   "business_summary": "主营非金属矿物制品业",
@@ -67655,7 +67751,7 @@
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 10:49:00",
+  "updated_at": "2026-11-29 15:08:06",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'国资云|龙头-上海国资云' → '国资云'",
   "concept_desc": {
    "数据要素_数据存储": "IDC、云存储、存储阵列、容灾和备份等数据承载基础设施，按机柜、云资源、软硬件或项目收费；数据库软件单列为“数据库”，数据运营单列为“数据运营”。",
@@ -67723,7 +67819,9 @@
    ],
    "verdict": "核心",
    "reason": "公司云计算大数据板块2025年收入28.79亿元，约占主营收入45%，直接经营IDC、IaaS和算力业务，并持续建设运营上海市级及区级政务云。公司还拥有自主云管平台，提供建云、迁移、代管、运维等MSP服务，政务云服务范围覆盖上海超过三分之一行政区。云资源转售不作为保留依据，依据自营基础设施、真实云管和持续运营项目，将国资云泛标签纠错为三类具体能力并升级核心。"
-  }
+  },
+  "category": "AI应用",
+  "concept": "软件开发"
  },
  "600603": {
   "business_summary": "主营铁路运输业",
@@ -68205,7 +68303,7 @@
   "primary_source": "legacy",
   "sector": "半导体/第三代半导体/存储芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -68244,7 +68342,9 @@
    "verdict": "核心",
    "reason": "公司旗下凯世通真实研发、制造12英寸离子注入机，覆盖低能大束流、超低温、高能等机型，2025年交付十多台且验收超过15台，已从样机研发进入规模交付，不是依靠半导体产业基金或园区投资贴标签。2025年营业收入18.518218亿元，其中专用设备制造收入3.483104亿元，占18.81%；铋材料销售13.197759亿元，占71.27%，房产销售1.247720亿元，占6.74%。混合收入边界必须保留，铋材料、房产及服务收入不得并入半导体设备。离子注入设备已形成数亿元收入和实际客户验收，维持核心及半导体设备-离子注入概念；初审总收入18.5173亿元更正为18.518218亿元，交付与验收数字仅作年报事实复核，不伪装为iFinD字段。",
    "borderline_review": "2026-10-27二次复核修正"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "600642": {
   "business_summary": "主营电力、热力生产和供应业",
@@ -70536,13 +70636,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ",
   "name": "浙大网新",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-06-17 12:32:05"
+  "updated_at": "2026-11-29 15:08:06"
  },
  "600798": {
   "business_summary": "水路货物运输业务、收费公路运营业务。",
@@ -74167,7 +74267,7 @@
   "primary_source": "legacy",
   "sector": "专业工程/中芯国际概念/存储芯片/柔性屏(折叠屏)",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -74205,7 +74305,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实业务是为高科技产业建厂和技改提供洁净室系统集成、机电工艺系统、二次配及运维服务，具备集成电路制造、晶圆制造、封装测试、半导体设备和材料等项目经验，属于厂务工程而非工艺设备制造。2025年半导体及泛半导体行业收入28.7202亿元，占总收入约41.3325亿元的69.4858%，已形成主要收入来源；新型显示收入5.3672亿元、其他电子3.5520亿元、食品药品大健康2.3138亿元应分别排除。还需注意“半导体及泛半导体”口径包含太阳能电池片等泛半导体项目，因此69.4858%是相关业务上限，不能全部视为纯集成电路收入。基于高占比和真实规模项目列核心。旧“半导体洁净室”按白名单规范为“洁净室与厂务工程”，同时保留泛半导体混合边界。"
-  }
+  },
+  "category": "地产",
+  "concept": "专业工程"
  },
  "601136": {
   "business_summary": "主营资本市场服务",
@@ -75275,13 +75377,13 @@
   "business_summary": "主营其他金融业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "软件开发",
   "name": "大智慧",
   "primary_source": "legacy",
   "sector": "其他金融业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:42"
  },
  "601528": {
   "business_summary": "主营货币金融服务",
@@ -76272,13 +76374,13 @@
   "business_summary": "主营土木工程建筑业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "地产",
+  "concept": "房屋建设Ⅱ",
   "name": "宁波建工",
   "primary_source": "legacy",
   "sector": "土木工程建筑业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:42"
  },
  "601798": {
   "business_summary": "主营专用设备制造业",
@@ -77582,7 +77684,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/PCB概念/先进封装/5G",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:09:52",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'环氧树脂|覆铜板|龙头-环氧树脂龙头' → '环氧树脂|覆铜板'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -77631,7 +77733,8 @@
    ],
    "verdict": "核心",
    "reason": "公司真实主营为电子级环氧树脂和覆铜板两大类产品，环氧树脂是覆铜板基材体系的重要组成，覆铜板及半固化片则直接用于PCB制造，产业链位置清晰。2025年环氧树脂收入19.6147亿元、占营业收入63.7612%，覆铜板及半固化片收入10.8216亿元、占35.1776%，其他业务0.3265亿元、占1.0612%；环氧树脂虽然也可用于涂料、复合材料和土木工程，不能把全部环氧收入都解释为PCB专用，但公司电子级定位及覆铜板自有业务提供了直接证据。两类产品合计构成几乎全部营业收入，核心定级充分；旧“环氧树脂”保留并补充被遗漏的覆铜板与粘结片标签，同时说明混合下游收入边界。"
-  }
+  },
+  "category": "半导体"
  },
  "603004": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -77707,7 +77810,7 @@
   "primary_source": "legacy",
   "sector": "汽车零部件/汽车热管理/人形机器人/特斯拉概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 09:30:00",
+  "updated_at": "2026-11-29 15:07:42",
   "robot_physicalai_verdicts": {},
   "robot_physicalai_audited_at": "2026-10-27",
   "robot_physicalai_evidence": {
@@ -77729,7 +77832,9 @@
    "verdict": "摘除",
    "category_verdicts": {},
    "reason": "公司虽已布局行星滚柱、滚珠、梯形丝杠并建设昆山、泰国产能，但截至2026年公开披露，人形机器人丝杠仍处样件阶段，未获正式定点、未形成收入。汽车底盘零部件主业和产能建设不能替代机器人客户交付，现有证据仅支持研发及产业化预期，原相关标签证据不足，故摘除。"
-  }
+  },
+  "category": "汽车",
+  "concept": "汽车零部件"
  },
  "603010": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -78179,13 +78284,13 @@
   "business_summary": "主营橡胶和塑料制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "化工",
+  "concept": "橡胶",
   "name": "三维股份",
   "primary_source": "legacy",
   "sector": "橡胶和塑料制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:42"
  },
  "603035": {
   "business_summary": "主营其他",
@@ -78244,13 +78349,13 @@
   "business_summary": "主营装饰复合材料和水处理设备，在饰边条领域市占率领先",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "地产",
+  "concept": "装修建材",
   "name": "华立股份",
   "primary_source": "legacy",
   "sector": "装修建材/净水概念/鸿蒙概念/智能家居",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:42"
  },
  "603039": {
   "business_summary": "协同管理和移动办公软件产品的研发、销售及相关技术服务。",
@@ -78382,13 +78487,13 @@
   "business_summary": "低压电接触材料销售额国内第一",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "有色金属",
+  "concept": "金属新材料",
   "name": "福达合金",
   "primary_source": "legacy",
   "sector": "电网设备/5G/汽车电子/智能电网",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:42"
  },
  "603048": {
   "business_summary": "汽车精密零部件产品的研发、生产和销售业务。",
@@ -78554,7 +78659,7 @@
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:42",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -78592,7 +78697,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品是EXCEED、SUMMIT、COLLIE等系列半导体芯片测试分选机，主要完成芯片测试后的自动分选、搬运和测试环境配套，属于后道测试专用设备，而非晶圆检测量测设备。2025年测试分选机收入6.3285亿元，占总收入约6.9820亿元的90.64%；备品备件收入0.6317亿元，占9.05%，半导体设备制造分部整体占99.6914%，其他业务仅0.0215亿元。测试分选机具有明确产品、绝对主业占比和规模收入，故列核心；备件虽与设备相关，也不能虚构为额外整机收入。旧“半导体设备-测试设备”范围过宽且不是白名单标准概念，纠正为“半导体设备-测试机与分选机”，不再使用容易与探针台、量检测设备混淆的笼统测试设备标签。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "603062": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -78681,7 +78788,7 @@
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:42",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -78723,7 +78830,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实主营是Fabless无线通讯集成电路芯片研发与销售，产品包括Wi-Fi、蓝牙数传、5.8GHz、ETC、通用无线和无线音频芯片，并提供集成MCU的无线连接SoC；其本质是无线射频与通信芯片，不是独立的AI训练或通用端侧算力芯片企业。2025年集成电路产品收入9.1785亿元，占100%，其中无线数传类7.5088亿元、占81.81%，无线音频类1.6696亿元、占18.19%，芯片设计主业明确，故由旧相关提升为核心。年报虽披露围绕端侧AI场景加强方案落地，但没有单列端侧AI芯片收入，不能把全部无线芯片改算为AI芯片。旧两个“端侧AI芯片”标签存在重复、大小写不一和产品类型泛化，统一纠正为“芯片设计-射频与通信芯片”，并保留AI场景不等于独立收入的边界。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "603069": {
   "business_summary": "主营道路运输业",
@@ -79188,13 +79297,13 @@
   "business_summary": "铝制板翅式换热器及其相关产品的研发、设计、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "通用设备",
   "name": "宏盛股份",
   "primary_source": "legacy",
   "sector": "通用设备/液冷服务器/新能源汽车",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:06"
  },
  "603091": {
   "business_summary": "主营造纸和纸制品业",
@@ -79767,7 +79876,7 @@
   "primary_source": "legacy",
   "sector": "金属新材料/PCB概念/PET铜箔/液冷服务器",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:07:42",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -79815,7 +79924,9 @@
    "verdict": "核心",
    "reason": "公司真实产品为铜球、氧化铜粉和高精密铜基散热片。铜球是电镀铜阳极材料，氧化铜粉用于高阶PCB镀铜制程，客户包括鹏鼎控股、东山精密、胜宏科技、沪电股份、深南电路等实际PCB厂商，属于直接耗材而非泛铜材料联想。2025年营业收入103.2901633282亿元，铜球系列收入78.684727亿元，复算占76.1783%、应写约76.18%，初审76.16%为小幅算术误差；氧化铜粉18.708383亿元、约占18.11%，高精密铜基散热片3.087535亿元。散热片已明确用于PCB埋嵌散热，故补充PCB配套-精密零部件标签。铜球也用于光伏和表面处理，氧化铜粉还用于复合铜箔及催化剂，散热片还用于液冷和功率半导体，因此103.268086亿元铜基新材料不是总营收，也不能全部算作PCB。凭借规模产品、主要PCB应用和真实客户，维持核心。",
    "borderline_review": "2026-10-27二次复核修正"
-  }
+  },
+  "category": "有色金属",
+  "concept": "金属新材料"
  },
  "603125": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -79858,7 +79969,7 @@
   "primary_source": "legacy",
   "sector": "研究和试验发展",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:07:42",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'CXO|龙头-安评龙头' → 'CXO'",
   "concept_note": "2026-10-19 医药二级概念整合：剥AI4S前缀/删公司名标签/同义词收编",
   "concept_desc": {
@@ -79872,7 +79983,9 @@
    "模式动物": "主营：药物非临床服务；与本标签一致"
   },
   "category1": "创新药",
-  "concept1": "临床前CRO"
+  "concept1": "临床前CRO",
+  "category": "医药",
+  "concept": "医疗服务"
  },
  "603128": {
   "business_summary": "主营多式联运和运输代理业",
@@ -80032,7 +80145,7 @@
   "primary_source": "legacy",
   "sector": "软件开发/数据安全/华为鲲鹏/信创",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:06",
   "concept_desc": {
    "数据要素_数据库": "关系型、分布式、多模态等数据库软件，承担数据组织、查询、事务处理和管理；通过软件许可、一体机、迁移及运维服务交付，与IDC和通用存储设备区分。"
   },
@@ -80051,7 +80164,9 @@
    "url": "http://file.finance.sina.com.cn/211.154.219.97:9494/MRGG/CNSESH_STOCK/2026/2026-4/2026-04-17/12102825.PDF",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "603139": {
   "business_summary": "主营医药制造业",
@@ -80232,7 +80347,7 @@
   "primary_source": "legacy",
   "sector": "专业工程/中芯国际概念/芯片概念/富士康概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -80270,7 +80385,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实主营是洁净室系统集成工程，覆盖设计、采购、施工和维护，并配套机电安装及二次配工程，为IC半导体、精密制造、PCB、光电和生技医疗等客户提供生产环境，并不制造半导体工艺设备。2025年IC半导体行业收入17.8366亿元，占总收入约29.8850亿元的59.6839%，是最大下游且已形成规模项目收入；精密制造收入10.1337亿元、其他行业1.4322亿元、光电0.4540亿元，不能混入半导体口径。按产品披露的系统集成16.8909亿元、其他机电安装9.6734亿元和二次配2.6517亿元则是跨行业口径，也不能全部归入IC半导体。基于IC半导体收入占比接近六成且工程经验真实，列核心。旧“半导体洁净室”规范为“洁净室与厂务工程”，并保留下游与产品两种分部不可混算的边界。"
-  }
+  },
+  "category": "地产",
+  "concept": "专业工程"
  },
  "603165": {
   "business_summary": "主营造纸和纸制品业",
@@ -80448,7 +80565,7 @@
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -80495,7 +80612,9 @@
    ],
    "verdict": "核心",
    "reason": "公司直接研发、生产和销售印制电路板，产品应用于AI服务器、存储装置、汽车电子和消费电子，并具备多阶HDI及任意层互连HDI量产能力，高阶AI服务器和汽车产品已有实际业务基础。2025年PCB收入44.3904亿元、占营业收入93.4075%，其他业务3.1330亿元、占6.5925%，其中主要为废料收入，不得并入PCB产品销售；泰国基地仍处产能爬坡，相关规划产能也不能提前视为2025年收入。PCB绝对主营和规模明确支持核心定级，AI服务器、高多层及HDI有直接产品证据而非市场板块标签。旧“AI服务器相关”现细化为高多层与服务器板，并补充已具备量产能力的HDI与任意层互连概念，保留应用和收入口径差异。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "603176": {
   "business_summary": "主营土木工程建筑业",
@@ -80636,7 +80755,7 @@
   "primary_source": "legacy",
   "sector": "元件/先进封装/PCB概念/MiniLED",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -80677,7 +80796,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括覆铜板及粘结片、半导体封装材料、复合材料和膜材料，其中覆铜板是专为PCB制造使用的层压板，直接承担导电、绝缘和支撑功能，应用于通信、服务器和数据中心等场景，产品关联明确。2025年覆铜板收入33.7517亿元，按营业收入43.6921亿元计算约占77.25%；交通物流用复合材料3.7734亿元、导热材料2.9371亿元、功能性复合材料1.6961亿元及其他业务1.0411亿元均有独立口径，不能混入覆铜板收入。覆铜板已经构成主要收入来源和规模产品，故维持核心；旧“覆铜板”及超节点分类中的CCL在本次仅统一为白名单的覆铜板与粘结片，不把服务器潜在需求或半导体封装材料收入重复计入PCB。"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "603187": {
   "business_summary": "主营通用设备制造业",
@@ -81063,13 +81184,13 @@
   "business_summary": "主营化学原料和化学制品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "化工",
+  "concept": "化学原料",
   "name": "镇洋发展",
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603214": {
   "business_summary": "主营零售业",
@@ -81519,7 +81640,7 @@
   "primary_source": "legacy",
   "sector": "通信设备/英伟达概念/移动支付/无人零售",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:06",
   "tag_verdict": "核心",
   "concept_reason": {
    "物理AI_通信模组": "公司主营蜂窝、车载、智能及边缘计算、短距、GNSS和卫星模组，可直接承担机器人连接、定位与端侧计算；2026年半年报又披露Q-Robotbox、AI算力模组及机器人方案。迁移依据是通信模组这一明确主营，而非人形机器人概念映射，故归入物理AI通信模组并升为核心。"
@@ -81580,7 +81701,9 @@
    "new_pairs": [],
    "verdict": "摘除",
    "reason": "公司真实产品是蜂窝通信、车载、智能、短距、GNSS、卫星等无线通信模组以及天线，模组内可以集成处理器或人工智能算力，但这不等于公司自行设计并销售端侧人工智能芯片。2025年营业收入243.2647亿元，其中模组及天线收入240.0970亿元，占98.70%，该口径覆盖各类模组与天线，不能把其中集成第三方芯片或具备边缘计算能力的产品拆成自有芯片收入，年报也未给出可辨认的端侧芯片独立收入。因此旧“端侧ai芯片”及核心定级均属于把下游模组误标成上游芯片设计，应摘除半导体标签；本次仅纠正半导体分类，不处理其物理AI通信模组标签。"
-  }
+  },
+  "category": "光通信",
+  "concept": "通信设备"
  },
  "603237": {
   "business_summary": "主营食品制造业",
@@ -82271,7 +82394,7 @@
   "primary_source": "legacy",
   "sector": "自动化设备/存储芯片/芯片概念/PCB概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:43",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -82309,7 +82432,9 @@
    ],
    "verdict": "相关",
    "reason": "公司真实业务是智能制造装备，半导体板块具有晶圆及存储相关检测设备，并包括HBM检测应用，属于已有实际产品和行业收入的量测检测设备，而非仅凭存储概念映射。2025年营业收入33.8571亿元，其中半导体行业收入6.0406亿元、占17.84%，消费电子行业收入26.2358亿元、占77.49%；半导体口径还可能包含检测以外的自动化装备，不能全部算作HBM检测，年报亦未将HBM设备收入单独拆分。由于半导体收入真实存在但不是收入主导，维持相关而非升为核心；旧“半导体设备-HBM检测”范围过窄且不是白名单标准名，现纠正为“半导体设备-量测与检测”，不把消费电子装备混入半导体。"
-  }
+  },
+  "category": "机器人",
+  "concept": "自动化设备"
  },
  "603284": {
   "business_summary": "主营造纸和纸制品业",
@@ -82500,14 +82625,16 @@
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:07:43",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
    "交换机": "主营：移动终端业务；与本标签一致"
   },
   "category1": "超节点",
-  "concept1": "交换机"
+  "concept1": "交换机",
+  "category": "大消费",
+  "concept": "消费电子"
  },
  "603297": {
   "business_summary": "主营仪器仪表制造业",
@@ -82840,13 +82967,13 @@
   "business_summary": "主营土木工程建筑业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "诚邦股份",
   "primary_source": "legacy",
   "sector": "土木工程建筑业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603317": {
   "business_summary": "主营食品制造业",
@@ -82923,13 +83050,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "通信服务",
   "name": "超讯科技",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603323": {
   "business_summary": "主营货币金融服务",
@@ -83269,7 +83396,7 @@
   "primary_source": "legacy",
   "sector": "人形机器人/工业互联网",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 09:30:00",
+  "updated_at": "2026-11-29 15:07:43",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -83310,7 +83437,9 @@
     "物理AI": "相关"
    },
    "reason": "缝制设备仍为公司主营；艾图人形机器人已有原型，并针对服装厂裁片分离、抓取、摆放和对齐开展联合创新，与具身作业直接相关。2026年半年报仍预计2026年10月上市，尚不能认定已量产，且该业务尚未取代缝制设备主业，故由边缘调整为相关并迁入物理AI具身本体。"
-  }
+  },
+  "category": "机器人",
+  "concept": "专用设备"
  },
  "603338": {
   "business_summary": "各类智能高空作业平台的研发、制造、销售和服务。",
@@ -83778,13 +83907,13 @@
   "business_summary": "主营商务服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "专业服务",
   "name": "安邦护卫",
   "primary_source": "legacy",
   "sector": "商务服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603375": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -83836,13 +83965,13 @@
   "business_summary": "主营计算机、通信和其他电子设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "消费电子",
+  "concept": "消费电子",
   "name": "易德龙",
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:07"
  },
  "603381": {
   "business_summary": "主营电气机械和器材制造业",
@@ -84135,13 +84264,13 @@
   "business_summary": "主营通用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "通用设备",
   "name": "华之杰",
   "primary_source": "legacy",
   "sector": "通用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603402": {
   "business_summary": "主营文化艺术业",
@@ -84589,7 +84718,7 @@
   "primary_source": "legacy",
   "sector": "计算机、通信和其他电子设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:07",
   "concept_desc": {
    "数据要素_网络可视化监管": "网络流量可视化与监管采集，网络安全与数据要素的交叉分支。一句话：给运营商/监管做流量分析的。"
   },
@@ -84608,7 +84737,9 @@
    "url": "https://static.cninfo.com.cn/finalpage/2026-04-17/1225111374.PDF",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "消费电子",
+  "concept": "计算机设备"
  },
  "603499": {
   "business_summary": "主营印刷和记录媒介复制业",
@@ -85783,7 +85914,7 @@
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-27 11:20:00",
+  "updated_at": "2026-11-29 15:08:07",
   "role": "龙头",
   "role_reason": "9/21-23政务智能体三连板，个人Agent分支池内辨识度最高",
   "dataelement_verdict": "相关",
@@ -85838,7 +85969,9 @@
    ],
    "verdict": "相关",
    "reason": "公司主营电子政务软件、系统集成及政务服务，2025年已推出南威DeepSeek智能体推理机、智启Agent、AI助手和高效办事智能体，并以政务数据治理支撑实际交付，不能按普通信息化摘除。原“AI办公”过泛且未准确指向应用场景，改为“AI政务”；鉴于AI未单独构成已披露主要收入，维持相关。"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "603637": {
   "business_summary": "主营土木工程建筑业",
@@ -86104,13 +86237,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "家居用品",
   "name": "恒林股份",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-06-17 12:32:05"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603662": {
   "business_summary": "传感器与物联网系统集成业务。",
@@ -86170,13 +86303,13 @@
   "business_summary": "绿色环保型包芯线生产企业，电熔氧化锆、铸造改性材料等行业领先",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "有色金属",
+  "concept": "化学原料",
   "name": "三祥新材",
   "primary_source": "legacy",
   "sector": "非金属材料Ⅱ/稀土永磁/小金属概念/宁德时代概念",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:29:31"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603665": {
   "business_summary": "主营纺织业",
@@ -86519,13 +86652,13 @@
   "business_summary": "主营铁路、船舶、航空航天和其他运输设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
+  "category": "军工",
   "concept": "",
   "name": "今创集团",
   "primary_source": "legacy",
   "sector": "铁路、船舶、航空航天和其他运输设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:09:52"
  },
  "603681": {
   "business_summary": "主营其他",
@@ -86614,25 +86747,25 @@
   "business_summary": "主营造纸和纸制品业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "包装印刷",
   "name": "大胜达",
   "primary_source": "legacy",
   "sector": "造纸和纸制品业",
   "sector_type": "legacy",
-  "updated_at": "2026-06-17 12:32:05"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603688": {
   "business_summary": "高纯石英砂、高纯石英管（棒、板、锭、筒）、石英坩埚及其他石英材料的研发、生产与销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "有色金属",
+  "concept": "非金属材料Ⅱ",
   "name": "石英股份",
   "primary_source": "legacy",
   "sector": "非金属材料Ⅱ/光纤概念/存储芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603689": {
   "business_summary": "主营燃气生产和供应业",
@@ -86654,7 +86787,7 @@
   "primary_source": "legacy",
   "sector": "半导体/中芯国际概念/存储芯片/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:43",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -86701,7 +86834,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实业务由湿法清洗等半导体制程设备、高纯工艺系统与厂务系统集成、电子材料及服务构成，其中清洗机台直接用于晶圆湿法处理，高纯化学品和气体供应系统则属于洁净厂务边界，两者不能混称同一种前道主机。2025年营业收入28.5456亿元，其中泛半导体行业收入26.4356亿元、占92.61%；系统集成收入22.9336亿元、占80.34%，半导体设备收入2.8570亿元、占10.01%，电子材料收入2.6887亿元、占9.42%。泛半导体仍可能含显示等下游，不能全部等同于集成电路；各产品收入也不能重复归入湿法设备。泛半导体业务已占绝对主导，维持核心；旧“半导体设备-前道”过宽，现细化为“半导体设备-清洗”和“半导体设备-洁净与厂务设备”。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "603693": {
   "business_summary": "主营电力、热力生产和供应业",
@@ -87313,13 +87448,13 @@
   "business_summary": "主营食品制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "大消费",
+  "concept": "化学制品",
   "name": "蔚蓝生物",
   "primary_source": "legacy",
   "sector": "食品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603755": {
   "business_summary": "主营食品制造业",
@@ -88079,7 +88214,7 @@
   "primary_source": "legacy",
   "sector": "IT服务Ⅱ/智谱AI/军工信息化/信创",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 11:20:00",
+  "updated_at": "2026-11-29 15:08:07",
   "exclude_note_2026_10_20": "剔除：工业软件/数字孪生主业，与机器人硬件产业链关联弱",
   "concept_desc": {
    "AI制造": "服务研发设计、生产、工艺、质量或工业管理的AI软件和智能体；直接控制物理设备的业务可另列物理AI。"
@@ -88130,7 +88265,9 @@
    ],
    "verdict": "核心",
    "reason": "公司由工业节能与数字化业务扩展至工业软件和AI Agent，年报明确“灵系列”覆盖研发、生产、运维等制造环节，2025年AI业务收入占比已由2023年不足3%升至30%，已不是单纯研发预期或传统工业软件贴标。AI产品与工业客户交付直接对应并形成重要收入，故保留AI制造，并由相关上调为核心。"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "603860": {
   "business_summary": "主营专业技术服务业",
@@ -88543,7 +88680,7 @@
   "primary_source": "legacy",
   "sector": "半导体/MCU芯片/中国AI 50/智能音箱",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:43",
   "cleanup_note_2026_10_19": "去掉分层标签：'端侧AI芯片|中军-AIoT芯片中军' → '端侧AI芯片'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -88582,19 +88719,21 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品是智能应用处理器SoC及数模混合等配套芯片，SoC集成中央处理、图形、多媒体及不同规格的人工智能加速能力，广泛进入智能硬件和物联网终端，属于自主芯片设计收入，而不是采购芯片后销售通用模组。2025年营业收入44.0209亿元，其中集成电路行业收入44.0138亿元、占99.98%，智能应用处理器收入39.2714亿元、占89.21%，数模混合芯片收入3.6034亿元、占8.19%；应用处理器具备端侧AI能力并不意味着其全部销售额都可单独拆成AI收入，配套芯片也不能重复归入SoC。集成电路与主产品均构成规模化绝对主营，维持核心；旧“端侧AI芯片”范围偏窄且非标准名，现纠正为“芯片设计-SoC与端侧AI”。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "603895": {
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "专用设备",
   "name": "天永智能",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603896": {
   "business_summary": "主营医药制造业",
@@ -88678,7 +88817,7 @@
   "primary_source": "legacy",
   "sector": "通用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 09:30:00",
+  "updated_at": "2026-11-29 15:07:43",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -88719,7 +88858,9 @@
     "物理AI": "相关"
    },
    "reason": "协作、搬运机器人已嵌入既有包装设备业务；2025年轮式人形机器人和无人巡逻车完成设计定型并取得首批小批量订单，产品已超出传统自动化产线，直接对应自主移动具身本体。包装设备仍是主营，新具身产品仅处小批量订单阶段，故迁入物理AI具身本体并维持相关。"
-  }
+  },
+  "category": "机器人",
+  "concept": "专用设备"
  },
  "603903": {
   "business_summary": "主营生态保护和环境治理业",
@@ -88782,14 +88923,16 @@
   "primary_source": "legacy",
   "sector": "通用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_verdict": "核心",
   "concept_reason": {
    "温控设备": "佳力图：机房精密温控/节能控温设备",
    "磁悬浮压缩机": "佳力图：机房精密温控/节能控温设备"
   },
   "category1": "液冷",
-  "concept1": "温控设备"
+  "concept1": "温控设备",
+  "category": "机器人",
+  "concept": "通用设备"
  },
  "603915": {
   "business_summary": "主营通用设备制造业",
@@ -88867,13 +89010,13 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "汽车",
+  "concept": "汽车零部件",
   "name": "合力科技",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:43"
  },
  "603918": {
   "business_summary": "主营其他",
@@ -88883,7 +89026,7 @@
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-27 08:11:00",
+  "updated_at": "2026-11-29 15:08:07",
   "concept_desc": {
    "数据要素_司法数据": "法院与司法信息化数据服务，政法条线的数据平台。一句话：政法系统的信息化承包商。"
   },
@@ -88902,7 +89045,9 @@
    "url": "https://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=603918&id=12240543",
    "profile_source": "iFinD ifind_get_stock_info",
    "profile_asof": "2026-10-27"
-  }
+  },
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ"
  },
  "603919": {
   "business_summary": "主营酒、饮料和精制茶制造业",
@@ -89007,7 +89152,7 @@
   "primary_source": "legacy",
   "sector": "专业工程/中芯国际概念/富士康概念/OLED",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -89046,7 +89191,9 @@
    "verdict": "核心",
    "reason": "公司真实业务是面向IC半导体、光电等高科技电子厂房的洁净室、机电和建筑系统集成，具备洁净厂房规划设计、环境控制、设备配置及维护等项目能力，属于厂务工程实施方，不是洁净材料生产商或晶圆工艺设备商。2025年营业收入49.065358亿元；主营业务分行业合计48.718485亿元，其中电子行业收入48.165642亿元，占主营业务收入98.87%，其他行业收入0.552844亿元；另有其他业务收入0.346872亿元。按产品看，工程施工收入47.466946亿元，占营业收入96.74%，设备销售收入1.251540亿元，占2.55%。电子行业还包括光电等项目，不能全部拆成半导体收入，主营业务与营业收入分母也不得混用。电子高科技厂务工程构成绝对主营且公司具有半导体项目经验，维持核心和洁净室与厂务工程概念；初审约48.5118亿元及工程施工占97.85%的口径表述予以更正。",
    "borderline_review": "2026-10-27二次复核修正"
-  }
+  },
+  "category": "地产",
+  "concept": "专业工程"
  },
  "603931": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -89056,7 +89203,7 @@
   "primary_source": "legacy",
   "sector": "化学原料和化学制品制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -89106,7 +89253,9 @@
    "borderline_review": "2026-10-27二次复核修正"
   },
   "role": "中军",
-  "role_reason": "显影液（光刻胶配套湿电子化学品）国产龙头"
+  "role_reason": "显影液（光刻胶配套湿电子化学品）国产龙头",
+  "category": "化工",
+  "concept": "电子化学品Ⅱ"
  },
  "603933": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -89170,7 +89319,7 @@
   "primary_source": "legacy",
   "sector": "元件/PCB概念/共封装光学(CPO)/AI PC",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -89242,7 +89391,9 @@
    "verdict": "核心",
    "reason": "公司直接生产高精密印制电路板，真实产品包括HDI、高频高速板、多层板和刚挠结合板。年报进一步披露AI服务器与数据通信订单增长，服务器、交换机、加速卡和电源板核心客户订单提升，并实现400G、800G光模块PCB批量供货，因此服务器及高多层标签有实际经营依据。iFinD二〇二五年印制电路板收入二十六点九二亿元，占营业收入百分之七十四点五二，定制化电子器件解决方案占百分之十八点六〇，其他业务占百分之六点八八。只有印制电路板分部可直接计入PCB，定制模组与其他收入不得混入。核心定级明确；旧“AI服务器相关”和泛“PCB”现细化为高多层服务器板、HDI及刚挠结合，避免把整个公司都标记为AI专用板。",
    "borderline_review": "2026-10-27二次复核修正"
-  }
+  },
+  "category": "消费电子",
+  "concept": "元件"
  },
  "603937": {
   "business_summary": "主营金属制品业",
@@ -89669,7 +89820,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/汽车芯片/MCU芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "role": "龙头",
   "role_reason": "利基NOR全球第二(18.5%)、利基DRAM国内唯一规模化设计，与长鑫深度绑定",
   "tag_evidence": "text",
@@ -89726,7 +89877,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括NOR Flash、SLC NAND、利基型DRAM等存储器，以及MCU、传感器和模拟芯片，均采用自主芯片研发设计并形成规模化销售，不能仅因NOR Flash知名度高就忽略其他已披露产品线。2025年营业收入92.0346亿元，其中存储芯片收入65.6594亿元、占71.34%，MCU收入19.0990亿元、占20.75%，传感器收入3.8935亿元、占4.23%，模拟芯片收入3.3284亿元、占3.62%；各产品口径可以区分，但存储收入不能再全部称为NOR，也不能把模组或终端市场收入重复算入芯片。存储为最大收入来源且其余芯片线协同构成主营，维持核心；旧“存储芯片-NOR Flash”纠正为“芯片设计-存储芯片”，并补充“芯片设计-MCU与嵌入式”和“芯片设计-模拟与电源管理”。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "603987": {
   "business_summary": "主营专用设备制造业",
@@ -89869,13 +90022,13 @@
   "business_summary": "汽车内饰件及其系统，乘用车座椅以及道路车辆、非道路车辆悬挂驾驶座椅和乘客座椅的开发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "汽车",
+  "concept": "汽车零部件",
   "name": "继峰股份",
   "primary_source": "legacy",
   "sector": "汽车零部件/特斯拉概念/新能源汽车/人民币贬值受益",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "603998": {
   "business_summary": "主营医药制造业",
@@ -90493,7 +90646,7 @@
   "primary_source": "legacy",
   "sector": "半导体/先进封装/汽车芯片/第三代半导体",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -90531,7 +90684,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品是MOSFET、IGBT、SiC和GaN等功率器件、芯片及模块，面向汽车电子、工业控制、新能源与消费电子等场景，核心身份是功率半导体研发设计和销售企业，而不是一般电子元器件分销或下游电源整机厂。2025年营业收入18.7707亿元，其中功率器件收入18.1998亿元、占96.96%，芯片收入0.4966亿元、占2.65%；器件与芯片为不同产品口径，不能重复累加，也不能把汽车或新能源下游行业规模当成本公司半导体收入，具体各技术路线销售额亦未完整拆分。功率半导体产品收入接近全部主营，具有明确规模化核心业务属性，维持核心；旧“功率半导体”语义无误但不是白名单标准名称，现规范为“芯片设计-功率半导体”，不额外扩展到非功率芯片概念。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "605116": {
   "business_summary": "主营医药制造业",
@@ -91317,13 +91472,13 @@
   "business_summary": "城市照明、AI算力、数智能源、数字文娱四大业务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "液冷",
+  "concept": "专业工程",
   "name": "罗曼股份",
   "primary_source": "legacy",
   "sector": "装修装饰Ⅱ/智慧灯杆/液冷服务器/风电",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "605296": {
   "business_summary": "主营畜牧业",
@@ -91515,7 +91670,7 @@
   "primary_source": "legacy",
   "sector": "半导体/汽车芯片/第三代半导体/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -91569,7 +91724,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实业务覆盖半导体硅片、功率器件芯片及器件、化合物半导体射频和光电产品，是硅材料与器件协同的规模化半导体主营企业，不能只保留功率器件而忽略最大收入来源硅片。2025年营业收入35.9092亿元，其中半导体主营业务收入35.5131亿元、占98.90%；硅片收入23.8454亿元、占66.40%，功率器件收入8.3932亿元、占23.37%，化合物射频及光电收入3.2744亿元、占9.12%。年报经营讨论中的内部口径与分部口径不可混用，化合物收入也不能全部等同于单一射频芯片。半导体主营占绝对多数，旧相关定级明显偏低，应上调为核心；旧单一“功率半导体”纠正并补充为“半导体材料-硅片与硅部件”“芯片设计-功率半导体”和“芯片设计-射频与通信芯片”。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "605365": {
   "business_summary": "照明业务和物联网（IoT）业务。",
@@ -91977,13 +92134,13 @@
   "business_summary": "主营其他",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "消费电子",
+  "concept": "光学光电子",
   "name": "冠石科技",
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "605589": {
   "business_summary": "国内合成树脂领先企业，酚醛树脂、呋喃树脂产销量位于国内首位、世界前列.化学新材料和生物质新材料、新能源相关产品的研发、生产、销售。",
@@ -92462,7 +92619,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/中芯国际概念/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体设备|中军-刻蚀设备龙头' → '半导体设备'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -92510,7 +92667,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品是用于集成电路和泛半导体制造的等离子体刻蚀设备、MOCVD设备以及LPCVD等薄膜沉积设备，其中刻蚀机台已形成大规模收入，薄膜设备也已实现销售，属于晶圆制造关键工艺设备供应商。2025年营业收入123.8464亿元，半导体设备业务占比100%；刻蚀设备收入约98.3亿元、占79.37%，LPCVD设备收入约5.1亿元、占4.12%。其余设备收入不能全部归入刻蚀，MOCVD与LPCVD的应用和分类也需区分，未披露的具体机台销售额不可自行拆分。半导体设备构成全部主营且核心产品规模化，维持核心；旧“半导体设备-前道”过于笼统，现细化为“半导体设备-刻蚀”和“半导体设备-薄膜沉积”，不以泛前道标签掩盖产品结构。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688013": {
   "business_summary": "主营专用设备制造业",
@@ -92662,7 +92821,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/中芯国际概念/存储芯片/光刻胶",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体材料|龙头-CMP抛光液龙头' → '半导体材料'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -92712,7 +92871,9 @@
    "reason": "公司真实产品是化学机械抛光液和功能性湿电子化学品，前者覆盖不同材料层的晶圆平坦化工艺，后者包括清洗液、刻蚀后清洗及光刻胶去除等配套材料，均为直接进入集成电路制造的关键耗材，不是一般化工品的潜在用途。2025年营业收入25.0422亿元，其中集成电路行业收入24.9870亿元、占99.78%；CMP抛光液收入20.3980亿元、占81.45%，功能性湿电子化学品收入4.5286亿元、占18.09%。两类产品口径清晰但不可相互重复计算，也不能把抛光液泛称为全部湿化学品。集成电路材料收入接近全部营收且主力产品规模化，维持核心；旧泛“半导体材料”细化纠正为“半导体材料-CMP材料”和“半导体材料-电子特气与湿化学品”。"
   },
   "role": "中军",
-  "role_reason": "CMP抛光液+光刻胶去除剂（显影后配套），流通市值板块第一档"
+  "role_reason": "CMP抛光液+光刻胶去除剂（显影后配套），流通市值板块第一档",
+  "category": "化工",
+  "concept": "电子化学品Ⅱ"
  },
  "688020": {
   "business_summary": "高端电子材料的研发、生产及销售。",
@@ -93123,13 +93284,13 @@
   "business_summary": "主营电子化学品Ⅱ",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "PCB",
+  "concept": "电子化学品Ⅱ",
   "name": "德邦科技",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/PCB概念/先进封装/国家大基金持股",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688036": {
   "business_summary": "手机为核心的智能终端的设计、研发、生产、销售和品牌运营。",
@@ -93154,7 +93315,7 @@
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体设备|龙头-涂胶显影龙头' → '半导体设备'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -93204,7 +93365,9 @@
    "reason": "公司真实产品包括前道涂胶显影机、清洗机以及后道先进封装湿法设备，涂胶显影设备服务光刻工序，清洗和湿法机台服务晶圆及封装处理，均属于半导体专用工艺装备，而不是仅提供厂务系统或通用自动化。2025年营业收入19.4849亿元，其中半导体设备行业收入19.2633亿元、占98.86%，电子工艺装备收入18.7870亿元、占96.42%；电子工艺装备还包含不同工序与前后道产品，年报未将全部收入按具体机台独立拆分，因此不能把该口径全部算成涂胶显影或全部算成清洗。半导体装备已占绝对主营并规模销售，维持核心；旧“半导体设备-前道”既笼统又遗漏后道湿法边界，现纠正为“半导体设备-涂胶显影”和“半导体设备-清洗”。"
   },
   "role": "龙头",
-  "role_reason": "涂胶显影设备(track)国产唯一量产，光刻前道工序的国产整机独苗"
+  "role_reason": "涂胶显影设备(track)国产唯一量产，光刻前道工序的国产整机独苗",
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688038": {
   "business_summary": "主营软件和信息技术服务业",
@@ -93807,7 +93970,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体设备|龙头-薄膜沉积龙头' → '半导体设备'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -93855,7 +94018,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括PECVD、ALD、SACVD等薄膜沉积设备，以及用于先进封装的混合键合设备，前者是规模化核心机台，后者已形成实际销售但收入相对较小，两者均直接用于半导体制造而非通用工业设备。2025年营业收入65.1909亿元，其中半导体专用设备收入62.9553亿元、占96.57%；混合键合设备收入1.36亿元、约占2.09%，其余薄膜系列不能因同处前道就相互重复归集，先进封装键合也不能并入薄膜沉积收入计算。专用设备占绝对主营且薄膜产品已规模化，维持核心；旧“半导体设备-前道”过于笼统并遗漏先进封装边界，现细化为“半导体设备-薄膜沉积”和“半导体设备-键合与焊接”，键合标签依据真实销售而非研发储备。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688073": {
   "business_summary": "主营研究和试验发展",
@@ -93959,7 +94124,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/先进封装/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体设备|龙头-清洗设备龙头' → '半导体设备'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -94007,7 +94172,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品以半导体清洗设备为主，同时包括电镀、炉管、无应力抛铜等其他工艺设备以及先进封装湿法设备，产品进入晶圆制造和封装环节，不能只用一个前道标签概括全部业务。2025年营业收入67.8617亿元，其中半导体设备收入65.0365亿元、占95.84%；清洗设备收入45.0592亿元、占66.40%，其他半导体设备收入16.6097亿元、占24.48%，先进封装湿法设备收入3.3676亿元、占4.96%。其他设备还含多种机台，不能全部改称清洗或单独归入某一未披露品类，各项口径也不可重复计算。半导体专用设备已占绝对主营并规模化，维持核心；旧“半导体设备-前道”纠正为“半导体设备-清洗”和“半导体设备-其他专用设备”，保留电镀、炉管及封装湿法的真实边界。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688083": {
   "business_summary": "CAD/CAM/CAE等研发设计类工业软件研发、销售、服务及行业生态的建设。",
@@ -94945,7 +95112,7 @@
   "primary_source": "legacy",
   "sector": "半导体/中芯国际概念/存储芯片/先进封装",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "cleanup_note_2026_10_19": "去掉分层标签：'半导体设备|龙头-CMP设备龙头' → '半导体设备'",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -94984,7 +95151,9 @@
    ],
    "verdict": "核心",
    "reason": "公司从事半导体专用设备研发、生产、销售及技术服务，CMP装备是核心支柱，并已扩展减薄、划切、清洗、离子注入、晶圆再生和耗材服务。2025年半导体行业收入46.4823亿元、占营业收入100%，其中半导体装备收入40.5405亿元、约占87.22%，半导体服务收入5.9418亿元、约占12.78%，不存在把光伏或一般设备混入主营的情况，因此定为核心。原“半导体设备-前道”不在白名单且过于宽泛，也不能完整区分工艺环节，本次按最具代表性的规模化CMP业务改为“半导体设备-CMP”；减薄、离子注入等作为产品矩阵在理由中保留，不用泛化标签替代真实产品。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688122": {
   "business_summary": "主营航空装备Ⅱ",
@@ -95378,7 +95547,7 @@
   "primary_source": "legacy",
   "sector": "半导体/汽车芯片/芯片概念/消费电子概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-25 18:00:00",
+  "updated_at": "2026-11-29 15:07:44",
   "cleanup_note_2026_10_19_all": "去掉分层标签：'DrMOS|股权相关|龙头-电源管理芯片' → 'DrMOS|股权相关'",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -95386,7 +95555,9 @@
    "股权相关": "杰华特：电源管理芯片，DrMOS 是 AI 服务器供电核心件"
   },
   "category1": "超节点",
-  "concept1": "DrMOS"
+  "concept1": "DrMOS",
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688143": {
   "business_summary": "光纤陀螺核心器件光纤环及其综合解决方案研发、生产、销售和服务。",
@@ -96077,13 +96248,13 @@
   "business_summary": "分立器件及模拟集成电路、高稳定集成电路及器件的设计、生产及销售",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "燕东微",
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/第三代半导体/MCU芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688173": {
   "business_summary": "主营软件和信息技术服务业",
@@ -96508,7 +96679,7 @@
   "primary_source": "legacy",
   "sector": "半导体/第三代半导体/芯片概念/专精特新",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -96546,7 +96717,9 @@
    ],
    "verdict": "核心",
    "reason": "公司主营半导体自动化测试系统研发、生产和销售，真实产品是面向模拟、混合信号、功率及SoC等器件的测试机和配件，属于后道电性测试，不应与晶圆缺陷检测或量测设备混为一类。2025年半导体器件专用设备制造收入13.40085亿元、占营业收入99.5302%；测试系统收入11.87358亿元、约占88.19%，配件收入1.52727亿元、约占11.34%，其他业务仅0.4698%。主营收入与半导体测试直接对应，规模化和商业化充分，故定为核心，评级依据是已披露的主营产品和收入结构，而非概念热度或尚未兑现的潜在用途。综合上述收入结构，旧“半导体设备-测试设备”容易与量检测混淆且不在白名单，现纠正为“半导体设备-测试机与分选机”，并不据此额外宣称分选机收入。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688202": {
   "business_summary": "主营研究和试验发展",
@@ -99532,13 +99705,13 @@
   "business_summary": "主营软件和信息技术服务业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "AI应用",
+  "concept": "IT服务Ⅱ",
   "name": "云天励飞-U",
   "primary_source": "legacy",
   "sector": "软件和信息技术服务业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:07"
  },
  "688345": {
   "business_summary": "主营电气机械和器材制造业",
@@ -99556,13 +99729,13 @@
   "business_summary": "集成电路有关的设计、开发、制造、测试、封装，销售集成电路产品及相关技术支持，销售自产产品。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "华虹宏力",
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688348": {
   "business_summary": "主营电气机械和器材制造业",
@@ -99778,7 +99951,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/中芯国际概念/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -99816,19 +99989,21 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品是晶圆缺陷检测和薄膜、套刻、关键尺寸等量测设备，用于集成电路制造过程控制，不是芯片电性测试机，也不能笼统写成测试设备。2025年半导体行业收入19.83017亿元、占营业收入96.5772%；检测设备收入13.64038亿元、约占总收入66.43%，量测设备6.23282亿元、约占30.36%，软件0.12626亿元、约占0.62%，其他业务和其他行业合计约3.42%。半导体量检测业务已有绝对规模收入，故定为核心，评级依据是已披露的主营产品和收入结构，而非概念热度或尚未兑现的潜在用途。综合上述收入结构，旧“半导体设备-测试设备”混淆后道ATE与前道过程控制，且不在白名单，现纠正为“半导体设备-量测与检测”，并将检测、量测两类收入分别说明。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688362": {
   "business_summary": "集成电路的封装和测试业务，为集成电路设计企业提供集成电路封装与测试解决方案。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "甬矽电子",
   "primary_source": "legacy",
   "sector": "半导体/先进封装/MCU芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688363": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -100034,25 +100209,25 @@
   "business_summary": "高性能、多功能纳米薄膜的研发和制备。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "化工",
+  "concept": "电子化学品Ⅱ",
   "name": "菲沃泰",
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/共封装光学(CPO)/AI眼镜/液冷服务器",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:07"
  },
  "688372": {
   "business_summary": "晶圆测试、芯片成品测试以及与集成电路测试相关的配套服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "伟测科技",
   "primary_source": "legacy",
   "sector": "半导体/先进封装/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688373": {
   "business_summary": "主营医药制造业",
@@ -101127,7 +101302,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/存储芯片/先进封装/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "concept_note": "剔除存储标签：HBM塑封设备试样阶段无批量订单",
   "tag_evidence": "text",
   "tag_verdict": "相关",
@@ -101166,7 +101341,9 @@
    ],
    "verdict": "相关",
    "reason": "公司同时经营半导体封装装备与塑料挤出成型装备，半导体真实产品为封装设备和封装模具，已形成批量交付，不是借助封装概念延伸的潜在业务。2025年半导体封装设备及模具收入1.19834亿元、占营业收入40.6342%，其中封装设备0.97218亿元、约占32.97%，封装模具0.22616亿元、约占7.67%；塑料挤出成型模具、装置及下游设备收入1.67901亿元、占56.9333%，仍高于半导体板块。半导体业务规模真实且占比较高，但公司收入多数来自另一装备主业，因此由核心降为相关。综合上述收入结构，旧“半导体设备-封装设备”方向正确，现按白名单保留该精确标签，并明确塑料挤出业务不得混入半导体口径。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688420": {
   "business_summary": "主营专用设备制造业",
@@ -101246,13 +101423,13 @@
   "business_summary": "半导体硅材料的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "有研硅",
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/中芯国际概念/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:08:07"
  },
  "688433": {
   "business_summary": "主营通用设备",
@@ -101605,13 +101782,13 @@
   "business_summary": "轨道交通减振降噪技术研发、产品制造、工程设计、市场推广、测试咨询以及轨道运维管理工程技术服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "轨交设备Ⅱ",
   "name": "九州一轨",
   "primary_source": "legacy",
   "sector": "环境治理/芯片概念/专精特新/京津冀一体化",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688486": {
   "business_summary": "主营软件和信息技术服务业",
@@ -102091,13 +102268,13 @@
   "business_summary": "高速有线通信芯片的研发、设计和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "裕太微-U",
   "primary_source": "legacy",
   "sector": "半导体/汽车芯片/铜缆高速连接/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688516": {
   "business_summary": "主营专用设备制造业",
@@ -102302,7 +102479,7 @@
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/汽车芯片/AI手机",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:44",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -102341,7 +102518,9 @@
    ],
    "verdict": "核心",
    "reason": "公司依托自主半导体IP提供一站式芯片定制和IP授权，真实交付包括芯片设计、由设计导入的量产服务、知识产权授权及特许权使用，不应被简单等同为销售自有端侧AI芯片的品牌芯片公司。2025年量产业务收入14.8968亿元，占总收入约31.5244亿元的47.25%；芯片设计业务8.7656亿元，占27.81%；知识产权授权使用费6.7125亿元，占21.29%，特许权使用费1.1091亿元另计。各业务均围绕集成电路设计和IP展开，核心定级有完整收入基础，但量产业务也含客户定制产品制造交付，不能全算IP收入。此次纠错以“EDA/IP与设计服务”替代旧“端侧AI芯片”，保留其AI、SoC设计能力作为应用边界而非虚构自有芯片收入。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688522": {
   "business_summary": "主营计算机、通信和其他电子设备制造业",
@@ -102526,13 +102705,13 @@
   "business_summary": "高性能溅射靶材的研发、生产和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "欧莱新材",
   "primary_source": "legacy",
   "sector": "半导体/PET铜箔/MiniLED/MicroLED概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688531": {
   "business_summary": "工业X射线智能检测设备、核心部件的研发、生产、销售与服务。",
@@ -102566,7 +102745,7 @@
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/先进封装/汽车芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "concept_note": "精确化：唯一量产HBM专用GMC塑封料",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -102605,7 +102784,9 @@
    ],
    "verdict": "核心",
    "reason": "公司规模化主业是半导体封装用环氧塑封料和电子胶黏剂，产品直接用于芯片封装，属于封装材料而非泛化的HBM单一概念。2025年环氧塑封料收入4.2839亿元，占总收入约4.5806亿元的93.52%；胶黏剂收入0.2781亿元，清润模材料收入0.0161亿元，收入边界清晰。年报披露先进封装、GMC及HBM相关材料的研发验证进展，但没有单独给出HBM塑封料收入，不能把全部环氧塑封料收入视作HBM收入，也不能把验证阶段产品写成已经规模放量。公司传统封装材料主业规模充分，定为半导体核心；此次纠错将过窄且容易夸大收入口径的旧“HBM塑封料”改为白名单“半导体材料-封装材料”。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688536": {
   "business_summary": "模拟与数模混合集成电路产品的研发与销售。",
@@ -102754,7 +102935,7 @@
   "primary_source": "legacy",
   "sector": "电子化学品Ⅱ/国家大基金持股/存储芯片/中芯国际概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:09:52",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -102793,7 +102974,8 @@
    "verdict": "核心",
    "reason": "公司真实产品是电子级磷酸、硫酸、双氧水等通用湿电子化学品以及功能湿电子化学品，直接服务集成电路制造清洗、蚀刻等工艺，属于已有规模收入的半导体关键材料。2025年集成电路行业收入12.4758亿元，占总收入约14.7498亿元的84.58%；通用型产品收入10.9347亿元、功能型产品2.4475亿元，但产品口径还覆盖显示面板等下游，并另有回收综合利用和代工收入，不能把两类产品收入全部当成半导体收入。以集成电路行业口径衡量，主营规模和下游纯度均支持核心定级。旧“半导体材料”粗标签应纠正为“电子特气与湿化学品”，同时保留混合下游边界，不追加光刻胶或电子特气中并无依据的具体产品。",
    "borderline_review": "2026-10-27二次复核修正"
-  }
+  },
+  "category": "半导体"
  },
  "688548": {
   "business_summary": "研发、生产和销售以电子大宗气体为核心的工业气体。",
@@ -103719,13 +103901,13 @@
   "business_summary": "聚焦于显示芯片的研发、设计及销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "新相微",
   "primary_source": "legacy",
   "sector": "半导体/电子纸/OLED/MicroLED概念",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:44"
  },
  "688595": {
   "business_summary": "模拟信号链芯片、MCU芯片、AIoT芯片",
@@ -103967,7 +104149,7 @@
   "primary_source": "fallback",
   "sector": "其他",
   "sector_type": "fallback",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -104005,7 +104187,9 @@
    ],
    "verdict": "核心",
    "reason": "公司实际从事半导体刻蚀、薄膜沉积设备关键零部件的精密制造，主要产品是腔体、内衬、加热器、匀气盘等工艺和结构部件，并不生产完整刻蚀机或薄膜沉积设备。2025年半导体行业收入11.9432亿元，占总收入约12.3773亿元的96.49%；其中工艺部件8.9409亿元、结构部件2.3785亿元，模组、其他部件及表面处理分别披露，半导体收入纯度和规模均很高，定为半导体核心没有疑问。但核心定级不改变其供应商层级，不能把零部件收入写成前道整机收入。此次纠错应将旧“半导体设备-前道”改为“设备核心零部件”，并保留刻蚀和薄膜沉积只是下游设备应用方向的边界。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688606": {
   "business_summary": "主营医药制造业",
@@ -104113,7 +104297,7 @@
   "primary_source": "legacy",
   "sector": "通用设备/MiniLED/PCB概念/AI眼镜",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:45",
   "tag_evidence": "text",
   "tag_verdict": "相关",
   "concept_reason": {
@@ -104180,7 +104364,9 @@
    ],
    "verdict": "相关",
    "reason": "公司主营工业线扫描、面扫描相机、图像采集卡和智能光学单元，在半导体领域用于晶圆表面缺陷、宏观晶圆及封测检测，属于机器视觉核心硬件和检测方案供应商，不能笼统计为前道工艺设备。2025年总收入4.4031亿元，其中电子制造1.4371亿元、新型显示1.0216亿元、新能源0.8010亿元，其他行业0.8668亿元，年报没有单列半导体收入；这些行业收入还包含PCB、显示和锂电用途，不能混合归入半导体。正式互动亦说明半导体整体收入规模较小，部分产品为小批量导入，因此定为“相关”而非核心。旧“半导体设备”应细化并降格为检测及核心部件映射，明确真实应用已落地但收入占比低。"
-  }
+  },
+  "category": "机器人",
+  "concept": "通用设备"
  },
  "688611": {
   "business_summary": "主营电网设备",
@@ -104417,7 +104603,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/存储芯片/OLED/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:45",
   "concept_note": "精确化：存储测试设备商，绑定长鑫",
   "tag_evidence": "text",
   "tag_verdict": "核心",
@@ -104456,7 +104642,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实半导体产品包括存储器晶圆测试、老化测试及修复、封装测试设备，直接对应存储芯片测试环节，不是存储芯片制造商，也不能把其显示检测设备收入一并计入半导体。2025年半导体存储器件测试设备收入6.2452亿元，占总收入约11.2806亿元的55.36%；新型显示器件检测设备收入5.0061亿元，占44.38%，其他业务另列。半导体测试设备已经取代单一显示业务成为重要收入支柱，规模和独立性均足以支持核心定级，但公司仍是双主业结构，不能宣称全部收入来自存储测试。此次纠错把旧“半导体设备-存储测试”规范到白名单“测试机与分选机”，并明确保留显示业务混合收入边界。"
-  }
+  },
+  "category": "机器人",
+  "concept": "通用设备"
  },
  "688628": {
   "business_summary": "测试测量仪器仪表的研发、生产和销售。",
@@ -104544,7 +104732,7 @@
   "primary_source": "legacy",
   "sector": "专用设备/PCB概念/先进封装/光刻机",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 14:39:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -104618,7 +104806,9 @@
    ],
    "verdict": "核心",
    "reason": "公司以微纳直写光刻为技术核心，真实PCB产品是直接成像和高端线路设备，用于PCB线路曝光成像；同时另有泛半导体直写光刻设备，两者应分开，不应把半导体设备收入或晶圆先进制程概念并入PCB。iFinD二〇二五年PCB系列收入十点八〇亿元，占营业收入百分之七十六点六九，泛半导体系列二点三三亿元、占百分之十六点五八，维护租赁及其他构成剩余收入。PCB系列已经独立披露并占绝对主体，因此由旧相关上调为核心，而非仅凭光刻机题材判断。维护租赁和泛半导体收入不得混入PCB。旧“曝光”现规范为PCB设备-曝光与成像，并保留PCB与泛半导体的清晰收入边界。"
-  }
+  },
+  "category": "机器人",
+  "concept": "专用设备"
  },
  "688631": {
   "business_summary": "主营软件和信息技术服务业",
@@ -105581,7 +105771,7 @@
   "primary_source": "legacy",
   "sector": "半导体/汽车芯片/MCU芯片/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:45",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -105619,7 +105809,9 @@
    ],
    "verdict": "核心",
    "reason": "公司提供一站式芯片定制服务，按客户需求完成芯片设计，并承接由设计服务导入的量产交付，拥有IP和平台能力，但不等于销售自有品牌GPU或通用算力芯片。2025年芯片设计业务收入3.6733亿元，占总收入约7.2445亿元的50.70%；芯片量产业务收入3.5712亿元，占49.30%，两项共同构成全部集成电路收入。主营业务与半导体设计服务直接相关，规模足以定为半导体核心，不过量产业务包含客户定制芯片的供应链和制造交付，不能全部视为高毛利IP授权，也不能按终端用途把全部收入贴成算力。此次纠错以“EDA/IP与设计服务”替换旧“算力芯片”，保留定制ASIC可覆盖多种应用但不虚构自有产品的边界。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688692": {
   "business_summary": "提供各类数据库软件及集群软件、云计算与大数据产品、数据库一体机等一系列数据库产品及相关技术服务。",
@@ -105641,7 +105833,7 @@
   "primary_source": "legacy",
   "sector": "半导体/第三代半导体/汽车芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:08:07",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -105688,7 +105880,9 @@
    ],
    "verdict": "核心",
    "reason": "公司真实产品包括平面及超结MOSFET、SiC MOSFET和SiC SBD等功率器件，以及PWM控制、电机驱动、DC-DC等功率IC，采用设计研发和销售模式并提供技术服务，属于功率半导体与电源管理芯片公司。2025年功率器件收入1.1023亿元，占总收入约2.5457亿元的43.30%；功率IC及其他收入1.3523亿元，占53.12%，集成电路行业收入合计约2.4938亿元，另有少量技术服务和其他业务。全部主业围绕功率及配套控制芯片展开，核心定级合理，但“功率IC及其他”是混合口径，不能把其中每一项都虚构为某一具体产品收入。此次纠错保留功率半导体，并补充模拟与电源管理，明确公司不是晶圆代工或IDM制造标签。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688695": {
   "business_summary": "主营软件和信息技术服务业",
@@ -105861,13 +106055,13 @@
   "business_summary": "以太网交换芯片及配套产品的研发、设计和销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "盛科通信-U",
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/中国AI 50/网络安全",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:45"
  },
  "688707": {
   "business_summary": "锂/钠离子电池正极材料的研发、生产及销售。",
@@ -106293,7 +106487,7 @@
   "primary_source": "legacy",
   "sector": "半导体/中芯国际概念/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-10-27 13:46:00",
+  "updated_at": "2026-11-29 15:07:45",
   "tag_evidence": "text",
   "tag_verdict": "核心",
   "concept_reason": {
@@ -106340,7 +106534,9 @@
    ],
    "verdict": "核心",
    "reason": "公司直接研发、生产和销售晶圆加工设备，真实产品包括Suprema、Optima干法去胶设备，Helios快速热处理、Millios毫秒退火设备，以及paradigmE、RENA-E等离子体刻蚀设备，属于规模化半导体前道专用设备供应商。2025年销售专用设备收入49.6424亿元，占总收入约50.7632亿元的97.79%；服务收入1.0931亿元，特许权使用费0.0277亿元，业务纯度极高，核心定级没有争议。年报产品分部没有把专用设备收入进一步拆成去胶、热处理和刻蚀各自金额，因此不能按产品线虚构收入占比。此次纠错将旧笼统“前道设备”细化为“热处理与去胶”和“刻蚀”，不追加公司没有明确规模产品证据的其他设备概念。"
-  }
+  },
+  "category": "半导体",
+  "concept": "半导体"
  },
  "688733": {
   "business_summary": "先进无机非金属复合材料的研发、生产和销售。勃姆石、二氧化硅粉体、球形氧化铝粉体、纳米复合阻燃材料、陶瓷化硅橡胶阻燃材料",
@@ -106757,13 +106953,13 @@
   "business_summary": "主营专用设备制造业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "机器人",
+  "concept": "其他电源设备Ⅱ",
   "name": "恒运昌",
   "primary_source": "legacy",
   "sector": "专用设备制造业",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:45"
  },
  "688786": {
   "business_summary": "羰基铁粉、软磁粉、雾化合金粉及相关产品的研发、生产与销售。",
@@ -106968,13 +107164,13 @@
   "business_summary": "",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "臻宝科技",
   "primary_source": "audit_20260901",
   "sector": "",
   "sector_type": "",
-  "updated_at": "2026-09-01 09:39:24"
+  "updated_at": "2026-11-29 15:08:07"
  },
  "688798": {
   "business_summary": "主营半导体",
@@ -107093,13 +107289,13 @@
   "business_summary": "光通信前端收发电芯片的研发、设计与销售。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "优迅股份",
   "primary_source": "legacy",
   "sector": "半导体/共封装光学(CPO)/科创次新股/5G",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:45"
  },
  "688808": {
   "business_summary": "电子测量仪器和半导体测试设备的研发、制造、销售及服务。",
@@ -107197,13 +107393,13 @@
   "business_summary": "先进的12英寸中段硅片加工，并进一步提供晶圆级封装（WLP）和芯粒多芯片集成封装等全流程的先进封测服务。",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "",
-  "concept": "",
+  "category": "半导体",
+  "concept": "半导体",
   "name": "盛合晶微",
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/先进封装/科创次新股",
   "sector_type": "legacy",
-  "updated_at": "2026-05-30 21:48:57"
+  "updated_at": "2026-11-29 15:07:45"
  },
  "688825": {
   "business_summary": "",
@@ -113001,5 +113197,56 @@
   "concept1": "零部件",
   "updated_at": "2026-11-08 17:21:26"
  },
- "updated_at": "2026-11-21 15:29:54"
+ "updated_at": "2026-11-21 15:29:54",
+ "002122": {
+  "business_summary": "主营通用设备（数控机床等）",
+  "concept_boards": [],
+  "industry_boards": [],
+  "category": "机器人",
+  "concept": "通用设备",
+  "name": "汇洲智能",
+  "primary_source": "manual_20261129",
+  "sector": "通用设备",
+  "sector_type": "legacy",
+  "tag_evidence": "text",
+  "tag_verdict": "相关",
+  "updated_at": "2026-11-29 15:07:30",
+  "concept_reason": {
+   "机器人": "通用设备制造，按关键词映射归入机器人板块"
+  }
+ },
+ "002872": {
+  "business_summary": "主营化学制药",
+  "concept_boards": [],
+  "industry_boards": [],
+  "category": "医药",
+  "concept": "化学制药",
+  "name": "天圣制药",
+  "primary_source": "auto_em_20261129",
+  "sector": "化学制药",
+  "sector_type": "legacy",
+  "tag_evidence": "text",
+  "tag_verdict": "相关",
+  "updated_at": "2026-11-29 15:08:05",
+  "concept_reason": {
+   "医药": "东财行业「化学制药」归入医药"
+  }
+ },
+ "688827": {
+  "business_summary": "主营通用设备",
+  "concept_boards": [],
+  "industry_boards": [],
+  "category": "机器人",
+  "concept": "通用设备",
+  "name": "钶锐锶",
+  "primary_source": "auto_em_20261129",
+  "sector": "通用设备",
+  "sector_type": "legacy",
+  "tag_evidence": "text",
+  "tag_verdict": "相关",
+  "updated_at": "2026-11-29 15:08:08",
+  "concept_reason": {
+   "机器人": "东财行业「通用设备」归入机器人"
+  }
+ }
 }
