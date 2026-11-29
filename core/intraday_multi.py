@@ -258,14 +258,22 @@ def _ts_fetch_range(code, start, end):
         return {}
 
 
+_lctd_cache = {"ts": 0.0, "val": ""}
+
+
 def _last_completed_trading_day():
-    """上一已完成交易日（读指数日线缓存，零网络）。"""
+    """上一已完成交易日（读指数日线缓存，零网络）。结果缓存 300s（原来每次都要读盘 ~1.2s）。"""
+    _n = _time.time()
+    if _lctd_cache["val"] and (_n - float(_lctd_cache["ts"] or 0)) < 300.0:
+        return _lctd_cache["val"]
     try:
         rows = (_daily_rows("sh000001"))
         ds = [str(r.get("date"))[:10] for r in rows if r.get("date")]
         today = _time.strftime("%Y-%m-%d")
         prior = [d for d in ds if d < today]
-        return prior[-1] if prior else ""
+        _v = prior[-1] if prior else ""
+        _lctd_cache.update({"ts": _n, "val": _v})
+        return _v
     except Exception:
         return ""
 
@@ -412,6 +420,8 @@ _dma_cache = {}          # code -> {"ts", "mas": {date: [ma5, ma13, ma21]}}
 
 
 _daily_refresh_run = set()
+_daily_rows_cache = {}      # code -> {ts, rows}（2026-11-29：磁盘单次读 ~1.2s，4 个指数就会拖到 ~10s）
+_DAY_ROWS_TTL = 600.0
 
 
 def _daily_rows(code):
@@ -422,6 +432,10 @@ def _daily_rows(code):
     下一拍就能算 MA。
     """
     import os as _os
+    _now0 = _time.time()
+    _hit = _daily_rows_cache.get(code)
+    if _hit and (_now0 - float(_hit.get("ts") or 0)) < _DAY_ROWS_TTL:
+        return _hit["rows"]
     name = f"index_{code}.json" if _is_index(code) else f"{str(code)[-6:]}.json"
     fp = _os.path.join(_ROOT, "t_io", "cache", "daily_kline", name)
     try:
@@ -429,6 +443,7 @@ def _daily_rows(code):
             rows = (json.load(f) or {}).get("rows") or []
     except Exception:
         return []
+    _daily_rows_cache[code] = {"ts": _now0, "rows": rows}
     if rows and _is_index(code):
         _last = str(rows[-1].get("date") or "")[:10]
         _done = _last_completed_trading_day()
