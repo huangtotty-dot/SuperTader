@@ -3256,7 +3256,8 @@ function setSectorMaDays(n) {
   sectorMaSig = "";
   loadSectorMaBreadth(true);
 }
-let sectorMaData = null, sectorMaTimer = null, sectorMaInflight = false;
+let sectorMaData = null, sectorMaTimer = null, sectorMaInflight = false, sectorMaPending = false;
+let sectorMaAppliedDays = null;      // 记住上次渲染用的窗口：切窗口时把 dataZoom 复位
 
 // 窗口宽度变化 ⇒ 列数/格子尺寸都变，必须**重算布局**（不是单纯 resize）。
 // 抽稀后重画；数据没变时 setOption 很便宜（25 格 × 2 条线）。
@@ -3272,7 +3273,7 @@ window.addEventListener("resize", () => {
 async function loadSectorMaBreadth(force) {
   const box = document.getElementById("echSectorMa");
   if (!box) return;
-  if (sectorMaInflight) return;
+  if (sectorMaInflight) { if (force) sectorMaPending = true; return; }   // force：排队一次，别丢点击
   sectorMaInflight = true;
   let nextMs = 0;
   try {
@@ -3286,9 +3287,25 @@ async function loadSectorMaBreadth(force) {
     if (meta) meta.innerHTML = `<span class="down">取数失败：${esc(e.message || e)}</span>`;
   } finally {
     sectorMaInflight = false;
+    if (sectorMaPending) { sectorMaPending = false; loadSectorMaBreadth(true); return; }
     if (sectorMaTimer) clearTimeout(sectorMaTimer);
     sectorMaTimer = nextMs ? setTimeout(() => loadSectorMaBreadth(), nextMs) : null;
   }
+}
+
+/* 2026-11-29 owner：「各个指标请做平滑处理」⇒ 显示层用 3 日 SMA（尾部窗口，不引入未来），
+   tooltip 仍展示**原始**当日值。 */
+function _smaSmooth(vals, w = 3) {
+  const out = new Array(vals.length).fill(null);
+  for (let i = 0; i < vals.length; i++) {
+    const win = [];
+    for (let k = Math.max(0, i - w + 1); k <= i; k++) {
+      const v = vals[k];
+      if (v != null && isFinite(v)) win.push(v);
+    }
+    out[i] = win.length ? win.reduce((a, b) => a + b, 0) / win.length : null;
+  }
+  return out;
 }
 
 function renderSectorMaBreadth(d) {
@@ -3324,7 +3341,7 @@ function renderSectorMaBreadth(d) {
       + `缓存停在 T-1 的按最后状态顺延到今天）`
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
       + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
-      + ` · <span class="cell-dim">鼠标滚轮缩放 / 拖动平移 · <b>双击某格单独最大化，再双击还原</b></span>`
+      + ` · <span class="cell-dim">曲线=3日平滑（tooltip 为原始值）· 滚轮缩放 / 拖动平移 · <b>双击某格单独最大化</b></span>`
       + (sectorMaExpanded ? ` · <b style="color:#58a6ff">已放大：${esc(sectorMaExpanded)}</b>` : "")
       + `<br>口径：站上 N 日线 = 当日收盘 &gt; N 日简单均线（含当日），与得分里 −70 悬崖 / 20日线观察列同源；`
       + `每只个股只归一个概念主板块，不重复计数。`
@@ -3346,6 +3363,8 @@ function renderSectorMaBreadth(d) {
   const rows = Math.ceil(shownSecs.length / cols);
   const H = topPad + rows * cellH + 6;
   // 签名带**整条轨迹的粗略校验和**：后端重算后中间值可能变而末值不变，只比末值会漏重画
+  const _daysChanged = sectorMaAppliedDays !== sectorMaDays;
+  sectorMaAppliedDays = sectorMaDays;
   const sig = shownSecs.map(s => `${s.name}:${s.points.length}:`
     + s.points.reduce((a, p) => a + (p.pct5 || 0) + (p.pct20 || 0) + (p.pct_conv || 0) + (p.pct_wm || 0), 0).toFixed(1)).join("|")
     + `|${w}|${cols}|${_expandedName || ""}`;
@@ -3444,7 +3463,7 @@ function renderSectorMaBreadth(d) {
        ③ 具体数值 = axisPointer 的日期胶囊 + tooltip 里两项百分比 + 下方 y 轴读数（0~100 网格）。 */
     const mk = (vals, color, name, opts) => ({
       name, type: "line", xAxisIndex: i, yAxisIndex: i,
-      data: vals, smooth: 0.28, connectNulls: false,
+      data: _smaSmooth(vals, 3), smooth: 0.28, connectNulls: false,
       showSymbol: true, symbol: "circle", symbolSize: 3.4,
       lineStyle: { width: 2, color },   // 2026-11-05：去掉逐线阴影（35 格 × 5 线 = 175 条带 shadow 的折线，渲染明显变慢）
       itemStyle: { color, borderColor: "#141b24", borderWidth: 1.2 },
@@ -3510,6 +3529,8 @@ function renderSectorMaBreadth(d) {
   sectorMaInst.setOption({
     // 2026-11-29 owner：鼠标滚轮缩放/拖动平移（每格独立，见 zoomers）
     dataZoom: zoomers,
+    // 切换窗口（10日↔2年）时把缩放复位，否则旧的比例窗口会套在新数据上（"点了近2年还是老的"）
+    ...(_daysChanged ? { dataZoom: zoomers.map(z => ({ ...z, start: 0, end: 100 })) } : {}),
     // 2026-11-04 owner：「坐标系用深色背景显示」——整张画布深色（与上方星轨图同一语境），
     // 每个坐标系再垫一层 #141b24 的卡片（见 grids.backgroundColor）。
     backgroundColor: "#0b1117",
@@ -15298,7 +15319,7 @@ function renderSmw() {
       + ` · 粘合 ${fmt(s.last_conv, 0)}% · 周红 ${fmt(s.last_wm, 0)}% · 样本 ${s.n || "—"} 只`;
   }
   const mk = (vals, color, name, opts) => ({
-    name, type: "line", data: vals, smooth: 0.25, connectNulls: false,
+    name, type: "line", data: _smaSmooth(vals, 3), smooth: 0.25, connectNulls: false,
     symbol: "none",
     lineStyle: { width: (opts && opts.dash) ? 1.6 : 2.2, color,
                  type: (opts && opts.dash) ? "dashed" : "solid" },
@@ -15794,7 +15815,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129f", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129g", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
