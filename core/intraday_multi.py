@@ -411,8 +411,16 @@ def _fetch_hist(code, days):
 _dma_cache = {}          # code -> {"ts", "mas": {date: [ma5, ma13, ma21]}}
 
 
+_daily_refresh_run = set()
+
+
 def _daily_rows(code):
-    """日线历史（本地缓存优先，零网络）：指数读 index_*.json，个股读 <code>.json。"""
+    """日线历史（本地缓存优先，零网络）：指数读 index_*.json，个股读 <code>.json。
+
+    2026-11-29：指数日线缓存可能停更（新加的 中证1000 就停在 09-28）⇒ 日均线整段画不出来。
+    这里发现指数末根早于「上一完成交易日」时，**后台**补一次（js_api 线程绝不同步出网），
+    下一拍就能算 MA。
+    """
     import os as _os
     name = f"index_{code}.json" if _is_index(code) else f"{str(code)[-6:]}.json"
     fp = _os.path.join(_ROOT, "t_io", "cache", "daily_kline", name)
@@ -421,6 +429,26 @@ def _daily_rows(code):
             rows = (json.load(f) or {}).get("rows") or []
     except Exception:
         return []
+    if rows and _is_index(code):
+        _last = str(rows[-1].get("date") or "")[:10]
+        _done = _last_completed_trading_day()
+        if _done and _last < _done and code not in _daily_refresh_run:
+            _daily_refresh_run.add(code)
+
+            def _bg(_c=code):
+                try:
+                    from core.market_data.facade import get_provider
+                    from core.market_data.tencent_provider import save_index_daily_cache
+                    _df = get_provider().index_daily(
+                        _c, days=800, end_date=datetime.now().strftime("%Y-%m-%d"))
+                    if _df is not None and not _df.empty:
+                        save_index_daily_cache(_c, _df)
+                        _dma_cache.pop(_c, None)
+                except Exception:
+                    pass
+                finally:
+                    _daily_refresh_run.discard(_c)
+            _threading.Thread(target=_bg, daemon=True, name="idx-daily-refresh").start()
     return rows
 
 

@@ -30,6 +30,7 @@ INDEX_POOL = [
     ("sh000905", "000905.SH", "中证500"),
     ("sz399006", "399006.SZ", "创业板指"),
     ("sh000688", "000688.SH", "科创50"),
+    ("sh000852", "000852.SH", "中证1000"),      # 2026-11-29：多日分时新指数，复盘刷新顺带保活日线缓存
 ]
 LLM_CONFIG = BASE / "t_io" / "state" / "llm_config.json"
 METHODOLOGY = BASE / "doc" / "solutions" / "大盘指数多周期复盘方法论.md"
