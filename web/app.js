@@ -3504,7 +3504,7 @@ function renderSectorMaBreadth(d) {
       if (col < 0 || col >= cols || row < 0) return;
       const idx = row * cols + col;
       const tgt = shownSecs[idx];
-      if (tgt) { sectorMaExpanded = tgt.name; renderSectorMaBreadth(sectorMaData); }
+      if (tgt) openSectorMaWindow(tgt.name);
     } catch (err) { }
   });
   sectorMaInst.setOption({
@@ -15228,6 +15228,141 @@ function closeIntradayWin() {
 }
 
 /* 原生窗口（index.html?mode=intraday）：铺满 + 起轮询；主界面照常可用 */
+/* 2026-11-29 owner：双击板块指标某格 → **独立窗口**最大化查看。
+   后端 `open_sector_ma_window(name, days)` 打开 `?mode=sector_ma&name=&days=`；
+   失败（webview 不可用等）退回页面内就地放大。 */
+async function openSectorMaWindow(name) {
+  try {
+    const r = await apiCall("open_sector_ma_window", name || "", sectorMaDays);
+    if (r && r.ok) return;
+    if (r && r.error) console.warn("[板块指标] 原生窗口不可用，退回就地放大：", r.error);
+  } catch (e) {
+    console.warn("[板块指标] 原生窗口调用失败，退回就地放大：", e && e.message);
+  }
+  sectorMaExpanded = name;
+  renderSectorMaBreadth(sectorMaData);
+}
+
+let _smwInst = null, _smwName = "", _smwDays = 500, _smwData = null, _smwTimer = null;
+
+function sectorMaEnterWindowMode() {
+  const q = new URLSearchParams(location.search || "");
+  _smwName = q.get("name") || "";
+  _smwDays = Number(q.get("days")) || 500;
+  document.body.classList.add("im-winmode");
+  document.body.style.margin = "0";
+  document.body.innerHTML = `<div style="height:100vh;display:flex;flex-direction:column;background:#0b1117;color:#c9d1d9;padding:6px 8px;box-sizing:border-box">
+      <div id="smwTitle" style="font-size:15px;font-weight:600"></div>
+      <div id="smwMeta" style="font-size:11px;color:#8b949e;margin:2px 0 4px"></div>
+      <div id="smwChart" style="flex:1;min-height:320px"></div>
+      <div style="font-size:10px;color:#8b949e">滚轮缩放 · 按住拖动平移 · 图例可单独开关各指标</div>
+    </div>`;
+  _ensureEcharts().then(() => loadSmw(true)).catch(() => {
+    const m = document.getElementById("smwMeta");
+    if (m) m.textContent = "echarts 加载失败";
+  });
+  window.addEventListener("resize", () => { if (_smwData) renderSmw(); });
+}
+
+async function loadSmw() {
+  const meta = document.getElementById("smwMeta");
+  try {
+    const d = await apiCall("load_sector_ma_breadth", _smwDays);
+    if (d && d.warming) {
+      if (meta) meta.textContent = "⏳ 首次计算中…（全池扫描，约 30 秒；算完自动出来）";
+      if (!_smwTimer) _smwTimer = setTimeout(() => { _smwTimer = null; loadSmw(); }, 4000);
+      return;
+    }
+    _smwData = d || null;
+    renderSmw();
+  } catch (e) {
+    if (meta) meta.textContent = `取数失败：${e && e.message ? e.message : e}`;
+  }
+}
+
+function renderSmw() {
+  const el = document.getElementById("smwChart");
+  if (!el || !_smwData) return;
+  const secs = _smwData.sectors || [];
+  const s = secs.find(x => x.name === _smwName) || secs[0];
+  if (!s) { el.innerHTML = '<div class="empty">无数据</div>'; return; }
+  const t = document.getElementById("smwTitle");
+  const meta = document.getElementById("smwMeta");
+  if (t) t.textContent = s.name;
+  if (meta) {
+    meta.textContent = `窗口 ${s.points.length} 点 · 数据日 ${_smwData.latest_date || "—"}`
+      + ` · 最新：5日 ${fmt(s.last5, 0)}% · 20日 ${fmt(s.last20, 0)}% · 多头 ${fmt(s.last_bull, 0)}%`
+      + ` · 粘合 ${fmt(s.last_conv, 0)}% · 周红 ${fmt(s.last_wm, 0)}% · 样本 ${s.n || "—"} 只`;
+  }
+  const mk = (vals, color, name, opts) => ({
+    name, type: "line", data: vals, smooth: 0.25, connectNulls: false,
+    symbol: "none",
+    lineStyle: { width: (opts && opts.dash) ? 1.6 : 2.2, color,
+                 type: (opts && opts.dash) ? "dashed" : "solid" },
+    itemStyle: { color },
+    ...((opts && opts.area) ? {
+      areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        { offset: 0, color: "rgba(56,139,253,.26)" }, { offset: 1, color: "rgba(56,139,253,0)" }]) },
+    } : {}),
+    ...((opts && opts.half) ? {
+      markLine: { silent: true, symbol: "none", label: { show: false },
+        lineStyle: { color: "rgba(139,148,158,.35)", type: "dashed", width: 1 },
+        data: [{ yAxis: 50 }] },
+    } : {}),
+  });
+  const pts = s.points;
+  const dates = pts.map(p => String(p.date).slice(5));
+  if (!_smwInst || !el.querySelector("canvas")) {
+    if (_smwInst) { try { _smwInst.dispose(); } catch (e) { } }
+    el.innerHTML = "";
+    _smwInst = echarts.init(el);
+  }
+  _smwInst.setOption({
+    backgroundColor: "#0b1117",
+    animation: false,
+    legend: { data: ["站上5日线", "站上20日线", "多头占比", "均线粘合", "周线MACD红柱"],
+      top: 4, right: 16, itemWidth: 16, itemHeight: 9, textStyle: { color: "#a9b4c0", fontSize: 11 } },
+    grid: { left: 52, right: 26, top: 40, bottom: 56 },
+    tooltip: { trigger: "axis",
+      axisPointer: { type: "line", snap: true, label: { show: true, backgroundColor: "#30363d",
+        borderColor: "#484f58", borderWidth: 1, color: "#e6edf3", fontSize: 10, padding: [2, 5] } },
+      backgroundColor: "rgba(22,27,34,.96)", borderColor: "#30363d", borderWidth: 1,
+      borderRadius: 8, textStyle: { color: "#e6edf3", fontSize: 12 },
+      formatter: (ps) => {
+        const i = ps && ps[0] ? ps[0].dataIndex : 0;
+        const p = pts[i];
+        if (!p) return "";
+        return `<div style="font-weight:bold;margin-bottom:3px">${esc(s.name)} · ${esc(p.date)}</div>`
+          + `<span style="color:${SECMA_5}">●</span> 站上5日线 <b>${fmt(p.pct5, 1)}%</b>`
+          + `<br><span style="color:${SECMA_20}">●</span> 站上20日线 <b>${fmt(p.pct20, 1)}%</b>`
+          + `<br><span style="color:${SECMA_BULL}">●</span> 多头占比 <b>${p.pct_bull == null ? "—" : fmt(p.pct_bull, 1) + "%"}</b>`
+          + `<br><span style="color:${SECMA_CONV}">●</span> 均线粘合 <b>${p.pct_conv == null ? "—" : fmt(p.pct_conv, 1) + "%"}</b>`
+          + `<br><span style="color:${SECMA_WM}">●</span> 周线MACD红柱 <b>${p.pct_wm == null ? "—" : fmt(p.pct_wm, 1) + "%"}</b>`
+          + `<br><span style="opacity:.7">样本 ${p.n || "—"} 只</span>`;
+      } },
+    xAxis: { type: "category", boundaryGap: false, data: dates,
+      axisLabel: { color: "#8b949e", fontSize: 10, hideOverlap: true,
+        interval: Math.max(1, Math.ceil(dates.length / 12) - 1) } },
+    yAxis: { type: "value", min: 0, max: 100, name: "%",
+      axisLabel: { color: "#8b949e", fontSize: 10 },
+      splitLine: { lineStyle: { color: "rgba(139,148,158,.15)" } } },
+    dataZoom: [
+      { type: "inside", zoomOnMouseWheel: true, moveOnMouseMove: true, throttle: 50 },
+      { type: "slider", height: 18, bottom: 8, borderColor: "rgba(139,148,158,.3)",
+        backgroundColor: "rgba(22,27,34,.6)", fillerColor: "rgba(56,139,253,.25)",
+        handleStyle: { color: "#388bfd" }, textStyle: { color: "#8b949e", fontSize: 9 } },
+    ],
+    series: [
+      mk(pts.map(p => p.pct5), SECMA_5, "站上5日线", { area: true, half: true }),
+      mk(pts.map(p => p.pct20), SECMA_20, "站上20日线"),
+      mk(pts.map(p => p.pct_bull), SECMA_BULL, "多头占比"),
+      mk(pts.map(p => p.pct_conv), SECMA_CONV, "均线粘合", { dash: true }),
+      mk(pts.map(p => p.pct_wm), SECMA_WM, "周线MACD红柱", { dash: true }),
+    ],
+  }, true);
+  _smwInst.resize();
+}
+
 function intradayEnterWindowMode() {
   if (_imWinMode) return;
   _imWinMode = true;
@@ -15656,7 +15791,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129e", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -15893,7 +16028,8 @@ document.addEventListener("DOMContentLoaded", () => {
   try { _bootMode = new URLSearchParams(location.search || "").get("mode") || ""; }
   catch (e) { _bootMode = ""; }
   const _bootEntry = () => ((_bootMode === "turnover") ? turnoverEnterWindowMode()
-    : (_bootMode === "intraday") ? intradayEnterWindowMode() : init());
+    : (_bootMode === "intraday") ? intradayEnterWindowMode()
+    : (_bootMode === "sector_ma") ? sectorMaEnterWindowMode() : init());
   if (_apiReady()) {
     _bootEntry();
     return;

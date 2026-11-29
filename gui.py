@@ -8915,6 +8915,49 @@ class Api:
             _swallow("gui.load_intraday_multi")
             return _clean({"items": {}, "days": days, "warming": True})
 
+    def open_sector_ma_window(self, name="", days=500):
+        """把「板块指标」某一板块开成独立原生窗口（`?mode=sector_ma&name=...&days=...`）。
+
+        2026-11-29 owner：双击某格 → 独立窗口最大化查看。窗口复用同一个 pywebview 实例，
+        关闭后置 None（同多日分时）；失败返回 ok=False，前端回退为就地放大。
+        """
+        try:
+            import webview
+        except Exception as e:
+            return {"ok": False, "error": f"webview 不可用: {e}"}
+        from urllib.parse import quote as _q
+        _nm = str(name or "").strip()
+        try:
+            _days = max(10, min(int(days or 500), _SECTOR_MA_MAX_DAYS))
+        except Exception:
+            _days = 500
+        w = getattr(self, "_sector_ma_window", None)
+        if w is not None:
+            try:
+                w.show()
+                w.restore()
+                return {"ok": True, "reused": True}
+            except Exception:
+                self._sector_ma_window = None
+        entry = Path(__file__).parent / "web" / "index.html"
+        _url = f"{entry}?mode=sector_ma&days={_days}"
+        if _nm:
+            _url += "&name=" + _q(_nm)
+        try:
+            win = webview.create_window(f"板块指标 · {_nm or '板块'}",
+                                        _url, js_api=self, width=1180, height=780,
+                                        min_size=(720, 480))
+        except Exception as e:
+            return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
+        self._sector_ma_window = win
+        try:
+            def _closed():
+                self._sector_ma_window = None
+            win.events.closed += _closed
+        except Exception:
+            pass
+        return {"ok": True}
+
     def open_intraday_window(self):
         """把「多日分时」开成独立原生窗口（`?mode=intraday`）；失败返回 ok=False，前端退回浮层。"""
         try:
