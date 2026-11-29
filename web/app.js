@@ -15243,6 +15243,82 @@ const _imCharts = {};
 // 当前窗口展示哪些标的：默认三大指数；K 线窗点「📈 多日分时」= 该股一张
 let _imCodes = IM_INDICES.map(([c]) => c);
 let _imLabels = Object.fromEntries(IM_INDICES.map(([c, n]) => [c, n]));
+/* 2026-11-29 owner：「多日分时提供品种叠加，可选择股票和指数对比」。
+   叠加线画在**第 1 格**（上证/个股那一格），纵轴用"当日涨跌幅%"独立的右轴，
+   这样不同价位/不同品种也能直接对读形态与强弱。 */
+const IM_OVERLAY_COLORS = ["#58a6ff", "#f0b90b", "#ff7b72", "#3fb950", "#bc8cff"];
+const IM_INDEX_ALIAS = {
+  "上证指数": "sh000001", "上证": "sh000001", "科创50": "sh000688",
+  "创业板指": "sz399006", "创业板": "sz399006", "中证1000": "sh000852",
+  "沪深300": "sh000300", "中证500": "sh000905", "中证A500": "sh000510",
+  "深证成指": "sz399001", "中证全指": "sh000985",
+};
+let _imOverlays = [];
+try {
+  const _ov = JSON.parse(localStorage.getItem("imOverlays") || "[]");
+  if (Array.isArray(_ov)) {
+    _imOverlays = _ov.filter(x => x && x.code).slice(0, 5)
+      .map((x, i) => ({ code: String(x.code), name: String(x.name || x.code),
+                        color: x.color || IM_OVERLAY_COLORS[i % 5] }));
+  }
+} catch (e) { }
+
+function _imSaveOverlays() {
+  try { localStorage.setItem("imOverlays", JSON.stringify(_imOverlays)); } catch (e) { }
+}
+function _imOverlayCodes() { return _imOverlays.map(x => x.code); }
+function _imAllCodes() { return [...new Set([..._imCodes, ..._imOverlayCodes()])]; }
+
+function _imRenderOverlayChips() {
+  const el = document.getElementById("imOverlayChips");
+  if (!el) return;
+  el.innerHTML = _imOverlays.map(o => {
+    const has = !!((_imHist[o.code] || []).length || (_imData[o.code] || {}).today);
+    return `<span class="tag" style="background:${o.color}22;color:${o.color};cursor:pointer"
+      title="${has ? "点击移除" : "暂无分钟数据（指数稳定可叠加；个股仅有今日/TDX 缓存）"}"
+      onclick="imRemoveOverlay('${esc(o.code)}')">${esc(o.name)}${has ? "" : " ⚠"} ×</span>`;
+  }).join(" ");
+}
+
+function imRemoveOverlay(code) {
+  _imOverlays = _imOverlays.filter(x => x.code !== code);
+  delete _imHist[code]; delete _imData[code];
+  _imSaveOverlays(); _imRenderOverlayChips(); drawIntradayMulti();
+}
+
+async function imAddOverlay() {
+  const inp = document.getElementById("imOverlayInput");
+  const text = String((inp && inp.value) || "").trim();
+  if (!text) return;
+  let code = "", name = text;
+  if (IM_INDEX_ALIAS[text]) {
+    code = IM_INDEX_ALIAS[text]; name = text;
+  } else if (/^(sh|sz|bj)\d{6}$/i.test(text)) {
+    code = text.toLowerCase();
+  } else if (/^\d{6}$/.test(text)) {
+    code = (text[0] === "6" || text[0] === "5") ? "sh" + text
+      : (text.startsWith("4") || text.startsWith("8") || text.startsWith("92")) ? "bj" + text
+        : "sz" + text;
+  } else {
+    try {
+      const r = await apiCall("search_stock", text);
+      const hit = (r && r.results && r.results[0]) || null;
+      if (!hit) { toast(`没找到「${text}」`, "warn"); return; }
+      const c6 = String(hit.code).slice(-6);
+      code = (c6[0] === "6" || c6[0] === "5") ? "sh" + c6
+        : (c6.startsWith("4") || c6.startsWith("8") || c6.startsWith("92")) ? "bj" + c6
+          : "sz" + c6;
+      name = hit.name || text;
+    } catch (e) { toast("搜索失败：" + (e && e.message ? e.message : e), "warn"); return; }
+  }
+  if (_imOverlays.some(x => x.code === code)) { if (inp) inp.value = ""; return; }
+  if (_imOverlays.length >= 5) { toast("最多叠加 5 条", "warn"); return; }
+  _imOverlays.push({ code, name, color: IM_OVERLAY_COLORS[_imOverlays.length % 5] });
+  _imSaveOverlays();
+  if (inp) inp.value = "";
+  _imRenderOverlayChips();
+  drawIntradayMulti();
+}
 
 /* 动态生成 pane（代码变了就重建容器；旧的 ECharts 实例一并 dispose） */
 function _imEnsurePanes() {
@@ -15551,18 +15627,20 @@ async function drawIntradayMulti() {
     const _asEl0 = document.getElementById("intradayAsOf");
     if (_asEl0) _asEl0.textContent = "取数中…";
     const sigMap = {}, depthMap = {};
-    _imCodes.forEach(c => {
+    _imAllCodes().forEach(c => {
       if (_imHistSig[c]) sigMap[c] = _imHistSig[c];
       depthMap[c] = ((_imHist[c] || []).length);
     });
     // 15s 超时兜底：桥/后端异常时不能把 _imBusy 永久卡死（否则整个窗口再也不刷新）
     const r = await Promise.race([
-      apiCall("load_intraday_multi", intradayDays, sigMap, _imCodes, _imLabels, depthMap),
+      apiCall("load_intraday_multi", intradayDays, sigMap, _imAllCodes(),
+              Object.assign({}, _imLabels, Object.fromEntries(_imOverlays.map(o => [o.code, o.name]))),
+              depthMap),
       // 2026-11-29：第 4 个指数（中证1000）首拍要读 4 份日线缓存 + 补历史，15s 会被误杀 ⇒ 25s
       new Promise((_, rej) => setTimeout(() => rej(new Error("load_intraday_multi 超时 25s")), 25000)),
     ]);
     if (!r || !r.items) return;
-    _imCodes.forEach(c => {
+    _imAllCodes().forEach(c => {
       const it = r.items[c] || {};
       if (it.hist) { _imHist[c] = it.hist; _imHistSig[c] = it.hist_sig || ""; }
     });
@@ -15583,6 +15661,7 @@ async function drawIntradayMulti() {
         + ` warm=${r.warming ? 1 : 0}` + short;
     }
     _imCodes.forEach(c => { _renderImPane(c, _imLabels[c] || c); });
+    _imRenderOverlayChips();
     // 历史未就绪（warming 或 pane 还没有历史）⇒ 0.8s 快速轮询
     try {
       _diagReport("im_draw", 0, `d=${intradayDays} hist=${_imCodes.map(c => ((_imData[c] || {}).hist || _imHist[c] || []).length).join(",")} warm=${!!r.warming}`);
@@ -15731,6 +15810,47 @@ function _renderImPane(code, name) {
   /* 日线 MA5/13/21（2026-11-25 owner：多日分时里按天画横线、不同颜色）。
      数据来自后端 `dmas: {date: [ma5, ma13, ma21]}`（本地日线缓存算，零网络）。 */
   const _dm = ((_imData[code] || {}).dmas) || {};
+  /* 叠加品种：按"当日涨跌幅%"（与主图 pct 同口径）画在第 1 格的独立右轴。
+     对齐方式用 (date, hhmm) 键匹配，缺分钟即 null（不插值）。 */
+  const _ovSeries = [], _ovVals = [];
+  if (code === _imCodes[0] && _imOverlays.length) {
+    const _keys = S.dates.map((d, i) => d + ":" + S.hm[i]);
+    _imOverlays.forEach(o => {
+      const OS = _imBuildSeries(o.code);
+      if (!OS || !OS.pct || !OS.pct.length) return;
+      // 只有"今日"分钟的品种（个股分钟历史本地不可得）没有前收基准 ⇒ pct 全 0；
+      // 这种情况退回**按当日首个分钟**归一成 %，仍能看形态与相对强弱。
+      const _flat = !OS.pct.some(v => Math.abs(v) > 1e-6);
+      let _vals = OS.pct;
+      if (_flat) {
+        const _first = (OS.px || []).find(v => v != null && v > 0) || 0;
+        _vals = (OS.px || []).map(v => (_first > 0 && v != null) ? +(((v / _first) - 1) * 100).toFixed(3) : null);
+      }
+      const mp = new Map();
+      OS.dates.forEach((d, i) => mp.set(d + ":" + OS.hm[i], _vals[i]));
+      const data = _keys.map(k => (mp.has(k) ? mp.get(k) : null));
+      const has = data.some(v => v != null);
+      if (!has) return;
+      data.forEach(v => { if (v != null) _ovVals.push(v); });
+      _ovSeries.push({ name: o.name + " %", type: "line", xAxisIndex: 0,
+        yAxisIndex: grids.length, data, symbol: "none", smooth: 0.2,
+        connectNulls: false, z: 6,
+        lineStyle: { width: 1.4, color: o.color, opacity: .95, type: "dashed" },
+        itemStyle: { color: o.color } });
+    });
+  }
+  const _ovAxis = (_ovSeries.length && _ovVals.length)
+    ? (() => {
+      const lo = Math.min(..._ovVals), hi = Math.max(..._ovVals);
+      const pad = Math.max((hi - lo) * 0.08, 0.3);
+      return { gridIndex: 0, position: "right", type: "value",
+               min: +(lo - pad).toFixed(2), max: +(hi + pad).toFixed(2),
+               name: "叠加%", nameTextStyle: { fontSize: 9, color: "#8b949e" },
+               axisLabel: { fontSize: 9, color: "#8b949e", formatter: (v) => v.toFixed(1) },
+               splitLine: { show: false }, z: 6 };
+    })() : null;
+  if (_ovAxis) yAxes.push(_ovAxis);
+  if (_ovSeries.length) series.push(..._ovSeries);
   // 日MA5 的**线色**跟状态走（2026-11-26）：走平=灰、走平上翘=金、其它=蓝
   const _mf5 = ((_imData[code] || {}).ma5flag) || {};
   const _cMa5 = _mf5.state === "flat_turn_up" ? "#f0b90b"
@@ -15945,7 +16065,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129p", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129r", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
