@@ -13596,11 +13596,37 @@ function renderHunter(h) {
       if (!hit) hit = keys.find(k => k.split("_").pop() === gk);
       return hit || "";
     };
+    // 2026-11-29：半导体固定采用「二级产业环节-三级具体产品」taxonomy。
+    // 只对这 13 个二级名称启用新分组；其他板块的既有概念命名和 industry_group 行为不变。
+    const SEMI_SECOND_LEVEL = new Set([
+      "半导体设备", "半导体材料", "芯片设计", "功率半导体", "晶圆制造与IDM",
+      "封装测试", "存储模组与系统", "半导体分销与供应链", "EDA/IP与设计服务",
+      "IC载板", "洁净室与厂务工程", "设备核心零部件", "半导体股权与产业投资"
+    ]);
+    const semiSecond = c => {
+      const second = String(c || "").split("-")[0];
+      return SEMI_SECOND_LEVEL.has(second) ? second : "";
+    };
     const gkDesc = gk => {
       const k = _keyIn(conceptDescs, gk);
       return k ? conceptDescs[k] : "";
     };
     const gkReasons = gk => {
+      if (category === "半导体" && SEMI_SECOND_LEVEL.has(gk)) {
+        // 二级组不能只取第一个三级概念的理由：聚合同组全部三级，并按行内容去重。
+        const rows = [], seen = new Set();
+        for (const [concept, items] of Object.entries(conceptReasons)) {
+          if (semiSecond(concept) !== gk) continue;
+          for (const x of (items || [])) {
+            if (!x || !x[0] || !x[1]) continue;
+            const key = `${x[0]}|${x[1]}|${x[2] || ""}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            rows.push(x);
+          }
+        }
+        return rows;
+      }
       const k = _keyIn(conceptReasons, gk);
       return k ? (conceptReasons[k] || []).filter(x => x && x[0] && x[1]) : [];
     };
@@ -13632,8 +13658,10 @@ function renderHunter(h) {
     // 2026-11-17：带 industry_group 的个股按行业类别计数，与展开分组同口径。
     const _fl = new Set();
     for (const s of stocks) {
-      if (s.industry_group) { _fl.add(s.industry_group); continue; }
-      for (const c of ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"])) _fl.add(c.split("-")[0]);
+      if (category !== "半导体" && s.industry_group) { _fl.add(s.industry_group); continue; }
+      for (const c of ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"])) {
+        _fl.add(category === "半导体" ? (semiSecond(c) || c.split("-")[0]) : c.split("-")[0]);
+      }
     }
     const firstLevelCount = _fl.size;
 
@@ -13641,7 +13669,7 @@ function renderHunter(h) {
     const PAGE = 50;
     const pageIdx = window._hunterPage && window._hunterPage[category] || 0;
     const allStocks = stocks;
-    const hunterRow = s => {
+    const hunterRow = (s, gk) => {
       // 本行是否属于"还没算到"（而不是"算了但该股无数据"）
       if (!_buildReady && s.build_verdict === undefined) s._buildMissing = true;
       // 2026-10-08 owner：猎手个股行改用**建仓表同款列**（判定/得分/通过X/3/价/技术标签/时机条件/理由）
@@ -13672,6 +13700,14 @@ function renderHunter(h) {
       const _stageTxt = dayStageBadgeHtml(s.build_stage) || '<span class="cell-dim">—</span>';
       const _stageSlope = (s.build_stage_slope20 == null || isNaN(Number(s.build_stage_slope20)))
         ? "" : ` MA60 20日变化 ${Number(s.build_stage_slope20) > 0 ? "+" : ""}${Number(s.build_stage_slope20).toFixed(2)}%。`;
+      // 半导体：二级组头之下，在名称下方列出本组内的三级产品标签；不增加表格列。
+      const _thirdConcepts = category === "半导体"
+        ? [...new Set((s.concepts || []).filter(c => semiSecond(c) === gk))] : [];
+      const _thirdHtml = _thirdConcepts.length ? `<div class="h-third-concepts">${_thirdConcepts.map(c => {
+        const third = c.split("-").slice(1).join("-");
+        const desc = gkDesc(c);
+        return `<span class="h-third-chip" title="${esc(c + (desc ? "：" + desc : ""))}">${esc(third)}</span>`;
+      }).join("")}</div>` : "";
       return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
         <td class="mono cell-dim" title="双击看技术分析">${esc(s.code)}</td>
         <td title="双击看技术分析">${focusStarHtml(s.code)}<span class="stock-name">${esc(s.name)}</span>${(() => {
@@ -13681,7 +13717,7 @@ function renderHunter(h) {
           return `<span class="h-verdict v-${esc(tv[0])}" title="${esc(tip)}">${esc(tv[0])}</span>`;
         })()}${s.core_asset ? `<span class="h-core-asset" title="核心资产：同时入选「同花顺漂亮100」（中特估100 ∩ 漂亮100 交集标的，后端按 watchlist 的 category/sector 实时判定）">💎核心资产</span>` : ""} <button class="mini-btn" style="font-size:10px;padding:0 5px"
           onclick="event.stopPropagation();addToWatchlist('${esc(s.code)}','${esc(s.name)}',this)"
-          title="加入建仓股池监控买点">+股池</button>${redMarkHtml(s.code)}${powerTypeBadge(s.power_type)}</td>
+          title="加入建仓股池监控买点">+股池</button>${redMarkHtml(s.code)}${powerTypeBadge(s.power_type)}${_thirdHtml}</td>
         <!-- 2026-10-22 owner：市值挪到名称右边（放在「价」旁边太靠右，注意不到） -->
         <td class="num h-mktcap" data-hcode="${esc(s.code)}" title="总市值（亿元，腾讯实时快照；悬停看流通市值）。随行情 10s 刷新">${hunterMktcapHtml(null)}</td>
         <td style="text-align:center;white-space:nowrap">${tierBadge(s.tier, s.tier_static, s.tier_reason)}</td>
@@ -13731,10 +13767,11 @@ function renderHunter(h) {
       // （行业类别，如 银行/建筑基建，由 tag_industry_group_20261117.py 写入 watchlist、
       // 后端随个股行下发）时，直接用它做分组键：一股一组、不跨组重复；
       // 没有该字段的板块回退原「概念细分」分组，行为不变。
-      const cons = s.industry_group ? [s.industry_group]
+      const useIndustry = category !== "半导体" && s.industry_group;
+      const cons = useIndustry ? [s.industry_group]
         : ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"]);
       for (const c of cons) {
-        const gk = s.industry_group ? c : normGk(c);
+        const gk = category === "半导体" ? (semiSecond(c) || normGk(c)) : useIndustry ? c : normGk(c);
         (subSeen[gk] = subSeen[gk] || new Set());
         if (subSeen[gk].has(s.code)) continue;
         subSeen[gk].add(s.code);
@@ -13799,7 +13836,7 @@ function renderHunter(h) {
           `<li><b>${esc(n)}</b>${v ? `<span class="h-verdict v-${esc(v)}">${esc(v)}</span>` : ""} — ${r ? esc(r) : '<span class="cell-dim">—</span>'}</li>`
         ).join("")}</ul>
       </td></tr>` : ""}`;
-      return head + gs.map(hunterRow).join("");
+      return head + gs.map(s => hunterRow(s, gk)).join("");
     }).join("");
     const gTotal = groupKeys.length;
     const pageInfo = gTotal > PAGE

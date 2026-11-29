@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""2026-11-29 半导体二/三级概念治理专项防线。"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "data_cleaning"))
+import curate_semiconductor_hierarchy_20261129 as curate  # noqa: E402
+from stock_hunter.modules.data_loader import WatchlistLoader  # noqa: E402
+
+
+class SemiconductorHierarchyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.path = ROOT / "stock_hunter" / "watchlist_concept.json"
+        cls.data = json.loads(cls.path.read_text(encoding="utf-8"))
+        cls.tax = json.loads((ROOT / "data_cleaning" / "semiconductor_taxonomy_20261129.json").read_text(encoding="utf-8"))
+        cls.valid = {f"{second}-{third}" for second, node in cls.tax.items() for third in node["children"]}
+        cls.semi = {code: rec for code, rec in cls.data.items() if isinstance(rec, dict)
+                    and any(cat == "半导体" for cat, _ in curate.active_pairs(rec))}
+
+    def concepts(self, code):
+        return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
+
+    def test_01_taxonomy_descriptions_and_reasons_complete(self):
+        self.assertEqual(266, len(self.semi))
+        used_second = set()
+        used_third = set()
+        for code, rec in self.semi.items():
+            concepts = self.concepts(code)
+            self.assertTrue(concepts, code)
+            for con in concepts:
+                self.assertIn(con, self.valid, (code, con))
+                second, third = con.split("-", 1)
+                used_second.add(second)
+                used_third.add(con)
+                self.assertTrue(rec.get("concept_reason", {}).get(con), (code, con, "reason"))
+                self.assertEqual(self.tax[second]["children"][third], rec.get("concept_desc", {}).get(con), (code, con))
+                self.assertEqual(self.tax[second]["description"], rec.get("concept_desc", {}).get(second), (code, second))
+        self.assertEqual(set(self.tax), used_second)
+        self.assertEqual(70, len(used_third))
+
+    def test_02_no_misplaced_semiconductor_third_level(self):
+        for code, rec in self.semi.items():
+            misplaced = [(cat, con) for cat, con in curate.active_pairs(rec)
+                         if cat != "半导体" and con in self.valid]
+            self.assertEqual([], misplaced, (code, misplaced))
+
+    def test_03_drops_additions_and_restores(self):
+        for code in curate.DROP:
+            if code in self.data:
+                self.assertNotIn("半导体", [cat for cat, _ in curate.active_pairs(self.data[code])], code)
+        for code in curate.ADD_MAP:
+            self.assertIn(code, self.semi, code)
+            self.assertEqual(curate.ADD_MAP[code], self.concepts(code), code)
+        for code in {"000063", "002129", "002436", "002916", "600246"}:
+            self.assertIn(code, self.semi, code)
+
+    def test_04_key_stock_boundaries(self):
+        self.assertEqual(set(curate.C("半导体设备", "刻蚀", "薄膜沉积")), set(self.concepts("688012")))
+        self.assertEqual(curate.C("芯片设计", "CPU/GPU/AI计算"), self.concepts("688041"))
+        self.assertEqual(set(curate.C("存储模组与系统", "存储模组") + curate.C("芯片设计", "存储主控与接口")),
+                         set(self.concepts("001309")))
+        self.assertNotIn("晶圆制造与IDM-晶圆代工", self.concepts("301308"))
+        self.assertNotIn("芯片设计-存储芯片", self.concepts("301308"))
+        self.assertEqual(set(curate.C("芯片设计", "存储芯片") + curate.C("晶圆制造与IDM", "存储晶圆制造")),
+                         set(self.concepts("688825")))
+        self.assertEqual(set(curate.C("半导体设备", "涂胶显影", "清洗", "薄膜沉积", "其他专用设备")),
+                         set(self.concepts("603360")))
+        self.assertEqual(curate.C("芯片设计", "互连与接口芯片"), self.concepts("600246"))
+        self.assertNotIn("芯片设计-存储主控与接口", self.concepts("600246"))
+        self.assertEqual(curate.C("半导体材料", "光学晶圆与玻璃基板"), self.concepts("688127"))
+        self.assertEqual(curate.C("设备核心零部件", "光学部件"), self.concepts("688502"))
+
+    def test_05_other_boards_survive(self):
+        expected = {
+            "002436": {"PCB", "超节点"},
+            "300037": {"电池"},
+            "600246": {"地产"},
+            "688041": {"同花顺中特估100"},
+            "002129": {"光伏", "同花顺漂亮100"},
+        }
+        for code, cats in expected.items():
+            actual = {cat for cat, _ in curate.active_pairs(self.data[code])}
+            self.assertTrue(cats <= actual, (code, cats, actual))
+        pairs = curate.active_pairs(self.data["603360"])
+        self.assertNotIn(("化工", "半导体存储"), pairs)
+        self.assertNotIn(("化工", "半导体"), pairs)
+
+    def test_06_non_target_records_byte_content_equal(self):
+        base_path = ROOT / "stock_hunter" / "watchlist_concept.json.bak_20261129_211118_semiconductor_hierarchy"
+        base = json.loads(base_path.read_text(encoding="utf-8"))
+        base_semi = {code for code, rec in base.items() if isinstance(rec, dict)
+                     and any(cat == "半导体" for cat, _ in curate.active_pairs(rec))}
+        old = {x["code"] for x in json.loads((ROOT / "data_cleaning" / "semiconductor_audit_20261027.json").read_text(encoding="utf-8"))}
+        target = base_semi | old | set(curate.ADD_MAP)
+        for code in base:
+            if code not in target:
+                self.assertEqual(base[code], self.data[code], code)
+
+    def test_07_official_loader_contract(self):
+        df = WatchlistLoader().load(str(self.path))
+        semi = df[df["概念分类"] == "半导体"]
+        self.assertEqual(266, semi["代码"].nunique())
+        self.assertEqual(266, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertFalse((semi["概念板块"].str.strip() == "").any())
+
+    def test_08_gui_group_chips_and_reason_aggregation(self):
+        js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        for needle in ["SEMI_SECOND_LEVEL", "semiSecond", "Object.entries(conceptReasons)",
+                       "gs.map(s => hunterRow(s, gk))", "category !== \"半导体\" && s.industry_group",
+                       "h-third-concepts", "h-third-chip"]:
+            self.assertIn(needle, js if not needle.startswith("h-third") else js + css)
+        self.assertIn(".h-third-chip", css)
+
+    def test_09_audit_and_preview_match_formal(self):
+        audit = json.loads((ROOT / "data_cleaning" / "semiconductor_audit_20261129.json").read_text(encoding="utf-8"))
+        self.assertEqual(352, len(audit))
+        actions = {}
+        for row in audit:
+            actions[row["action"]] = actions.get(row["action"], 0) + 1
+        self.assertEqual({"纠错": 186, "恢复": 5, "移出": 86, "新增": 37, "保留": 38}, actions)
+        preview = json.loads((ROOT / "data_cleaning" / "watchlist_concept_semiconductor_hierarchy_20261129.json").read_text(encoding="utf-8"))
+        self.assertEqual(preview, self.data)
+
+
+if __name__ == "__main__":
+    unittest.main()
