@@ -1605,8 +1605,20 @@ _INDUSTRY_RULES = (
 _INDUSTRY_UNKNOWN = "未分类"
 
 
-def _stock_industry(info) -> str:
-    """股票记录 → 粗行业名（申万一级式）。见 `_INDUSTRY_RULES` 的两条约束。"""
+# 代码级行业修正（2026-11-29 owner：「中国巨石应从建材移入电子布」）
+# 规则表只看 sector 首段（玻璃玻纤→建筑材料），但个股真实增量生意可能在更细的材料环节，
+# 用显式映射覆盖，避免一刀切。
+_INDUSTRY_CODE_FIX = {"600176": "电子布"}
+
+
+def _stock_industry(info, code=None) -> str:
+    """股票记录 → 粗行业名（申万一级式）。见 `_INDUSTRY_RULES` 的两条约束。
+
+    `code` 可选：给了就先查代码级修正表（`_INDUSTRY_CODE_FIX`），再走规则表。
+    """
+    _c = str(code or "").split("_")[0]
+    if _c in _INDUSTRY_CODE_FIX:
+        return _INDUSTRY_CODE_FIX[_c]
     if not isinstance(info, dict):
         return _INDUSTRY_UNKNOWN
     first = str(info.get("sector") or "").split("/")[0].strip()

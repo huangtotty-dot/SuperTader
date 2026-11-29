@@ -363,7 +363,10 @@ def _scan_breakout(codes, state, date=None, *, jy, daily_many, retry_daily_many,
                 concepts = stock_concepts(info, em_boards=em_boards(code))
                 if concepts:
                     csrc = "em"
-            _ind = stock_industry(info)
+            try:
+                _ind = stock_industry(info, code)          # 带代码：可命中代码级行业修正
+            except TypeError:
+                _ind = stock_industry(info)                # 兼容旧可调用签名
             if not _ind or _ind == "未分类":
                 # 2026-11-28：category* 为空的股票用兜底映射补板块（否则表格里是一堆"未分类"）
                 try:
