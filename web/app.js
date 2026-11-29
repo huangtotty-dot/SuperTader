@@ -12398,7 +12398,16 @@ function applySectorTags(tbody, category) {
     if (info && info.tags) {
       // 2026-10-08: 按 class 定位标签列（此前按 tds[2] 固定下标，列序改成建仓表同款后填错位）
       const _tagsTd = row.querySelector("td.h-tags");
-      if (_tagsTd) _tagsTd.innerHTML = info.tags.map(t => tagBadge(t)).join(" ");
+      if (_tagsTd) {
+        // 幂等：按 label 去重（后端历史缓存可能已累积重复的 PE/PB）；
+        const _seen = new Set();
+        const _uniq = (info.tags || []).filter(t => {
+          const k = String((t && t.label) || "");
+          if (_seen.has(k)) return false;
+          _seen.add(k); return true;
+        });
+        _tagsTd.innerHTML = _uniq.map(t => tagBadge(t)).join(" ");
+      }
       // 2026-10-23：偏离365日线随标签批一起回来（同一份 payload），就地回填
       const _d365Td = row.querySelector("td.h-dev365");
       if (_d365Td) _d365Td.innerHTML = dev365InnerHtml(info.dev365);
@@ -15928,7 +15937,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129m", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129n", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

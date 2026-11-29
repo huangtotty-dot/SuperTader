@@ -13015,6 +13015,18 @@ class Api:
                 # 把"破5日线"喂给 688102）。
                 elif _same_day and base in idx and idx[base][2] == _k[3]:
                     out[c] = idx[base][1]
+        # 幂等清洗：老缓存里可能已累积重复的 PE/PB 标签（2026-11-29 修复前的历史脏数据），
+        # 读侧统一去重（按 label），前端就不再出现"PE 35.7 ×10 连排"。
+        for _c, _t in out.items():
+            if isinstance(_t, dict) and isinstance(_t.get("tags"), list):
+                _seen, _keep = set(), []
+                for _tg in _t["tags"]:
+                    _lb = str((_tg or {}).get("label") or "")
+                    if _lb in _seen:
+                        continue
+                    _seen.add(_lb)
+                    _keep.append(_tg)
+                _t["tags"] = _keep
         return out
 
     def load_stock_tags_batch(self, codes, offline=False, date=None):
@@ -13121,7 +13133,12 @@ class Api:
                         _pb = float(_q.get("pb") or 0)
                     except Exception:
                         _pe = _pb = 0.0
+                    # ⚠ 幂等：先把旧的 PE/PB 标签剔除再追加。否则每轮重算都往**同一份缓存**
+                    #   里插一次 ⇒ 技术标签列重复十几遍（2026-11-29 owner 截图实报）。
                     _tags = _t.setdefault("tags", [])
+                    _tags = [t for t in _tags
+                             if str(t.get("label") or "")[:3] not in ("PE ", "PB ")]
+                    _t["tags"] = _tags
                     if _pe > 0:
                         _tags.insert(1 if _tags else 0,
                                      {"label": f"PE {_pe:.1f}", "color": "neutral",
@@ -13207,6 +13224,21 @@ class Api:
             except Exception:
                 _swallow("gui._with_struct")  # 原裸 pass：计数化（P1-6），行为等价
             out["struct"] = {str(c): (_struct.get(str(c)) or {"pending": True}) for c in codes}
+            # 幂等清洗（2026-11-29）：整批缓存里可能累积了重复的 PE/PB 标签，出参前按 label 去重
+            try:
+                _tm = out.get("tags") or {}
+                for _c, _t in _tm.items():
+                    if isinstance(_t, dict) and isinstance(_t.get("tags"), list):
+                        _seen, _keep = set(), []
+                        for _tg in _t["tags"]:
+                            _lb = str((_tg or {}).get("label") or "")
+                            if _lb in _seen:
+                                continue
+                            _seen.add(_lb)
+                            _keep.append(_tg)
+                        _t["tags"] = _keep
+            except Exception:
+                pass
             return _clean(out)
 
         with _TAGS_LOCK:
