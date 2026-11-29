@@ -3341,6 +3341,7 @@ function renderSectorMaBreadth(d) {
       + `缓存停在 T-1 的按最后状态顺延到今天）`
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
       + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
+      + ` · 按<b>当前5日线占比降序</b>排列 · 绿/红底色=70 上方 / 30 下方`
       + ` · <span class="cell-dim">曲线=3日平滑（tooltip 原始值）· 默认：<b>5日/20日线</b>+<b>多头色带</b>；`
       + `粘合/周红点图例叠加 · 板块历史不足（粘合需 60 根、周红需 35 周）时该段留空属正常 · `
       + `滚轮缩放 / 拖动平移 · <b>双击某格单独最大化</b></span>`
@@ -3429,9 +3430,20 @@ function renderSectorMaBreadth(d) {
       const c = _pctColor(cur);
       return `{${c === "#3fb950" ? "g" : c === "#d29922" ? "a" : "r"}|${label} ${fmt(cur, 0)}%${_arrow(cur, prev)}}`;
     };
+    // 2026-11-29：一屏 35 格，先给一个**状态徽章**再读数字
+    //   强势 = 5日≥60 且 20日≥60；修复中 = 5日≥60 但 20日<60；
+    //   转弱 = 5日<60 但 20日≥60；弱势 = 两者都 <40；其余「中性」
+    const _p5 = s.last5, _p20 = s.last20;
+    const _zone = (_p5 == null || _p20 == null) ? "n"
+      : (_p5 >= 60 && _p20 >= 60) ? "s"
+        : (_p5 >= 60) ? "f"
+          : (_p20 >= 60) ? "w"
+            : (_p5 < 40 && _p20 < 40) ? "r" : "n";
+    const _zoneTxt = { s: "强势", f: "修复中", w: "转弱", r: "弱势", n: "中性" }[_zone];
+    const _badge = `{${_zone}|${_zoneTxt}} `;
     titles.push({
       text: `${i + 1}. ${s.name}`,
-      subtext: _chip("5日", s.last5, _prev && _prev.pct5)
+      subtext: _badge + _chip("5日", s.last5, _prev && _prev.pct5)
         + " " + _chip("20日", s.last20, _prev && _prev.pct20)
         // 2026-11-04 owner：「再增加一个指标，多头占比」——青色胶囊，与图里那条线同色
         + " " + (s.last_bull == null
@@ -3458,6 +3470,10 @@ function renderSectorMaBreadth(d) {
           t: { color: "#2dd4bf", backgroundColor: "rgba(45,212,191,.16)", padding: [2, 6], borderRadius: 4 },
           v: { color: "#c297ff", backgroundColor: "rgba(163,113,247,.18)", padding: [2, 6], borderRadius: 4 },
           m: { color: "#ff9c94", backgroundColor: "rgba(255,123,114,.18)", padding: [2, 6], borderRadius: 4 },
+          s: { color: "#56d364", backgroundColor: "rgba(63,185,80,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
+          f: { color: "#e3b341", backgroundColor: "rgba(210,153,34,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
+          w: { color: "#ff9c94", backgroundColor: "rgba(255,123,114,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
+          r: { color: "#ff7b72", backgroundColor: "rgba(248,81,73,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
         },
       },
     });
@@ -3483,6 +3499,13 @@ function renderSectorMaBreadth(d) {
       // 2026-10-21：5 日线加**极淡的面积填充**（两条线叠在一起时更容易分清主次）；
       // 再画一条 **50% 参考虚线**——强弱分界不用心算。只画一次（挂 5 日线上）。
       // 2026-11-04：深色底上改成自上而下的**渐隐渐变**，比纯色块更干净。
+      ...((opts && opts.half) ? {
+        markArea: { silent: true, itemStyle: { opacity: 1 },
+          data: [
+            [{ yAxis: 70, itemStyle: { color: "rgba(63,185,80,.06)" } }, { yAxis: 100 }],
+            [{ yAxis: 0, itemStyle: { color: "rgba(248,81,73,.06)" } }, { yAxis: 30 }],
+          ] },
+      } : {}),
       ...(opts && opts.area ? {
         areaStyle: {
           opacity: 1,
@@ -15837,7 +15860,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129j", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129k", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

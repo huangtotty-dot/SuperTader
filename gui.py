@@ -13885,7 +13885,10 @@ class Api:
                          "last_bull": pts[-1].get("pct_bull"),      # 2026-11-04 日线多头占比
                          "n_bull": pts[-1].get("n_bull"),
                          "n": pts[-1].get("n")})
-        secs.sort(key=lambda x: (rank.get(str(x.get("name") or ""), 9999),
+        # 2026-11-29 owner「不够直观」⇒ 默认**按当前站上5日线占比降序**（强的排前面），
+        # 同值再按当日板块排名。想看与星轨图同序时，点任意排序无关——数字仍逐格标注。
+        secs.sort(key=lambda x: (-(x.get("last5") if x.get("last5") is not None else -1),
+                                 rank.get(str(x.get("name") or ""), 9999),
                                  str(x.get("name") or "")))
         return {"available": True, "stale": bool(stale), "days": days,
                 "step": (2 if days > 260 else 1),
