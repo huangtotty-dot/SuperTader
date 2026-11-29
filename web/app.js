@@ -15223,7 +15223,11 @@ function startLivePoll() {
    · 强实时：今日 tail 由后端 3s 缓存、前端 INTRADAY_POLL_MS=5s 轮询；
      历史只在指纹变化时下发一次（hist_sig 握手），5s 轮询实际只过今日 ~240 个点。
    数据契约见 core/intraday_multi.py（hhm=分钟右端, px1000=价×1000, amt_wan=万元）。 */
-const IM_INDICES = [["sh000001", "上证指数"], ["sh000688", "科创50"], ["sz399006", "创业板指"]];
+const IM_INDICES = [["sh000001", "上证指数"], ["sh000688", "科创50"],
+                    ["sz399006", "创业板指"], ["sh000852", "中证1000"]];
+// 2026-11-29 owner：「指数名字换一种醒目的颜色」⇒ 每个指数一个高对比色，标题加粗放大
+const IM_COLORS = { sh000001: "#f0b90b", sh000688: "#bc8cff",
+                    sz399006: "#ff7b72", sh000852: "#2dd4bf" };
 const INTRADAY_POLL_MS = 5000;
 let intradayDays = 5;
 // 2026-11-25 owner：「价格纵轴必须是具体点数，用涨幅是本质错误」⇒ 纵轴=点数；
@@ -15315,7 +15319,7 @@ function _imResetToIndices() {
   _imLabels = Object.fromEntries(IM_INDICES.map(([c, n]) => [c, n]));
   _imHist = {}; _imHistSig = {}; _imData = {};
   const t = document.getElementById("intradayWinTitle");
-  if (t && t.firstElementChild) t.firstElementChild.textContent = "📈 多日分时 · 上证 / 科创50 / 创业板指";
+  if (t && t.firstElementChild) t.firstElementChild.textContent = "📈 多日分时 · 上证 / 科创50 / 创业板指 / 中证1000";
   const det = document.getElementById("intradayDetachBtn");
   if (det) det.style.display = "";
 }
@@ -15683,12 +15687,15 @@ function _imBuildSeries(code) {
   };
 }
 
-function _imHeadHtml(name, S) {
-  if (!S) return `<b>${name}</b> <span class="cell-dim">（无数据）</span>`;
+function _imHeadHtml(name, S, code) {
+  const _c = IM_COLORS[code] || "#e6edf3";
+  const _nm = `<b style="color:${_c};font-size:14px;letter-spacing:.5px;`
+    + `text-shadow:0 0 8px ${_c}55">${esc(name)}</b>`;
+  if (!S) return `${_nm} <span class="cell-dim">（无数据）</span>`;
   const dPct = (S.prevAmt > 0) ? (S.lastAmt / S.prevAmt - 1) * 100 : null;
   const cls = dPct == null ? "cell-dim" : (dPct > 0 ? "up" : dPct < 0 ? "down" : "cell-dim");
   const tag = S.live ? "今日" : "最近一日";
-  return `<b>${esc(name)}</b>`
+  return `${_nm}`
     + ` <span>${tag} ${esc(S.lastDate.slice(5))} 总额 <b>${S.lastAmt.toFixed(0)}</b> 亿</span>`
     + (S.prevAmt > 0
       ? ` <span class="cell-dim">${esc(S.prevDate.slice(5))} ${S.prevAmt.toFixed(0)} 亿</span>`
@@ -15708,11 +15715,11 @@ function _renderImPane(code, name) {
   }
   const S = _imBuildSeries(code);
   if (!S || !S.xs.length) {
-    if (head) head.innerHTML = _imHeadHtml(name, null)
+    if (head) head.innerHTML = _imHeadHtml(name, null, code)
       + ' <span class="cell-dim">历史准备中…（首次约 3~10s）</span>';
     return;
   }
-  if (head) head.innerHTML = _imHeadHtml(name, S);
+  if (head) head.innerHTML = _imHeadHtml(name, S, code);
   let inst = _imCharts[code];
   if (inst && inst.getDom && inst.getDom() !== el) { try { inst.dispose(); } catch (e) { } inst = null; }
   if (!inst) { el.innerHTML = ""; inst = echarts.init(el); _imCharts[code] = inst; }
@@ -15937,7 +15944,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129n", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129o", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

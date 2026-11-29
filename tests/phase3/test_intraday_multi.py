@@ -21,6 +21,8 @@ if _ROOT not in sys.path:
 
 import core.intraday_multi as IM  # noqa: E402
 
+CODES = [c for c, _ in IM._INDICES]      # 指数清单以模块为准（2026-11-29 加入中证1000）
+
 
 def _df():
     return pd.DataFrame([
@@ -67,25 +69,22 @@ class TestGetCached:
         st = self._env(monkeypatch)
         r = IM.get_cached(5, None)
         assert r["warming"] is True
-        assert len(st["hist_kick"]) == 3 and len(st["today_kick"]) == 3
+        assert len(st["hist_kick"]) == len(CODES) and len(st["today_kick"]) == len(CODES)
         assert all(v["hist"] is None for v in r["items"].values())
-        assert set(r["items"]) == {"sh000001", "sh000688", "sz399006"}
+        assert set(r["items"]) == set(CODES)
 
     def test_热缓存_按指纹决定是否重发历史(self, monkeypatch):
         st = self._env(monkeypatch)
         hist_days = {"2026-11-24": [[931, 3556123, 12000], [932, 3557000, 8500]],
                      "2026-11-25": [[931, 3558000, 9000]]}
         monkeypatch.setattr(IM, "_hist", {
-            "sh000001": {"ts": IM._time.time(), "days": hist_days, "sig": "SIG1", "want": 6},
-            "sh000688": {"ts": IM._time.time(), "days": hist_days, "sig": "SIG1", "want": 6},
-            "sz399006": {"ts": IM._time.time(), "days": hist_days, "sig": "SIG1", "want": 6},
-        })
+            c: {"ts": IM._time.time(), "days": hist_days, "sig": "SIG1", "want": 6}
+            for c in CODES})
         monkeypatch.setattr(IM, "_today", {
             c: {"ts": IM._time.time(), "date": "2026-11-26", "pts": [[931, 3500000, 990000]]}
-            for c in ("sh000001", "sh000688", "sz399006")})
-        _depths = {"sh000001": 5, "sh000688": 5, "sz399006": 5}   # 前端已持有同样深度
-        r = IM.get_cached(5, {"sh000001": "SIG1", "sh000688": "SIG1", "sz399006": "SIG1"},
-                          None, None, _depths)
+            for c in CODES})
+        _depths = {c: 5 for c in CODES}   # 前端已持有同样深度
+        r = IM.get_cached(5, {c: "SIG1" for c in CODES}, None, None, _depths)
         it = r["items"]["sh000001"]
         assert it["hist"] is None, "指纹一致 ⇒ 不再下发历史"
         assert it["today"][0] == [931, 3500000, 990000]
@@ -100,8 +99,7 @@ class TestGetCached:
         self._env(monkeypatch)
         days = {f"2026-11-{d:02d}": [[931, 3000000, 1000]] for d in range(10, 25)}
         monkeypatch.setattr(IM, "_hist", {
-            c: {"ts": IM._time.time(), "days": dict(days), "sig": "S", "want": 101} for c in
-            ("sh000001", "sh000688", "sz399006")})
+            c: {"ts": IM._time.time(), "days": dict(days), "sig": "S", "want": 101} for c in CODES})
         monkeypatch.setattr(IM, "_today", {})
         r = IM.get_cached(3, None)
         hist = r["items"]["sh000001"]["hist"]
