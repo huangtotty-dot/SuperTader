@@ -11201,17 +11201,12 @@ class Api:
     def _load_hunter_impl(self, date=None):
         """运行 stock_hunter 打分管线，返回 DataLoader 原生产出的表格数据。
         与 Excel 报告 Sheet 1/2/3 数据结构对齐。"""
-        # 2026-11-29：细分概念以**当前** watchlist 为准（快照里的"概念板块"是当时口径）
-        try:
-            _WL_FOR_HUNTER = _load_json(HUNTER_DIR / "watchlist_concept.json", {}) or {}
-        except Exception:
-            _WL_FOR_HUNTER = {}
         if not date:
             date = datetime.now().strftime("%Y-%m-%d")
         out = {"date": date, "available": False, "error": ""}
         try:
             import pandas as pd
-            from modules.data_loader import DataLoader as HLoader
+            from modules.data_loader import DataLoader as HLoader, category_concept_map
             from modules.market_data import MarketDataFetcher
             from modules.scorer import ConceptScorer
             from modules.ranker import Top5Ranker
@@ -11385,7 +11380,9 @@ class Api:
             except Exception:
                 _swallow("gui._load_hunter_impl")  # 原裸 pass：计数化（P1-6），行为等价
 
-            # 板块→个股明细（D5/D6 异常信息）
+            # 板块→个股明细（D5/D6 异常信息）。概念按加载器已拆好的当前 category 行收集，
+            # 不能调用 _concept_concepts(整只股票)，否则其他板块标签会全部串进本板块。
+            category_concepts = category_concept_map(df_pool)
             sector_stocks = {}
             try:
                 for category in sorted(df_pool["概念分类"].unique()):
@@ -11411,14 +11408,8 @@ class Api:
                         # 2026-10-17：逐只 D1~D11 打分明细（概念原始评分，与「得分」列的
                         # 建仓综合得分 0~100 是两回事）。此前只带 d5/d6/d9、且只用于板块级
                         # 「D5×N」计数 ⇒ 展开个股后看不到明细，表尾却在解释 D5/D6/D9。
-                        # 2026-11-29：细分概念优先取**当前 watchlist**（概念表随时在修，
-                        # 快照里的"概念板块"是当时口径 ⇒ 改完必须重跑才生效，owner 报"没生效"）。
-                        # watchlist 没有该票时才回退快照列。
-                        try:
-                            _wl_info = (_WL_FOR_HUNTER.get(code) or {})
-                        except Exception:
-                            _wl_info = {}
-                        _con_live = (_concept_concepts(_wl_info) if _wl_info else "") or ""
+                        # 只取当前 category 对应该 code 的概念；行概念用于空映射时的安全回退。
+                        _con_live = "|".join(category_concepts.get(category, {}).get(code) or [])
                         stocks.append({
                             "name": d.get("名称", ""), "code": code,
                             "dims": self._score_dims(sm),
@@ -14153,49 +14144,43 @@ class Api:
                     "趋势": s.get("趋势", ""),
                     "前三强": "",
                 })
-            # 板块→成分股（从 watchlist_concept.json 静态筛选，非实时价）
+            # 板块→成分股（精确 category/concept 配对，非实时价）。
+            # 不再用 sector/全概念文本模糊匹配：那会把一只股票误塞进多个不相干板块。
             sector_stocks = {}
             try:
+                from modules.data_loader import WatchlistLoader as HWatchlistLoader, category_concept_map
                 jy = _load_json(HUNTER_DIR / "watchlist_concept.json", {})
-                for code, info in jy.items():
-                    if not isinstance(info, dict):
+                hunter_cfg = _load_json(HUNTER_DIR / "config.json", {}) or {}
+                _wl_df = HWatchlistLoader(category_merge=hunter_cfg.get("category_merge")).load(
+                    str(HUNTER_DIR / "watchlist_concept.json"))
+                _category_concepts = category_concept_map(_wl_df)
+                for s in items:
+                    sector = str(s.get("板块") or "").strip()
+                    if not sector:
                         continue
-                    # sector 字段 + 概念板块（含编号字段）双源匹配（覆盖更全）
-                    concepts = _concept_concepts(info) or str(info.get("概念", ""))
-                    sector_field = str(info.get("sector", ""))
-                    nm = info.get("name", info.get("名称", code))
-                    all_text = (sector_field + "_" + concepts).replace("|", "_").replace("/", "_")
-                    parts = [c.strip() for c in all_text.split("_") if c.strip() and len(c.strip()) >= 2]
-                    for s in items:
-                        sector = s.get("板块", "")
-                        if not sector:
+                    for code, concepts in _category_concepts.get(sector, {}).items():
+                        info = jy.get(code) or {}
+                        if not isinstance(info, dict):
                             continue
-                        matched = any(sector == p or sector in p or p in sector
-                                      for p in parts)
-                        if matched:
-                            # 2026-10-20：历史视图无实时价、不走 _tier_sector_stocks，
-                            # 静态 龙头/中军（role）直接落到 tier 字段，前端徽章照出。
-                            _role = str(info.get("role") or "").strip()
-                            _stk = {"code": code, "name": nm,
-                                    "concepts": [c.strip() for c in str(concepts).split("|") if c.strip()],
-                                    "score": 0, "d5": 0, "d6": 0,
-                                    "d9": 0, "change_pct": 0, "limit_up": 0}
-                            # 2026-11-17：历史视图同样下发 行业类别分组 + 核心资产标注
-                            # （与 _load_hunter_impl 同口径）。
-                            _g = str(info.get("industry_group") or "").strip()
-                            if _g:
-                                _stk["industry_group"] = _g
-                            if "漂亮100" in (str(info.get("category") or "") + "|"
-                                             + str(info.get("sector") or "")):
-                                _stk["core_asset"] = True
-                            if _role in ("龙头", "中军"):
-                                _stk["tier"] = _role
-                                _stk["tier_static"] = True
-                                _rsn = str(info.get("role_reason") or "").strip()
-                                if _rsn:
-                                    _stk["tier_reason"] = _rsn
-                            sector_stocks.setdefault(sector, []).append(_stk)
-                            break
+                        nm = info.get("name", info.get("名称", code))
+                        # 历史视图无实时价、不走 _tier_sector_stocks；静态 龙头/中军直接落到 tier。
+                        _role = str(info.get("role") or "").strip()
+                        _stk = {"code": code, "name": nm, "concepts": list(concepts),
+                                "score": 0, "d5": 0, "d6": 0,
+                                "d9": 0, "change_pct": 0, "limit_up": 0}
+                        _g = str(info.get("industry_group") or "").strip()
+                        if _g:
+                            _stk["industry_group"] = _g
+                        if "漂亮100" in (str(info.get("category") or "") + "|"
+                                         + str(info.get("sector") or "")):
+                            _stk["core_asset"] = True
+                        if _role in ("龙头", "中军"):
+                            _stk["tier"] = _role
+                            _stk["tier_static"] = True
+                            _rsn = str(info.get("role_reason") or "").strip()
+                            if _rsn:
+                                _stk["tier_reason"] = _rsn
+                        sector_stocks.setdefault(sector, []).append(_stk)
             except Exception:
                 _swallow("gui.load_hunter_history")  # 原裸 pass：计数化（P1-6），行为等价
 

@@ -22,6 +22,33 @@ DEFAULT_CATEGORY_MERGE = {"创新药": "医药", "中药": "医药",
                           "煤化工": "化工"}
 
 
+def category_concept_map(df) -> dict:
+    """DataFrame → ``{概念分类: {代码: [概念板块...]}}``。
+
+    WatchlistLoader 已把编号槽位拆成精确的 category/concept 行并应用板块合并；
+    这里只按当前行收集概念，绝不取该股在其他板块的标签。供今日与历史猎手
+    共同构造 sector_stocks，避免跨板块分组污染。输入与返回值均不做原地修改。
+    """
+    out = {}
+    if df is None or getattr(df, "empty", True):
+        return out
+    for _, row in df.iterrows():
+        category = str(row.get("概念分类", "") or "").strip()
+        code = str(row.get("代码", "") or "").strip()
+        if not category or not code:
+            continue
+        raw = row.get("概念板块", "")
+        concepts = raw if isinstance(raw, (list, tuple)) else str(raw or "").split("|")
+        slot = out.setdefault(category, {}).setdefault(code, [])
+        for concept in concepts:
+            if concept is None:
+                continue
+            concept = str(concept).strip()
+            if concept and concept.lower() not in ("nan", "none", "nat") and concept not in slot:
+                slot.append(concept)
+    return out
+
+
 class DataLoaderBase(ABC):
     """数据加载器基类"""
 
@@ -83,58 +110,55 @@ class WatchlistLoader(DataLoaderBase):
                 "更新时间": _safe_str(info.get("updated_at", "")),
             }
 
+            def _slot_pairs(cat, concept):
+                """单板块保留全部概念；复合槽位按位置配对，禁止笛卡尔积。"""
+                cats = [c.strip() for c in str(cat).split("|") if c.strip()]
+                cons = [c.strip() for c in _concept_str(concept).split("|") if c.strip()]
+                if not cats:
+                    return []
+                if len(cats) == 1:
+                    # 2026-11-29：原实现只取 concept[0]，造成 180 只股票共 258 个
+                    # 真实概念被今日/历史猎手截断。单 category 的多概念必须完整保留。
+                    return [(cats[0], "|".join(cons))]
+                if len(cons) == 1:
+                    return [(c, cons[0]) for c in cats]
+                return [(c, cons[i] if i < len(cons) else "") for i, c in enumerate(cats)]
+
             # 收集所有 category/concept 对（精确对应）
             pairs = []
             for i in range(1, 10):  # 最多支持 9 个 category
-                cat_key = f"category{i}"
-                concept_key = f"concept{i}"
-                cat = info.get(cat_key, "")
-                concept = info.get(concept_key, "")
+                cat = info.get(f"category{i}", "")
+                concept = info.get(f"concept{i}", "")
                 if cat and str(cat).strip():
-                    # 2026-10-25：槽位里可能出现 `煤化工|电力` / `煤化工|风电设备` 这种复合串
-                    # ⇒ **按位置拆开配对**，否则下游会把「电力的板块」和「煤化工的概念」串在一起。
-                    _cats = [c.strip() for c in str(cat).split("|") if c.strip()]
-                    _cons = [c.strip() for c in _concept_str(concept).split("|") if c.strip()]
-                    for _i, _c in enumerate(_cats):
-                        _v = _cons[_i] if _i < len(_cons) else ""
-                        pairs.append((_c, _v))
+                    pairs.extend(_slot_pairs(cat, concept))
 
             if not pairs:
-                # 回退到旧字段：单个 category / concept
-                cat = info.get("category", "")
-                concept = info.get("concept", "")
-                if cat and str(cat).strip():
-                    # 按 | 拆分 category（兼容旧数据）
-                    cats = [c.strip() for c in str(cat).split("|") if c.strip()]
-                    for c in cats:
-                        pairs.append((c, _concept_str(concept)))
+                # 仅在没有编号槽位时回退 legacy，且与编号槽位使用同一配对规则。
+                pairs.extend(_slot_pairs(info.get("category", ""), info.get("concept", "")))
 
-            # 为每个 category/concept 对生成一行
-            if pairs:
-                for cat, concept in pairs:
+            # 同一原始板块的多个槽位聚合成“一行、多概念”，避免重复计数；
+            # 中药/创新药等不同原始板块仍分别保留，供合并后的「原分类」展示。
+            grouped = {}
+            for cat, concept in pairs:
+                slot = grouped.setdefault(cat, [])
+                for value in _concept_str(concept).split("|"):
+                    value = value.strip()
+                    if value and value not in slot:
+                        slot.append(value)
+
+            if grouped:
+                for cat, concepts in grouped.items():
                     record = base_record.copy()
                     record["概念分类"], record["原分类"] = self._apply_merge(cat)
-                    record["概念板块"] = concept
+                    record["概念板块"] = "|".join(concepts)
                     records.append(record)
             else:
-                # 回退到旧字段：单个 category / concept
-                cat = info.get("category", "")
-                concept = info.get("concept", "")
-                if cat and str(cat).strip():
-                    # 按 | 拆分 category（兼容旧数据）
-                    cats = [c.strip() for c in str(cat).split("|") if c.strip()]
-                    for c in cats:
-                        record = base_record.copy()
-                        record["概念分类"], record["原分类"] = self._apply_merge(c)
-                        record["概念板块"] = _concept_str(concept)
-                        records.append(record)
-                else:
-                    # 无概念板块，保留一行（空值）
-                    record = base_record.copy()
-                    record["概念分类"] = ""
-                    record["原分类"] = ""
-                    record["概念板块"] = ""
-                    records.append(record)
+                # 无概念板块，保留一行（空值）
+                record = base_record.copy()
+                record["概念分类"] = ""
+                record["原分类"] = ""
+                record["概念板块"] = ""
+                records.append(record)
 
         return pd.DataFrame(records)
 

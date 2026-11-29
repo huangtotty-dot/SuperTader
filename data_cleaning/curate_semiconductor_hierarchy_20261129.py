@@ -16,6 +16,8 @@ from collections import Counter, OrderedDict
 from datetime import datetime
 from pathlib import Path
 
+from category_cleanup_lib_20261129 import apply_category_overrides, synchronize_concept_metadata
+
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(r"E:\superTrader")
 SRC = ROOT / "stock_hunter" / "watchlist_concept.json"
@@ -384,6 +386,7 @@ def build_dry_run():
     base_path = SRC.with_name("watchlist_concept.json.bak_20261129_211118_semiconductor_hierarchy")
     assert base_path.exists(), f"缺少首次写入前备份：{base_path}"
     original = json.loads(base_path.read_text(encoding="utf-8"))
+    current_records = json.loads(SRC.read_text(encoding="utf-8"))
     protected = [json.loads(p.read_text(encoding="utf-8")) for p in PROTECTS]
     old_rows = json.loads(OLD_AUDIT.read_text(encoding="utf-8"))
     old = {x["code"]: x for x in old_rows}
@@ -391,7 +394,8 @@ def build_dry_run():
     assert len(old_rows) == 161 and len(old) == 161
     assert len(original) == 5409 and sum(isinstance(v, dict) for v in original.values()) == 5408
     current_semi = {code for code, rec in original.items() if isinstance(rec, dict) and any(cat == "半导体" for cat, _ in active_pairs(rec))}
-    target = old_codes | current_semi | set(ADD_MAP)
+    # NEW_MAP 中 4 只股票曾被编号槽位遮蔽，也必须进入恢复目标。
+    target = old_codes | current_semi | set(ADD_MAP) | set(NEW_MAP)
     expected_add = set("""002049 300046 300053 300077 300327 300623 300661 300671 300782 600198
     603160 603501 688048 688052 688107 688153 688213 688216 688230 688234 688249 688325
     688352 688380 688381 688403 688458 688478 688484 688486 688498 688508 688584 688728
@@ -413,7 +417,8 @@ def build_dry_run():
         rec = data[code]
         before_pairs = active_pairs(rec)
         expected_other = []
-        sources = [rec] + [w.get(code, {}) for w in protected]
+        # 当前正式文件也是其他板块的数据源；半导体重建不得回滚刚完成的全板块清理。
+        sources = [rec] + [w.get(code, {}) for w in protected] + [current_records.get(code, {})]
         numbered_cats = {cat for source in sources for cat, _ in numbered_pairs(source)}
         for source in sources:
             # 编号槽位是明确配对；legacy 只补充任何编号槽位都没有的其他板块。
@@ -451,6 +456,8 @@ def build_dry_run():
                 action = "保留"
         counts[action] += 1
 
+        # 其他板块也必须经过全板块逐股决策表，禁止旧备份中的行业粗标签回潮。
+        expected_other = apply_category_overrides(code, expected_other)
         groups = OrderedDict()
         for cat, con in expected_other + ([("半导体", con) for con in concepts] if concepts else []):
             groups.setdefault(cat, [])
@@ -504,6 +511,7 @@ def build_dry_run():
             rec["concept_desc"] = descs
         else:
             rec.pop("concept_desc", None)
+        synchronize_concept_metadata(rec, code, before_pairs, after_pairs)
 
         if concepts:
             rec["semiconductor_verdicts"] = {"半导体": verdict}
@@ -540,17 +548,21 @@ def build_dry_run():
             "evidence_title": title, "evidence_date": ev_date, "evidence_url": url,
         })
 
-    # 非目标记录逐字段不变；目标股其他板块只取并集，不允许被临时脚本误删。
-    for code in original:
+    # 非目标记录继承 dry-run 时的正式文件，绝不能被历史备份覆盖。
+    for code, rec in current_records.items():
         if code not in target:
-            assert data[code] == original[code], f"非目标股票被修改：{code}"
+            data[code] = copy.deepcopy(rec)
+    for code in current_records:
+        if code not in target:
+            assert data[code] == current_records[code], f"非目标股票被修改：{code}"
     for row in audit_rows:
         rec = data[row["code"]]
         for con in row["new_concepts"]:
             second, third = con.split("-", 1)
             assert con in VALID and third and rec["concept_reason"].get(con)
             assert rec["concept_desc"].get(con) == TAX[second]["children"][third]
-            assert rec["concept_desc"].get(second) == TAX[second]["description"]
+            assert rec["concept_desc"].get(second) == TAX[second]["description"], (
+                row["code"], con, second, rec["concept_desc"].get(second), TAX[second]["description"])
     after_semi = {code for code, rec in data.items() if isinstance(rec, dict) and any(cat == "半导体" for cat, _ in active_pairs(rec))}
     assert not (after_semi & DROP), after_semi & DROP
     assert set(ADD_MAP) <= after_semi

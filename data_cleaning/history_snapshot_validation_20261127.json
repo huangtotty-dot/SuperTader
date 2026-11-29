@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-27",
+  "snapshot_sectors": 34,
+  "sector_stock_records": 3512,
+  "robot_members": 208,
+  "robot_groups": [
+    "智能装备与机床",
+    "本体与整机",
+    "核心零部件-传动",
+    "电机电控与感知",
+    "结构件与材料"
+  ],
+  "passed": true
+}

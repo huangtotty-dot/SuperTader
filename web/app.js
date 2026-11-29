@@ -13597,12 +13597,13 @@ function renderHunter(h) {
       return hit || "";
     };
     // 2026-11-29：半导体固定采用「二级产业环节-三级具体产品」taxonomy。
-    // 只对这 13 个二级名称启用新分组；其他板块的既有概念命名和 industry_group 行为不变。
     const SEMI_SECOND_LEVEL = new Set([
       "半导体设备", "半导体材料", "芯片设计", "功率半导体", "晶圆制造与IDM",
       "封装测试", "存储模组与系统", "半导体分销与供应链", "EDA/IP与设计服务",
       "IC载板", "洁净室与厂务工程", "设备核心零部件", "半导体股权与产业投资"
     ]);
+    // industry_group 是这两个指数板块的专用行业分组，不能覆盖普通概念板块自己的概念。
+    const INDUSTRY_GROUP_CATEGORIES = new Set(["同花顺中特估100", "同花顺漂亮100"]);
     const semiSecond = c => {
       const second = String(c || "").split("-")[0];
       return SEMI_SECOND_LEVEL.has(second) ? second : "";
@@ -13645,6 +13646,8 @@ function renderHunter(h) {
   // Sheet1: 可展开行
   const sumBody = sumRows.map((r, i) => {
     const category = r["板块"] || "";
+    // 行业分组只服务两个指数板块；普通概念板块必须展示自己的 category/concept 标签。
+    const useIndustryGroups = INDUSTRY_GROUP_CATEGORIES.has(category);
     const heatInfo = {}; // unused
     const trendRaw = r["趋势"] || "";
     const trendIcon = (trendRaw.match(/[🔥📈➡️📉🧊]/) || [""])[0];
@@ -13656,12 +13659,14 @@ function renderHunter(h) {
     const d5Hits = stocks.filter(s => s.d5 > 0).length;
     const d6Hits = stocks.filter(s => s.d6 > 0).length;
     // 细分按第一层级归并计数（半导体设备-测试设备 → 半导体设备），与下方展开分组一致。
-    // 2026-11-17：带 industry_group 的个股按行业类别计数，与展开分组同口径。
+    // 仅两个指数板块按 industry_group 计数，其他板块不再被行业分类覆盖。
     const _fl = new Set();
     for (const s of stocks) {
-      if (category !== "半导体" && s.industry_group) { _fl.add(s.industry_group); continue; }
+      if (useIndustryGroups && s.industry_group) { _fl.add(s.industry_group); continue; }
       for (const c of ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"])) {
-        _fl.add(category === "半导体" ? (semiSecond(c) || c.split("-")[0]) : c.split("-")[0]);
+        // 个股 concepts 同时携带其他板块标签；半导体页只认本板块 taxonomy，禁止外来行业组串入。
+        if (category === "半导体" && !semiSecond(c)) continue;
+        _fl.add(category === "半导体" ? semiSecond(c) : c.split("-")[0]);
       }
     }
     const firstLevelCount = _fl.size;
@@ -13764,15 +13769,14 @@ function renderHunter(h) {
     const subGroups = {};
     const subSeen = {};  // gk -> Set(code)：同一子分组内 code 唯一（数据源同 code 多行/多概念 → 不重复）
     for (const s of allStocks) {
-      // 2026-11-17 owner：「GUI显示的时候按照类别进行显示」——个股带 industry_group
-      // （行业类别，如 银行/建筑基建，由 tag_industry_group_20261117.py 写入 watchlist、
-      // 后端随个股行下发）时，直接用它做分组键：一股一组、不跨组重复；
-      // 没有该字段的板块回退原「概念细分」分组，行为不变。
-      const useIndustry = category !== "半导体" && s.industry_group;
+      // 仅同花顺中特估100/漂亮100按 industry_group 分组，一股一组、不跨组重复；
+      // 普通概念板块即使带该字段，也始终回退到本板块的概念细分，避免串入行业组。
+      const useIndustry = useIndustryGroups && s.industry_group;
       const cons = useIndustry ? [s.industry_group]
         : ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"]);
       for (const c of cons) {
-        const gk = category === "半导体" ? (semiSecond(c) || normGk(c)) : useIndustry ? c : normGk(c);
+        if (category === "半导体" && !semiSecond(c)) continue;
+        const gk = category === "半导体" ? semiSecond(c) : useIndustry ? c : normGk(c);
         (subSeen[gk] = subSeen[gk] || new Set());
         if (subSeen[gk].has(s.code)) continue;
         subSeen[gk].add(s.code);

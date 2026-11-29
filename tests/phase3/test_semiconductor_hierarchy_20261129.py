@@ -25,7 +25,7 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
 
     def test_01_taxonomy_descriptions_and_reasons_complete(self):
-        self.assertEqual(266, len(self.semi))
+        self.assertEqual(270, len(self.semi))
         used_second = set()
         used_third = set()
         for code, rec in self.semi.items():
@@ -95,7 +95,11 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         base_semi = {code for code, rec in base.items() if isinstance(rec, dict)
                      and any(cat == "半导体" for cat, _ in curate.active_pairs(rec))}
         old = {x["code"] for x in json.loads((ROOT / "data_cleaning" / "semiconductor_audit_20261027.json").read_text(encoding="utf-8"))}
-        target = base_semi | old | set(curate.ADD_MAP)
+        from category_cleanup_lib_20261129 import CATEGORY_OVERRIDES
+        all_audit = json.loads((ROOT / "data_cleaning" / "all_category_cleanup_audit_20261129.json").read_text(encoding="utf-8"))
+        normalized = {row["code"] for row in all_audit["changes"] if row["action"] == "合并重复槽位"}
+        target = (base_semi | old | set(curate.ADD_MAP) | set(curate.NEW_MAP)
+                  | set(CATEGORY_OVERRIDES) | normalized)
         for code in base:
             if code not in target:
                 self.assertEqual(base[code], self.data[code], code)
@@ -103,26 +107,27 @@ class SemiconductorHierarchyTest(unittest.TestCase):
     def test_07_official_loader_contract(self):
         df = WatchlistLoader().load(str(self.path))
         semi = df[df["概念分类"] == "半导体"]
-        self.assertEqual(266, semi["代码"].nunique())
-        self.assertEqual(266, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertEqual(270, semi["代码"].nunique())
+        self.assertEqual(270, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
         self.assertFalse((semi["概念板块"].str.strip() == "").any())
 
     def test_08_gui_group_chips_and_reason_aggregation(self):
         js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
         for needle in ["SEMI_SECOND_LEVEL", "semiSecond", "Object.entries(conceptReasons)",
-                       "gs.map(s => hunterRow(s, gk))", "category !== \"半导体\" && s.industry_group",
+                       "gs.map(s => hunterRow(s, gk))", "useIndustryGroups && s.industry_group",
+                       'INDUSTRY_GROUP_CATEGORIES = new Set(["同花顺中特估100", "同花顺漂亮100"])',
                        "h-third-concepts", "h-third-chip"]:
             self.assertIn(needle, js if not needle.startswith("h-third") else js + css)
         self.assertIn(".h-third-chip", css)
 
     def test_09_audit_and_preview_match_formal(self):
         audit = json.loads((ROOT / "data_cleaning" / "semiconductor_audit_20261129.json").read_text(encoding="utf-8"))
-        self.assertEqual(352, len(audit))
+        self.assertEqual(356, len(audit))
         actions = {}
         for row in audit:
             actions[row["action"]] = actions.get(row["action"], 0) + 1
-        self.assertEqual({"纠错": 186, "恢复": 5, "移出": 86, "新增": 37, "保留": 38}, actions)
+        self.assertEqual({"纠错": 190, "恢复": 5, "移出": 86, "新增": 37, "保留": 38}, actions)
         preview = json.loads((ROOT / "data_cleaning" / "watchlist_concept_semiconductor_hierarchy_20261129.json").read_text(encoding="utf-8"))
         self.assertEqual(preview, self.data)
 
@@ -169,6 +174,39 @@ process.stdout.write(JSON.stringify({semi, other}));
         self.assertEqual("刻蚀设备理由", rendered["semi"][0][1])
         self.assertEqual("薄膜沉积理由", rendered["semi"][1][1])
         self.assertEqual("安全业务理由", rendered["other"][0][1])
+
+
+    def test_11_semiconductor_groups_ignore_other_board_concepts(self):
+        """外来板块标签只保留在原板块，不得在半导体页另建碎组。"""
+        js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        guard = 'if (category === "半导体" && !semiSecond(c)) continue;'
+        # 一级组计数和实际 subGroups 两处必须同时拦截。
+        self.assertEqual(2, js.count(guard))
+        self.assertNotIn("semiSecond(c) || normGk(c)", js)
+        self.assertNotIn('semiSecond(c) || c.split("-")[0]', js)
+
+        # 截图及点名的代表性行业组 → 已有正式半导体二级组。
+        expected = {
+            "300475": (None, "半导体分销与供应链"),
+            "002388": ("电解液", "半导体材料"),
+            "002453": ("化学制品", "半导体材料"),
+            "601133": ("专业工程", "洁净室与厂务工程"),
+            "300567": (None, "半导体设备"),
+            "688630": ("PCB设备-曝光与成像", "半导体设备"),
+            "600246": ("地产/数字科技转型", "芯片设计"),
+            "300346": ("电池与组件", "半导体材料"),
+            "688300": ("非金属材料", "半导体材料"),
+            "301697": ("辅材与结构", "半导体材料"),
+            "688048": ("股权相关", "芯片设计"),
+            "300398": ("光连接与配套", "半导体材料"),
+            "301486": ("光模块与CPO", "半导体设备"),
+        }
+        for code, (foreign, second) in expected.items():
+            pairs = curate.active_pairs(self.data[code])
+            if foreign is not None:
+                self.assertIn(foreign, [con for cat, con in pairs if cat != "半导体"], code)
+            seconds = {con.split("-", 1)[0] for cat, con in pairs if cat == "半导体"}
+            self.assertIn(second, seconds, (code, second, seconds))
 
 
 if __name__ == "__main__":
