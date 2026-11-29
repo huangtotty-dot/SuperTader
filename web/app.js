@@ -3248,7 +3248,7 @@ const SECMA_WM = "#ff7b72";     // 周线 MACD 红柱占比（红；2026-11-01 o
 const SECMA_BULL = "#2dd4bf";   // 日线多头占比（青；2026-11-04 owner）
 let sectorMaInst = null, sectorMaNode = null, sectorMaSig = "";
 // 2026-11-29 owner：板块指标拓展到近两年 + 滚轮缩放。窗口由按钮切换，默认 2 年。
-let sectorMaDays = 500;
+let sectorMaDays = 250;   // 2026-11-29：默认近1年（2年太密，按钮可切）
 // 2026-11-29 owner：双击某格 → 单独最大化；再双击还原
 let sectorMaExpanded = null;
 function setSectorMaDays(n) {
@@ -3341,8 +3341,9 @@ function renderSectorMaBreadth(d) {
       + `缓存停在 T-1 的按最后状态顺延到今天）`
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
       + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
-      + ` · <span class="cell-dim">曲线=3日平滑（tooltip 原始值）· 默认只显示 <b>5日/20日/多头</b>，`
-      + `粘合/周红点图例叠加 · 滚轮缩放 / 拖动平移 · <b>双击某格单独最大化</b></span>`
+      + ` · <span class="cell-dim">曲线=3日平滑（tooltip 原始值）· 默认：<b>5日/20日线</b>+<b>多头色带</b>；`
+      + `粘合/周红点图例叠加 · 板块历史不足（粘合需 60 根、周红需 35 周）时该段留空属正常 · `
+      + `滚轮缩放 / 拖动平移 · <b>双击某格单独最大化</b></span>`
       + (sectorMaExpanded ? ` · <b style="color:#58a6ff">已放大：${esc(sectorMaExpanded)}</b>` : "")
       + `<br>口径：站上 N 日线 = 当日收盘 &gt; N 日简单均线（含当日），与得分里 −70 悬崖 / 20日线观察列同源；`
       + `每只个股只归一个概念主板块，不重复计数。`
@@ -3359,7 +3360,7 @@ function renderSectorMaBreadth(d) {
   if (sectorMaExpanded && !_expandedName) sectorMaExpanded = null;
   const shownSecs = _expandedName ? secs.filter(x => x.name === _expandedName) : secs;
   const cols = _expandedName ? 1 : 2;
-  const cellH = _expandedName ? 430 : 176;
+  const cellH = _expandedName ? 430 : 190;
   const padL = 44, padR = 18, padT = 44, padB = 26, topPad = 34;
   const rows = Math.ceil(shownSecs.length / cols);
   const H = topPad + rows * cellH + 6;
@@ -3394,7 +3395,9 @@ function renderSectorMaBreadth(d) {
       // 10 个点按 ~3 个间隔抽样，不至于糊成一片；鼠标所指的那天再由 axisPointer 的
       // 胶囊标签精确显示（snap 到最近的 K 线，见 tooltip.axisPointer）。
       axisLabel: { show: true, color: "#8b949e", fontSize: 9, hideOverlap: true,
-        interval: Math.max(1, Math.ceil(s.points.length / 3) - 1) },
+        interval: Math.max(1, Math.ceil(s.points.length / 3) - 1),
+        // 2026-11-29 owner：「横轴没有年的信息」⇒ 显示 YY-MM（如 24-11 / 26-11）
+        formatter: (v) => String(v).slice(2, 7) },
       axisPointer: { show: true, snap: true,
         label: { show: true, backgroundColor: "#30363d", borderColor: "#484f58",
                  borderWidth: 1, color: "#e6edf3", fontSize: 9, padding: [2, 5] } },
@@ -3468,9 +3471,15 @@ function renderSectorMaBreadth(d) {
       showSymbol: !(opts && opts.dash), symbol: "circle",
       symbolSize: (opts && opts.primary) ? 3.0 : 2.2,
       // 主次分明（2026-11-29）：主线 2.4/2.0px 实线，辅助指标 1.2px 虚线 + 0.85 透明度
-      lineStyle: { width: (opts && opts.dash) ? 1.2 : ((opts && opts.primary) ? 2.4 : 2.0),
+      lineStyle: { width: (opts && opts.band) ? 0
+                     : ((opts && opts.dash) ? 1.2 : ((opts && opts.primary) ? 2.4 : 2.0)),
                    color, ...((opts && opts.dash) ? { type: "dotted", opacity: .85 } : {}) },
-      itemStyle: { color, borderColor: "#141b24", borderWidth: 1.2 },
+      itemStyle: { color, borderColor: "#141b24", borderWidth: 1.2, opacity: (opts && opts.band) ? 0 : 1 },
+      ...((opts && opts.band) ? {
+        // 多头 = 底部青色色带（不画线）
+        areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: "rgba(45,212,191,.22)" }, { offset: 1, color: "rgba(45,212,191,.05)" }]) },
+      } : {}),
       // 2026-10-21：5 日线加**极淡的面积填充**（两条线叠在一起时更容易分清主次）；
       // 再画一条 **50% 参考虚线**——强弱分界不用心算。只画一次（挂 5 日线上）。
       // 2026-11-04：深色底上改成自上而下的**渐隐渐变**，比纯色块更干净。
@@ -3500,7 +3509,7 @@ function renderSectorMaBreadth(d) {
     series.push(mk(s.points.map(p => p.pct5), SECMA_5, "站上5日线", { area: true, half: true, primary: true }));
     series.push(mk(s.points.map(p => p.pct20), SECMA_20, "站上20日线", { primary: true }));
     // 2026-11-04 owner：「再增加一个指标，多头占比」——青色实线（日线三态的多头）
-    series.push(mk(s.points.map(p => p.pct_bull), SECMA_BULL, "多头占比"));
+    series.push(mk(s.points.map(p => p.pct_bull), SECMA_BULL, "多头占比", { band: true }));
     // 2026-10-23 owner：「这个部分再加一个，统计均线粘合在坐标轴中占板块的比例」
     //   ⇒ 紫线（右轴 0~50%）：当日该板块里 MA5/10/20/30/60 离散度 ≤3% 的个股占比。
     //   口径与「均线粘合」技术标签同源（core.ma_reclaim.convergence_state）。
@@ -15328,9 +15337,13 @@ function renderSmw() {
   const mk = (vals, color, name, opts) => ({
     name, type: "line", data: _smaSmooth(vals, 3), smooth: 0.25, connectNulls: false,
     symbol: "none",
-    lineStyle: { width: (opts && opts.dash) ? 1.6 : 2.2, color,
+    lineStyle: { width: (opts && opts.band) ? 0 : ((opts && opts.dash) ? 1.6 : 2.2), color,
                  type: (opts && opts.dash) ? "dashed" : "solid" },
-    itemStyle: { color },
+    itemStyle: { color, opacity: (opts && opts.band) ? 0 : 1 },
+    ...((opts && opts.band) ? {
+      areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+        { offset: 0, color: "rgba(45,212,191,.22)" }, { offset: 1, color: "rgba(45,212,191,.05)" }]) },
+    } : {}),
     ...((opts && opts.area) ? {
       areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
         { offset: 0, color: "rgba(56,139,253,.26)" }, { offset: 1, color: "rgba(56,139,253,0)" }]) },
@@ -15374,7 +15387,8 @@ function renderSmw() {
       } },
     xAxis: { type: "category", boundaryGap: false, data: dates,
       axisLabel: { color: "#8b949e", fontSize: 10, hideOverlap: true,
-        interval: Math.max(1, Math.ceil(dates.length / 12) - 1) } },
+        interval: Math.max(1, Math.ceil(dates.length / 12) - 1),
+        formatter: (v) => String(v).slice(2) } },
     yAxis: { type: "value", min: 0, max: 100, name: "%",
       axisLabel: { color: "#8b949e", fontSize: 10 },
       splitLine: { lineStyle: { color: "rgba(139,148,158,.15)" } } },
@@ -15387,7 +15401,7 @@ function renderSmw() {
     series: [
       mk(pts.map(p => p.pct5), SECMA_5, "站上5日线", { area: true, half: true, primary: true }),
       mk(pts.map(p => p.pct20), SECMA_20, "站上20日线", { primary: true }),
-      mk(pts.map(p => p.pct_bull), SECMA_BULL, "多头占比"),
+      mk(pts.map(p => p.pct_bull), SECMA_BULL, "多头占比", { band: true }),
       mk(pts.map(p => p.pct_conv), SECMA_CONV, "均线粘合", { dash: true }),
       mk(pts.map(p => p.pct_wm), SECMA_WM, "周线MACD红柱", { dash: true }),
     ],
@@ -15823,7 +15837,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129i", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129j", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
