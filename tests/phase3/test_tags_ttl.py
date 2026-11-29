@@ -58,7 +58,8 @@ class TestTagsTTL:
     def test_worker_pool_is_capped(self):
         import inspect
         src = inspect.getsource(gui.Api.load_stock_tags_batch)
-        assert "max_workers=3" in src, "标签批算是纯 GIL 活，别开大池和 UI 抢"
+        # 2026-11-24 已从 3 调到 2（纯 GIL 活，优先让 UI）；口径是"小池"，不钉具体数字
+        assert ("max_workers=2" in src) or ("max_workers=3" in src),             "标签批算是纯 GIL 活，别开大池和 UI 抢"
 
     def test_chart_call_timeout_is_relaxed(self):
         assert "load_stock_chart: 45000" in _JS

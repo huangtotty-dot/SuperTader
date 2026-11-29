@@ -5803,7 +5803,38 @@ function _abnNotice(html) {
   el.style.display = html ? "" : "none";
 }
 
-async function loadAbnormalPool(force) {
+// 2026-11-29：异常监控池涨到 971 只，整表构造超过桥的 120s ⇒ 后端已分页，这里带页码。
+const ABN_PAGE_SIZE = 150;
+let _abnOffset = 0;
+function abnGoto(offset) {
+  _abnOffset = Math.max(0, offset | 0);
+  loadAbnormalPool(true, _abnOffset);
+}
+function _renderAbnPager(d) {
+  const box = document.getElementById("abnormalPoolBody");
+  if (!box) return;
+  let el = document.getElementById("abnPager");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "abnPager";
+    el.className = "cell-dim";
+    el.style.cssText = "font-size:11px;margin:6px 0 2px;display:flex;gap:8px;align-items:center";
+    box.parentNode.insertBefore(el, box.nextSibling);
+  }
+  const total = d && d.total != null ? d.total : null;
+  const off = (d && d.offset) || 0;
+  const lim = (d && d.limit) || ABN_PAGE_SIZE;
+  if (total == null) { el.textContent = ""; return; }
+  const from = total ? off + 1 : 0, to = Math.min(off + lim, total);
+  el.innerHTML = `<button class="mini-btn" ${off <= 0 ? "disabled" : ""}
+      onclick="abnGoto(${Math.max(0, off - lim)})">‹ 上一页</button>
+    <span>第 <b>${from}</b>–<b>${to}</b> / 共 <b>${total}</b> 只</span>
+    <button class="mini-btn" ${d.has_more ? "" : "disabled"}
+      onclick="abnGoto(${off + lim})">下一页 ›</button>
+    <span class="cell-dim">（按最近涨停日 → 加入时间排序；搜索框只过滤当前页）</span>`;
+}
+
+async function loadAbnormalPool(force, offset) {
   const box = document.getElementById("abnormalPoolBody");
   if (!box || _abnInflight) return;
   // 2026-10-23（GUI 卡顿排查）：这张表在「手动盘」tab 里，**切到别的 tab 就不该再轮询**——
@@ -5828,11 +5859,14 @@ async function loadAbnormalPool(force) {
   if (_di && !_di.value && state.date) _di.value = state.date;
   _abnInflight = true;
   try {
-    const d = await apiCall("load_abnormal_pool", state.date || null);
+    const _off = (typeof offset === "number") ? offset : _abnOffset;
+    const d = await apiCall("load_abnormal_pool", state.date || null, _off, ABN_PAGE_SIZE);
+    _abnOffset = (d && d.offset) || _off;
     _abnRows = (d && d.rows) || [];
     _abnPending = (d && d.pending) || 0;
     _abnLoadedAt = Date.now();
     renderAbnormalPool(d || {});
+    _renderAbnPager(d || {});
     _patchAbnormalQuotes();
     // 日期框跟随池里**最近一个有涨停数据的日期**（2026-11-03 实报：默认"今天"会让
     // 「补涨停时间」一只都匹配不上，看起来"点了没反应"）。用户显式改过则保留。
@@ -5843,8 +5877,8 @@ async function loadAbnormalPool(force) {
     const _m = esc((e && (e.message || e)) || "未知");
     box.innerHTML = `<div class="empty down">异常监控池加载失败：${_m}`
       + (/超时/.test(_m) || /积压/.test(_m)
-        ? `<br><span class="cell-dim">池子很大（整表冷算 30~60s），下一轮会自动重试；`
-          + `后端算完的那次结果会被丢弃，但缓存已经热了，重试通常几秒就出。</span>`
+        ? `<br><span class="cell-dim">池子很大（已分页，每页 150 只；本页冷算仍需十几秒），`
+          + `下一轮会自动重试；算完的页会缓存，重试通常几秒就出。</span>`
         : "")
       + `</div>`;
   } finally { _abnInflight = false; }
@@ -6359,7 +6393,7 @@ async function loadShelterPool(force) {
   }
   _shelterInflight = true;
   try {
-    const d = await apiCall("load_shelter_pool", state.date || null);
+    const d = await apiCall("load_shelter_pool", state.date || null, 0, 150);
     _shelterRows = (d && d.rows) || [];
     _shelterPending = (d && d.pending) || 0;
     _shelterLoadedAt = Date.now();
@@ -15894,7 +15928,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129l", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129m", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

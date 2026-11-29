@@ -16762,11 +16762,47 @@ class Api:
         take = fresh[:_n] if _n else fresh
         return passthru + take, max(0, len(fresh) - len(take))
 
-    def load_abnormal_pool(self, date=None):
-        """异常监控池 → 与「建仓信号扫描」同列的数据（行构造见 `_pool_rows`）。"""
-        return self._pool_rows(self._abn_read(), date,
-                               "判定/得分与建仓信号扫描同源（build_decision）；"
-                               "未在本地日线缓存里的票显示 —", src_fp=self._ABN_FP)
+    @staticmethod
+    def _pool_sort_codes(stocks):
+        """池子排序：最近涨停日降序 → 加入时间降序 → 代码。
+
+        2026-11-29：涨停池累加后异常监控池涨到 971 只，整表构造 60~100s ⇒ 桥超时。
+        排序后分页，第一页就是"最近还在涨停的票"，其余按需翻页。
+        """
+        def _key(c):
+            e = stocks.get(c) or {}
+            ld = e.get("limit_dates") if isinstance(e.get("limit_dates"), dict) else {}
+            last = str(e.get("limit_date") or "")
+            if ld:
+                last = max(last, max(ld.keys()))
+            return (last, str(e.get("added_at") or ""), str(c))
+        return sorted((str(c) for c in (stocks or {})), key=_key, reverse=True)
+
+    def load_abnormal_pool(self, date=None, offset=0, limit=150):
+        """异常监控池（**分页**）→ 与「建仓信号扫描」同列的数据（行构造见 `_pool_rows`）。
+
+        2026-11-29：池子 971 只后整表构造令 js_api 超过 120s 超时；改为按
+        「最近涨停日 → 加入时间」排序后分页（默认每页 150），返回 total/offset/limit/has_more。
+        """
+        stocks = self._abn_read()
+        try:
+            offset = max(0, int(offset or 0))
+            limit = max(1, min(int(limit or 150), 400))
+        except Exception:
+            offset, limit = 0, 150
+        order = self._pool_sort_codes(stocks)
+        page = order[offset:offset + limit]
+        sub = {c: stocks.get(c) or {} for c in page}
+        r = self._pool_rows(sub, date,
+                            "判定/得分与建仓信号扫描同源（build_decision）；"
+                            "未在本地日线缓存里的票显示 —", src_fp=self._ABN_FP)
+        try:
+            r = dict(r)
+            r.update({"total": len(order), "offset": offset, "limit": limit,
+                      "has_more": offset + limit < len(order)})
+        except Exception:
+            pass
+        return r
 
     # ---------- 多窗口看盘：记忆上次的股票与布局（2026-11-04 owner）----------
     # 为什么落到后端而不是只用 localStorage：多窗口常用**独立原生窗口**，它与主窗口
@@ -16829,12 +16865,28 @@ class Api:
         except Exception:
             return False
 
-    def load_shelter_pool(self, date=None):
-        """避风港湾 → 与「建仓信号扫描」同列的数据（行构造与异常监控池共用）。"""
-        return self._pool_rows(self._shelter_read(), date,
-                               "判定/得分与建仓信号扫描同源（build_decision）；"
-                               "手动池，自己往里加票；未在本地日线缓存里的票显示 —",
-                               src_fp=self._SHELTER_FP)
+    def load_shelter_pool(self, date=None, offset=0, limit=150):
+        """避风港湾（同样分页，通常很小）→ 与「建仓信号扫描」同列的数据。"""
+        stocks = self._shelter_read()
+        try:
+            offset = max(0, int(offset or 0))
+            limit = max(1, min(int(limit or 150), 400))
+        except Exception:
+            offset, limit = 0, 150
+        order = self._pool_sort_codes(stocks)
+        page = order[offset:offset + limit]
+        sub = {c: stocks.get(c) or {} for c in page}
+        r = self._pool_rows(sub, date,
+                            "判定/得分与建仓信号扫描同源（build_decision）；"
+                            "手动池，自己往里加票；未在本地日线缓存里的票显示 —",
+                            src_fp=self._SHELTER_FP)
+        try:
+            r = dict(r)
+            r.update({"total": len(order), "offset": offset, "limit": limit,
+                      "has_more": offset + limit < len(order)})
+        except Exception:
+            pass
+        return r
 
     def load_pool_members(self):
         """各手动池的**成员名单**（只读状态档，零计算/零网络/毫秒级）。
