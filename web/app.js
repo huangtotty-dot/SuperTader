@@ -15249,8 +15249,11 @@ function sectorMaEnterWindowMode() {
   const q = new URLSearchParams(location.search || "");
   _smwName = q.get("name") || "";
   _smwDays = Number(q.get("days")) || 500;
-  document.body.classList.add("im-winmode");
+  // ⚠ 不能加 `im-winmode`：style.css 里 `body.im-winmode > *:not(#intradayWin){display:none}`
+  //   会把本页注入的容器一起隐藏 ⇒ 独立窗口一片空白（2026-11-29 实测）。这里只设基础样式。
   document.body.style.margin = "0";
+  document.body.style.background = "#0b1117";
+  document.body.style.overflow = "hidden";
   document.body.innerHTML = `<div style="height:100vh;display:flex;flex-direction:column;background:#0b1117;color:#c9d1d9;padding:6px 8px;box-sizing:border-box">
       <div id="smwTitle" style="font-size:15px;font-weight:600"></div>
       <div id="smwMeta" style="font-size:11px;color:#8b949e;margin:2px 0 4px"></div>
@@ -15791,7 +15794,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129e", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129f", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
