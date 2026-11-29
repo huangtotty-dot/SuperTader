@@ -83289,13 +83289,17 @@
   "business_summary": "主营土木工程建筑业",
   "concept_boards": [],
   "industry_boards": [],
-  "category": "半导体",
-  "concept": "半导体",
+  "category": "地产",
+  "concept": "园林工程/土木建筑",
   "name": "诚邦股份",
   "primary_source": "legacy",
   "sector": "土木工程建筑业",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:43"
+  "updated_at": "2026-11-29 19:33:41",
+  "category1": "地产",
+  "concept1": "园林工程/土木建筑",
+  "industry_group": "地产",
+  "audit_20261129": "主营园林/土木工程，非半导体；归地产"
  },
  "603317": {
   "business_summary": "主营食品制造业",
@@ -96658,12 +96662,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "功率半导体与模拟IDM",
   "name": "燕东微",
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/第三代半导体/MCU芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "功率半导体与模拟IDM",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「功率半导体与模拟IDM」（原为笼统的「半导体」）"
  },
  "688173": {
   "business_summary": "主营软件和信息技术服务业",
@@ -100189,12 +100197,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "晶圆代工",
   "name": "华虹宏力",
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/存储芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "晶圆代工",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「晶圆代工」（原为笼统的「半导体」）"
  },
  "688348": {
   "business_summary": "主营电气机械和器材制造业",
@@ -100459,12 +100471,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "先进封装",
   "name": "甬矽电子",
   "primary_source": "legacy",
   "sector": "半导体/先进封装/MCU芯片/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "先进封装",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「先进封装」（原为笼统的「半导体」）"
  },
  "688363": {
   "business_summary": "主营化学原料和化学制品制造业",
@@ -100685,12 +100701,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "半导体测试服务",
   "name": "伟测科技",
   "primary_source": "legacy",
   "sector": "半导体/先进封装/存储芯片",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "半导体测试服务",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「半导体测试服务」（原为笼统的「半导体」）"
  },
  "688373": {
   "business_summary": "主营医药制造业",
@@ -101902,12 +101922,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "半导体硅片/材料",
   "name": "有研硅",
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/中芯国际概念/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:08:07"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "半导体硅片/材料",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「半导体硅片/材料」（原为笼统的「半导体」）"
  },
  "688433": {
   "business_summary": "主营通用设备",
@@ -102762,12 +102786,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "以太网芯片",
   "name": "裕太微-U",
   "primary_source": "legacy",
   "sector": "半导体/汽车芯片/铜缆高速连接/芯片概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "以太网芯片",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「以太网芯片」（原为笼统的「半导体」）"
  },
  "688516": {
   "business_summary": "主营专用设备制造业",
@@ -103203,12 +103231,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "半导体靶材/材料",
   "name": "欧莱新材",
   "primary_source": "legacy",
   "sector": "半导体/PET铜箔/MiniLED/MicroLED概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "半导体靶材/材料",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「半导体靶材/材料」（原为笼统的「半导体」）"
  },
  "688531": {
   "business_summary": "工业X射线智能检测设备、核心部件的研发、生产、销售与服务。",
@@ -104408,12 +104440,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "显示驱动芯片",
   "name": "新相微",
   "primary_source": "legacy",
   "sector": "半导体/电子纸/OLED/MicroLED概念",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:44"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "显示驱动芯片",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「显示驱动芯片」（原为笼统的「半导体」）"
  },
  "688595": {
   "business_summary": "模拟信号链芯片、MCU芯片、AIoT芯片",
@@ -106581,12 +106617,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "交换芯片（数据中心网络）",
   "name": "盛科通信-U",
   "primary_source": "legacy",
   "sector": "半导体/国家大基金持股/中国AI 50/网络安全",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:45"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "交换芯片（数据中心网络）",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「交换芯片（数据中心网络）」（原为笼统的「半导体」）"
  },
  "688707": {
   "business_summary": "锂/钠离子电池正极材料的研发、生产及销售。",
@@ -107707,12 +107747,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "半导体零部件",
   "name": "臻宝科技",
   "primary_source": "audit_20260901",
   "sector": "",
   "sector_type": "",
-  "updated_at": "2026-11-29 15:08:07"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "半导体零部件",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「半导体零部件」（原为笼统的「半导体」）"
  },
  "688798": {
   "business_summary": "主营半导体",
@@ -107834,12 +107878,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "光通信电芯片",
   "name": "优迅股份",
   "primary_source": "legacy",
   "sector": "半导体/共封装光学(CPO)/科创次新股/5G",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:45"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "光通信电芯片",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「光通信电芯片」（原为笼统的「半导体」）"
  },
  "688808": {
   "business_summary": "电子测量仪器和半导体测试设备的研发、制造、销售及服务。",
@@ -107938,12 +107986,16 @@
   "concept_boards": [],
   "industry_boards": [],
   "category": "半导体",
-  "concept": "半导体",
+  "concept": "先进封装（2.5D/3D）",
   "name": "盛合晶微",
   "primary_source": "legacy",
   "sector": "半导体/存储芯片/先进封装/科创次新股",
   "sector_type": "legacy",
-  "updated_at": "2026-11-29 15:07:45"
+  "updated_at": "2026-11-29 19:33:41",
+  "concept1": "先进封装（2.5D/3D）",
+  "category1": "半导体",
+  "industry_group": "半导体",
+  "audit_20261129": "二级概念细分为「先进封装（2.5D/3D）」（原为笼统的「半导体」）"
  },
  "688825": {
   "business_summary": "",
