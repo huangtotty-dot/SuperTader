@@ -499,6 +499,13 @@
         <span class="cell-dim" style="font-weight:normal;font-size:12px">
           每格 = 一个板块（每行 2 个） · 蓝=站上5日线占比 · 橙=站上20日线占比 · <span style="color:#2dd4bf">青=多头占比</span> · 紫=均线粘合占比 · <span style="color:#ff7b72">红=周线MACD红柱占比</span>（近十日，与上方星轨同窗）
         </span>
+        <span style="margin-left:8px">
+          <button class="mini-btn" onclick="setSectorMaDays(10)">近10日</button>
+          <button class="mini-btn" onclick="setSectorMaDays(20)">近1月</button>
+          <button class="mini-btn" onclick="setSectorMaDays(60)">近3月</button>
+          <button class="mini-btn" onclick="setSectorMaDays(250)">近1年</button>
+          <button class="mini-btn" onclick="setSectorMaDays(500)">近2年</button>
+        </span>
         <button class="mini-btn" onclick="loadSectorMaBreadth(true)" style="margin-left:8px">↻ 刷新</button>
       </h2>
       <div id="sectorMaMeta" class="cell-dim" style="font-size:11px;margin-bottom:6px"></div>
@@ -944,6 +951,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261128s"></script>
+<script src="app.js?v=20261129b"></script>
 </body>
 </html>

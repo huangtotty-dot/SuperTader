@@ -3795,7 +3795,7 @@ _SECTOR_MA_MEM: dict = {"ts": 0.0, "val": None}
 _SECTOR_MA_MEM_TTL = 300.0
 _SECTOR_MA_STATE: dict = {"running": False, "done": 0, "total": 0}
 _SECTOR_MA_LOCK = threading.Lock()
-_SECTOR_MA_MAX_DAYS = 40       # 一次算 40 个交易日（前端按 end_date 收边后取最近 N 天）
+_SECTOR_MA_MAX_DAYS = 520      # 2026-11-29 owner：板块指标拓展到近两年 ⇒ 一次算 520 个交易日
 # 历史 end 的单独缓存（2026-10-23 owner：「选了 4月8日，面板没跟着变」）。
 # 磁盘档只存**最新**那档；历史日按需后台算、只进内存（cap 12 档，LRU 淘汰）。
 _SECTOR_MA_BY_END: dict = {}
@@ -6325,6 +6325,7 @@ class Api:
         cov = rec.get("coverage") or {}
         last = series[-1] if series else {}
         return {"available": True, "stale": bool(stale), "days": days,
+                "step": (2 if days > 260 else 1),
                 "latest_date": rec.get("latest_date") or last.get("date"),
                 "computed_at": rec.get("computed_at"), "series": series,
                 "coverage": cov, "last": last,
@@ -13763,7 +13764,7 @@ class Api:
              直标一致，不用来回找板块。
         """
         try:
-            n = max(3, min(int(days or 10), 30))
+            n = max(3, min(int(days or 10), _SECTOR_MA_MAX_DAYS))
         except Exception:
             n = 10
         end = str(end_date or "").replace("-", "")[:8]
@@ -13823,6 +13824,14 @@ class Api:
             pts = [p for p in (s.get("points") or [])
                    if not end or str(p.get("date") or "").replace("-", "") <= end]
             pts = pts[-days:]
+            # 大窗口（>260 天）**每 2 天取 1 点**：payload 从 ~2.8MB 降到 ~1.4MB，
+            # pywebview 桥每次轮询都要传一遍，不抽稀前端会明显发顿（2 年视图仍是 2 日粒度，
+            # 工具栏放大到 1 个月时足够细）。
+            if days > 260 and len(pts) > 260:
+                _keep_last = pts[-1]
+                pts = pts[::2]
+                if pts and pts[-1] is not _keep_last:
+                    pts.append(_keep_last)
             if not pts:
                 continue
             secs.append({"name": s.get("name"), "points": pts,
@@ -13836,6 +13845,7 @@ class Api:
         secs.sort(key=lambda x: (rank.get(str(x.get("name") or ""), 9999),
                                  str(x.get("name") or "")))
         return {"available": True, "stale": bool(stale), "days": days,
+                "step": (2 if days > 260 else 1),
                 "latest_date": rec.get("latest_date"), "computed_at": rec.get("computed_at"),
                 "sectors": secs, "coverage": rec.get("coverage") or {}}
 

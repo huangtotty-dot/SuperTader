@@ -3247,6 +3247,13 @@ const SECMA_CONV = "#a371f7";   // 均线粘合占比（紫；右轴 0-50%）—
 const SECMA_WM = "#ff7b72";     // 周线 MACD 红柱占比（红；2026-11-01 owner）
 const SECMA_BULL = "#2dd4bf";   // 日线多头占比（青；2026-11-04 owner）
 let sectorMaInst = null, sectorMaNode = null, sectorMaSig = "";
+// 2026-11-29 owner：板块指标拓展到近两年 + 滚轮缩放。窗口由按钮切换，默认 2 年。
+let sectorMaDays = 500;
+function setSectorMaDays(n) {
+  sectorMaDays = (n === 500) ? 500 : (n === 250) ? 250 : (n === 60) ? 60 : (n === 20) ? 20 : 10;
+  sectorMaSig = "";
+  loadSectorMaBreadth(true);
+}
 let sectorMaData = null, sectorMaTimer = null, sectorMaInflight = false;
 
 // 窗口宽度变化 ⇒ 列数/格子尺寸都变，必须**重算布局**（不是单纯 resize）。
@@ -3267,7 +3274,7 @@ async function loadSectorMaBreadth(force) {
   sectorMaInflight = true;
   let nextMs = 0;
   try {
-    const d = await apiCall("load_sector_ma_breadth", 10, _panelDate());
+    const d = await apiCall("load_sector_ma_breadth", sectorMaDays, _panelDate());
     sectorMaData = d || null;
     renderSectorMaBreadth(d);
     if (d && d.warming) nextMs = 3000;          // 首次计算/数据日变了 → 短轮询
@@ -3314,6 +3321,8 @@ function renderSectorMaBreadth(d) {
       + ` · ${secs.length} 个板块 · 样本 <b>${cov.scanned || "—"}</b> 只（停牌/超 5 日未更新的不进分母；`
       + `缓存停在 T-1 的按最后状态顺延到今天）`
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
+      + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
+      + ` · <span class="cell-dim">鼠标滚轮缩放 / 拖动平移（每格独立）</span>`
       + `<br>口径：站上 N 日线 = 当日收盘 &gt; N 日简单均线（含当日），与得分里 −70 悬崖 / 20日线观察列同源；`
       + `每只个股只归一个概念主板块，不重复计数。`
       + `<br><span style="color:${SECMA_BULL}">▬</span> 多头占比 = 当日该板块里 <b>MA60 近 20 交易日上涨 &gt; 3%</b>（日线三态的「多头」）的个股占比`
@@ -3335,7 +3344,7 @@ function renderSectorMaBreadth(d) {
   if (sectorMaInst && sectorMaNode === el && sig === sectorMaSig) return;
   if (el.style.height !== H + "px") el.style.height = H + "px";
   const cellW = w / cols;
-  const grids = [], xAxes = [], yAxes = [], series = [], titles = [], graphics = [];
+  const grids = [], xAxes = [], yAxes = [], series = [], titles = [], graphics = [], zoomers = [];
   secs.forEach((s, i) => {
     const r = Math.floor(i / cols), c = i % cols;
     const x0 = c * cellW, y0 = topPad + r * cellH;
@@ -3346,6 +3355,9 @@ function renderSectorMaBreadth(d) {
                shadowColor: "rgba(0,0,0,.45)", shadowBlur: 8, shadowOffsetY: 2 } });
     grids.push({ left: x0 + padL, top: y0 + padT,
                  width: Math.max(40, cellW - padL - padR), height: cellH - padT - padB });
+    // 鼠标滚轮缩放 + 拖动平移（每格独立，只在指针所在格生效）
+    zoomers.push({ type: "inside", xAxisIndex: i, zoomOnMouseWheel: true,
+                   moveOnMouseMove: true, moveOnMouseWheel: false, throttle: 50 });
     xAxes.push({
       type: "category", gridIndex: i, boundaryGap: false,
       data: s.points.map(p => String(p.date).slice(5)),
@@ -3472,6 +3484,8 @@ function renderSectorMaBreadth(d) {
     sectorMaNode = el;
   }
   sectorMaInst.setOption({
+    // 2026-11-29 owner：鼠标滚轮缩放/拖动平移（每格独立，见 zoomers）
+    dataZoom: zoomers,
     // 2026-11-04 owner：「坐标系用深色背景显示」——整张画布深色（与上方星轨图同一语境），
     // 每个坐标系再垫一层 #141b24 的卡片（见 grids.backgroundColor）。
     backgroundColor: "#0b1117",
@@ -15618,7 +15632,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261128s", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
