@@ -3249,6 +3249,8 @@ const SECMA_BULL = "#2dd4bf";   // 日线多头占比（青；2026-11-04 owner�
 let sectorMaInst = null, sectorMaNode = null, sectorMaSig = "";
 // 2026-11-29 owner：板块指标拓展到近两年 + 滚轮缩放。窗口由按钮切换，默认 2 年。
 let sectorMaDays = 500;
+// 2026-11-29 owner：双击某格 → 单独最大化；再双击还原
+let sectorMaExpanded = null;
 function setSectorMaDays(n) {
   sectorMaDays = (n === 500) ? 500 : (n === 250) ? 250 : (n === 60) ? 60 : (n === 20) ? 20 : 10;
   sectorMaSig = "";
@@ -3322,7 +3324,8 @@ function renderSectorMaBreadth(d) {
       + `缓存停在 T-1 的按最后状态顺延到今天）`
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
       + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
-      + ` · <span class="cell-dim">鼠标滚轮缩放 / 拖动平移（每格独立）</span>`
+      + ` · <span class="cell-dim">鼠标滚轮缩放 / 拖动平移 · <b>双击某格单独最大化，再双击还原</b></span>`
+      + (_expandedName ? ` · <b style="color:#58a6ff">已放大：${esc(_expandedName)}</b>` : "")
       + `<br>口径：站上 N 日线 = 当日收盘 &gt; N 日简单均线（含当日），与得分里 −70 悬崖 / 20日线观察列同源；`
       + `每只个股只归一个概念主板块，不重复计数。`
       + `<br><span style="color:${SECMA_BULL}">▬</span> 多头占比 = 当日该板块里 <b>MA60 近 20 交易日上涨 &gt; 3%</b>（日线三态的「多头」）的个股占比`
@@ -3333,19 +3336,24 @@ function renderSectorMaBreadth(d) {
   // 2026-11-04 owner：「每行显示 2 个 + 坐标系用深色背景 + 高大上一些」
   //   ⇒ 固定 2 列（宽度不再决定列数）、格子更高更宽；整张画布用深色，每个坐标系
   //   再垫一层略亮的深色卡片（grid 背景 + 细边 + 阴影），与上方星轨图的深色语境一致。
-  const cols = 2;
-  const cellH = 176, padL = 44, padR = 18, padT = 44, padB = 26, topPad = 34;
-  const rows = Math.ceil(secs.length / cols);
+  const _expandedName = (sectorMaExpanded && secs.some(x => x.name === sectorMaExpanded))
+    ? sectorMaExpanded : null;
+  if (sectorMaExpanded && !_expandedName) sectorMaExpanded = null;
+  const shownSecs = _expandedName ? secs.filter(x => x.name === _expandedName) : secs;
+  const cols = _expandedName ? 1 : 2;
+  const cellH = _expandedName ? 430 : 176;
+  const padL = 44, padR = 18, padT = 44, padB = 26, topPad = 34;
+  const rows = Math.ceil(shownSecs.length / cols);
   const H = topPad + rows * cellH + 6;
   // 签名带**整条轨迹的粗略校验和**：后端重算后中间值可能变而末值不变，只比末值会漏重画
-  const sig = secs.map(s => `${s.name}:${s.points.length}:`
+  const sig = shownSecs.map(s => `${s.name}:${s.points.length}:`
     + s.points.reduce((a, p) => a + (p.pct5 || 0) + (p.pct20 || 0) + (p.pct_conv || 0) + (p.pct_wm || 0), 0).toFixed(1)).join("|")
-    + `|${w}|${cols}`;
+    + `|${w}|${cols}|${_expandedName || ""}`;
   if (sectorMaInst && sectorMaNode === el && sig === sectorMaSig) return;
   if (el.style.height !== H + "px") el.style.height = H + "px";
   const cellW = w / cols;
   const grids = [], xAxes = [], yAxes = [], series = [], titles = [], graphics = [], zoomers = [];
-  secs.forEach((s, i) => {
+  shownSecs.forEach((s, i) => {
     const r = Math.floor(i / cols), c = i % cols;
     const x0 = c * cellW, y0 = topPad + r * cellH;
     // 深色卡片（圆角 rect 垫在坐标系下面，比画布亮一档 + 细边 + 轻投影）
@@ -3483,6 +3491,22 @@ function renderSectorMaBreadth(d) {
     sectorMaInst = echarts.init(el);
     sectorMaNode = el;
   }
+  // 双击某格 → 最大化该板块（再双击还原）。用 zr 的坐标反查格子：
+  // 每格几何 = topPad + row*cellH，宽 = cellW；与上面布局同一套数，不另算。
+  sectorMaInst.off("dblclick");
+  sectorMaInst.getZr().off("dblclick");
+  sectorMaInst.getZr().on("dblclick", (e) => {
+    try {
+      const x = e.offsetX, y = e.offsetY;
+      if (_expandedName) { sectorMaExpanded = null; renderSectorMaBreadth(sectorMaData); return; }
+      const col = Math.floor(x / cellW);
+      const row = Math.floor((y - topPad) / cellH);
+      if (col < 0 || col >= cols || row < 0) return;
+      const idx = row * cols + col;
+      const tgt = shownSecs[idx];
+      if (tgt) { sectorMaExpanded = tgt.name; renderSectorMaBreadth(sectorMaData); }
+    } catch (err) { }
+  });
   sectorMaInst.setOption({
     // 2026-11-29 owner：鼠标滚轮缩放/拖动平移（每格独立，见 zoomers）
     dataZoom: zoomers,
@@ -15632,7 +15656,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
