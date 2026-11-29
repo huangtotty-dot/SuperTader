@@ -16065,7 +16065,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129r", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129s", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -17551,14 +17551,17 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       // 密集成交区：右侧横向直方图（画在网格外留白里，不压 K 线/缺口/画框）
       ...(_vpSeries ? [_vpSeries] : []),
       // 本周期均线（2026-11-20 owner：多窗口也改斐波那契 5/13/21/34/55）。
-      // 后端 `mas` 数组与单图 `_CHART_MA_PERIODS` 前 5 条同序；旧 payload 只有 ma5 ⇒ 回落单条。
-      ...((Array.isArray(s.mas) && s.mas.length)
-        ? s.mas.map((arr, i) => {
-            const o = line(arr, MA_COLORS[i], 1.1);
-            o.name = `MA${[5, 13, 21, 34, 55][i] || ""}`;
-            return o;
-          })
-        : [line(s.ma5, "#e3b341", 1.2)]),
+      // 2026-11-29 owner：「5 分钟/10 分钟线不需要显示分钟级均线，太乱」⇒ 这两个周期**不画**。
+      // 30/60 分、日线、周线保持原样（日/周本来就是"真均线"，5/10 分钟的是噪声）。
+      ...(((mwPeriod === "min5" || mwPeriod === "min10"))
+        ? []
+        : ((Array.isArray(s.mas) && s.mas.length)
+          ? s.mas.map((arr, i) => {
+              const o = line(arr, MA_COLORS[i], 1.1);
+              o.name = `MA${[5, 13, 21, 34, 55][i] || ""}`;
+              return o;
+            })
+          : [line(s.ma5, "#e3b341", 1.2)])),
       // 2026-10-25 owner：「多窗口也要支持」——VWAP 与 0 轴，口径与单图同一函数
       ...(_mz.vwap.some(v => v != null) ? [line(_mz.vwap, "#f0b429", 1.6)] : []),
       ...(_mz.zero.some(v => v != null) ? [{ name: "昨收(0轴)", type: "line", data: _mz.zero,
