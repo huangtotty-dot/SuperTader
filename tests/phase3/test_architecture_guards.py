@@ -101,6 +101,10 @@ _TTL_REGISTRY = [
          ttl_re=r"_BOX_OSC_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"BOX_OSC_TTL_MS\s*=\s*(\d+)",
          exempt=None),                       # 86400s > 300s：日频个股扫描；实算在后台单飞
+    dict(endpoint="load_sector_structure", ttl_name="_SECTOR_STRUCT_TTL",
+         ttl_re=r"_SECTOR_STRUCT_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"SECTOR_STRUCT_TTL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 86400s > 300s：日频资金结构快照，后台单飞
     dict(endpoint="load_box_osc_hist", ttl_name="_BOX_OSC_HIST_TTL",
          ttl_re=r"_BOX_OSC_HIST_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"BOX_OSC_HIST_TTL_MS\s*=\s*(\d+)",

@@ -13797,6 +13797,20 @@ class Api:
                 dates.add(_d.strftime("%Y%m%d"))
         return [{"date": d[:4] + "-" + d[4:6] + "-" + d[6:8]} for d in sorted(dates, reverse=True)]
 
+    _SECTOR_STRUCT_TTL = 86400.0
+
+    def load_sector_structure(self):
+        """板块资金结构快照（涨停家数 / 连板高度 / 成交额占比变化）——**描述性**，非信号。
+
+        数据见 `core/sector_structure.py`（日频缓存 + 后台单飞，只读文件）。
+        """
+        try:
+            import core.sector_structure as _ss
+            return _clean(_ss.get_cached())
+        except Exception as e:
+            return _clean({"available": False, "error": f"{type(e).__name__}: {str(e)[:80]}",
+                           "boards": {}})
+
     def load_sector_ma_breadth(self, days=10, end_date=None):
         """**每个板块每日「站上5日线 / 20日线」的成分股占比**（2026-10-20 owner：
         星空图下方多坐标轴小图）。SWR：主线程零计算，后台扫一次全池日线缓存（≈6~8s）。

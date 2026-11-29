@@ -3258,6 +3258,23 @@ function setSectorMaDays(n) {
 }
 let sectorMaData = null, sectorMaTimer = null, sectorMaInflight = false, sectorMaPending = false;
 let sectorMaAppliedDays = null;      // 记住上次渲染用的窗口：切窗口时把 dataZoom 复位
+// 板块「资金结构」快照（涨停家数 / 连板高度 / 成交额占比变化）—— 描述性，非信号
+const SECTOR_STRUCT_TTL_MS = 300000;
+let _sectorStruct = null, _sectorStructTs = 0, _sectorStructInflight = false;
+async function loadSectorStructure(force) {
+  const now = Date.now();
+  if (!force && _sectorStruct && now - _sectorStructTs < SECTOR_STRUCT_TTL_MS) return;
+  if (_sectorStructInflight) return;
+  _sectorStructInflight = true;
+  try {
+    const d = await apiCall("load_sector_structure");
+    _sectorStruct = d || null;
+    _sectorStructTs = Date.now();
+    if (sectorMaData) renderSectorMaBreadth(sectorMaData);
+    if (d && d.warming) setTimeout(() => loadSectorStructure(true), 8000);
+  } catch (e) { /* 静默 */ }
+  finally { _sectorStructInflight = false; }
+}
 
 // 窗口宽度变化 ⇒ 列数/格子尺寸都变，必须**重算布局**（不是单纯 resize）。
 // 抽稀后重画；数据没变时 setOption 很便宜（25 格 × 2 条线）。
@@ -3280,6 +3297,7 @@ async function loadSectorMaBreadth(force) {
     const d = await apiCall("load_sector_ma_breadth", sectorMaDays, _panelDate());
     sectorMaData = d || null;
     renderSectorMaBreadth(d);
+    loadSectorStructure();
     if (d && d.warming) nextMs = 3000;          // 首次计算/数据日变了 → 短轮询
     else if (d && d.stale) nextMs = 60000;
   } catch (e) {
@@ -3342,6 +3360,8 @@ function renderSectorMaBreadth(d) {
       + (d.computed_at ? ` · 计算于 ${esc(d.computed_at)}` : "")
       + ` · 窗口 <b>${sectorMaDays} 日</b>${d.step === 2 ? "（每 2 日取 1 点）" : ""}`
       + ` · 按<b>当前5日线占比降序</b>排列 · 绿/红底色=70 上方 / 30 下方`
+      + ` · 标题里 <b style="color:#f0b90b">涨停N</b> / <b style="color:#ff9c94">连板N</b> / `
+      + `<b>额比±x%</b> = 板块资金结构（涨停家数、最长连板、成交额占比较20日均值变化）——**描述性，非信号**`
       + ` · <span class="cell-dim">曲线=3日平滑（tooltip 原始值）· 默认：<b>5日/20日线</b>+<b>多头色带</b>；`
       + `粘合/周红点图例叠加 · 板块历史不足（粘合需 60 根、周红需 35 周）时该段留空属正常 · `
       + `滚轮缩放 / 拖动平移 · <b>双击某格单独最大化</b></span>`
@@ -3441,9 +3461,19 @@ function renderSectorMaBreadth(d) {
             : (_p5 < 40 && _p20 < 40) ? "r" : "n";
     const _zoneTxt = { s: "强势", f: "修复中", w: "转弱", r: "弱势", n: "中性" }[_zone];
     const _badge = `{${_zone}|${_zoneTxt}} `;
+    // 资金结构 chips（描述性）：涨停家数 / 连板高度 / 成交额占比变化
+    let _structChips = "";
+    try {
+      const _st = (_sectorStruct && _sectorStruct.boards) ? _sectorStruct.boards[s.name] : null;
+      if (_st) {
+        _structChips = `{lu|涨停 ${_st.lu || 0}} `
+          + ((_st.h || 0) >= 2 ? `{lh|连板 ${_st.h}} ` : "")
+          + `{sh|额比 ${(_st.share_ratio > 0 ? "+" : "") + (_st.share_ratio || 0)}%} `;
+      }
+    } catch (e) { }
     titles.push({
       text: `${i + 1}. ${s.name}`,
-      subtext: _badge + _chip("5日", s.last5, _prev && _prev.pct5)
+      subtext: _badge + _structChips + _chip("5日", s.last5, _prev && _prev.pct5)
         + " " + _chip("20日", s.last20, _prev && _prev.pct20)
         // 2026-11-04 owner：「再增加一个指标，多头占比」——青色胶囊，与图里那条线同色
         + " " + (s.last_bull == null
@@ -3474,6 +3504,10 @@ function renderSectorMaBreadth(d) {
           f: { color: "#e3b341", backgroundColor: "rgba(210,153,34,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
           w: { color: "#ff9c94", backgroundColor: "rgba(255,123,114,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
           r: { color: "#ff7b72", backgroundColor: "rgba(248,81,73,.22)", padding: [2, 7], borderRadius: 4, fontWeight: 600 },
+          // 资金结构（描述性）
+          lu: { color: "#f0b90b", backgroundColor: "rgba(240,185,11,.16)", padding: [2, 6], borderRadius: 4 },
+          lh: { color: "#ff9c94", backgroundColor: "rgba(255,123,114,.18)", padding: [2, 6], borderRadius: 4 },
+          sh: { color: "#8b949e", backgroundColor: "rgba(139,148,158,.14)", padding: [2, 6], borderRadius: 4 },
         },
       },
     });
@@ -15860,7 +15894,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129k", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129l", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
