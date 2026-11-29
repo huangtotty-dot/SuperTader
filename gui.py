@@ -9433,9 +9433,10 @@ class Api:
             if _px <= 0:
                 return None
             # 2026-11-20 owner：多窗口 K 线的日线均线也改斐波那契（5/13/21/34/55）。
-            # 离得远的由前端「近了才画」控制；MA_n = (前 n-1 个完成日收盘 + 现价)/n。
+            # 2026-11-29 owner：5/10 分格子里若有 **55/89/144 日线在上方**也要画出来
+            #   ⇒ 补算 ma89/ma144（日线口径，含当日；本地 800 行缓存足够）。
             out = {f"ma{n}": round((sum(_basis[-(n - 1):]) + _px) / n, 3)
-                   for n in (5, 13, 21, 34, 55) if len(_basis) >= n - 1}
+                   for n in (5, 13, 21, 34, 55, 89, 144) if len(_basis) >= n - 1}
             _memo[_c] = (_now, out)
             return out
         except Exception:

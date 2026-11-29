@@ -16065,7 +16065,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129s", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261129t", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -17198,13 +17198,18 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     { key: "ma21", color: "#2dd4bf", txt: "日MA21", bg: "rgba(13,148,136,.95)", pos: "insideStartBottom", dist: 16 },
     { key: "ma34", color: "#f0883e", txt: "日MA34", bg: "rgba(240,136,62,.95)", pos: "insideEndTop", dist: 0 },
     { key: "ma55", color: "#a371f7", txt: "日MA55", bg: "rgba(163,113,247,.95)", pos: "insideEndBottom", dist: 0 },
+    // 2026-11-29 owner：5/10 分格子若上方有 89/144 日线，也要显示（长周期参考位）
+    { key: "ma89", color: "#e3b341", txt: "日MA89", bg: "rgba(227,179,65,.95)", pos: "insideEndTop", dist: 16 },
+    { key: "ma144", color: "#7ee787", txt: "日MA144", bg: "rgba(126,231,135,.95)", pos: "insideEndBottom", dist: 16 },
   ];
   // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10 分格子）
   const _showDma = !["min30", "min60", "day", "week"].includes(mwPeriod);
   const _present = !_showDma ? [] : _dmaDefs
     .map(d => ({ ...d, y: dma ? dma[d.key] : null }))
     .filter(d => d.y != null && isFinite(d.y))
-    .filter(d => d.key === "ma5" || d.key === "ma13" || d.key === "ma21" || _near(d.y));
+    // 5/13/21 与长周期 55/89/144 **总是画**（用户明确要看长均线在上方时的位置）；
+    // 只有 MA34 保留"贴近才画"，避免中周期线在远处乱入。
+    .filter(d => ["ma5", "ma13", "ma21", "ma55", "ma89", "ma144"].includes(d.key) || _near(d.y));
   // MA5/10/20 标签在**左**列、MA30/60 在**右**列 ⇒ 价格贴近时两组标签也不会挤在一起。
   let _ma5Line = null;
   const _dmaData = [];
