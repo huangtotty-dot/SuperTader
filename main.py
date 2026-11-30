@@ -167,5 +167,5 @@ if __name__ == "__main__":
         _validate_pool_split_or_exit()
         launch_gui()
         _start_price_alert_watch()      # 价格突破提醒（K线画线 → 飞书，10s 一拍）
-        _start_limitup_alert_watch()    # 全市场涨停快报（飞书，10s 一拍，回封也报）
+        _start_limitup_alert_watch()    # 全市场涨停快报（飞书，10s 一拍，**同一只一天只推一次**）
         run_watch()
