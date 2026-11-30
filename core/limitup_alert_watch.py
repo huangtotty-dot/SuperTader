@@ -3,15 +3,17 @@
 
 口径（owner 2026-11-24 拍板）：
   · 范围 = **全市场**（不限持仓/股池）；
-  · 同一只票**回封也推**（开板后再封 = 新事件）；一直封着的不重复；
+  · **同一只票一天只推一次**（2026-11-30 owner：「炸板了不要反复报，信息爆炸」）。
+    开板（炸板）后再回封 **不再重复推送**；一直封着的也不重复；
   · 节拍 10s：同花顺涨停聚焦 dataapi（`limit_up_pool`，翻页拉全，~2 页/次）；
   · 每拍至多一张卡片（同一拍里封的多只合并），发送失败**不推进状态** ⇒ 下一拍自动重试。
 
-状态文件 `t_io/state/limitup_alert_state.json` = {"date": "YYYYMMDD", "codes": [...]}，
-记录**上一次轮询**的池子快照（不是"已推送"集合）：
-  · 新封 = 本次池子 − 上次快照；
-  · 开板后再封 ⇒ 该票先从上一次快照消失、再出现 ⇒ 自然算"新封"；
-  · 同日 09:31 之后进程重启：首拍只**静默接管**快照，不把当时的整池再推一遍。
+状态文件 `t_io/state/limitup_alert_state.json` =
+  {"date": "YYYYMMDD", "codes": [...池子快照...], "pushed": [...今日已推送...]}：
+  · 新封 = 本次池子 − **pushed**（已推送集合，不再看"上一拍快照"）；
+  · 炸板后再回封 ⇒ 仍在 pushed 里 ⇒ **不重复推**（owner 2026-11-30 口径）；
+  · 发送失败不推进 pushed（下拍重试）；同日 09:31 之后进程重启：首拍静默接管
+    （pushed 初始化为当时的整池，避免重推）。
 
 与盯盘主循环零引擎耦合：只读同花顺公开接口 + 复用 `config.send_feishu_payload` /
 `core.feishu_cards` / `core.concept_tags.label_of`；任何异常都吞掉，绝不影响交易主循环。
@@ -61,13 +63,14 @@ def _load_state() -> dict:
         return {}
 
 
-def _save_state(date_yyyymmdd: str, codes) -> None:
+def _save_state(date_yyyymmdd: str, codes, pushed=None) -> None:
     try:
         os.makedirs(os.path.dirname(_STATE_FP), exist_ok=True)
         tmp = _STATE_FP + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"date": date_yyyymmdd, "codes": sorted(codes)}, f,
-                      ensure_ascii=False)
+            json.dump({"date": date_yyyymmdd, "codes": sorted(codes),
+                       "pushed": sorted(pushed) if pushed is not None else []},
+                      f, ensure_ascii=False)
         os.replace(tmp, _STATE_FP)
     except Exception:
         pass
@@ -175,19 +178,27 @@ def _tick(now: datetime | None = None) -> list:
     codes = {x["code"] for x in pool}
     st = _load_state()
     same_day = str(st.get("date") or "") == d
-    prev = set(st.get("codes") or []) if same_day else set()
+    # 2026-11-30：以 **pushed（今日已推送）** 为准，而不是"上一拍快照"——
+    # 后者会让炸板回封的票再次算成"新封"而重复播报。
+    # 注意：pushed 可能是**空列表**（今日还没推成功）——不能 `or codes`，否则空 pushed
+    # 会被当日快照顶替 ⇒ 发送失败后的重试被误判成"已推"而静默（单测 test_send_failure 抓的）。
+    _pj = st.get("pushed") if same_day else None
+    pushed = set(_pj) if _pj is not None else (set(st.get("codes") or []) if same_day else set())
     if not same_day and now.strftime("%H:%M") > _SILENT_TAKEOVER_HM:
-        _save_state(d, codes)                      # 盘中重启：静默接管，不重推整池
+        _save_state(d, codes, pushed=codes)        # 盘中重启：静默接管，不重推整池
         return []
-    new_items = [x for x in pool if x["code"] not in prev]
+    new_items = [x for x in pool if x["code"] not in pushed]
     if not new_items:
-        _save_state(d, codes)
+        _save_state(d, codes, pushed=pushed)
         return []
     ok = send_feishu_payload(_build_card(new_items, now),
                              success_log=f"✅ 涨停快报已推送: {[x['code'] for x in new_items]}",
                              error_prefix="涨停快报推送")
     if ok:
-        _save_state(d, codes)                      # 只有推成功才推进快照 ⇒ 失败下拍重试
+        # 只有推成功才推进 pushed ⇒ 失败下拍重试；炸板回封因已在 pushed 中而静默
+        _save_state(d, codes, pushed=pushed | codes)
+    else:
+        _save_state(d, codes, pushed=pushed)
     return new_items
 
 

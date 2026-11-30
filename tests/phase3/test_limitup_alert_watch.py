@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """全市场涨停飞书快报（2026-11-24，全离线）。
 
-owner 口径：①范围=**全市场**；②**回封也推**；③10s 一拍，同拍多只合并一张卡；
+owner 口径：①范围=**全市场**；②**同一只一天只推一次（炸板回封不再重复）**；
+③10s 一拍，同拍多只合并一张卡；
 ④网络失败不推进快照（下拍重试）；⑤同日 09:31 后重启静默接管，不重推整池。
 
 运行：python -m pytest tests/phase3/test_limitup_alert_watch.py -q
@@ -45,7 +46,7 @@ def test_first_seal_pushes_and_no_duplicate(monkeypatch, tmp_path):
     assert W._tick(now) == [] and len(env.sent) == 1, "一直封着不重复推"
 
 
-def test_incremental_and_reseal_pushed(monkeypatch, tmp_path):
+def test_incremental_and_reseal_silent(monkeypatch, tmp_path):
     env = _Env(monkeypatch, tmp_path)
     now = datetime(2026, 11, 24, 9, 25, 5)   # 早盘首拍（≤09:31 ⇒ 首个状态正常推送）
     env.pool = [_item("600467"), _item("603324", tag="LIMIT_BACK")]
@@ -53,13 +54,12 @@ def test_incremental_and_reseal_pushed(monkeypatch, tmp_path):
     env.pool = [_item("600467"), _item("603324", tag="LIMIT_BACK"), _item("000001")]
     got = W._tick(now)
     assert [x["code"] for x in got] == ["000001"], "新增一只只推增量"
-    env.pool = [_item("600467"), _item("000001")]           # 603324 开板
+    env.pool = [_item("600467"), _item("000001")]           # 603324 炸板
     assert W._tick(now) == []
     env.pool = [_item("600467"), _item("000001"), _item("603324", again=True)]
-    got = W._tick(now)                                      # 回封 ⇒ 必须再推
-    assert [x["code"] for x in got] == ["603324"]
-    card_txt = json.dumps(env.sent[-1], ensure_ascii=False)
-    assert "回封" in card_txt and "603324" in card_txt
+    # 2026-11-30 owner：炸板后回封 **不再重复播报**（同一只一天只推一次）
+    assert W._tick(now) == []
+    assert len(env.sent) == 2, "回封不得新增卡片"
 
 
 def test_network_failure_keeps_state_and_retries(monkeypatch, tmp_path):
