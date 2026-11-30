@@ -16107,7 +16107,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261129t", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261130a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -17542,10 +17542,12 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     // 2026-11-20 owner：「多窗口也要 RSI 6/12/24」⇒ 再加一窗，等比例压缩前三窗：
     //   44/20/18 → 40/16/13，RSI 14%，各窗之间仍留 ~2% 分隔，底部 ~6% 给时间轴标签。
     // 开着「密集区」时右侧留白 6→52，多出的 46px 放量价分布直方图（四窗必须同值对齐）
-    grid: [{ left: 40, right: _mwVpRight, top: 3, height: "40%" },
-           { left: 40, right: _mwVpRight, top: "45%", height: "16%" },
-           { left: 40, right: _mwVpRight, top: "63%", height: "13%" },
-           { left: 40, right: _mwVpRight, top: "78%", height: "14%" }],
+    // 2026-11-30 owner：「成交额与昨日对比不够清晰」⇒ 成交量窗 16%→21%（主图 37%），
+    // 并给「累计量差」加亮色主线 + 末端标注（较昨日 ±X 万/亿）+ 零轴。
+    grid: [{ left: 40, right: _mwVpRight, top: 3, height: "37%" },
+           { left: 40, right: _mwVpRight, top: "42%", height: "21%" },
+           { left: 40, right: _mwVpRight, top: "65%", height: "12%" },
+           { left: 40, right: _mwVpRight, top: "79%", height: "12%" }],
     xAxis: [
       { type: "category", data: dates, axisLine: { lineStyle: { color: "#2b333d" } },
         axisLabel: { show: false } },
@@ -17625,19 +17627,38 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         // 格子里只有 ~120 根、又小，2px 会盖住柱子 ⇒ 这里收成 1.4px，同一色系不换色
         lineStyle: { width: 1.4, color: "#0e9aa7", type: "dashed", opacity: .95 },
         itemStyle: { color: "#0e9aa7" } },
-      /* 量差·昨日（与多日分时同款）：红面积=累计放量、绿面积=累计缩量、黄线=10 点均线 */
+      /* 量差·昨日（与多日分时同款）：红面积=累计放量、绿面积=累计缩量；
+         2026-11-30：加**亮色累计主线 + 末端标注（较昨日 ±X 万/亿）+ 零轴**，一眼读出结果。 */
       ...(_volCmpOn ? [
         { name: "累计放量", type: "line", xAxisIndex: 1, yAxisIndex: 4, data: _volCumPos,
           symbol: "none", smooth: true, connectNulls: false, z: 0,
-          lineStyle: { width: 0.6, color: "rgba(248,81,73,.6)" },
-          areaStyle: { color: "rgba(248,81,73,.35)", origin: 0 } },
+          lineStyle: { width: 0.6, color: "rgba(248,81,73,.75)" },
+          areaStyle: { color: "rgba(248,81,73,.45)", origin: 0 } },
         { name: "累计缩量", type: "line", xAxisIndex: 1, yAxisIndex: 4, data: _volCumNeg,
           symbol: "none", smooth: true, connectNulls: false, z: 0,
-          lineStyle: { width: 0.6, color: "rgba(63,185,80,.6)" },
-          areaStyle: { color: "rgba(63,185,80,.35)", origin: 0 } },
+          lineStyle: { width: 0.6, color: "rgba(63,185,80,.75)" },
+          areaStyle: { color: "rgba(63,185,80,.45)", origin: 0 } },
         { name: "量差均线", type: "line", xAxisIndex: 1, yAxisIndex: 4, data: _volCumMa,
-          symbol: "none", connectNulls: false, z: 6,
-          lineStyle: { width: 1.2, color: "#f0b90b" } },
+          symbol: "none", connectNulls: false, z: 5,
+          lineStyle: { width: 1.0, color: "rgba(240,185,11,.65)", type: "dashed" } },
+        // 累计主线：亮黄实线，末端直接写结论（省得自己读面积/看 tooltip）
+        { name: "累计量差", type: "line", xAxisIndex: 1, yAxisIndex: 4, data: _volCum,
+          symbol: "none", connectNulls: false, z: 7,
+          lineStyle: { width: 1.8, color: "#ffd166" },
+          itemStyle: { color: "#ffd166" },
+          markLine: { silent: true, symbol: "none", label: { show: false },
+            lineStyle: { color: "rgba(200,200,200,.35)", type: "dashed", width: 1 },
+            data: [{ yAxis: 0 }] },
+          endLabel: {
+            show: true, distance: 2, fontSize: 9, fontWeight: 700,
+            color: "#0b1117", backgroundColor: "#ffd166", padding: [1, 3], borderRadius: 3,
+            formatter: (p) => {
+              const v = p.value;
+              if (v == null || !isFinite(v)) return "";
+              const d0 = amtYi ? v / 1e8 : v;
+              return `较昨 ${d0 >= 0 ? "+" : "-"}${_volFmt(Math.abs(d0))}`;
+            },
+          } },
       ] : []),
       // MACD：柱 + DIF/DEA 两条线 + 零轴；翻红首根加白边亮红柱 + 三角 + 竖向虚线（见上）
       { name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2, data: _histSer,
