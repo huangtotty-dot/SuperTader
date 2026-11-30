@@ -110,3 +110,35 @@ def test_card_lists_code_name_tag(monkeypatch):
     txt = json.dumps(card, ensure_ascii=False)
     assert "好当家（600467）" in txt and "首板" in txt and "大农业" in txt
     assert "联合化学（301209）" in txt and "20cm" in txt
+
+
+def test_zhaban_single_after_two_ticks(monkeypatch, tmp_path):
+    """炸板：连续 2 拍不在池才推，且同一只当天只推一次（owner 2026-11-30）。"""
+    env = _Env(monkeypatch, tmp_path)
+    now = datetime(2026, 11, 30, 9, 25, 5)
+    env.pool = [_item("600467", "好当家")]
+    W._tick(now)                                 # 首封推一张
+    assert len(env.sent) == 1
+    env.pool = []                                # 打开 1 拍：不推
+    assert W._tick(now) == []
+    assert len(env.sent) == 1
+    env.pool = []                                # 第 2 拍：判炸板 ⇒ 推一条
+    assert W._tick(now) == []
+    assert len(env.sent) == 2
+    txt = json.dumps(env.sent[-1], ensure_ascii=False)
+    assert "炸板" in txt and "600467" in txt
+    env.pool = []                                # 后续不再重复
+    W._tick(now)
+    assert len(env.sent) == 2
+
+
+def test_zhaban_transient_absence_silent(monkeypatch, tmp_path):
+    env = _Env(monkeypatch, tmp_path)
+    now = datetime(2026, 11, 30, 9, 25, 5)
+    env.pool = [_item("600467")]
+    W._tick(now)
+    env.pool = []                                # 只缺 1 拍（接口抖动）
+    W._tick(now)
+    env.pool = [_item("600467")]                 # 又回来
+    W._tick(now)
+    assert len(env.sent) == 1, "单拍缺失不算炸板"
