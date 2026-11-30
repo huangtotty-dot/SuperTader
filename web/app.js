@@ -16107,7 +16107,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261130a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261130b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -17235,14 +17235,15 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   const _ma5Txt = _mfSt === "flat_turn_up" ? "日MA5·走平上翘"
     : _mfSt === "flat" ? "日MA5·走平" : "日MA5";
   const _dmaDefs = [
+    // 2026-11-30 owner：「日线标注靠中间/右侧 挡住了最新价格柱」⇒ 全部标签挪到**左端**，
+    // 并按上下两条队列错开距离（右侧留给最新 K 线）。
     { key: "ma5", color: _ma5Color, txt: _ma5Txt, bg: _ma5Bg, pos: "insideStartTop", dist: 0 },
+    { key: "ma34", color: "#f0883e", txt: "日MA34", bg: "rgba(240,136,62,.95)", pos: "insideStartTop", dist: 18 },
+    { key: "ma89", color: "#e3b341", txt: "日MA89", bg: "rgba(227,179,65,.95)", pos: "insideStartTop", dist: 36 },
+    { key: "ma144", color: "#7ee787", txt: "日MA144", bg: "rgba(126,231,135,.95)", pos: "insideStartTop", dist: 54 },
     { key: "ma13", color: "#bc8cff", txt: "日MA13", bg: "rgba(124,77,255,.95)", pos: "insideStartBottom", dist: 0 },
-    { key: "ma21", color: "#2dd4bf", txt: "日MA21", bg: "rgba(13,148,136,.95)", pos: "insideStartBottom", dist: 16 },
-    { key: "ma34", color: "#f0883e", txt: "日MA34", bg: "rgba(240,136,62,.95)", pos: "insideEndTop", dist: 0 },
-    { key: "ma55", color: "#a371f7", txt: "日MA55", bg: "rgba(163,113,247,.95)", pos: "insideEndBottom", dist: 0 },
-    // 2026-11-29 owner：5/10 分格子若上方有 89/144 日线，也要显示（长周期参考位）
-    { key: "ma89", color: "#e3b341", txt: "日MA89", bg: "rgba(227,179,65,.95)", pos: "insideEndTop", dist: 16 },
-    { key: "ma144", color: "#7ee787", txt: "日MA144", bg: "rgba(126,231,135,.95)", pos: "insideEndBottom", dist: 16 },
+    { key: "ma21", color: "#2dd4bf", txt: "日MA21", bg: "rgba(13,148,136,.95)", pos: "insideStartBottom", dist: 18 },
+    { key: "ma55", color: "#a371f7", txt: "日MA55", bg: "rgba(163,113,247,.95)", pos: "insideStartBottom", dist: 36 },
   ];
   // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10 分格子）
   const _showDma = !["min30", "min60", "day", "week"].includes(mwPeriod);
