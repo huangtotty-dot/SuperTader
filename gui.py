@@ -14812,8 +14812,13 @@ class Api:
                 from core.market_data.codec import to_internal
             except Exception:
                 to_internal = lambda g: str(g).split(".")[-1]
-            # 名称源（heartbeat positions 只有 qty/cost）：holdings_auto.json → NAMES 兜底
+            # 名称源（heartbeat positions 只有 qty/cost）：
+            #   NAMES 常量 → holdings_auto.json → **watchlist 概念表**（覆盖全池，2026-11-30）
             _names = dict(NAMES)
+            try:
+                _names.update(_concept_names())
+            except Exception:
+                _swallow("gui.load_auto_status.names")
             try:
                 for _c, _h in (_load_json(STATE_DIR / "holdings_auto.json", {}) or {}).items():
                     if isinstance(_h, dict) and _h.get("name"):
