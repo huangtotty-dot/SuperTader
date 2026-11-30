@@ -816,7 +816,10 @@ let _beaconGlobalDate = null;
 const _beaconOpen = new Set();   // 已展开的板块**名称** —— 必须跨重渲染保持（未齐时每 3s 重渲染）；
                                  // 2026-10-18 由下标改名称：猎手重跑后排名变化，按下标会让展开的板块串位。
 const BEACON_TTL_MS = 60000;      // 后端一次 ~5s（88 只 × 日线缓存 + 标签批算）⇒ 不能跟 10s 轮询同频
-const BEACON_TTL_PENDING_MS = 3000;  // 未齐（重列/标签还在补）时短轮询，见 _beaconReady
+// 2026-11-30：3s → **15s**。未齐时后端一拍就要 10~20s（组包+标签），3s 轮询等于
+// 永久把 pywebview 串行队列占满 ⇒ 其它面板（避风港湾/异常池）频繁"超时 120s"。
+// 15s 仍远快于后端节奏，但不再互相挤兑；数据到齐后照旧 60s。
+const BEACON_TTL_PENDING_MS = 15000;  // 未齐（重列/标签还在补）时短轮询，见 _beaconReady
 let _beaconQ = { cache: {}, last: 0, inflight: false };
 const BEACON_Q_TTL_MS = 15000;
 
@@ -16109,7 +16112,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261130c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261130d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

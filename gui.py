@@ -16393,8 +16393,12 @@ class Api:
             if (ent is not None and (now - ent.get("ts", 0.0)) < _POOL_ROWS_TTL
                     and (fp is None or ent.get("fp") == fp)):
                 return ent["payload"]                       # ① 新鲜直返
+            # 2026-11-30：阈值 24 → **6**。避风港湾涨到 18 只后，编辑触发这条同步重算，
+            # 而重算要和风向标/标签的后台预抢 `_BG_PANDAS_SEM`，实测把 js_api 拖到 120s
+            # （前端报「load_shelter_pool 超时 120000ms」）。现在只有 ≤6 只的手动小池
+            # 同步（单测语义不变），其余走 SWR：先回旧值 + 后台单飞，前端 15s 轮询补齐。
             if (ent is not None and fp is not None and ent.get("fp") != fp
-                    and len(codes) <= 24 and key not in _POOL_ROWS_RUN):
+                    and len(codes) <= 6 and key not in _POOL_ROWS_RUN):
                 # ②小池（≤24 只，如避风港湾/手动池）**池子被改**（加票/删票/改涨停原因）
                 #   ⇒ 同步重算，保证"改完立刻看到"（2026-11-24：P1-1 的纯 SWR 会让这类
                 #   编辑最多滞后 30s；单测 test_set_and_read_back 等 4 例也因此挂红）。
