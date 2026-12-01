@@ -218,9 +218,10 @@ class TestFrontend:
 
     def test_cells_have_selector_and_chart(self):
         assert "function _mwBuildCells()" in _JS
-        # owner：「不要让我输入代码，直接下拉框选体检里的股票」⇒ 只手输框已移除
+        # 下拉（按名称选体检持仓/避风港湾/指数）保留；2026-12-01 owner：
+        # 「多窗口看盘要支持输入任何一只股票代码进行查看 K 线」⇒ 手输框回来了。
         assert 'class="mw-sel"' in _JS
-        assert 'class="mw-inp"' not in _JS
+        assert 'class="mw-inp"' in _JS
         assert "function mwPick(i, raw)" in _JS
         assert 'id="mwChart' in _JS
 
@@ -229,7 +230,8 @@ class TestFrontend:
 
         根因：候选只取 `_obLast`（体检结果），而体检首帧常常是 pending（stocks 为空）
         ⇒ 下拉里只剩一个占位项，等于没得选。现在候选会退回 `state.quotes`
-        （10s 轮询顺手拉的持仓行情，比体检先到）—— 但**下拉仍是唯一入口**，不给手输。
+        （10s 轮询顺手拉的持仓行情，比体检先到）；2026-12-01 起下拉之外另有手输框
+        （任意代码），候选缺数据也不再封死入口。
         """
         assert "(state.quotes || []).forEach" in _JS
         # 码归一：`sh000001` 原样保留（指数），裸 6 位当个股
@@ -285,6 +287,65 @@ class TestFrontend:
         assert "function closeMultiWatch()" in _JS
         assert "mwTimer = null" in _JS
         assert "i.dispose()" in _JS
+
+
+class TestCodeInput:
+    """owner 2026-12-01：「多窗口看盘要支持输入任何一只股票代码进行查看 K 线图信息」。
+
+    下拉按名称选已有标的（体检持仓/避风港湾/指数），手输框补任意代码：
+    6 位裸码、`sh000001` 这类带前缀指数、`600000.SH` 后缀式。后端本来就按
+    裸码/带前缀取帧（`_tx_symbol`），所以只需前端接线。
+    """
+
+    def test_每格有手输框且回车生效(self):
+        assert 'class="mw-inp"' in _JS
+        assert 'id="mwInp${i}"' in _JS
+        assert 'list="mwNames"' in _JS
+        assert 'id="mwNames"' in _HTML, "候选提示的 datalist 要真的在页面上（此前是悬空引用）"
+        assert "event.key==='Enter'" in _JS
+        assert "mwPick(${i}, this.value)" in _JS
+
+    def test_回车后手输框与下拉都回填规范码(self):
+        seg = _JS.split("function mwPick(i, raw)")[1][:2600]
+        assert 'document.getElementById("mwInp" + i)' in seg
+        # 手输的任意票不在下拉候选里 ⇒ 补一个临时项，select 不能显示回占位符
+        assert 'option[data-mw-extra="1"]' in seg
+        assert "sel.value = code" in seg
+
+    def test_非法代码不清空当前格(self):
+        seg = _JS.split("function mwPick(i, raw)")[1][:900]
+        assert "代码格式不对" in seg
+        assert "return;" in seg, "解析不出 6 位码 ⇒ 提示后保留原来的图"
+
+    def test_后端接受任意代码(self):
+        """`_tx_symbol` 要能吃裸 6 位与带市场前缀的指数（后端本来如此，钉住别退化）。"""
+        import inspect
+        import core.market_data.tencent_provider as TP
+        src = inspect.getsource(TP._tx_symbol)
+        assert '("sh", "sz", "bj")' in src
+        assert "to_tx(c)" in src
+
+    def test_输入代码后显示名称(self):
+        """owner 2026-12-01：「输入代码后要在多窗口看盘中显示名称」。
+
+        手输的票在 `mwPick` 里只能先占一个「代码」临时项，后端每拍带 `name`
+        （本地名表，零网络）⇒ 回来就把下拉文案换成名称。
+        """
+        # 前端：名称回填（只改还显示着代码的项，已有名称的不动）
+        assert "function _mwSetOptionName(i, code, name)" in _JS
+        assert "if (it.name) _mwSetOptionName(i, it.code, it.name);" in _JS
+        seg = _JS.split("function _mwSetOptionName")[1][:600]
+        assert "o.textContent === code" in seg
+
+    def test_首帧warming也带名称(self, monkeypatch):
+        """帧还在后台取时也要带 name：手输的票第一拍就显示名称，别先闪代码。"""
+        api = gui.Api()
+        monkeypatch.setattr(api, "_mw_frame", lambda c, period="min5": (None, "warming"))
+        monkeypatch.setattr(api, "_instrument_name", lambda c: "贵州茅台")
+        r = api.load_multi_chart(["600519"], "min5", 90)
+        it = r["items"][0]
+        assert it["ok"] is False and it["warming"] is True
+        assert it["name"] == "贵州茅台"
 
 
 class TestLightweightFrame:

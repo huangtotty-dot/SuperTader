@@ -2367,6 +2367,33 @@ def _daily_rows_before_today(code):
         return []
 
 
+def _prev_day_pct(rows, date):
+    """「昨日涨幅」（%，2026-12-01 owner：选股猎手个股展开表新增列）。
+
+    口径 = 目标日**前一交易日**的日涨跌幅：`close(昨日) / close(前一日) − 1`。
+      · 目标日那根已在缓存（盘中回写实时 bar / 历史日）⇒ 昨日 = 它前面一根；
+      · 盘前缓存只到昨日 ⇒ 昨日就是最后一根，取最后两根。
+    纯本地日线缓存、零网络；数据不足/价格非法 ⇒ None（前端显示 —，绝不拿 0 冒充平盘）。
+    """
+    try:
+        _rs = sorted(rows or [], key=lambda r: str(r.get("date"))[:10])
+        _sub = [r for r in _rs if str(r.get("date"))[:10] <= str(date)]
+        if len(_sub) < 2:
+            return None
+        _y = len(_sub) - 1
+        if str(_sub[_y].get("date"))[:10] >= str(date):
+            _y -= 1
+        if _y < 1:
+            return None
+        _c1 = float(_sub[_y].get("close") or 0)
+        _c0 = float(_sub[_y - 1].get("close") or 0)
+        if _c0 <= 0 or _c1 <= 0:
+            return None
+        return round((_c1 / _c0 - 1) * 100, 2)
+    except Exception:
+        return None
+
+
 def _index_code(code) -> bool:
     """带市场前缀的**指数**码（sh000001 / sz399001 / sh000300 / bj899050…）。
 
@@ -4489,15 +4516,16 @@ class Api:
             with self._SECTOR_PCT_LOCK:
                 self._SECTOR_PCT_RUN["running"] = False
 
-    # 指数「市值前 10」名单（2026-11-24 owner：「每个指数选取 10 个市值最大的股票，
-    # 用方格显示涨幅」）。名单日频（市值排序盘中几乎不变）⇒ 服务周期 = 1 天；
+    # 指数「市值前 N」名单（2026-11-24 owner：「每个指数选取市值最大的股票，
+    # 用方格显示涨幅」；2026-12-01：科创50/上证50/创业板50 各 50 只，其余前 10）。
+    # 名单日频（市值排序盘中几乎不变）⇒ 服务周期 = 1 天；
     # 前端只读缓存，跨日重建在 core.index_leaders 的后台单飞线程里跑（js_api 零网络）。
     _IDX_LEADERS_TTL = 86400.0
 
     def load_index_leaders(self):
-        """各指数「总市值前 10」名单 → {date, built_at, items:{指数名:[{code,name,mktcap}]}, pending}。
+        """各指数「总市值前 N」名单 → {date, built_at, items:{指数名:[{code,name,mktcap}]}, pending}。
 
-        口径见 `core/index_leaders`（宽基=对应板块市值前 10；中证500/1000=先取成分表再排）。
+        口径见 `core/index_leaders`（宽基=对应板块市值前 N；中证500/1000=先取成分表再排）。
         本方法只做**缓存读 + 后台单飞重建调度**：名单未就绪时返回 pending=True，
         前端显示"名单准备中"，下一拍自然补齐。
         """
@@ -9036,7 +9064,9 @@ class Api:
             try:
                 fr, st = self._mw_frame(_c, _p)
                 if not fr:
-                    items.append({"code": _c, "ok": False, "warming": True})
+                    # 首帧还在后台取（warming）也要带名称：手输的票第一拍就显示名称，别先闪代码
+                    items.append({"code": _c, "ok": False, "warming": True,
+                                  "name": self._instrument_name(_c)})
                     continue
                 _at = lambda a: (a[-_tail:] if isinstance(a, list) else a)   # noqa: E731
                 _q = fr.get("quote") or {}
@@ -11124,6 +11154,8 @@ class Api:
                     _f = _bd.features_from_daily(_df, str(date))
                     if not _f:
                         continue
+                    # 2026-12-01 owner（选股猎手个股列）：「昨日涨幅」（纯本地日线缓存，零网络）
+                    _prev_pct = _prev_day_pct(rows, date)
                     # 2026-10-08 owner：猎手个股行与**建仓信号扫描同规则同展示** —— 一律走
                     # build_decision 的单一真源（features_from_daily/timing_decision/verdict_from_timing），
                     # 不再自己手算，保证 判定/得分/通过X/3/条件/否决 与建仓表逐列一致。
@@ -11162,6 +11194,8 @@ class Api:
                         # 故猎手个股表**只给这一列**（见 doc/solutions §5.10）。
                         "stage": _f.get("stage_daily_code"),
                         "stage_slope20": _f.get("ma60_slope20"),   # 供 tooltip 解释「为什么是震荡」
+                        # 昨日涨幅（2026-12-01 owner）：目标日前一交易日的日涨跌幅（%）
+                        "prev_pct": _prev_pct,
                     }
                     # 写进进程内缓存（键含 mtime ⇒ 缓存文件一变就重算）。
                     # 只存"算成功"的；条数上限防进程长跑无限增长（每周新日期都会进来）。
@@ -11486,6 +11520,8 @@ class Api:
                                 s["build_stage"] = c.get("stage")
                                 s["build_stage_slope20"] = c.get("stage_slope20")
                                 s["build_price"] = c.get("price")
+                                # 选股猎手个股列「昨日涨幅」（2026-12-01 owner）
+                                s["build_prev_pct"] = c.get("prev_pct")
             except Exception:
                 _swallow("gui._load_hunter_impl")  # 原裸 pass：计数化（P1-6），行为等价
             # 建仓符合股靠前显示：GO(时机放行)优先 → 符合条件数 → 建仓得分（与建仓表同口径）

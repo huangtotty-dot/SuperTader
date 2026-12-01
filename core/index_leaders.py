@@ -1,27 +1,35 @@
 # -*- coding: utf-8 -*-
-"""指数「市值前 10」名单（2026-11-24 owner：每个指数取市值最大的 10 只，方格显示涨幅）。
+"""指数「市值前 N」名单（2026-11-24 owner；2026-12-01 扩展 50 只档）。
 
-口径（owner 2026-11-24 拍板：「每个指数选取 10 个市值最大的股票」）：
+口径（owner 2026-11-24 拍板「每个指数选取市值最大的股票」；2026-12-01 owner：
+科创50 扩到 50 只、新增上证50 50 只、新增创业板50 50 只）：
 
   · 上证指数  = 沪市 A 股（**含科创板**）总市值前 10
+  · 上证50    = 沪市 A 股总市值前 50（成分近似：上证50 本来就是沪市最大的 50 只）
   · 深证成指  = 深市 A 股（**含创业板**）总市值前 10
   · 创业板指  = 创业板前 10
-  · 科创50    = 科创板前 10
+  · 创业板50  = 创业板前 50（成分近似，同上）
+  · 科创50    = 科创板前 50（= 科创板本身最大的 50 只）
   · 中证500 / 中证1000 = **先取成分表**（新浪"最新成分"分页）再按总市值取前 10
     ——这两个指数横跨全市场，没法用某一个板块近似。
 
-为什么宽基用"板块前 10"而不是逐只成分：上证综指 = 全部沪市股票，深证成指 = 深市
+为什么宽基用"板块前 N"而不是逐只成分：上证综指 = 全部沪市股票，深证成指 = 深市
 最大的 500 只，创业板指 = 创业板最大的 100 只，科创 50 = 科创板最大的 50 只
-⇒ 这些指数的前 10 大权重与对应板块的总市值前 10 一致，一次 clist 请求即可；
+⇒ 这些指数的前 N 大权重与对应板块的总市值前 N 一致，一次 clist 请求即可；
 中证 500 / 1000 是中盘/小盘切片，只有成分表能确定。
 
 数据源（2026-11-24 owner：「使用 gm 的数据」）：
   · **主源 = GM `stk_get_index_constituents`**：一次调用拿到**全部成分 + 总市值**
-    （`market_value_total`，亿元）与权重 ⇒ 六个指数各 1 个请求，排序后取前 10；
-    再 `get_instruments` 批量取 10 个名字。GM 对指数成分是**官方口径**（例如科创50
+    （`market_value_total`，亿元）与权重 ⇒ 每个指数 1 个请求，排序后取前 N
+    （N 见 `_IDX_COUNTS`，默认 10；上证50/创业板50/科创50 = 50）；
+    再 `get_instruments` 批量取名字。GM 对指数成分是**官方口径**（例如科创50
     以 GM 成分表为准，新上市未纳入的票不会混进来）。
   · **兜底**（GM 不可用/未授权）：宽基走东财 clist 按 f20 降序；中证系走新浪成分分页
     + 东财批量市值。仅首次/跨日时后台跑一次。
+
+每行另带 `c0` / `c5` 两个**基准收盘**（本地日线缓存，零网络、只读）：
+  前端用实时价算 5 日涨幅 = 最新价 / c5 − 1（2026-12-01 owner：「再加上5日涨幅」），
+  c0 只给实时行情未到的首帧兜底。
 
 缓存与 SWR：结果落 `t_io/cache/index_leaders.json`（按自然日）。
   · 有缓存（哪怕昨天的）⇒ 立即返回旧档；跨日则后台单飞重建；
@@ -39,14 +47,24 @@ from datetime import datetime
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CACHE_FP = os.path.join(_ROOT, "t_io", "cache", "index_leaders.json")
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
-_N = 10                       # 每个指数取市值最大的 N 只
+_N = 10                       # 每个指数默认取市值最大的 N 只
+# 2026-12-01 owner：「科创50 拓展到 50 支股票」「增加上证50/创业板50 的 50 支」
+# —— 这三个指数本身就是 50 只成分，直接按市值排前 50（GM 成分表下即全部成分）。
+_IDX_COUNTS = {"上证50": 50, "创业板50": 50, "科创50": 50}
 _POLITE_SEC = 0.25            # 请求间隔（新浪分页多，别把对方打急）
+
+
+def _n_for(name: str) -> int:
+    return _IDX_COUNTS.get(name, _N)
+
 
 # 指数 → GM 符号（主源）。顺序 = 前端方格顺序。
 _GM_INDICES = (
     ("上证指数", "SHSE.000001"),
+    ("上证50", "SHSE.000016"),
     ("深证成指", "SZSE.399001"),
     ("创业板指", "SZSE.399006"),
+    ("创业板50", "SZSE.399673"),
     ("科创50", "SHSE.000688"),
     ("中证500", "SHSE.000905"),
     ("中证1000", "SHSE.000852"),
@@ -54,8 +72,10 @@ _GM_INDICES = (
 # 兜底①：宽基 → 东财 clist 的 fs 过滤串（拆成单串分别请求再合并，见 _em_top_multi）
 _SEGMENTS = (
     ("上证指数", ("m:1+t:2", "m:1+t:23")),   # 沪A + 科创板
+    ("上证50", ("m:1+t:2",)),                # 沪A（上证50 不含科创板）
     ("深证成指", ("m:0+t:6", "m:0+t:80")),   # 深A + 创业板
     ("创业板指", ("m:0+t:80",)),
+    ("创业板50", ("m:0+t:80",)),
     ("科创50", ("m:1+t:23",)),
 )
 # 兜底②：中证系走新浪成分表（indexid）
@@ -259,36 +279,90 @@ def _gm_top(index_symbol: str, n: int = _N):
     return _norm(rows, n)
 
 
-def _em_top_multi(fss):
+def _em_top_multi(fss, n: int = _N):
     """多个 fs 分片分别取 top，合并后按市值取前 n（某一片失败不影响其它片）。"""
     rows = []
     for fs in fss:
-        rows.extend(_em_top(fs))
+        rows.extend(_em_top(fs, n))
         _time.sleep(_POLITE_SEC)
-    return _norm(rows)
+    return _norm(rows, n)
 
 
 _EM_FS = dict(_SEGMENTS)
 _CSI_IDX = dict(_CSI)
 
 
+def _base_closes(dates, closes, today, spans=(0, 5)):
+    """收盘序列 → {c0: 最近已完成日收盘, c5: 5 个交易日前的收盘}（都**不含今天**）。
+
+    2026-12-01 owner：「再加上5日涨幅」——前端拿实时价算 `最新价 / c5 − 1`，
+    所以这里只把**基准收盘**写进名单（名单日频，盘中不变）；
+    `c0` 只给"实时行情还没到的首帧"兜底（静态 5 日涨幅）。
+    今天那根（盘中半成品/收盘后确认）一律剔除：今天由实时价代表。
+    停牌/缓存太旧（>12 自然日）⇒ 判无，别拿几个月前的价冒充。
+    """
+    try:
+        idx = len(dates) - 1
+        while idx >= 0 and str(dates[idx])[:10] >= str(today)[:10]:
+            idx -= 1
+        if idx < 0:
+            return {}
+        from core.chart_cache import natural_gap_days
+        if natural_gap_days(dates[idx]) > 12:
+            return {}
+        out = {}
+        for n in spans:
+            j = idx - n
+            if j < 0:
+                continue
+            try:
+                v = float(closes[j])
+            except Exception:
+                continue
+            if v > 0:
+                out[f"c{n}"] = round(v, 3)
+        return out
+    except Exception:
+        return {}
+
+
+def _last_closes(code, spans=(0, 5)):
+    """读本地日线缓存（**只读**，后台构建线程里跑）→ `_base_closes`。永不抛。"""
+    try:
+        from core import chart_cache as _cc
+        dates, closes = _cc.daily_close_series(_cc.daily_fp(code))
+        if not dates:
+            return {}
+        return _base_closes(dates, closes, datetime.now().strftime("%Y-%m-%d"), spans)
+    except Exception:
+        return {}
+
+
 def _build() -> dict:
     items = {}
     for name, gsym in _GM_INDICES:
+        n = _n_for(name)
         rows = []
         try:
-            rows = _gm_top(gsym)
+            rows = _gm_top(gsym, n)
         except Exception:
             rows = []
         if not rows:                       # GM 不可用 ⇒ 兜底（宽基东财 / 中证新浪）
             try:
                 if name in _EM_FS:
-                    rows = _em_top_multi(_EM_FS[name])
+                    rows = _em_top_multi(_EM_FS[name], n)
                 elif name in _CSI_IDX:
-                    rows = _norm(_csi_top(_CSI_IDX[name]))
+                    rows = _norm(_csi_top(_CSI_IDX[name], n), n)
             except Exception:
                 rows = []
         if rows:
+            # 5 日涨幅的基准收盘（c0/c5）：本地日线缓存，只读、带进程内记忆化；
+            # 全部指数合计 ~200 只，首次冷解析 ~1 秒，之后跨指数重复的票直接命中缓存。
+            for r in rows:
+                try:
+                    r.update(_last_closes(r.get("code")))
+                except Exception:
+                    pass
             items[name] = rows
     return items
 
@@ -316,7 +390,9 @@ def _write_disk(d: dict) -> None:
         pass
 
 
-_SCHEMA = 2          # 2=显式编码修正后的名单（旧的 gbk 误读档不可信，直接判废）
+# 4=2026-12-01 加 5 日涨幅基准（c0/c5）+ 新增上证50/创业板50 且科创50 扩到 50 只
+#   （旧档没有 c5 / 只有 10 行 ⇒ 判废重建）
+_SCHEMA = 4          # 2=显式编码修正后的名单（旧的 gbk 误读档不可信，直接判废）
 
 
 def _today() -> str:

@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""指数「市值前 10」名单（core.index_leaders，2026-11-24，全离线）。
+"""指数「市值前 N」名单（core.index_leaders，2026-11-24；2026-12-01 扩 50 只档，全离线）。
 
-owner 口径：每个指数取总市值最大的 10 只，方格显示涨幅。
-  · 宽基（上证/深证/创业板/科创50）= 对应板块 clist 按 f20 降序前 10；
+owner 口径：每个指数取总市值最大的 N 只，方格显示涨幅；默认 N=10，
+上证50 / 创业板50 / 科创50 各取前 50（2026-12-01 owner：「科创50 拓展到 50 支股票」
+「增加上证50的50支股票」「增加创业50支股票」）。
+  · 宽基（上证/深证/创业板/科创50…）= 对应板块 clist 按 f20 降序前 N；
   · 中证500/1000 = 先取新浪成分表再按总市值排前 10；
   · 磁盘按自然日缓存，跨日后台单飞重建；js_api 线程只读缓存。
 
@@ -19,6 +21,8 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import core.index_leaders as IL  # noqa: E402
+
+_JS = open(os.path.join(_ROOT, "web", "app.js"), encoding="utf-8").read()
 
 
 _SINA_HTML = """
@@ -65,19 +69,31 @@ class _FakeGma:
 
 
 class TestBuild:
-    def test_gm主源_取市值前10(self, monkeypatch):
-        # GM 给 12 只且乱序 ⇒ 必须自己按市值降序截前 10
-        rows = [(f"6{i:05d}", float(i)) for i in range(12)]
+    def test_50只档位与指数符号(self):
+        """2026-12-01 owner：科创50/上证50/创业板50 各 50 只，其余仍前 10。"""
+        for name in ("科创50", "上证50", "创业板50"):
+            assert IL._n_for(name) == 50, name
+            assert name in IL._ORDER, f"{name} 没进方格顺序"
+        for name in ("上证指数", "深证成指", "创业板指", "中证500", "中证1000"):
+            assert IL._n_for(name) == IL._N, name
+        syms = dict(IL._GM_INDICES)
+        assert syms["上证50"] == "SHSE.000016"
+        assert syms["创业板50"] == "SZSE.399673"
+
+    def test_gm主源_按各指数档位取前N(self, monkeypatch):
+        # GM 给 60 只且乱序 ⇒ 必须自己按市值降序截到各指数档位（10 / 50）
+        rows = [(f"6{i:05d}", float(i)) for i in range(60)]
         monkeypatch.setattr(IL, "_gma", lambda: _FakeGma(rows[::-1]))
         monkeypatch.setattr(IL, "_gm_top", lambda sym, n=IL._N: IL._norm(
             [{"code": c, "name": "名" + c, "mktcap": cap * 1e8} for c, cap in rows[::-1]], n))
+        monkeypatch.setattr(IL, "_last_closes", lambda code, spans=(0, 5): {})   # 不读真实日线缓存
         items = IL._build()
         for name in IL._ORDER:
             assert name in items, f"缺 {name}"
-            assert len(items[name]) == IL._N
+            assert len(items[name]) == IL._n_for(name), name
             caps = [r["mktcap"] for r in items[name]]
             assert caps == sorted(caps, reverse=True), "必须按市值降序"
-            assert items[name][0]["code"] == "600011", "市值最大的应排第一"
+            assert items[name][0]["code"] == "600059", "市值最大的应排第一"
 
     def test_gm取数_解析符号与名称(self, monkeypatch):
         rows = [("688981", 10411.9), ("688256", 5752.8), ("688041", 3811.1)]
@@ -91,13 +107,67 @@ class TestBuild:
         def boom(sym, n=IL._N):
             raise RuntimeError("gm down")
         monkeypatch.setattr(IL, "_gm_top", boom)
-        monkeypatch.setattr(IL, "_em_top_multi", lambda fss: [
+        monkeypatch.setattr(IL, "_em_top_multi", lambda fss, n=IL._N: [
             {"code": "601398", "name": "工商银行", "mktcap": 3.2e12}])
         monkeypatch.setattr(IL, "_csi_top", lambda idx, n=IL._N: [
             {"code": "688146" + idx[-1], "name": "C" + idx, "mktcap": 9e10}])
+        monkeypatch.setattr(IL, "_last_closes", lambda code, spans=(0, 5): {})   # 不读真实日线缓存
         items = IL._build()
         assert items["上证指数"][0]["code"] == "601398"
+        assert items["上证50"][0]["code"] == "601398", "新增的 50 只档也要有兜底"
+        assert items["创业板50"][0]["code"] == "601398"
         assert items["中证500"][0]["code"].startswith("688146")
+
+
+class TestFrontendMarketCap:
+    """2026-12-01 owner：「要显示股票最新的市值」「再加上5日涨幅」
+    ——每行「名称 + 总市值 + 5日涨幅 + 当日涨幅」。"""
+
+    def test_行里显示最新市值(self):
+        assert "function _ilMcHtml(q, r)" in _JS
+        # 实时快照优先（腾讯 f45 总市值），与猎手表同一渲染函数
+        assert "hunterMktcapHtml(q)" in _JS
+        assert '<span class="il-mc">' in _JS
+        # 行情没到时用名单构建值顶上（GM/东财是元 ⇒ /1e8 转亿元），不留空
+        seg = _JS.split("function _ilMcHtml")[1][:800]
+        assert "raw / 1e8" in seg
+        assert "名单构建时的总市值" in seg
+
+    def test_5日涨幅用实时价算(self):
+        assert "function _ilChg5(q, r)" in _JS
+        assert "${_ilChg5(q, r)}" in _JS
+        seg = _JS.split("function _ilChg5")[1][:900]
+        assert "px / c5 - 1" in seg, "5日涨幅 = 最新价 / 5个交易日前收盘 − 1"
+        assert "r.c0" in seg, "实时价未到的首帧用最近收盘兜底"
+        assert "5个交易日前收盘" in seg
+
+
+class TestFiveDayBasis:
+    """2026-12-01 owner：「再加上5日涨幅」——名单带 c0/c5 基准收盘，前端用实时价算。
+
+    c0 = 最近**已完成**日收盘（今天那根剔除），c5 = 5 个交易日前的收盘。
+    """
+
+    def test_排除今天且取5个交易日前收盘(self, monkeypatch):
+        import core.chart_cache as cc
+        monkeypatch.setattr(cc, "natural_gap_days", lambda d, now=None: 0)
+        dates = ["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25",
+                 "2026-11-26", "2026-11-27", "2026-12-01"]      # 末行 = 今天
+        closes = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 99.0]
+        out = IL._base_closes(dates, closes, "2026-12-01")
+        assert out["c0"] == 15.0, "c0 必须是最近已完成日收盘（今天那根不算）"
+        assert out["c5"] == 10.0, "c5 = 5 个交易日前的收盘"
+
+    def test_停牌或缓存太旧判无(self, monkeypatch):
+        import core.chart_cache as cc
+        monkeypatch.setattr(cc, "natural_gap_days", lambda d, now=None: 40)
+        assert IL._base_closes(["2026-01-05"], [10.0], "2026-12-01") == {}
+
+    def test_样本不足不给c5(self, monkeypatch):
+        import core.chart_cache as cc
+        monkeypatch.setattr(cc, "natural_gap_days", lambda d, now=None: 0)
+        out = IL._base_closes(["2026-11-27", "2026-11-28"], [10.0, 11.0], "2026-12-01")
+        assert out == {"c0": 11.0}
 
 
 class TestCache:

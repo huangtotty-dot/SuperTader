@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-11-27 10:00:01",
+  "updated_at": "2026-12-01 10:00:06",
   "open": {},
   "closed": {
     "301373": {
@@ -753,6 +753,57 @@
       "exit_qty": 3500,
       "exit_reason": "sl5_deep",
       "exit_fee": 106.96400217099489,
+      "closed_by": "fill_event"
+    },
+    "300154": {
+      "entry_date": "2026-11-30",
+      "entry_price": 12.57,
+      "qty": 200,
+      "dev20": -0.08014,
+      "gap": 0.10025929127052713,
+      "board": "机器人",
+      "temp": 70.9,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-01",
+      "exit_price": 13.574999809265137,
+      "exit_qty": 200,
+      "exit_reason": "pop_sell",
+      "exit_fee": 5.0,
+      "closed_by": "fill_event"
+    },
+    "688627": {
+      "entry_date": "2026-11-30",
+      "entry_price": 239.7,
+      "qty": 400,
+      "dev20": -0.02458,
+      "gap": 0.15223866256725604,
+      "board": "半导体",
+      "temp": 70.9,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-01",
+      "exit_price": 250.73220317840577,
+      "exit_qty": 400,
+      "exit_reason": "pop_sell",
+      "exit_fee": 121.35438801590263,
+      "closed_by": "fill_event"
+    },
+    "688409": {
+      "entry_date": "2026-11-30",
+      "entry_price": 126.2386,
+      "qty": 700,
+      "dev20": -0.018161,
+      "gap": 0.10358391608391604,
+      "board": "半导体",
+      "temp": 70.9,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-01",
+      "exit_price": 130.06418701171876,
+      "exit_qty": 700,
+      "exit_reason": "pop_sell",
+      "exit_fee": 110.16436792179368,
       "closed_by": "fill_event"
     }
   },

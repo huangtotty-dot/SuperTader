@@ -944,6 +944,10 @@
   <div id="multiWatchGrid" class="mw-grid"></div>
 </div>
 
+<!-- 多窗口每格手输框的候选提示（`_mwBuildCells` 把体检持仓/避风港湾的代码写进来）。
+     只是输入提示：任意代码照样可直接敲并回车。 -->
+<datalist id="mwNames"></datalist>
+
 <!-- 自动盘买入人工确认 modal（2026-08-30 建仓/加仓人工把关） -->
 <div id="buyConfirmModal" class="modal-mask" style="display:none">
   <div class="modal">
@@ -958,6 +962,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261130d"></script>
+<script src="app.js?v=20261201f"></script>
 </body>
 </html>

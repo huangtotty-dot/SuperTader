@@ -776,7 +776,7 @@ function _applyQuotesPayload(q, skipPb) {
   // 风向标「价/涨幅」列：面板就绪后自身轮询降到 60s，挂在 10s live 轮询上才能 ~15s 刷新
   // （内部有 tab 可见性 + 15s TTL + 单飞闸，不在该页/在飞中都是零成本）
   loadBeaconQuotes();
-  // 指数「市值前10」方格（2026-11-24）：名单 60s 轮询 + 涨幅 15s 一拍，内部都有闸
+  // 指数「市值前 N」方格（2026-11-24；2026-12-01 三个 50 只档）：名单 60s 轮询 + 涨幅 15s 一拍，内部都有闸
   loadIndexLeaders();
   _loadIdxLeaderQuotes();
   // 猎手展开页的实时价/涨幅：只刷**当前可见**的展开板块（TTL 15s 节流；
@@ -890,7 +890,7 @@ async function loadMarketBeacon(force, dateOverride) {
     } else {
       _beacon = { ts: Date.now(), data: d || {}, inflight: false, date: _curDate };
       window._beaconVer = (d && d.ver) || null;   // pending 帧不带 ver ⇒ 保留上次
-      try { loadIndexLeaders(); } catch (e) { /* 忽略 */ }   // 指数市值前10 方格
+      try { loadIndexLeaders(); } catch (e) { /* 忽略 */ }   // 指数市值前 N 方格
       renderMarketBeacon(d || {});
     }
   } catch (e) {
@@ -1071,6 +1071,9 @@ function renderMarketBeacon(d) {
         <span style="color:#2ea043;margin-left:6px">■</span> 其余
       </span>
     </div>
+    <div class="cell-dim" style="font-size:10px;margin:0 0 4px">
+      指数方格每行：名称 · <b>总市值</b> · <b>5日涨幅</b> · 当日涨幅（双击看 K 线；市值/涨幅随行情 15s 刷新）
+    </div>
     <div id="indexLeadGrid" class="idx-leader-grid">${_idxLeaderGridHtml()}</div>
     <div class="beacon-grid">` + secs.map((sec, i) => {
     const leads = (sec.rows || []).filter(r => r.tier === "龙头").map(r => r.name);
@@ -1157,12 +1160,14 @@ function _applyBeaconQuotes() {
   });
 }
 
-/* ── 风向标「指数市值前 10」方格（2026-11-24 owner：每个指数取市值最大的 10 只，方格显示涨幅）──
+/* ── 风向标「指数市值前 N」方格（2026-11-24 owner：每个指数取市值最大的 N 只，方格显示涨幅）
+   2026-12-01 owner：科创50 扩到 50 只、新增上证50 / 创业板50 各 50 只（其余仍前 10）。
    名单来自 `load_index_leaders`（后端 core.index_leaders，**日频**缓存，宽基=对应板块
-   市值前 10、中证500/1000=成分表筛选后取前 10）；涨幅走 `load_quotes_for`（与建仓表/
+   市值前 N、中证500/1000=成分表筛选后取前 10）；涨幅走 `load_quotes_for`（与建仓表/
    猎手同一条 QuoteBus 行情，15s 一拍）。
    为什么名单与行情分开：名单一天一变（重建要 40~80s），行情 15s 一变 —— 混在一个
-   端点里会让"名单刷新"变成高频重活。 */
+   端点里会让"名单刷新"变成高频重活。
+   每行显示「名称 + 最新总市值 + 涨幅」（2026-12-01 owner：要显示股票最新的市值）。 */
 const _IDX_LEADERS_TTL_MS = 60000;          // 名单轮询（守卫 TTL 登记：86400s > 60s）
 let _idxLeaders = { data: null, ts: 0, inflight: false };
 let _idxQ = { cache: {}, last: 0, inflight: false };
@@ -1172,26 +1177,65 @@ function _ilPct(q) {
   if (!q || q.change_pct == null) return '<span class="cell-dim">⏳</span>';
   const v = Number(q.change_pct);
   const cls = v > 0.005 ? "up" : v < -0.005 ? "down" : "cell-dim";
-  return `<span class="${cls}">${v >= 0 ? "+" : ""}${fmt(v, 2)}%</span>`;
+  return `<span class="il-pct ${cls}">${v >= 0 ? "+" : ""}${fmt(v, 2)}%</span>`;
+}
+
+/* 2026-12-01 owner：「要显示股票最新的市值」。
+   优先用 15s 一拍的实时快照（腾讯 f45 = 总市值，亿元，与猎手表同一口径/同一个
+   `hunterMktcapHtml` 渲染）；行情还没到的头几秒，先用名单里构建时的市值顶上
+   （GM/东财给的是**元** ⇒ /1e8 换成亿元），不留空白。 */
+function _ilMcHtml(q, r) {
+  if (q && q.mktcap != null) return hunterMktcapHtml(q);
+  const raw = (r && r.mktcap != null) ? Number(r.mktcap) : null;
+  if (raw && raw > 0) {
+    const yi = raw / 1e8;
+    const txt = yi >= 10000 ? (yi / 10000).toFixed(2) + "万亿"
+                            : Math.round(yi).toLocaleString("en-US") + "亿";
+    return `<span class="mono cell-dim" title="名单构建时的总市值（实时行情到达后自动更新）">${txt}</span>`;
+  }
+  return '<span class="cell-dim">—</span>';
+}
+
+/* 2026-12-01 owner：「再加上5日涨幅」。
+   口径 = 最新价 / 5 个交易日前收盘 − 1（后端名单带 `c5` 基准，随 15s 行情刷新）；
+   首帧实时价未到时，用名单里的 `c0`（最近已完成日收盘）算静态值，不留空。 */
+function _ilChg5(q, r) {
+  const c5 = (r && r.c5 != null) ? Number(r.c5) : null;
+  if (!c5) return '<span class="cell-dim">—</span>';
+  const live = q && q.price != null ? Number(q.price) : null;
+  const px = live != null ? live : ((r && r.c0 != null) ? Number(r.c0) : null);
+  if (!px) return '<span class="cell-dim">—</span>';
+  const v = (px / c5 - 1) * 100;
+  const cls = v > 0.005 ? "up" : v < -0.005 ? "down" : "cell-dim";
+  const basis = live != null ? "最新价" : "最近收盘";
+  return `<span class="il-c5 ${cls}"`
+    + ` title="5日涨幅 = ${basis} ${px} / 5个交易日前收盘 ${c5.toFixed(2)} − 1">`
+    + `${v >= 0 ? "+" : ""}${v.toFixed(2)}%</span>`;
 }
 
 function _idxLeaderGridHtml() {
   const d = _idxLeaders.data;
   if (!d || d.pending || !d.items || !Object.keys(d.items).length) {
     return '<div class="empty cell-dim" style="font-size:11px;padding:4px 2px">'
-      + '指数「市值前 10」名单准备中（首次约 1 分钟，算完自动出现）…</div>';
+      + '指数市值名单准备中（首次约 1 分钟，算完自动出现）…</div>';
   }
   return Object.keys(d.items).map(name => {
     const rows = d.items[name] || [];
+    const n = rows.length;
+    // 2026-12-01：50 只的格子双列排（否则一格 50 行把下面的板块卡全推到屏幕外）
+    const many = n > 12;
     const body = rows.map(r => {
       const code = String(r.code || "").split("_")[0];
       const q = _idxQ.cache[code];
-      return `<div class="il-row" title="${esc(name)} · 市值前10（双击看K线）"
+      return `<div class="il-row" title="${esc(r.name || code)} · ${esc(name)} · 市值前${n}（双击看K线）"
                    ondblclick="openStockChart('${esc(code)}','${esc(r.name || "")}')">
-        <span class="il-nm">${esc(r.name || code)}</span>${_ilPct(q)}</div>`;
+        <span class="il-nm">${esc(r.name || code)}</span>`
+        + `<span class="il-mc">${_ilMcHtml(q, r)}</span>`
+        + `${_ilChg5(q, r)}${_ilPct(q)}</div>`;
     }).join("");
-    return `<div class="il-tile"><div class="il-head">${esc(name)}`
-      + `<span class="il-sub">市值前10</span></div><div class="il-body">${body}</div></div>`;
+    return `<div class="il-tile${many ? " many" : ""}"><div class="il-head">${esc(name)}`
+      + `<span class="il-sub">市值前${n}</span></div>`
+      + `<div class="il-body${many ? " many" : ""}">${body}</div></div>`;
   }).join("");
 }
 
@@ -13748,6 +13792,8 @@ function renderHunter(h) {
         <td class="num">${_metTxt}</td>
         <td style="text-align:center" title="${esc("日线阶段。" + _stageSlope + " " + DAY_STAGE_TIP)}">${_stageTxt}</td>
                         <td class="num h-price" data-hcode="${esc(s.code)}" title="**实时**价/涨幅（展开时取、10s 刷新）。⚠️ 刻意不显示扫描时的旧值：扫描可能隔了几天，旧涨幅会严重误导（实测 300821 旧值 +20.01% vs 实时 +5.83%）">${hunterPriceHtml(null)}</td>
+        <!-- 2026-12-01 owner：「选股猎手 点开个股增加一列 昨日涨幅」 -->
+        <td class="num h-prev" title="昨日涨幅：目标日**前一交易日**的日涨跌幅（收盘 / 前一日收盘 − 1）。来自本地日线缓存（非实时），无数据显示 —">${pctHtml(s.build_prev_pct)}</td>
         <td class="h-tags">${tagsTxt}</td>
         <td class="num h-ma5streak" data-hcode="${esc(s.code)}" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起）。盘中当日那根用实时价（随 10s 行情刷新）">${ma5StreakHtml((s.code in hunterStreakLive) ? hunterStreakLive[s.code] : (hunterStreakCache[category] || {})[s.code])}</td>
                 <td class="num h-up30" style="text-align:center"
@@ -13833,13 +13879,13 @@ function renderHunter(h) {
       const _withWhy = _members.filter(m => m[1]).length;
       const _noteId = ("hnote-" + category + "-" + gk).replace(/[^\w一-龥-]/g, "_");
       const _gTip = [_gDesc ? `${gk}：${_gDesc}` : ""].filter(Boolean).join("");
-      const head = `<tr class="h-subgroup-head"><td colspan="14">
+      const head = `<tr class="h-subgroup-head"><td colspan="15">
         <span class="h-subgroup-name"${_gTip ? ` title="${esc(_gTip)}" style="cursor:help"` : ""}>📂 ${esc(gk)}</span>
         <span class="cell-dim" style="font-size:10px">${gs.length}只 · ${gScoreTxt}${gUp ? ` · 涨停${gUp}` : ""}</span>
         ${_gDesc ? `<span class="h-subgroup-desc" title="${esc(_gTip)}">${esc(_gDesc)}</span>` : ""}
         ${(_whyAll.length || _gDesc) ? `<button class="mini-btn h-note-btn" onclick="hunterToggleNote('${_noteId}', this)">▸ 说明 · 个股理由</button>` : ""}
       </td></tr>
-      ${(_whyAll.length || _gDesc) ? `<tr class="h-subgroup-note" id="${_noteId}" style="display:none"><td colspan="14">
+      ${(_whyAll.length || _gDesc) ? `<tr class="h-subgroup-note" id="${_noteId}" style="display:none"><td colspan="15">
         <div class="h-note-desc">${esc(_gDesc || "（该细分概念暂无解释）")}</div>
         <div class="h-note-hint cell-dim">本组 ${gs.length} 只，其中 ${_withWhy} 只有入选理由；再点一次按钮收起</div>
         <ul class="h-note-list">${_members.slice(0, 80).map(([n, r, v]) =>
@@ -13979,6 +14025,7 @@ function renderHunter(h) {
             <th class="num" title="时机门控通过数（市场有方向/多头结构/回撤到位）">通过</th>
             <th title="日线三态（描述状态，紧挨得分/通过便于对照）：多头=MA60 近20个交易日上涨>3%；空头=MA60 近20日下跌>3%；震荡=其余（60日线走平）。⚠️ 实测(977只×2017-2026/156万股票·日)：分布 多头31%/震荡39%/空头30%；未来20日超额 多头 +0.05% ≈ 震荡 +0.03% > 空头 −0.35%(t=−3.5)，H=5/10/20 排序一致。仅作状态描述，不是买卖信号。⚠️ 得分里的阶段项**仍是旧四阶段口径**（三态映射会让得分 IC 变负）">日线阶段</th>
                                     <th class="num" title="**实时**价 + 实时涨幅（展开时取、10s 刷新；取不到显示 ⏳/—）。⚠️ 刻意不显示扫描时的旧价旧涨幅——扫描可能隔了几天，旧涨幅会严重误导">价<br><span style="font-size:9px;opacity:.6">实时涨幅</span></th>
+            <th class="num" title="昨日涨幅：目标日前一交易日的日涨跌幅（收盘 / 前一日收盘 − 1）。来自本地日线缓存（非实时）；无数据显示 —">昨日涨幅</th>
             <th>技术标签</th>
             <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破即归零）。🔥 颜色越深=连续越久。盘中当日那根用实时价代入（随 10s 行情刷新）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
                                     ${UP30_TH}
@@ -17004,7 +17051,10 @@ function _mwBuildCells() {
     // 存过但当前几组里都没有的码，补一个占位项（否则下拉显示空白、图却还在画）
     const _known = hs.some(h => h.code === c) || MW_INDEXES.some(x => x.code === c)
       || shelter.some(h => h.code === c);
-    const extra = (c && !_known) ? _opt(c, c) : "";
+    // 手输过、候选组里没有的码：补一个临时项（打 data-mw-extra，换票时清掉）；
+    // 先显示代码，后端首拍带回 name 后由 `_mwSetOptionName` 换成名称。
+    const extra = (c && !_known)
+      ? `<option value="${esc(c)}" selected data-mw-extra="1">${esc(c)}</option>` : "";
     const opts = `<option value="">— 选择标的 —</option>`
       + `<optgroup label="📈 指数">${idxOpts}</optgroup>`
       + `<optgroup label="体检持仓">${holdOpts}</optgroup>`
@@ -17014,6 +17064,12 @@ function _mwBuildCells() {
       <div class="mw-head">
         <select class="mw-sel" title="大盘指数 / 持仓股 / 避风港湾里的股票"
                 onchange="mwPick(${i}, this.value)">${opts}</select>
+        <!-- 2026-12-01 owner：「多窗口看盘要支持输入任何一只股票代码进行查看 K 线」。
+             下拉仍按名称选（体检持仓 / 避风港湾 / 指数），手输框补上任意代码：
+             6 位裸码、sh000001 这类带前缀指数、600000.SH 后缀式都能认（走 _mwNormCode）。 -->
+        <input class="mw-inp" id="mwInp${i}" type="text" list="mwNames" value="${esc(c)}"
+               placeholder="代码" title="输入任意股票代码后回车：6 位裸码（600000）/ 指数带前缀（sh000001、sz399001）/ 后缀式（600000.SH）"
+               onkeydown="if(event.isComposing)return;if(event.key==='Enter'){event.preventDefault();mwPick(${i}, this.value);}">
         <span class="mw-px" id="mwPx${i}"></span>
       </div>
       <div class="mw-chart" id="mwChart${i}"></div>
@@ -17036,14 +17092,34 @@ function _mwBuildCells() {
 function mwPick(i, raw) {
   // 规范码：`sh000001` 这类**指数**要原样保留（剥成 000001 就变成平安银行了）
   const code = _mwNormCode(raw);
+  // 2026-12-01：手输框填了东西却解析不出 6 位码 ⇒ 提示后**原样保留当前格**，别把正在看的图清掉
+  if (raw && String(raw).trim() && !code) {
+    try { _paToast("代码格式不对：请输入 6 位股票代码（指数请带 sh/sz/bj 前缀）", "err"); }
+    catch (e) { /* 忽略 */ }
+    return;
+  }
   mwCodes[i] = code;
   mwZoom[i] = null;            // 换票 ⇒ 缩放归位（上一只票的窗口对这只没意义）
   mwSig[i] = "";               // 换票必须重画
   delete mwFrameSig[code];     // 换回同一只票时也要重取整帧
   _mwSaveCodes();
-  // 下拉回填成裸码（与格子里的图对齐）；下拉里没有该码时它自然显示空，不影响出图
+  // 下拉回填成规范码；手输的任意票不在下拉候选里 ⇒ 补一个临时项
+  // （否则 select 会显示回「— 选择标的 —」，看着像没选中）
   const sel = document.querySelectorAll(".mw-sel")[i];
-  if (sel) sel.value = code;
+  if (sel) {
+    Array.from(sel.querySelectorAll('option[data-mw-extra="1"]')).forEach(o => o.remove());
+    if (code && !Array.from(sel.options).some(o => o.value === code)) {
+      const o = document.createElement("option");
+      o.value = code;
+      o.textContent = (MW_INDEXES.find(x => x.code === code) || {}).name || code;
+      o.dataset.mwExtra = "1";
+      sel.appendChild(o);
+    }
+    sel.value = code;
+  }
+  // 手输框回填规范码（`sh000001` 原样、裸 6 位原样）；清空格子时一并清空
+  const inp = document.getElementById("mwInp" + i);
+  if (inp && inp.value !== code) inp.value = code;
   // 换票先清掉旧图，别让上一只票的线留在格子里
   const inst = mwInsts[i];
   if (inst) {
@@ -17053,6 +17129,17 @@ function mwPick(i, raw) {
   const px = document.getElementById("mwPx" + i);
   if (px) px.innerHTML = "";
   if (code) mwTick();
+}
+
+/* 2026-12-01 owner：「输入代码后要在多窗口看盘中显示名称」。
+   手输的任意票在 `mwPick` 里只能先占一个「代码」临时项（本地没有名称），
+   而后端 `load_multi_chart` 每拍都带 `name`（本地名表，零网络）⇒ 一回来就把
+   下拉文案从代码换成名称。已被名称占着的项（体检持仓/避风港湾）不动。 */
+function _mwSetOptionName(i, code, name) {
+  const sel = document.querySelectorAll(".mw-sel")[i];
+  if (!sel || !name) return;
+  const o = Array.from(sel.options).find(x => x.value === code);
+  if (o && o.textContent === code) o.textContent = name;
 }
 
 /* ===== 多图同步十字光标（2026-11-14，TradingView「多图同步十字光标」）=====
@@ -17763,6 +17850,7 @@ async function mwTick() {
     items.forEach(it => {
       const i = mwCodes.indexOf(it.code);
       if (i < 0) return;
+      if (it.name) _mwSetOptionName(i, it.code, it.name);   // 手输代码 → 显示名称
       if (it.sig) mwFrameSig[it.code] = it.sig;   // 记下版本（下一跳据此换瘦帧）
       const px = document.getElementById("mwPx" + i);
       const q = it.quote || {};

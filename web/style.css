@@ -384,6 +384,13 @@ body.mw-winmode #multiWatchWin {
   border-bottom: 1px solid rgba(139,148,158,.15); flex: 0 0 auto; }
 .mw-sel { flex: 1; min-width: 0; background: #161b22; color: #c9d1d9; border: 1px solid #30363d;
   border-radius: 4px; font-size: 12px; padding: 1px 4px; cursor: pointer; }
+/* 2026-12-01 owner：「多窗口看盘要支持输入任何一只股票代码」——每格手输框。
+   flex:none 固定窄宽，下拉（名称选股）仍占剩余宽度；回车才生效（失焦不动作，避免误触发）。 */
+.mw-inp { flex: 0 0 auto; width: 76px; background: #161b22; color: #c9d1d9;
+  border: 1px solid #30363d; border-radius: 4px; font-size: 11px; padding: 1px 4px;
+  font-family: var(--mono, monospace); text-align: center; }
+.mw-inp::placeholder { color: #6e7681; }
+.mw-inp:focus { outline: none; border-color: var(--accent); }
 .mw-name { font-size: 12px; color: #c9d1d9; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; max-width: 96px; }
 .mw-px { font-size: 12px; font-family: var(--mono, monospace); white-space: nowrap; }
@@ -650,22 +657,35 @@ body.mw-winmode #multiWatchWin {
 /* ---- 市场风向标：方格布局（2026-10-18 owner「使用方格显示」）----
    每个板块一张方格卡；点格子展开成整行（.open → grid-column:1/-1）放明细表。
    目标：一屏看到更多板块（原来每板块一条全宽横条，25 个板块要滚很久）。 */
-/* 风向标「指数市值前 10」方格（2026-11-24 owner）：每个指数一格，格内 10 行
-   「名称 + 实时涨幅」；红涨绿跌；双击行看 K 线。 */
-.idx-leader-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr));
-  gap: 8px; margin: 2px 0 10px; }
+/* 风向标「指数市值前 N」方格（2026-11-24 owner）：每个指数一格，格内「名称 + 实时涨幅」；
+   红涨绿跌；双击行看 K 线。2026-12-01：上证50/创业板50/科创50 各 50 只 ⇒
+   `.many` 的格子跨两列、内部双列排（25 行一列），不至于一格 900px 高。 */
+/* 每行 4 个字段（名称/市值/5日/当日）⇒ 基准列宽从 178 提到 220，否则名称被挤成 1~2 个字 */
+.idx-leader-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px; margin: 2px 0 10px; align-items: start; }
 .idx-leader-grid .il-tile { border: 1px solid var(--border-soft); border-radius: 8px;
   background: rgba(139, 148, 158, .04); padding: 6px 8px; min-width: 0; }
+.idx-leader-grid .il-tile.many { grid-column: span 2; }
 .idx-leader-grid .il-head { display: flex; align-items: baseline; justify-content: space-between;
   font-weight: 600; font-size: 12px; color: var(--text); margin-bottom: 4px;
   border-bottom: 1px dashed var(--border-soft); padding-bottom: 4px; }
 .idx-leader-grid .il-sub { font-size: 10px; font-weight: 400; color: var(--text-faint); }
 .idx-leader-grid .il-body { display: flex; flex-direction: column; gap: 1px; }
+/* 50 只档：双列瀑布（50 行 → 每列 25 行） */
+.idx-leader-grid .il-body.many { display: block; column-count: 2; column-gap: 14px; }
 .idx-leader-grid .il-row { display: flex; align-items: baseline; justify-content: space-between;
   gap: 6px; font-size: 11px; line-height: 17px; cursor: pointer; }
 .idx-leader-grid .il-row:hover { background: rgba(139, 148, 158, .10); }
-.idx-leader-grid .il-nm { color: var(--text-dim); overflow: hidden;
+.idx-leader-grid .il-nm { color: var(--text-dim); overflow: hidden; flex: 1 1 auto;
   text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 总市值（2026-12-01 owner）：实时快照优先，居右、灰字，不跟涨跌抢眼 */
+.idx-leader-grid .il-mc { flex: 0 0 auto; font-size: 10px; color: var(--text-faint);
+  white-space: nowrap; }
+/* 5 日涨幅（2026-12-01 owner）：带「5日」小前缀，避免与当日涨幅混淆；同样红涨绿跌 */
+.idx-leader-grid .il-c5 { flex: 0 0 auto; font-size: 10px; white-space: nowrap; }
+.idx-leader-grid .il-c5::before { content: "5日"; font-size: 9px; color: var(--text-faint);
+  margin-right: 1px; }
+.idx-leader-grid .il-pct { flex: 0 0 auto; }
 .beacon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 8px; align-items: start; }
 .beacon-tile { margin: 0; padding: 0; overflow: hidden; border-left: 4px solid var(--border-soft); }
