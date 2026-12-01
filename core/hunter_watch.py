@@ -24,6 +24,7 @@ _ma60_pullback_thread = None
 _hunter_poll_last = None      # 节流（30 分钟一轮）
 _hunter_poll_thread = None    # 单飞（上一轮没跑完不开新轮）
 _summary_regen_thread = None  # 风向标排名 15 分钟重跑（单飞）
+_box_watch_thread = None      # 盘中箱体突破快速播报（2026-12-01，每 60s）
 
 
 def _hunter_ma5_feishu_enabled(key: str = "notify_on_hunter_ma5") -> bool:
@@ -162,6 +163,33 @@ def _maybe_run_hunter_poll(now: datetime) -> None:
     _hunter_poll_thread = _threading.Thread(
         target=_worker, args=(today,), name="hunter-poll", daemon=True)
     _hunter_poll_thread.start()
+
+
+def _start_box_breakout_watch() -> None:
+    """2026-12-01 owner：「研究如何能及时的报出来箱体突破」。
+
+    30 分钟轮询被主循环稀释（实测 30~45 分钟一轮）、突破窗口只有 +0.3%~3%
+    ⇒ 两次轮询之间冲过 3% 的票会永久漏掉。本线程**每 60 秒**（`PARAMS.box_breakout_watch_sec`）
+    用预计算箱顶 + 共享行情总线判定一次；与 30 分钟轮询共用飞书开关
+    （`feishu.enabled + notify_on_hunter_breakout`）与去重档（同一只票一天只报一次）。
+    """
+    global _box_watch_thread
+    try:
+        from core.hunter_poll import _breakout_feishu_enabled
+        if not _breakout_feishu_enabled():
+            log.info("📦 箱体突破快速播报: 已在配置中关闭（feishu.notify_on_hunter_breakout）")
+            return
+        if _box_watch_thread is not None and _box_watch_thread.is_alive():
+            return
+        from core.box_breakout_watch import run_loop, DEFAULT_POLL_SEC
+        _sec = float(PARAMS.get("box_breakout_watch_sec", DEFAULT_POLL_SEC) or DEFAULT_POLL_SEC)
+        _box_watch_thread = _threading.Thread(
+            target=run_loop, kwargs={"poll_sec": _sec},
+            name="box-breakout-watch", daemon=True)
+        _box_watch_thread.start()
+        log.info(f"📦 箱体突破快速播报已启动（独立线程，每 {_sec:g}s，交易时段）")
+    except Exception as e:
+        log.warning(f"⚠️ 箱体突破快速播报启动失败（不阻断主循环）: {str(e)[:160]}")
 
 
 def _start_summary_regen() -> None:

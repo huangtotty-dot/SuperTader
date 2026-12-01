@@ -460,5 +460,85 @@ class TestSchedulerGates(unittest.TestCase):
         self.assertFalse(HP.should_poll(datetime(2026, 10, 12, 12, 0), None), "非交易时段即使没跑过也不跑")
 
 
+class TestBreakoutPush(unittest.TestCase):
+    """2026-12-01 owner：「轮询选股猎手 盘中如有股票突破箱体请上报飞书」。
+
+    心跳自 2026-11-10 起默认关闭，突破清单原来只搭在心跳/异常卡里 ⇒ **实际到不了飞书**。
+    契约：心跳关 + 有突破 ⇒ 恰好一条突破卡；无突破/开关关 ⇒ 不发；心跳开 ⇒ 走心跳卡不重复。
+    """
+
+    def setUp(self):
+        self._orig_send = config.send_feishu_payload
+        self._orig_poll = HP.poll_once
+        self._orig_hb = HP._heartbeat_enabled
+        self._orig_bk = HP._breakout_feishu_enabled
+        self.spy = _SendSpy()
+        config.send_feishu_payload = self.spy
+        HP._heartbeat_enabled = lambda: False
+        HP._breakout_feishu_enabled = lambda: True
+
+    def tearDown(self):
+        config.send_feishu_payload = self._orig_send
+        HP.poll_once = self._orig_poll
+        HP._heartbeat_enabled = self._orig_hb
+        HP._breakout_feishu_enabled = self._orig_bk
+
+    @staticmethod
+    def _bk(n=2):
+        return {"ok": True, "anomalies": [], "stats": {"date": "2026-12-01"},
+                "breakouts": [{"code": f"60000{i}", "name": f"票{i}", "price": 10.0 + i,
+                               "box_top": 10.0, "pct": 1.0, "chg": 2.0,
+                               "cons_bars": 30, "vol_ratio": 1.2} for i in range(n)]}
+
+    def test_01_心跳关但有突破_恰好一条突破卡(self):
+        HP.poll_once = lambda d=None: self._bk(2)
+        r = HP.run_and_alert("2026-12-01")
+        self.assertTrue(r["pushed"])
+        self.assertEqual(len(self.spy.calls), 1, "每轮最多一条")
+        t = self.spy.calls[0]["payload"]["content"]["text"]
+        self.assertIn("刚突破箱体", t)
+        self.assertIn("600000", t)
+        self.assertTrue(self.spy.calls[0]["success_log"], "推送三参必传")
+        self.assertTrue(self.spy.calls[0]["error_prefix"])
+
+    def test_02_心跳关且无突破_不发(self):
+        HP.poll_once = lambda d=None: {"ok": True, "anomalies": [],
+                                       "stats": {"date": "2026-12-01"}}
+        r = HP.run_and_alert("2026-12-01")
+        self.assertFalse(r["pushed"])
+        self.assertEqual(self.spy.calls, [])
+
+    def test_03_开关关闭_不发(self):
+        HP.poll_once = lambda d=None: self._bk(1)
+        HP._breakout_feishu_enabled = lambda: False
+        r = HP.run_and_alert("2026-12-01")
+        self.assertFalse(r["pushed"])
+        self.assertEqual(self.spy.calls, [])
+
+    def test_04_心跳开时走心跳卡_不重复发突破(self):
+        HP._heartbeat_enabled = lambda: True
+        HP.poll_once = lambda d=None: self._bk(1)
+        HP.run_and_alert("2026-12-01")
+        self.assertEqual(len(self.spy.calls), 1)
+        self.assertIn("猎手轮询", self.spy.calls[0]["payload"]["content"]["text"])
+
+
+class TestBreakoutSwitch(unittest.TestCase):
+    """`notify_on_hunter_breakout` 开关：默认开；feishu.enabled=false 时一并关。"""
+
+    def test_开关读配置(self):
+        orig = config.load_runtime_config
+        try:
+            config.load_runtime_config = lambda: {"feishu": {"enabled": True}}
+            self.assertTrue(HP._breakout_feishu_enabled(), "缺省应开（2026-12-01 owner 要求上报）")
+            config.load_runtime_config = lambda: {"feishu": {
+                "enabled": True, "notify_on_hunter_breakout": False}}
+            self.assertFalse(HP._breakout_feishu_enabled())
+            config.load_runtime_config = lambda: {"feishu": {"enabled": False}}
+            self.assertFalse(HP._breakout_feishu_enabled())
+        finally:
+            config.load_runtime_config = orig
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

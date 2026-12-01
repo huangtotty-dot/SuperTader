@@ -66,3 +66,26 @@ class TestDailyMaRefs:
         """`_lastMa` 对空数组/缺失索引要返回 null（月线只有 40 根 ⇒ MA60 全 null）。"""
         assert "const _lastMa = (i) => {" in _JS
         assert "return (a && a.length) ? a[a.length - 1] : null;" in _JS
+
+
+class TestMaToggleDefaults:
+    """2026-12-01 owner：「K线界面默认均线打开」。
+
+    只把**本周期均线**（`tgMA`）改成默认勾选；「日线均线」（`tgDailyMA`）保持
+    2026-11-17 拍板的默认关 —— 两者含义不同，别被这次改动顺手改回去。
+    """
+
+    def test_本周期均线默认开(self):
+        html = (_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        m = re.search(r'<input type="checkbox" id="tgMA"[^>]*>', html)
+        assert m, "找不到 tgMA 复选框"
+        assert "checked" in m.group(0), "2026-12-01 owner：K线界面默认均线打开"
+        # 渲染谓词必须保持「缺省=开」（元素缺失时也画）
+        assert ('const showMA = (document.getElementById("tgMA") || {}).checked !== false;'
+                in _JS)
+
+    def test_日线均线不受影响仍默认关(self):
+        html = (_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        i = html.index('id="tgDailyMA"')
+        seg = html[max(0, i - 200):i + 200]
+        assert "checked" not in seg.split(">")[0], "日线均线仍应默认关（2026-11-17）"

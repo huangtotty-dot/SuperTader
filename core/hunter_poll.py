@@ -454,21 +454,30 @@ def _poll_once_inner(date_str: str = None) -> dict:
 # ============================================================================
 # 箱体突破提示（2026-10-29 owner：「对于刚刚突破箱体的股票发送飞书进行提示」）
 # ============================================================================
-# 口径**完全对齐** GUI「突破箱体」那张卡（`gui._breakout_probe_one` 的 2026-10-25 收紧版）：
+# 前五道闸口径**完全对齐** GUI「突破箱体」那张卡（`gui._breakout_probe_one` 的 2026-10-25 收紧版）：
 #   · 上沿取自 **as-of 上一交易日** 的箱体（`core.scanners._box_top_for`），
 #     命中 `昨收 ≤ 上沿 < 现价`，且突破幅度 ∈ [0.3%, 3%]（3~5% 档 T+5 超额 −0.65%，
 #     0.3~1% 档只有 −0.15% ⇒ 上限从 8% 收到 3%）；
 #   · 当日涨幅 > 7% 直接剔除（那一档是最差一组，−0.58%）；
 #   · **不做"放量确认"**（实测放量是反指，缩量档唯一不亏）⇒ 量比只展示。
-# ⚠️ 这四个常量必须与 `gui.Api` 的 `_BK_*` 一致；`test_hunter_breakout.py` 会钉住。
+# ⚠️ 这五个常量必须与 `gui.Api` 的 `_BK_*` 一致；`test_hunter_breakout.py` 会钉住。
 BK_MIN_PCT = 0.3
 BK_MAX_PCT = 3.0
 BK_MAX_CHG = 0.07
 BK_MIN_BARS = 30
 BK_MIN_CONS_BARS = 20      # 2026-11-28：近 60 日在箱内占据 ≥20 个交易日
 BK_MIN_BOX_DAYS = 60       # 箱体跨度 ≥60 自然日（约 3 个月）—— 长时间震荡后的突破才报
+# ⚠️ 2026-12-01 复核（doc/research/2026-12-01_主升浪间箱体特征研究.md §11）：
+# 生产 `core.chart_analytics._detect_boxes` 本身就把箱体宽度限制在 **3%~22%**（300 只实测
+# 3.4%~21.3%，无一超 22%）⇒ 再按研究结论加「宽度 ≤25%」闸是**结构性死阈**。
+# 对 395 个历史真实突破样本（生产同口径模拟）复核：生产宽度 / 浪间宽度 / 回撤 / 均线收敛
+# 对「后续浪高点 capture」的 IC 分别只有 +0.05 / +0.06 / −0.02 / +0.16，均无可利用区分度
+# ⇒ **不额外加筛选闸**（只把箱宽显示到飞书行里，供人工判断）。
 _BK_MAX_PROBE = 1200          # 单轮探测上限（防御性：预筛异常时不至于把轮询拖到几分钟）
 _BK_DEDUP_FP = os.path.join(_BASE, "t_io", "state", "hunter_breakout_alerts.json")
+# 2026-12-01：快速 watcher 与 30 分钟轮询共用同一份去重档 ⇒ 读-改-写必须串行，
+# 否则两线程同时"领走"同一只票、或互相覆盖。
+_BK_DEDUP_LOCK = threading.RLock()
 
 
 def _bk_dedup_load(date_str: str) -> set:
@@ -483,23 +492,60 @@ def _bk_dedup_load(date_str: str) -> set:
 def _bk_dedup_save(date_str: str, codes) -> None:
     """每只票**一天只提示一次**（"刚刚突破"只在发生那一轮有意义）。"""
     try:
-        d = {}
-        try:
-            with open(_BK_DEDUP_FP, encoding="utf-8") as f:
-                d = json.load(f) or {}
-        except Exception:
+        with _BK_DEDUP_LOCK:
             d = {}
-        d[date_str] = {"codes": sorted(set(list(_bk_dedup_load(date_str)) + list(codes))),
-                       "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-        for k in sorted(d)[:-_DEDUP_KEEP]:
-            d.pop(k, None)
-        os.makedirs(os.path.dirname(_BK_DEDUP_FP), exist_ok=True)
-        tmp = _BK_DEDUP_FP + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, _BK_DEDUP_FP)
+            try:
+                with open(_BK_DEDUP_FP, encoding="utf-8") as f:
+                    d = json.load(f) or {}
+            except Exception:
+                d = {}
+            d[date_str] = {"codes": sorted(set(list(_bk_dedup_load(date_str)) + list(codes))),
+                           "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            for k in sorted(d)[:-_DEDUP_KEEP]:
+                d.pop(k, None)
+            os.makedirs(os.path.dirname(_BK_DEDUP_FP), exist_ok=True)
+            tmp = _BK_DEDUP_FP + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, _BK_DEDUP_FP)
     except Exception as e:
         log.warning(f"猎手突破提示：去重文件写失败（不影响本轮推送）: {e}")
+
+
+def completed_daily_hist(code: str, today: str) -> list:
+    """读日线缓存**原始行**，只留「已完成日」（date < today，且不在 forming 里）。
+
+    为什么不用 `chart_cache.load_daily_display`（2026-12-01 时效排查）：
+    那道展示闸在**盘中**会因"今日半成品根/未确认"整档返回 None ⇒ 箱体突破探测对
+    大量股票**静默失效**（实测 500 档里 388 档末行是今天）。箱体只用已完成日，
+    不需要展示闸；这里绕过它，但把历史 `forming` 脏根剔除，避免半成品进箱体。
+    永不抛，读不到回 []。
+    """
+    try:
+        import core.chart_cache as _cc
+        with open(_cc.daily_fp(code), encoding="utf-8") as f:
+            blob = json.load(f) or {}
+        rows = blob.get("rows") or []
+        forming = {str(x)[:10] for x in (blob.get("forming") or [])}
+        _today = str(today)[:10]
+        return [r for r in rows
+                if str(r.get("date"))[:10] < _today
+                and str(r.get("date"))[:10] not in forming]
+    except Exception:
+        return []
+
+
+def _bk_dedup_claim(date_str: str, codes) -> list:
+    """**原子领取**：返回本批里今天还没报过的代码，并立刻写入去重档。
+
+    快速 watcher 与 30 分钟轮询共用：谁先领取谁推送，另一个自然跳过。
+    """
+    with _BK_DEDUP_LOCK:
+        prev = _bk_dedup_load(date_str)
+        fresh = [c for c in dict.fromkeys(codes or []) if c not in prev]
+        if fresh:
+            _bk_dedup_save(date_str, fresh)
+        return fresh
 
 
 def find_box_breakouts(wl, date_str: str) -> list:
@@ -516,7 +562,6 @@ def find_box_breakouts(wl, date_str: str) -> list:
     try:
         import pandas as _pd
         from core.scanners import _box_for, _cons_bars, _cons_run
-        import core.chart_cache as _cc
     except Exception:
         return []
     today = str(date_str)[:10]
@@ -539,10 +584,13 @@ def find_box_breakouts(wl, date_str: str) -> list:
             break
         probed += 1
         try:
-            df = _cc.load_daily_display(code)
-            if df is None or getattr(df, "empty", True):
+            # ⚠️ 2026-12-01：改用**原始缓存行**（completed_daily_hist），不再走
+            # `load_daily_display`——后者在盘中会因今日半成品根整档返回 None，
+            # 让突破探测对大多数股票静默失效。这里本来就只用「昨天及以前」的 bar。
+            _rows_hist = completed_daily_hist(code, today)
+            if len(_rows_hist) < BK_MIN_BARS:
                 continue
-            hist = df[df["date"].astype(str) < today]        # 只用**昨天及以前**的 bar 定箱体
+            hist = _pd.DataFrame(_rows_hist)
             if len(hist) < BK_MIN_BARS:
                 continue
             _box = _box_for(hist, min_bars=BK_MIN_BARS)
@@ -615,6 +663,8 @@ def _breakout_lines(res: dict, limit: int = 0) -> list:
                 f"今日 {b['chg']:+.1f}%"]
         if b.get("cons_bars"):
             bits.append(f"横盘 {b['cons_bars']}日")
+        if b.get("box_width"):
+            bits.append(f"箱宽 {float(b['box_width']):g}%")
         if b.get("vol_ratio"):
             bits.append(f"量比 {b['vol_ratio']}")
         lines.append(f"{i}. {b['code']} {b['name']}　" + "　".join(bits))
@@ -839,14 +889,65 @@ def _heartbeat_enabled() -> bool:
         return True
 
 
+def _breakout_feishu_enabled() -> bool:
+    """config.json 的 feishu.notify_on_hunter_breakout（默认 True）。
+
+    2026-12-01 owner：「轮询选股猎手 盘中如有股票突破箱体请上报飞书」。
+    背景：突破清单此前只搭在心跳/异常卡里，而心跳自 2026-11-10 起被关掉
+    ⇒ 突破实际上**从未到过飞书**。这里给「刚突破箱体」单开一张卡。
+    """
+    try:
+        from config import load_runtime_config
+        cfg = load_runtime_config()
+        f = cfg.get("feishu", {}) if isinstance(cfg, dict) else {}
+        if not bool(f.get("enabled", True)):
+            return False
+        return bool(f.get("notify_on_hunter_breakout", True))
+    except Exception:
+        return True
+
+
+def format_breakout_card(res: dict, date_str: str, now: datetime = None) -> dict:
+    """「刚突破箱体」专用飞书卡（2026-12-01 owner）。
+
+    行格式与心跳卡里的突破段完全一致（`_breakout_lines` 单一渲染器）；
+    标题带时间与只数，手机上一眼可读。
+    """
+    now = now or datetime.now()
+    bk = res.get("breakouts") or []
+    lines = [f"📦 猎手盘中 · 刚突破箱体 {len(bk)} 只 · {now.strftime('%m-%d %H:%M')}"]
+    body = _breakout_lines(res)
+    if body:
+        lines.extend(body[1:])      # 首行「📦 刚突破箱体 N 只（今日首次…）」已由标题涵盖
+    return {"msg_type": "text", "content": {"text": "\n".join(lines)}}
+
+
+def push_breakouts(res: dict, date_str: str = None, now: datetime = None) -> bool:
+    """把本轮的「刚突破箱体」单独推飞书。返回是否成功（失败只记日志，不写额外去重）。"""
+    date_str = date_str or (res.get("stats") or {}).get("date") \
+        or datetime.now().strftime("%Y-%m-%d")
+    card = format_breakout_card(res, date_str, now)
+    try:
+        from config import send_feishu_payload
+        ok = send_feishu_payload(
+            card, success_log=f"猎手箱体突破飞书推送: {date_str}",
+            error_prefix="猎手箱体突破推送")
+    except Exception as e:
+        log.warning(f"⚠️ 猎手箱体突破推送抛异常: {type(e).__name__}: {str(e)[:180]}")
+        return False
+    if not ok:
+        log.warning("⚠️ 猎手箱体突破推送返回失败")
+    return bool(ok)
+
+
 def run_and_alert(date_str: str = None) -> dict:
     """轮询 + 推送一步到位（供 main.py 调度线程调用）。**不抛**。
 
-    **每轮恰好一条消息**（owner 2026-10-12 定）：
+    **每轮最多一条消息**（owner 2026-10-12 定）：
       · 本轮出现**新异常** ⇒ 发异常卡（精简、可执行）；
-      · 其余（一切正常 / 异常持续中）⇒ 发**心跳摘要卡**（持续异常会在心跳里标 ⚠️ 置顶）。
-    2026-11-10：心跳可用 `feishu.notify_on_hunter_poll_heartbeat=false` 单独关闭，
-    异常卡照发（owner：「飞书提醒只提醒我画框的突破」）。
+      · 心跳开启 ⇒ 发心跳摘要卡（内含「刚突破箱体」段；持续异常标 ⚠️ 置顶）；
+      · 心跳关闭（2026-11-10 起的默认）但有箱体突破 ⇒ 单发**突破卡**
+        （2026-12-01 owner：「轮询选股猎手 盘中如有股票突破箱体请上报飞书」）。
     """
     res = poll_once(date_str)
     sent = False
@@ -863,9 +964,17 @@ def run_and_alert(date_str: str = None) -> dict:
     if not sent:
         if _heartbeat_enabled():
             try:
-                sent = push_summary(res, date_str)    # 心跳：每轮都发
+                sent = push_summary(res, date_str)    # 心跳：每轮都发（含突破段）
             except Exception as e:
                 log.error(f"❌ 猎手轮询心跳推送链路异常: {type(e).__name__}: {e}")
+        elif (res.get("breakouts") or []) and _breakout_feishu_enabled():
+            # 心跳关了也要把突破发出来，否则「刚突破箱体」永远到不了飞书
+            try:
+                sent = push_breakouts(res, date_str)
+                if sent:
+                    log.info(f"📦 猎手箱体突破已推送 {len(res['breakouts'])} 只")
+            except Exception as e:
+                log.error(f"❌ 猎手箱体突破推送链路异常: {type(e).__name__}: {e}")
         else:
             log.info("猎手轮询心跳已在配置中关闭（feishu.notify_on_hunter_poll_heartbeat）")
     res["pushed"] = bool(sent)

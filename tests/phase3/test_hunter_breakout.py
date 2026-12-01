@@ -8,6 +8,8 @@
   ① 判定口径与 GUI「突破箱体」卡**同源**：五道闸（昨收≤上沿<现价 / 幅度 0.3~3% /
      当日涨幅 ≤7% / ≥30 根历史 / **箱体横盘 ≥20 个交易日**）一个都不能少，
      常量不许与 `gui.Api._BK_*` 漂移；
+     2026-12-01 复核：生产 `_detect_boxes` 已把宽度限在 3~22%，**不额外加宽度闸**
+     （真实突破样本复核见 `doc/research/2026-12-01_主升浪间箱体特征研究.md` §11）；
   ② 「刚刚」= **一天一只只提示一次**（去重文件按日期存 code）；
   ③ 提示**并进本轮那张卡**（心跳/异常卡各一份），不额外多发一条 ——
      owner 2026-10-12 定的「每轮恰好一条消息」；
@@ -60,7 +62,9 @@ class TestBreakoutDetect(unittest.TestCase):
         self._box = SC._box_for
         self._cons = SC._cons_bars
         HP._BK_DEDUP_FP = os.path.join(self._tmp, "bk.json")
-        cc.load_daily_display = lambda code: _hist()
+        # 2026-12-01：探测改读**原始缓存行**（盘中绕过 load_daily_display 的 forming 闸）
+        self._hist_fn = HP.completed_daily_hist
+        HP.completed_daily_hist = lambda code, today: _hist().to_dict("records")
         # 昨收 11.30 在箱内，现价 11.90 破沿 +2.6%；横盘 25 日（过 ≥20 闸）
         SC._box_for = lambda hist, min_bars=30: {
             "high": 11.60, "low": 10.90, "width": 6.4, "days": 75,
@@ -69,7 +73,7 @@ class TestBreakoutDetect(unittest.TestCase):
 
     def tearDown(self):
         HP._BK_DEDUP_FP = self._fp
-        cc.load_daily_display = self._ld
+        HP.completed_daily_hist = self._hist_fn
         SC._box_for = self._box
         SC._cons_bars = self._cons
 
@@ -112,8 +116,33 @@ class TestBreakoutDetect(unittest.TestCase):
         self.assertEqual(len(HP.find_box_breakouts(_wl(), "2026-10-30")), 1)
 
     def test_探测失败不影响轮询(self):
-        cc.load_daily_display = lambda code: (_ for _ in ()).throw(RuntimeError("boom"))
+        HP.completed_daily_hist = lambda code, today: (_ for _ in ()).throw(RuntimeError("boom"))
         self.assertEqual(HP.find_box_breakouts(_wl(), TODAY), [], "单只失败只跳过，不抛")
+
+    def test_完成日缓存行_剔除今天与forming(self):
+        """2026-12-01：探测不能依赖 `load_daily_display`（盘中整档 None）——
+        原始行里**今天那根**与历史 `forming` 脏根都必须剔除。"""
+        import json as _json
+        import tempfile
+        td = tempfile.mkdtemp(prefix="bkhist_")
+        fp = os.path.join(td, "600000.json")
+        HP.completed_daily_hist = self._hist_fn          # 取回真实实现（setUp 里打了桩）
+        rows = [{"date": "2026-11-28", "open": 10.0, "high": 10.1, "low": 9.9,
+                 "close": 10.0, "volume": 1.0},
+                {"date": "2026-11-29", "open": 10.0, "high": 10.1, "low": 9.9,
+                 "close": 10.1, "volume": 1.0},
+                {"date": "2026-12-01", "open": 10.1, "high": 10.3, "low": 10.0,
+                 "close": 10.2, "volume": 1.0}]
+        with open(fp, "w", encoding="utf-8") as f:
+            _json.dump({"rows": rows, "forming": ["2026-11-28"]}, f)
+        orig_fp = cc.daily_fp
+        cc.daily_fp = lambda code: Path(fp)
+        try:
+            got = HP.completed_daily_hist("600000", "2026-12-01")
+            self.assertEqual([r["date"] for r in got], ["2026-11-29"],
+                             "今天那根与 forming 脏根都要剔除")
+        finally:
+            cc.daily_fp = orig_fp
 
     def test_常量与GUI同源(self):
         import gui
@@ -123,6 +152,17 @@ class TestBreakoutDetect(unittest.TestCase):
         self.assertEqual(HP.BK_MIN_BARS, gui.Api._BK_MIN_BARS)
         self.assertEqual(HP.BK_MIN_CONS_BARS, gui.Api._BK_MIN_CONS_BARS)
         self.assertEqual(HP.BK_MIN_BOX_DAYS, gui.Api._BK_MIN_BOX_DAYS)
+
+    def test_不额外加宽度闸(self):
+        """2026-12-01 复核：生产 `_detect_boxes` 已把宽度限在 3~22%，再加 ≤25% 闸是死阈；
+        真实突破样本复核也显示宽度/浪间宽度/回撤/收敛均无可利用区分度 ⇒ 推送侧**不新增**
+        任何筛选常量（只把箱宽显示出来）。"""
+        self.assertFalse(hasattr(HP, "BK_MAX_WIDTH"), "不应该存在死的宽度闸")
+        # 生产箱体检测的宽度上限（3~22%）钉住，防止哪天放宽后悄悄变成"宽箱体也推"
+        import inspect
+        import core.chart_analytics as CA
+        src = inspect.getsource(CA._detect_boxes)
+        self.assertIn("3.0 <= width_pct <= 22.0", src)
 
 
 class TestBreakoutCard(unittest.TestCase):
@@ -158,9 +198,10 @@ class TestBreakoutCard(unittest.TestCase):
     def test_每行是分字段而不是一坨数字(self):
         lines = HP._breakout_lines({"breakouts": [
             {"code": "002347", "name": "泰尔股份", "prev_close": 6.57, "price": 6.90,
-             "box_top": 6.704, "pct": 2.92, "chg": 5.02, "vol_ratio": 1.0}]})
+             "box_top": 6.704, "pct": 2.92, "chg": 5.02, "vol_ratio": 1.0, "box_width": 12.3}]})
         row = lines[1]
-        for frag in ("现价 6.9", "箱体上沿 6.704", "突破 +2.9%", "今日 +5.0%", "量比 1.0"):
+        for frag in ("现价 6.9", "箱体上沿 6.704", "突破 +2.9%", "今日 +5.0%",
+                     "量比 1.0", "箱宽 12.3%"):
             self.assertIn(frag, row)
         self.assertNotIn("→", row, "别再用『昨收6.57→6.9』这种挤在一起的写法")
 
