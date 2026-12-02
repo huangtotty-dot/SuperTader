@@ -663,3 +663,101 @@ class TestRealBrokerFormats(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestStockMonthly(unittest.TestCase):
+    """2026-12-02：逐股明细点击 → 月度已实现柱状图的数据源。"""
+
+    def test_逐股月度合计等于已实现(self):
+        tr = j.parse_rows(MAIN)
+        led = j.build_ledger(tr)
+        st = next(s for s in led["stocks"] if s["code"] == "000001")
+        self.assertTrue(st.get("monthly"), "应有逐股月度序列")
+        self.assertAlmostEqual(round(sum(x["realized"] for x in st["monthly"]), 2),
+                               round(st["realized"], 2), places=2)
+
+    def test_辅助函数按账户代码月份(self):
+        tr = j.parse_rows(MAIN)
+        ms = j.monthly_realized_by_stock(tr)
+        self.assertTrue(any(k[1] == "000001" for k in ms))
+        self.assertTrue(all(len(k) == 3 for k in ms))
+
+    def test_前端点击弹月度图(self):
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("showStockMonthly", js)
+        self.assertIn("data-stock-month", js, "按钮/整行带 data 属性")
+        self.assertIn('closest("[data-stock-month]")', js, "事件委托（不依赖内联 onclick）")
+        self.assertIn("📊月度", js, "显式按钮比整行可点更易发现")
+        self.assertIn("stockMonthChart", js)
+
+
+class TestStockMonthlyTotal(unittest.TestCase):
+    """2026-12-02：逐股月度「合计」= 已实现 + 浮动变动，各月之和必须回到逐股合计。"""
+
+    def test_各月合计和等于总盈亏(self):
+        tr = j.parse_rows(MAIN)
+        px = 30.0
+        led = j.build_ledger(tr, price_fn=lambda c: px)
+        st = next(s for s in led["stocks"] if s["code"] == "000001")
+        one = [t for t in tr if t["code"] == st["code"] and (t.get("account") or "") == (st.get("account") or "")]
+        ms = j.monthly_pnl_for_stock(one, lambda d: px)
+        self.assertTrue(ms)
+        self.assertAlmostEqual(round(sum(m["total"] for m in ms), 2),
+                               round(st["realized"] + st["unrealized"], 2), places=2)
+        self.assertAlmostEqual(round(sum(m["realized"] for m in ms), 2),
+                               round(st["realized"], 2), places=2)
+
+    def test_前端调用月度合计接口(self):
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('apiCall("load_stock_monthly"', js)
+        self.assertIn("合计 = 当月已实现 + 月末浮动变动", js)
+
+
+class TestTNetNoDoubleFee(unittest.TestCase):
+    """2026-12-02：做T净额 = 毛价差 − 全部费用；不能拿「已扣本笔费的做T收益」再减一遍费用。"""
+
+    def _t(self, code, date, op, qty, net, amount, fee):
+        return {"code": code, "account": "A", "name": code, "date": date, "op": op,
+                "qty": qty, "net": net, "amount": amount, "fee_total": fee,
+                "fees": {}, "non_trade": False, "avail": None}
+
+    def test_毛价差与净额(self):
+        tr = [
+            self._t("000001", "2026-01-02", "买入", 100, -1005, 1000, 5),
+            self._t("000001", "2026-01-02", "卖出", 100, 1094, 1100, 6),
+            # 非做T的买入费用：做T净额要扣，但毛价差不能变
+            self._t("000002", "2026-01-03", "买入", 100, -505, 500, 5),
+        ]
+        led = j.build_ledger(tr)
+        self.assertAlmostEqual(led["total_t_pnl"], 89.0, places=2, msg="扣本笔费用后的做T收益")
+        self.assertAlmostEqual(led["total_t_gross"], 100.0, places=2, msg="毛价差")
+        self.assertAlmostEqual(led["total_t_net"], 84.0, places=2,
+                               msg="100 − 全部费用 16；不能是 89 − 16 = 73")
+        m = led["t_monthly"][0]
+        self.assertAlmostEqual(m["gross"], 100.0, places=2)
+        self.assertAlmostEqual(m["net"], 84.0, places=2)
+
+
+class TestMonthTStocks(unittest.TestCase):
+    """2026-12-02：月度做T收益柱状图点击 → 该月逐股做T盈亏。"""
+
+    def test_逐股月度做T合计等于月度做T(self):
+        tr = [
+            {"code": "000001", "account": "A", "name": "甲", "date": "2026-01-02",
+             "op": "买入", "qty": 100, "net": -1005, "amount": 1000, "fee_total": 5,
+             "fees": {}, "non_trade": False, "avail": None},
+            {"code": "000001", "account": "A", "name": "甲", "date": "2026-01-02",
+             "op": "卖出", "qty": 100, "net": 1094, "amount": 1100, "fee_total": 6,
+             "fees": {}, "non_trade": False, "avail": None},
+        ]
+        led = j.build_ledger(tr)
+        rows = led["t_month_stocks"]
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0]["pnl"], led["t_monthly"][0]["realized"], places=2)
+        self.assertAlmostEqual(rows[0]["pnl_gross"], led["t_monthly"][0]["gross"], places=2)
+
+    def test_前端点击柱子弹逐股表(self):
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("showMonthTStocks", js)
+        self.assertIn('echInstances["echThT"]', js)
+        self.assertIn("t_month_stocks", js)

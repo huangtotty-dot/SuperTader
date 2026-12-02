@@ -1994,7 +1994,7 @@ _MIN_BARS_DIR = BASE / "t_io" / "cache" / "tushare_mins"
 _MIN_BARS_CACHE: dict = {}
 _MIN_BARS_LOCK = threading.Lock()
 MIN_BARS_KEEP = 320                                    # 计算口径保留根数（OB 体检/历史判定热路径）
-_MIN_BARS_DAYS = {"5min": 40, "10min": 45, "30min": 70, "60min": 130}
+_MIN_BARS_DAYS = {"5min": 40, "10min": 45, "30min": 70, "60min": 130, "120min": 260}
 #                                                          ↑ 自然日：够 320 根（48/日、24/日、8/日、4/日）
 # 10min：**tushare 无原生 10min** ⇒ 由 5min 合成（复用仓位结构层同一个
 # `position_structure.resample_5min_to_10min`，保证 K 线与结构层 10min 口径一致）。
@@ -2006,7 +2006,7 @@ _MIN_BARS_DAYS = {"5min": 40, "10min": 45, "30min": 70, "60min": 130}
 #    （`_m30_bars_cache_only` / `_min_bars_asof` 等的 tail 截断），那里变深会拖慢体检。
 #    而 `_fetch_min_bars` 的 5/10min 调用方**全部是**图表路径（弹窗建图 / 实时尾 /
 #    10min 合成兜底），已逐处核实（2026-10-30），故在 `_fetch_min_bars` 尾部按本表加深。
-MIN_BARS_CHART = {"5min": 3200, "10min": 1600, "30min": 320, "60min": 320}
+MIN_BARS_CHART = {"5min": 3200, "10min": 1600, "30min": 320, "60min": 320, "120min": 320}
 # 历史深度来源：磁盘 plain+_d540 合并档；不足时**一次性** tushare 补 95 自然日（≈65 交易日）。
 # 只列 5min —— 10min 严禁单独请求 tushare（无此 freq），由深 5min 合成。
 _MIN_CHART_DEEP_DAYS = {"5min": 95}
@@ -2015,9 +2015,10 @@ _MIN_CHART_DEEP_DAYS = {"5min": 95}
 # ⚠️ 档位清单只在这里写一次：payload 键、按需取数、strip/keep 白名单、版本签名、周期校验
 #    全从这三张表取。原来同一个元组 `("min10","min30","min60")` 在 6 处各写一份，
 #    加一档就得改 6 遍、漏一处就是"某个 Tab 永远空白"（10min 合成 bug 就是这么卡了两天）。
-_MIN_PERIODS = ("min5", "min10", "min30", "min60")
-_MIN_PERIOD_FREQ = {"min5": "5min", "min10": "10min", "min30": "30min", "min60": "60min"}
-_MIN_PERIOD_MINUTES = {"min5": 5, "min10": 10, "min30": 30, "min60": 60}
+_MIN_PERIODS = ("min5", "min10", "min30", "min60", "min120")
+_MIN_PERIOD_FREQ = {"min5": "5min", "min10": "10min", "min30": "30min", "min60": "60min",
+                      "min120": "120min"}
+_MIN_PERIOD_MINUTES = {"min5": 5, "min10": 10, "min30": 30, "min60": 60, "min120": 120}
 
 # ── tushare 分钟线的熔断（2026-10-18，GUI 卡死专项）──────────────────────────
 # 卡死栈实测：`refresh_ob_m30` 的 3 个 worker 同时卡在 tushare 的
@@ -2495,6 +2496,7 @@ def _attach_divergence(payload):
         "min10":   dict(swing_mult=1.5, swing_mult_top=2.0, min_bars=40),
         "min30":   dict(swing_mult=1.5, swing_mult_top=2.0, min_bars=40),
         "min60":   dict(swing_mult=1.5, swing_mult_top=2.0, min_bars=40),
+        "min120":  dict(swing_mult=1.5, swing_mult_top=2.0, min_bars=40),
     }
     out = {}
     for name, s in (payload.get("period_data") or {}).items():
@@ -2905,6 +2907,41 @@ def _resample_10min(df5):
         return pd.DataFrame()
 
 
+def _resample_min_bars(df, minutes, src_min=None):
+    """分钟帧 → N 分钟（按 A 股交易时段切桶：上午 09:30 起、下午 13:00 起各自数）。
+
+    与 `_tdx_min_df` 的桶算法一致；目前用于 60min → 120min（一天 2 根：09:30/13:00）。
+    """
+    import pandas as pd
+    if df is None or getattr(df, "empty", True) or "time" not in df.columns:
+        return pd.DataFrame()
+    try:
+        d = df.copy()
+        d["time"] = pd.to_datetime(d["time"])
+        m_ = d["time"].dt.hour * 60 + d["time"].dt.minute
+
+        def _bucket(t, _n=int(minutes)):
+            t = int(t)
+            if t <= 690:
+                t = 570 if t <= 570 else min(t - 1, 689)
+                return 570 + ((t - 570) // _n) * _n
+            t = 780 if t <= 780 else min(t - 1, 899)
+            return 780 + ((t - 780) // _n) * _n
+
+        _bs = m_.map(_bucket)
+        _start = d["time"].dt.normalize() + pd.to_timedelta(_bs, unit="m")
+        agg = {"open": ("open", "first"), "high": ("high", "max"),
+               "low": ("low", "min"), "close": ("close", "last"),
+               "volume": ("volume", "sum")}
+        if "amount" in d.columns:
+            agg["amount"] = ("amount", "sum")
+        out = (d.assign(_s=_start).groupby("_s", as_index=False).agg(**agg)
+                .rename(columns={"_s": "time"}))
+        return _norm_min_bars(out)
+    except Exception:
+        return pd.DataFrame()
+
+
 def _min_bars_deep_base(code, freq="5min", allow_topup=True):
     """图表展示档的**历史底座**（仅 5min；10min 底座由它合成）：磁盘 plain+`_d540` 合并
     （`chart_cache.load_minute_asof`，零网络、单档解析有记忆化），不足目标深度 85% 时
@@ -2990,6 +3027,9 @@ def _fetch_min_bars(code, freq="30min", days=None):
     ts_code = _min_bars_ts_code(code)
     if not ts_code or freq not in _MIN_BARS_DAYS:
         return pd.DataFrame()
+    if freq == "120min":
+        # 腾讯/TDX 都没有原生 120min：由 60min 两根合成（一天 09:30 / 13:00 各一根）。
+        return _resample_min_bars(_fetch_min_bars(code, "60min"), 120)
     days = days or _MIN_BARS_DAYS[freq]
     ck = (ts_code, freq, days)
     _live = _in_trading_session()
@@ -8622,7 +8662,7 @@ class Api:
                 # `keep_minute` 只留当前那一档，用"三档齐全"判会让分钟视图每次都判缺失、白重建。
                 _pd = _res.get("period_data") or {}
                 _min_keys = ((period,) if period in _MIN_PERIODS
-                             else ("min10", "min30", "min60"))
+                             else ("min10", "min30", "min60", "min120"))
                 _has_min = all(bool(_pd.get(k)) for k in _min_keys)
                 if not (want_minutes and not _has_min):
                     _v = _res.get("version")
@@ -9384,7 +9424,7 @@ class Api:
             return []
 
     # 2026-11-25 owner：「多窗口看盘要支持日线、周线」
-    _MW_PERIODS = ("min5", "min10", "min30", "min60", "day", "week")
+    _MW_PERIODS = ("min5", "min10", "min30", "min60", "min120", "day", "week")
 
     def _mw_frame(self, code, period="min5"):
         """多窗口专用的**轻量帧**（SWR 取）：返回 `(frame|None, state)`。
@@ -9481,8 +9521,8 @@ class Api:
             except Exception:
                 return None
         else:
-            _freq = {"min5": "5min", "min10": "10min",
-                     "min30": "30min", "min60": "60min"}.get(period, "5min")
+            _freq = {"min5": "5min", "min10": "10min", "min30": "30min",
+                     "min60": "60min", "min120": "120min"}.get(period, "5min")
             df = _fetch_min_bars_tencent(code, _freq)
             if df is None or getattr(df, "empty", True):
                 df = self._fetch_min_df(code, period if period in self._MW_PERIODS else "min5")
@@ -10583,7 +10623,7 @@ class Api:
                 if _need:
                     if not _pd.get(_need):
                         return None
-                elif not all(_pd.get(k) for k in ("min10", "min30", "min60")):
+                elif not all(_pd.get(k) for k in ("min10", "min30", "min60", "min120")):
                     return None
             # 2026-10-08: payload 比**日线缓存**旧 ⇒ 判过期、回落日线缓存路径（零网络、序列完整）。
             # 背景：`MAX_DISPLAY_GAP_DAYS=12` 容忍长假，会把「缺了 1 个交易日」的 payload 也当新鲜
@@ -15840,8 +15880,44 @@ class Api:
             self._ledger_mtd_reduction(d)       # 逐股「本月减亏额度」（2026-11-11 owner）
         except Exception:
             _swallow("gui.load_trade_history")  # 原裸 pass：计数化（P1-6），行为等价
+        # 2026-12-02：旧台账没有逐股月度已实现 ⇒ 读时从 trades 补算（不落盘），
+        # 供「逐股明细 → 点击看月度柱状图」立即生效。
+        try:
+            if d.get("trades"):
+                from core.trade_history import monthly_realized_by_stock
+                _ms = monthly_realized_by_stock(d["trades"])
+                for _s in (d.get("stocks") or []):
+                    if _s.get("monthly"):
+                        continue
+                    _s["monthly"] = [
+                        {"month": k, "realized": round(round(v, 2), 2)}
+                        for (a, c, k), v in sorted(_ms.items(), key=lambda kv: kv[0][2])
+                        if a == (_s.get("account") or "") and c == (_s.get("code") or "")]
+        except Exception:
+            _swallow("gui.load_trade_history.monthly")
         d.pop("trades", None)                  # 原始成交行只留在磁盘里
         return _clean(d)
+
+    def load_stock_monthly(self, code, account=""):
+        """单只股票的月度盈亏（合计 = 已实现 + 浮动变动，口径见 core.trade_history）。
+
+        2026-12-02 owner：逐股明细点击看「每月盈亏」——只算卖出腿会漏掉浮盈浮亏，
+        这里用交割单成交重放 + 每月末收盘价把浮动变动也算进来；各月合计之和 = 该股合计盈亏。
+        """
+        base = str(code or "").split("_")[0]
+        d = _load_json(TRADE_HISTORY_LEDGER, None) or {}
+        trades = [t for t in (d.get("trades") or [])
+                  if str(t.get("code") or "") == base
+                  and (not account or str(t.get("account") or "") == str(account))]
+        if not trades:
+            return _clean({"available": False, "code": base, "account": account, "months": []})
+        try:
+            from core.trade_history import monthly_pnl_for_stock, daily_close_on
+            months = monthly_pnl_for_stock(trades, lambda day: daily_close_on(base, day))
+        except Exception as e:
+            return _clean({"available": False, "code": base, "account": account,
+                           "months": [], "error": f"{type(e).__name__}: {str(e)[:160]}"})
+        return _clean({"available": True, "code": base, "account": account, "months": months})
 
     @staticmethod
     def _ledger_mtd_reduction(d) -> None:

@@ -1452,6 +1452,12 @@ async function importTradeHistory() {
     }).catch(() => {});
     // 台账变了 ⇒ 历史成交/累计曲线的 30s 缓存丢掉，避免切页又回到旧值
     _tradeHistCache = { ts: 0, data: null };
+    // 2026-12-02 owner：导入/分析完成要有明确提示，再让用户去点「月度」
+    try {
+      const _n = (d.range || {}).n_trades || 0;
+      statusEl(`交割单分析完成：${_n} 笔 · 已实现 ${fmt(d.total_realized, 0)} · 浮动 ${fmt(d.total_unrealized, 0)}`
+        + ` —— 可点击逐股明细的「📊月度」查看每月盈亏`, "ok");
+    } catch (e) { /* 状态栏不存在时忽略 */ }
   } catch (e) {
     if (meta) meta.innerHTML = `<span class="down">导入失败：${esc(e.message)}</span>`;
   }
@@ -1589,7 +1595,8 @@ function renderTradeHistory(d) {
       + `浮动 <span class="${clsOf(v.totalUnreal)}">${f(v.totalUnreal)}</span> · `
       + `合计 <b class="${clsOf(v.totalPnl)}">${f(v.totalPnl)}</b> · `
       + `做T收益 <span class="${clsOf(v.totalT)}"><b>${f(v.totalT)}</b></span> · `
-      + `做T净额(扣费) <b class="${clsOf(v.totalTNet)}">${f(v.totalTNet)}</b>`
+      + `<span title="做T净额 = 毛价差（不含费用）− 全部交易费用；不会把做T自身的费用扣两遍">`
+      + `做T净额(扣全部费用) <b class="${clsOf(v.totalTNet)}">${f(v.totalTNet)}</b></span>`
       + (v.totalFees ? ` · 交易费用 <b style="color:#d29922">${fmt(v.totalFees, 0)}</b>` : "")
       + (acc ? "" : (d.total_misc ? ` · 其他收支 <span class="${clsOf(d.total_misc)}">${f(d.total_misc)}</span>` : ""))
       + (d.imported_at ? ` · 导入于 ${esc(d.imported_at)}` : "")
@@ -1850,10 +1857,15 @@ function renderTradeHistory(d) {
   });
 
   echGuard("月度做T净收益", () => {
-    // 3b) 月度做T**净**收益 = 当月做T价差 − 当月全部交易费用
+    // 3b) 月度做T**净额** = 毛价差 − 当月全部交易费用（后端已算好 net；旧数据没有则本地兜底）
     const tnetTitle = document.getElementById("echThTNetTotal");
-    const tnetRows = tmon.map(m => ({ month: m.month, net: (m.realized || 0) - (m.fees || 0),
-                                      t: m.realized || 0, f: m.fees || 0, n: m.n_pairs || 0 }));
+    const tnetRows = tmon.map(m => ({
+      month: m.month,
+      net: (m.net != null ? m.net : ((m.gross != null ? m.gross : (m.realized || 0)) - (m.fees || 0))),
+      t: (m.gross != null ? m.gross : (m.realized || 0)),
+      realized: m.realized || 0,
+      f: m.fees || 0, n: m.n_pairs || 0,
+    }));
     if (tnetTitle) {
       const total = tnetRows.reduce((a, x) => a + x.net, 0);
       tnetTitle.textContent = tnetRows.length
@@ -1865,8 +1877,9 @@ function renderTradeHistory(d) {
         ...ECH_BASE,
         tooltip: { ...ECH_BASE.tooltip, trigger: "axis", axisPointer: { type: "shadow" },
           formatter: p => { const x = tnetRows[p[0].dataIndex];
-            return `<b>${x.month}</b><br>做T净收益: <b style="color:${pnlColor(x.net)}">${f(x.net)}</b>`
-              + `<br><span style="color:#8b949e">做T价差 ${f(x.t)} − 费用 ${fmt(x.f, 0)}</span>`
+            return `<b>${x.month}</b><br>做T净额: <b style="color:${pnlColor(x.net)}">${f(x.net)}</b>`
+              + `<br><span style="color:#8b949e">毛价差 ${f(x.t)} − 全部费用 ${fmt(x.f, 0)}；`
+              + `扣本笔费后 ${f(x.realized)}</span>`
               + `<br>做T日 ${x.n} 个`; } },
         xAxis: { ...ECH_BASE.xAxis, type: "category", data: tnetRows.map(m => m.month),
           axisLabel: { color: "#8b949e", fontSize: 9, rotate: 45 } },
@@ -1879,6 +1892,14 @@ function renderTradeHistory(d) {
           markLine: { silent: true, symbol: "none", lineStyle: { color: "#8b949e", type: "dashed" },
             data: [{ yAxis: 0 }] } }],
       });
+      const inst = echInstances["echThTNet"];
+      if (inst) {
+        inst.off("click");
+        inst.on("click", p => {
+          const m = tnetRows[p.dataIndex];
+          if (m) showMonthTStocks(m.month);
+        });
+      }
     } else echClear("echThTNet");
   });
 
@@ -1936,6 +1957,16 @@ function renderTradeHistory(d) {
           markLine: { silent: true, symbol: "none",
             lineStyle: { color: "#8b949e", type: "dashed" }, data: [{ yAxis: 0 }] } }],
       });
+      // 2026-12-02 owner：点某月柱子 → 该月逐股做T盈亏
+      const inst = echInstances["echThT"];
+      if (inst) {
+        inst.off("click");
+        inst.on("click", p => {
+          const m = tmon[p.dataIndex];
+          if (m) showMonthTStocks(m.month);
+        });
+      }
+      if (tTitle) tTitle.title = "点击柱子查看该月逐股做T盈亏";
     } else echClear("echThT");
   });
 
@@ -1953,8 +1984,11 @@ function renderTradeHistory(d) {
   };
   const rows = stocks.map(s => {
     const t = tMap[`${s.account || ""}|${s.code}`];
-    return `<tr>
-      <td>${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span>${s.account ? ` <span class="cell-dim" style="font-size:10px">${esc(s.account)}</span>` : ""}</td>
+    return `<tr style="cursor:pointer" title="点击查看该股每月盈亏（柱状图）"
+        data-stock-month="1" data-code="${esc(s.code)}" data-acc="${esc(s.account || "")}">
+      <td><button class="mini-btn" style="font-size:10px;padding:0 5px;margin-right:4px"
+            data-stock-month="1" data-code="${esc(s.code)}" data-acc="${esc(s.account || "")}"
+            title="查看该股每月盈亏柱状图">📊月度</button>${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span>${s.account ? ` <span class="cell-dim" style="font-size:10px">${esc(s.account)}</span>` : ""}</td>
       <td class="num ${clsOf(s.realized)}">${f(s.realized)}</td>
       <td class="num ${clsOf(s.unrealized || 0)}">${s.unrealized ? f(s.unrealized) : "—"}</td>
       <td class="num ${clsOf(s.total_pnl || 0)}" style="min-width:130px"><b>${f(s.total_pnl || 0)}</b>${pnlBar(s.total_pnl)}</td>
@@ -1978,6 +2012,181 @@ function renderTradeHistory(d) {
     <th class="num">笔数</th><th class="num">仍持有</th><th>区间</th></tr></thead>
     <tbody>${rows}</tbody></table>`;
 }
+
+/* 月度做T收益 → 该月逐股做T盈亏（2026-12-02 owner：点柱子看具体股票）。
+   数据 = 台账 `t_month_stocks`（同账户同票同日买卖配对，pnl 已扣本笔费用；pnl_gross 为毛价差）。 */
+let _monthTOverlay = null;
+function closeMonthTStocks() {
+  if (_monthTOverlay) {
+    try { _monthTOverlay.remove(); } catch (e) { }
+    _monthTOverlay = null;
+  }
+}
+function showMonthTStocks(month) {
+  const f = (x) => (x >= 0 ? "+" : "") + fmt(x, 0);   // 同上：f 不是全局
+  const d = state.tradeHistory || {};
+  const sel = document.getElementById("thAccount");
+  const acc = sel && sel.style.display !== "none" ? (sel.value || "") : "";
+  const rows = (d.t_month_stocks || []).filter(x => String(x.month) === String(month)
+    && (!acc || String(x.account || "") === String(acc)))
+    .slice().sort((a, b) => (b.pnl || 0) - (a.pnl || 0));
+  closeMonthTStocks();
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;z-index:9700;background:rgba(0,0,0,.55);"
+    + "display:flex;align-items:center;justify-content:center";
+  const tot = rows.reduce((a, x) => a + (x.pnl || 0), 0);
+  const gross = rows.reduce((a, x) => a + (x.pnl_gross || 0), 0);
+  const bodyHtml = rows.length
+    ? `<style>
+        #monthTTable { width:100%; color:#e6edf3; }
+        #monthTTable th { color:#8b949e; font-weight:600; text-align:left;
+                          border-bottom:1px solid #30363d; padding:6px 8px; }
+        #monthTTable td { color:#e6edf3; border-bottom:1px solid rgba(48,54,61,.6);
+                          padding:6px 8px; }
+        #monthTTable td.num, #monthTTable th.num { text-align:right;
+                                                   font-variant-numeric:tabular-nums; }
+        #monthTTable .cell-dim { color:#8b949e; }
+        #monthTTable td.up { color:#f85149; }
+        #monthTTable td.down { color:#3fb950; }
+      </style><table id="monthTTable"><thead><tr><th>股票</th><th class="num">做T收益<br><span style="font-size:9px;opacity:.6">扣本笔费用</span></th>
+        <th class="num">毛价差</th><th class="num">做T日</th><th class="num">配对股数</th></tr></thead><tbody>`
+      + rows.map(x => `<tr>
+          <td>${esc(x.name || x.code)} <span class="mono cell-dim">${esc(x.code)}</span></td>
+          <td class="num ${clsOf(x.pnl)}">${f(x.pnl)}</td>
+          <td class="num ${clsOf(x.pnl_gross)}">${f(x.pnl_gross)}</td>
+          <td class="num">${x.n_pairs}</td>
+          <td class="num">${fmt(x.qty, 0)}</td></tr>`).join("")
+      + `</tbody></table>`
+    : '<div class="empty">该月没有做T配对记录（或旧台账缺按月明细，请重新导入交割单）</div>';
+  ov.innerHTML = `<div style="width:min(680px,92vw);max-height:80vh;overflow:auto;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:10px;padding:14px 16px;box-shadow:0 10px 40px rgba(0,0,0,.5)">
+      <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:8px">
+        <b>${esc(month)} · 逐股做T盈亏</b>
+        <span class="cell-dim" style="font-size:11px">${acc ? `账户 ${esc(acc)} · ` : ""}共 ${rows.length} 只</span>
+        <button class="mini-btn" style="margin-left:auto" onclick="closeMonthTStocks()">关闭</button>
+      </div>
+      ${bodyHtml}
+      <div class="cell-dim" style="font-size:11px;margin-top:8px">
+        合计做T收益 <b class="${clsOf(tot)}">${f(tot)}</b> · 毛价差 <b class="${clsOf(gross)}">${f(gross)}</b>
+        · 毛价差 − 全部费用 = 做T净额（见下方月度做T净收益图）
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+  _monthTOverlay = ov;
+  ov.addEventListener("click", e => { if (e.target === ov) closeMonthTStocks(); });
+}
+
+/* 逐股明细 → 月度已实现盈亏柱状图（2026-12-02 owner）。
+   口径与「月度盈亏」账户图一致：只统计卖出腿（matched × 卖出净价与移动加权成本之差），
+   买入腿不产生已实现；无卖出的月份不画柱。 */
+let _stockMonthOverlay = null;
+function closeStockMonthly() {
+  try { echClear("stockMonthChart"); } catch (e) { }
+  if (_stockMonthOverlay) {
+    try { _stockMonthOverlay.remove(); } catch (e) { }
+    _stockMonthOverlay = null;
+  }
+}
+function showStockMonthly(code, account) {
+  try {
+    _showStockMonthly(code, account);
+  } catch (e) {
+    console.error("[逐股月度] 渲染失败：", e);
+  }
+}
+function _showStockMonthly(code, account) {
+  // ⚠️ `f` 只在 renderTradeHistory 内部定义，不是全局函数；这里必须自带一份，
+  // 否则构造弹窗 HTML 时抛 ReferenceError，表现就是"点了没反应"（2026-12-02 实测）。
+  const f = (x) => (x >= 0 ? "+" : "") + fmt(x, 0);
+  const d = state.tradeHistory || {};
+  // 兜底：面板尚未挂上数据（例如刚导入/异步渲染）⇒ 重新拉一次再点
+  if (!(d.stocks || []).length) {
+    try { statusEl("逐股月度：正在加载台账…", ""); } catch (e) { }
+    apiCall("load_trade_history").then(x => {
+      state.tradeHistory = x || {};
+      _showStockMonthly(code, account);
+    }).catch(() => { });
+    return;
+  }
+  const s = (d.stocks || []).find(x => String(x.code) === String(code)
+    && String(x.account || "") === String(account || ""));
+  if (!s) {
+    console.warn("[逐股月度] 台账里找不到该股：", code, account);
+    try { statusEl(`逐股月度：台账里找不到 ${code}`, "err"); } catch (e) { }
+    return;
+  }
+  closeStockMonthly();
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed;inset:0;z-index:9700;background:rgba(0,0,0,.55);"
+    + "display:flex;align-items:center;justify-content:center";
+  ov.innerHTML = `<div style="width:min(760px,92vw);background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:10px;padding:14px 16px;box-shadow:0 10px 40px rgba(0,0,0,.5)">
+      <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px">
+        <b>${esc(s.name || code)}</b><span class="mono cell-dim">${esc(code)}</span>
+        <span class="cell-dim" style="font-size:11px">· 月度盈亏（合计 = 当月已实现 + 月末浮动变动）</span>
+        <button class="mini-btn" style="margin-left:auto" onclick="closeStockMonthly()">关闭</button>
+      </div>
+      <div id="stockMonthChart" class="echart" style="height:320px"></div>
+      <div class="cell-dim" style="font-size:11px;margin-top:6px">
+        合计已实现 ${f(s.realized)} · 买入 ${fmt(s.buy_amt, 0)} / 卖出 ${fmt(s.sell_amt, 0)} · 成交 ${s.n_trades} 笔
+        ${s.open_qty ? ` · 仍持有 ${fmt(s.open_qty, 0)} 股（浮动 ${f(s.unrealized || 0)}）` : " · 已清仓"}
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+  _stockMonthOverlay = ov;
+  ov.addEventListener("click", e => { if (e.target === ov) closeStockMonthly(); });
+  const draw = (rows, detailed) => {
+    const el = document.getElementById("stockMonthChart");
+    if (!_stockMonthOverlay || !el) return;          // 弹窗已关
+    if (!rows.length) {
+      el.innerHTML = '<div class="empty">该股没有成交记录，无月度柱</div>';
+      return;
+    }
+    const val = m => (m.total != null ? m.total : m.realized);
+    echRender("stockMonthChart", {
+      ...ECH_BASE,
+      tooltip: { ...ECH_BASE.tooltip, trigger: "axis", axisPointer: { type: "shadow" },
+        formatter: p => {
+          const m = rows[p[0].dataIndex];
+          const v = val(m);
+          return `<b>${esc(m.month)}</b><br>合计: <b style="color:${pnlColor(v)}">${f(v)}</b>`
+            + (detailed
+              ? `<br><span style="color:#8b949e">已实现 ${f(m.realized)} · 月末浮动 ${f(m.unrealized || 0)}</span>`
+              : `<br><span style="color:#8b949e">仅已实现（旧台账口径）</span>`);
+        } },
+      xAxis: { ...ECH_BASE.xAxis, type: "category", data: rows.map(m => m.month),
+        axisLabel: { color: "#8b949e", fontSize: 9, rotate: 45 } },
+      yAxis: { ...ECH_BASE.yAxis, axisLabel: { color: "#8b949e", fontSize: 10,
+        formatter: v => (v >= 0 ? "+" : "") + fmt(v, 0) } },
+      series: [{ type: "bar", data: rows.map(m => ({ value: val(m),
+        itemStyle: { color: pnlColor(val(m)) } })),
+        label: { show: true, position: "top", color: "#8b949e", fontSize: 9,
+          formatter: p => p.value ? fmt(p.value, 0) : "" },
+        markLine: { silent: true, symbol: "none",
+          lineStyle: { color: "#8b949e", type: "dashed" }, data: [{ yAxis: 0 }] } }],
+    });
+  };
+  const el = document.getElementById("stockMonthChart");
+  if (el) el.innerHTML = '<div class="empty">计算月度盈亏…</div>';
+  apiCall("load_stock_monthly", code, account).then(res => {
+    if (res && res.available && (res.months || []).length) {
+      draw(res.months, true);
+    } else {
+      draw((s.monthly || []).map(m => ({ ...m, total: m.realized })), false);
+    }
+  }).catch(() => {
+    draw((s.monthly || []).map(m => ({ ...m, total: m.realized })), false);
+  });
+}
+
+// 事件委托：不依赖内联 onclick（WebView2 下曾出现内联处理器不触发）；按钮/整行都带
+// data-stock-month。用捕获阶段，避免被表格其它监听吞掉。
+document.addEventListener("click", e => {
+  const el = e.target && e.target.closest ? e.target.closest("[data-stock-month]") : null;
+  if (!el) return;
+  e.preventDefault();
+  e.stopPropagation();
+  console.log("[逐股月度] click", el.dataset.code, el.dataset.acc);
+  showStockMonthly(el.dataset.code, el.dataset.acc);
+}, true);
 
 /* ---- 近60日成交额柱状图（2026-09-30）----
    放在「盘中状态」卡顶部。⚠️ renderLive 每 10s 重建 innerHTML ⇒ 容器每次都是**新节点**，
@@ -7763,9 +7972,9 @@ const VOL_MA_BASE = 60;
 //   · 想更长/更短仍可点「近3月 / 近1年 / 全部」。
 // K 线弹窗的分钟档（2026-10-20 加 5 分）——**与后端 gui._MIN_PERIODS 同一份清单**，
 // 加档位时两边都要动；漏改的症状是"某个 Tab 永远空白"。
-const MIN_PERIODS = ["min5", "min10", "min30", "min60"];
+const MIN_PERIODS = ["min5", "min10", "min30", "min60", "min120"];
 const DEFAULT_BARS = { daily: 120, weekly: 104, monthly: 60,
-                       min5: 160, min10: 160, min30: 160, min60: 160 };
+                       min5: 160, min10: 160, min30: 160, min60: 160, min120: 160 };
 // 快捷区间：按周期给不同标签；bars=null 表示全部。每个周期的默认项都在表内（高亮用）。
 // 分钟档后端保留根数（2026-10-30 起 5/10 分加深，见 gui.MIN_BARS_CHART）：
 //   5分 3200 根 ≈ 近3月（48 根/日）；10分 1600 根 ≈ 近3月（24 根/日）；
@@ -7786,6 +7995,9 @@ const RANGE_PRESETS = {
           { label: "近1月", bars: 160 }, { label: "全部", bars: null }],
   min60: [{ label: "近1周", bars: 20 }, { label: "近2周", bars: 40 },
           { label: "近1月", bars: 80 }, { label: "全部", bars: null }],
+  // 120分：后端保留 320 根（2 根/日 ⇒ 约 160 个交易日）
+  min120: [{ label: "近1周", bars: 10 }, { label: "近2周", bars: 20 },
+           { label: "近1月", bars: 40 }, { label: "近3月", bars: 120 }, { label: "全部", bars: null }],
 };
 // 各周期各自记住用户选的区间。**未设 = 用默认根数；null = 全部**（两者必须可区分，
 // 否则选了「全部」会退回默认窗口）。跨会话保留，避免每次打开重选。
@@ -8755,7 +8967,7 @@ function renderStockSummary(d) {
       + (ch.reversal ? `<span class="badge signal" style="margin-left:6px">↺ 通道反转${ch.reversal === "up_to_down" ? " 上→下" : " 下→上"}</span>` : "")
   // 2026-10-20：分钟图的 MA5 是「5 根该周期 K 线」，与日线 5 日线不同；给一行口径说明。
   // 同日晚上 owner 去掉 MA5 的特殊金线后，那个「把 MA5 说成金线」的前缀已失效 ⇒ 只说两条虚线。
-  const _pcnHint = ({ min5: "5分", min10: "10分", min30: "30分", min60: "60分" })[stockChartPeriod];
+  const _pcnHint = ({ min5: "5分", min10: "10分", min30: "30分", min60: "60分", min120: "120分" })[stockChartPeriod];
   const _ma5Hint = _pcnHint
     ? `<span class="ss-item cell-dim" style="font-size:10px">MA5(${_pcnHint})=5 根该周期K · 蓝虚线=日线MA5 · 紫虚线=日线MA13</span>`
     : "";
@@ -10816,7 +11028,7 @@ function renderStockChart(applyZoom = true) {
   // 2026-10-20：这两个**必须在函数最前面**——后面的「日线MA5参考线」会先用到，
   // 放在 maSeries 附近声明会触发 TDZ（Cannot access '_isIntradayPeriod' before initialization）。
   const _periodCn = ({ daily: "日", weekly: "周", monthly: "月",
-    min5: "5分", min10: "10分", min30: "30分", min60: "60分" })[stockChartPeriod] || stockChartPeriod;
+    min5: "5分", min10: "10分", min30: "30分", min60: "60分", min120: "120分" })[stockChartPeriod] || stockChartPeriod;
   const _isIntradayPeriod = MIN_PERIODS.includes(stockChartPeriod);
   // 首次建实例 / 显式要求时才写 dataZoom；实时尾与 20s 轮询都不碰（防弹回）
   const _hadInst = !!stockChartInst;
@@ -11214,7 +11426,7 @@ function renderStockChart(applyZoom = true) {
      日线按日期精确落；周/月落进 (上一根日期, 本根日期] 区间。
      序列范围外的成交不画；time 为空的老行（ts 只带日期）分钟图跳过。 */
   const _trades = (showTrades && Array.isArray(data.trades)) ? data.trades : [];
-  const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60 })[stockChartPeriod] || 0;
+  const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60, min120: 120 })[stockChartPeriod] || 0;
   const tradeByIndex = {};   // "barIndex|B"/"barIndex|S" → {side, qty, amt, count, accounts}
   if (_trades.length) {
     const _dates = period.dates, _n = _dates.length;
@@ -11434,7 +11646,7 @@ function renderStockChart(applyZoom = true) {
         if (_maCells.length) {
           html += `<div style="border-top:1px solid #30363d;margin-top:4px;padding-top:4px;color:#8b949e;font-size:10px">`
             + `均线（本周期口径：MA5 = 5 根${_periodCn}K${_isIntradayPeriod
-              ? "，" + ({"min5": 25, "min10": 50, "min30": 150, "min60": 300})[stockChartPeriod] + " 分钟" : ""}）</div>`
+              ? "，" + ({"min5": 25, "min10": 50, "min30": 150, "min60": 300, "min120": 600})[stockChartPeriod] + " 分钟" : ""}）</div>`
             + `<div>${_maCells.join("　")}</div>`;
         }
         if (_isMin5) {
@@ -11926,7 +12138,7 @@ async function showOrderFlowAt(index) {
   const _step = ({ min5: 5, min10: 10 })[stockChartPeriod];
   if (!_step) {
     body.innerHTML = `<div class="cell-dim">多空分布只做 <b>5 分 / 10 分</b>周期（按同名周期的桶聚合分笔）；`
-      + `当前是 <b>${esc(({ daily: "日", weekly: "周", monthly: "月", min30: "30分", min60: "60分" })[stockChartPeriod] || stockChartPeriod)}</b>，`
+      + `当前是 <b>${esc(({ daily: "日", weekly: "周", monthly: "月", min30: "30分", min60: "60分", min120: "120分" })[stockChartPeriod] || stockChartPeriod)}</b>，`
       + `切到「5分」或「10分」再点 K 线。</div>`;
     return;
   }
@@ -16529,7 +16741,7 @@ const mwN = () => (mwLayout === "3x2" ? 6 : mwLayout === "2x2" ? 4 : 9);
 const MW_LS_KEY = "multiWatchCodes";
 const MW_LS_PERIOD = "multiWatchPeriod";   // 2026-11-04：5/10/30/60 分钟
 const MW_PERIOD_LABEL = { min5: "5分", min10: "10分", min30: "30分", min60: "60分",
-  day: "日", week: "周" };
+  min120: "120分", day: "日", week: "周" };
 let mwPeriod = "min5";
 let _mwRemotePeriod = null;
 const MW_PERIOD_MS = 4000;      // 刷新间隔：九宫格 9 只 × 每轮 ~130ms 计算，4s 是 CPU 与实时性的折中（2026-10-21 抗卡顿）
@@ -16678,7 +16890,7 @@ function _mwLoadPeriod() {
 function _mwPeriodUI() {
   const el = document.getElementById("mwSubTitle");
   if (el) el.textContent = `${MW_PERIOD_LABEL[mwPeriod] || "5分"} K · 每 4 秒刷新`;
-  ["min5", "min10", "min30", "min60", "day", "week"].forEach(p => {
+  ["min5", "min10", "min30", "min60", "min120", "day", "week"].forEach(p => {
     const b = document.getElementById("mwPer" + p);
     if (b) b.classList.toggle("primary", mwPeriod === p);
   });
@@ -17419,7 +17631,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     { key: "ma55", color: "#a371f7", txt: "日MA55", bg: "rgba(163,113,247,.95)", pos: "insideStartBottom", dist: 36 },
   ];
   // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10 分格子）
-  const _showDma = !["min30", "min60", "day", "week"].includes(mwPeriod);
+  const _showDma = !["min30", "min60", "min120", "day", "week"].includes(mwPeriod);
   const _present = !_showDma ? [] : _dmaDefs
     .map(d => ({ ...d, y: dma ? dma[d.key] : null }))
     .filter(d => d.y != null && isFinite(d.y))
@@ -17586,7 +17798,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         + (Number(ts.slice(17, 19)) || 0) / 60;
       while (bi < dates.length && (_bd[bi] < td || (_bd[bi] === td && _be[bi] < tm))) bi++;
       if (bi >= dates.length) break;
-      const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60 })[mwPeriod] || 5;
+      const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60, min120: 120 })[mwPeriod] || 5;
       if (_bd[bi] !== td || _be[bi] - _pMin >= tm) continue;   // 落在桶外（早于首根/午休空档）
       const side = t.side === "S" ? "S" : "B";
       const e = _tm[bi] || (_tm[bi] = { B: 0, S: 0 });

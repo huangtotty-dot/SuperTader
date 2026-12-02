@@ -54,7 +54,7 @@
 <nav class="sidebar">
   <div class="sidebar-nav">
     <div class="sidebar-item active" data-tab="charts">
-      <span class="sidebar-icon">📈</span><span>图表分析</span>
+      <span class="sidebar-icon">📈</span><span>手动盘盈亏分析</span>
     </div>
     <div class="sidebar-item" data-tab="signals">
       <span class="sidebar-icon">⚡</span><span>手动盘</span>
@@ -105,11 +105,11 @@
 
 <main class="content">
 
-  <!-- ====== Tab 2: 图表分析 ====== -->
+  <!-- ====== Tab 2: 手动盘盈亏分析 ====== -->
   <div class="tab-page active" id="tab-charts">
     <div class="section" id="trade-history">
       <h2>历史成交盈亏
-        <span class="cell-dim" style="font-size:12px;font-weight:normal">券商「历史成交」导出 · 按移动加权平均成本复原每只股票的已实现盈亏 · 做T收益=同账户同票同日买卖配对（扣费净价差）· 导出里没有资金账号时**文件名即账户名**（一个账户一个文件）</span>
+        <span class="cell-dim" style="font-size:12px;font-weight:normal">券商「历史成交」导出 · 按移动加权平均成本复原每只股票的已实现盈亏 · 做T收益=同账户同票同日买卖配对（扣本笔费用）；做T净额=毛价差−全部交易费用· 导出里没有资金账号时**文件名即账户名**（一个账户一个文件）</span>
         <select id="thAccount" class="mini-input" style="margin-left:8px;display:none"
                 onchange="renderTradeHistory(state.tradeHistory||{})" title="按资金账号筛选"></select>
         <button class="mini-btn primary" onclick="importTradeHistory()" title="选择券商导出的历史成交（xls/xlsx，可多选；本地解析，不上传）">📥 导入历史成交</button>
@@ -647,6 +647,7 @@
         <button class="stock-tab" data-period="min10" onclick="switchStockPeriod('min10')">10分</button>
         <button class="stock-tab" data-period="min30" onclick="switchStockPeriod('min30')">30分</button>
         <button class="stock-tab" data-period="min60" onclick="switchStockPeriod('min60')">60分</button>
+        <button class="stock-tab" data-period="min120" onclick="switchStockPeriod('min120')">120分</button>
       </div>
       <div id="stockRangeGroup" class="range-group"></div>
       <div class="stock-toggles">
@@ -891,6 +892,7 @@
         <button class="mini-btn" id="mwPermin10" onclick="mwSetPeriod('min10')" title="10 分钟 K">10分</button>
         <button class="mini-btn" id="mwPermin30" onclick="mwSetPeriod('min30')" title="30 分钟 K">30分</button>
         <button class="mini-btn" id="mwPermin60" onclick="mwSetPeriod('min60')" title="60 分钟 K">60分</button>
+        <button class="mini-btn" id="mwPermin120" onclick="mwSetPeriod('min120')" title="120 分钟 K">120分</button>
         <!-- 2026-11-25 owner：「多窗口看盘要支持日线 以及周线的显示」 -->
         <button class="mini-btn" id="mwPerday" onclick="mwSetPeriod('day')" title="日线 K">日</button>
         <button class="mini-btn" id="mwPerweek" onclick="mwSetPeriod('week')" title="周线 K（按周五收盘聚合，标签=该周最后一个交易日）">周</button>
@@ -944,6 +946,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261202o"></script>
+<script src="app.js?v=20261202y"></script>
 </body>
 </html>

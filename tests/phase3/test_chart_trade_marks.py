@@ -23,7 +23,7 @@ _PY = (_ROOT / "gui.py").read_text(encoding="utf-8")
 class TestTradeMarksOnMinute:
     def test_min5_bucket_rule(self):
         # K 线时间是右端，成交落进 (bar_t - 5min, bar_t]
-        assert "const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60 })" in _JS
+        assert "const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60, min120: 120 })" in _JS
         assert "_barEnd[bi] - _pMin >= tMin" in _JS
 
     def test_date_only_trades_are_placed_not_dropped(self):

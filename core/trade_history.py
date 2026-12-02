@@ -356,6 +356,117 @@ def daily_close_on(code, date):
     return m[max(prior)] if prior else m[min(m)]
 
 
+def monthly_realized_by_stock(trades):
+    """逐股**月度已实现盈亏**：{(account, code, month): realized}。
+
+    只统计卖出腿（与台账 `monthly` 同一口径：matched ×（卖出净价 − 移动加权成本））；
+    买入腿不产生已实现；逆回购/纯费用行跳过。供「逐股明细 → 点击看月度柱状图」。
+    """
+    books, out = {}, {}
+    for t in sorted(trades or [], key=lambda x: str(x.get("date") or "")):
+        if _REPO.match(str(t.get("name") or "").strip()):
+            continue
+        qty = int(t.get("qty") or 0)
+        if qty <= 0:
+            continue
+        acc = str(t.get("account") or "")
+        code = str(t.get("code") or "")
+        bkey = f"{acc}|{code}" if acc else code
+        b = books.setdefault(bkey, {"qty": 0, "cost": 0.0})
+        if t.get("op") == "买入":
+            b["qty"] += qty
+            b["cost"] += abs(float(t.get("net") or 0))
+        elif t.get("op") == "卖出":
+            avg = (b["cost"] / b["qty"]) if b["qty"] else 0.0
+            matched = min(qty, b["qty"])
+            per = (float(t.get("net") or 0) / qty) if qty else 0.0
+            rl = matched * (per - avg)
+            k = (acc, code, str(t.get("date") or "")[:7])
+            out[k] = out.get(k, 0.0) + rl
+            b["qty"] = max(0, b["qty"] - qty)
+            b["cost"] = max(0.0, b["cost"] - matched * avg)
+            if b["qty"] == 0:
+                b["cost"] = 0.0
+    return out
+
+
+def monthly_pnl_for_stock(trades, price_fn):
+    """单只股票的**月度盈亏**（合计 = 当月已实现 + 月末浮动变动）。
+
+    `trades` 已按单只票（可含账户）过滤；`price_fn(date)` 返回该日（含之前最后交易日）收盘价。
+    口径：
+      · 已实现 = 卖出腿 matched ×（卖出净价 − 移动加权成本），与台账 realized 同源；
+      · 浮动 = 月末持仓数量 × 月末收盘 − 持仓成本；
+      · 当月合计 = 当月已实现 +（月末浮动 − 上月末浮动）。
+    这样各月合计之和 = 最终 `realized + unrealized`（与逐股「合计」列对账）。
+    """
+    import calendar
+    from datetime import datetime as _dt
+    ts = sorted(trades or [], key=lambda x: str(x.get("date") or ""))
+    if not ts:
+        return []
+    first_m = str(ts[0].get("date") or "")[:7]
+    last_trade_m = str(ts[-1].get("date") or "")[:7]
+    now_m = _dt.now().strftime("%Y-%m")
+    # 持仓未平 ⇒ 一直算到当前月；已清仓 ⇒ 算到最后一笔成交月
+    qty_end = 0.0
+    for t in ts:
+        if t.get("op") == "买入":
+            qty_end += int(t.get("qty") or 0)
+        elif t.get("op") == "卖出":
+            qty_end -= int(t.get("qty") or 0)
+    last_m = max(last_trade_m, now_m) if qty_end > 0 else last_trade_m
+
+    # 生成月份序列
+    y0, m0 = int(first_m[:4]), int(first_m[5:7])
+    y1, m1 = int(last_m[:4]), int(last_m[5:7])
+    months = []
+    y, m = y0, m0
+    while (y, m) <= (y1, m1):
+        months.append(f"{y:04d}-{m:02d}")
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+
+    by_month = {}
+    for t in ts:
+        mo = str(t.get("date") or "")[:7]
+        by_month.setdefault(mo, []).append(t)
+
+    qty = cost = 0.0
+    prev_unreal = 0.0
+    out = []
+    for mo in months:
+        realized = 0.0
+        for t in by_month.get(mo, []):
+            q = int(t.get("qty") or 0)
+            if q <= 0:
+                continue                      # 纯费用/退补款行：不动仓位，也不计已实现
+            if t.get("op") == "买入":
+                qty += q
+                cost += abs(float(t.get("net") or 0))
+            elif t.get("op") == "卖出":
+                avg = (cost / qty) if qty else 0.0
+                matched = min(q, qty)
+                per = (float(t.get("net") or 0) / q) if q else 0.0
+                realized += matched * (per - avg)
+                qty = max(0.0, qty - q)
+                cost = max(0.0, cost - matched * avg)
+                if qty == 0:
+                    cost = 0.0
+        # 月末交易日：用日历月末，price_fn 内部会取该日或之前最后收盘
+        yy, mm = int(mo[:4]), int(mo[5:7])
+        day = f"{yy:04d}-{mm:02d}-{calendar.monthrange(yy, mm)[1]:02d}"
+        px = float(price_fn(day) or 0.0)
+        unreal = (qty * px - cost) if (qty > 0 and px > 0) else 0.0
+        total = realized + (unreal - prev_unreal)
+        out.append({"month": mo, "realized": round(realized, 2),
+                    "unrealized": round(unreal, 2),
+                    "total": round(total, 2)})
+        prev_unreal = unreal
+    return out
+
+
 def build_ledger(trades, price_fn=None):
     """逐笔成交 → 逐股盈亏台账。
 
@@ -420,13 +531,17 @@ def build_ledger(trades, price_fn=None):
         # 非资金过户行（红股/份额折算，成交金额=0）不是成交，不进 T 统计。
         if not t.get("non_trade"):
             dk = (acc, code, t["date"])
-            dt = by_day_t.setdefault(dk, {"bq": 0, "ba": 0.0, "sq": 0, "sa": 0.0})
+            dt = by_day_t.setdefault(dk, {"bq": 0, "ba": 0.0, "bg": 0.0,
+                                          "sq": 0, "sa": 0.0, "sg": 0.0})
+            _amt = abs(float(t.get("amount") or 0)) or abs(float(t.get("net") or 0))
             if t["op"] == "买入":
                 dt["bq"] += t["qty"]
                 dt["ba"] += abs(t["net"])
+                dt["bg"] += _amt
             elif t["op"] == "卖出":
                 dt["sq"] += t["qty"]
                 dt["sa"] += t["net"]
+                dt["sg"] += _amt
 
         if t["op"] == "买入":
             b["qty"] += t["qty"]
@@ -497,6 +612,18 @@ def build_ledger(trades, price_fn=None):
         })
     stocks.sort(key=lambda s: -s["realized"])
 
+    # 逐股月度已实现（2026-12-02 owner：点击逐股明细看每月柱状图）
+    try:
+        _ms = monthly_realized_by_stock(trades)
+        for s in stocks:
+            s["monthly"] = [
+                {"month": k, "realized": round(round(v, 2), 2)}
+                for (a, c, k), v in sorted(_ms.items(), key=lambda kv: kv[0][2])
+                if a == s["account"] and c == s["code"]]
+    except Exception:
+        for s in stocks:
+            s.setdefault("monthly", [])
+
     # 月度聚合：realized 只统计卖出腿，fees/n_trades 统计该月全部成交
     monthly = [{"account": a, "month": k, "realized": round(v["realized"], 2),
                 "fees": round(v["fees"], 2), "n_trades": v["n_trades"]}
@@ -536,13 +663,16 @@ def build_ledger(trades, price_fn=None):
     # 口径：**同一账户 + 同一股票 + 同一交易日**内既买又卖，就认为有一段 T；对冲数量取
     # `min(当日买量, 当日卖量)`，价差用当日**净额口径的均价**（买入含费 / 卖出扣费），
     # 因此结果是扣完手续费的净价差。这是日粒度近似：不区分具体是哪一批股票被卖掉。
-    t_month, t_by_stock = {}, {}
+    t_month, t_by_stock, t_month_stock = {}, {}, {}
     for (acc, code, d), v in by_day_t.items():
         q = min(v["bq"], v["sq"])
         if q <= 0:
             continue
         buy_avg = v["ba"] / v["bq"]
         sell_avg = v["sa"] / v["sq"]
+        # 毛价差（不含费用）：成交金额口径；净价差（含本条买卖费用）用净额口径。
+        buy_avg_g = (v.get("bg", v["ba"])) / v["bq"]
+        sell_avg_g = (v.get("sg", v["sa"])) / v["sq"]
         # 同一天同一只票的买卖均价差一半以上 ⇒ 不是做T，是份额折算/极端数据错位，
         # 硬算会把一天虚增成几万（实测 2026-07-03 588170 拆份额前价格标度差 3 倍）。
         if buy_avg > 0 and abs(sell_avg / buy_avg - 1) > 0.5:
@@ -551,34 +681,60 @@ def build_ledger(trades, price_fn=None):
                 f"已跳过该日做T统计")
             continue
         pnl = q * (sell_avg - buy_avg)
-        tm = t_month.setdefault((acc, d[:7]), {"realized": 0.0, "n_pairs": 0, "n_days": 0})
+        pnl_gross = q * (sell_avg_g - buy_avg_g)
+        tm = t_month.setdefault((acc, d[:7]), {"realized": 0.0, "gross": 0.0,
+                                               "n_pairs": 0, "n_days": 0})
         tm["realized"] += pnl
+        tm["gross"] += pnl_gross
         tm["n_pairs"] += 1
         tm["n_days"] += 1
         sk = f"{acc}|{code}" if acc else code
         ts = t_by_stock.setdefault(sk, {"code": code, "account": acc, "name": "",
-                                        "pnl": 0.0, "n_pairs": 0, "qty": 0})
+                                        "pnl": 0.0, "pnl_gross": 0.0, "n_pairs": 0, "qty": 0})
         ts["pnl"] += pnl
+        ts["pnl_gross"] += pnl_gross
+        mk = (acc, d[:7], code)
+        ms = t_month_stock.setdefault(mk, {"account": acc, "month": d[:7], "code": code,
+                                           "name": "", "pnl": 0.0, "pnl_gross": 0.0,
+                                           "n_pairs": 0, "qty": 0})
+        ms["pnl"] += pnl
+        ms["pnl_gross"] += pnl_gross
+        ms["n_pairs"] += 1
+        ms["qty"] += q
         ts["n_pairs"] += 1
         ts["qty"] += q
     _names = {s["code"]: s["name"] for s in stocks}
     for sk, ts in t_by_stock.items():
         ts["name"] = _names.get(ts["code"], ts["code"])
+    for ms in t_month_stock.values():
+        ms["name"] = _names.get(ms["code"], ms["code"])
     t_monthly = []
     for (a, k), v in sorted(t_month.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         fees = (by_month.get((a, k)) or {}).get("fees", 0.0)
         t_monthly.append({"account": a, "month": k, "realized": round(v["realized"], 2),
-                          "fees": round(fees, 2), "net": round(v["realized"] - fees, 2),
+                          "gross": round(v.get("gross", v["realized"]), 2),
+                          "fees": round(fees, 2),
+                          # 净额 = **毛价差 − 全部费用**（旧实现用净价差再减全部费用 ⇒ 双重扣费）
+                          "net": round(v.get("gross", v["realized"]) - fees, 2),
                           "n_pairs": v["n_pairs"], "n_days": v["n_days"]})
     t_stocks = sorted(
         [{"code": v["code"], "account": v["account"], "name": v["name"],
-          "pnl": round(v["pnl"], 2), "n_pairs": v["n_pairs"], "qty": v["qty"]}
+          "pnl": round(v["pnl"], 2), "pnl_gross": round(v.get("pnl_gross", v["pnl"]), 2),
+          "n_pairs": v["n_pairs"], "qty": v["qty"]}
          for v in t_by_stock.values()],
         key=lambda x: -x["pnl"])
+    t_month_stocks = sorted(
+        [{"account": v["account"], "month": v["month"], "code": v["code"], "name": v["name"],
+          "pnl": round(v["pnl"], 2), "pnl_gross": round(v["pnl_gross"], 2),
+          "n_pairs": v["n_pairs"], "qty": v["qty"]}
+         for v in t_month_stock.values()],
+        key=lambda x: (x["month"], -x["pnl"]))
     total_t_pnl = round(sum(x["pnl"] for x in t_stocks), 2)
-    # 做T**净**收益 = 做T价差 − 全部交易费用（owner：把手续费扣掉看最后到底赚没赚）
+    total_t_gross = round(sum(x.get("pnl_gross", x["pnl"]) for x in t_stocks), 2)
+    # 做T**净**收益 = **毛价差** − 全部交易费用（owner：把手续费扣掉看最后到底赚没赚）。
+    # ⚠️ 不能用 `total_t_pnl`（它已含本条买卖费用）再减全部费用 —— 会把做T自身的费用扣两遍。
     total_fees_all = round(total_fees[0], 2)
-    t_net = round(total_t_pnl - total_fees_all, 2)
+    t_net = round(total_t_gross - total_fees_all, 2)
 
     # ---- 按账户汇总 ----
     acc_map = {}
@@ -600,6 +756,9 @@ def build_ledger(trades, price_fn=None):
         if x["account"] in acc_map:
             acc_map[x["account"]]["t_pnl"] = round(
                 acc_map[x["account"]].get("t_pnl", 0.0) + x["pnl"], 2)
+            acc_map[x["account"]]["t_gross"] = round(
+                acc_map[x["account"]].get("t_gross", 0.0)
+                + x.get("pnl_gross", x["pnl"]), 2)
     accounts = []
     for a in acc_map.values():
         a["realized"] = round(a["realized"], 2)
@@ -610,7 +769,8 @@ def build_ledger(trades, price_fn=None):
         a["market_value"] = round(a["market_value"], 2)
         a["total_pnl"] = round(a["realized"] + a["unrealized"], 2)
         a.setdefault("t_pnl", 0.0)
-        a["t_net"] = round(a["t_pnl"] - a["fees"], 2)
+        a.setdefault("t_gross", a["t_pnl"])
+        a["t_net"] = round(a["t_gross"] - a["fees"], 2)
         a["pnl_pct"] = round(a["realized"] / a["buy_amt"] * 100, 2) if a["buy_amt"] else 0.0
         a["total_pct"] = round(a["total_pnl"] / a["buy_amt"] * 100, 2) if a["buy_amt"] else 0.0
         accounts.append(a)
@@ -707,6 +867,8 @@ def build_ledger(trades, price_fn=None):
         "t_monthly": t_monthly,
         "t_stocks": t_stocks,
         "total_t_pnl": total_t_pnl,
+        "total_t_gross": total_t_gross,
+        "t_month_stocks": t_month_stocks,
         "cum_all": cum_all,
         "total_t_net": t_net,
         "total_realized": total_realized,
