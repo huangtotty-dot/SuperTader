@@ -113,7 +113,11 @@ def test_card_lists_code_name_tag(monkeypatch):
 
 
 def test_zhaban_single_after_two_ticks(monkeypatch, tmp_path):
-    """炸板：连续 2 拍不在池才推，且同一只当天只推一次（owner 2026-11-30）。"""
+    """炸板：连续 2 拍不在池才推，且同一只当天只推一次（owner 2026-11-30）。
+
+    2026-12-02 owner：「炸板不需要提醒」⇒ 默认关闭；本测试显式开回验证旧逻辑仍完整。
+    """
+    monkeypatch.setattr(W, "_break_alert_enabled", lambda: True)
     env = _Env(monkeypatch, tmp_path)
     now = datetime(2026, 11, 30, 9, 25, 5)
     env.pool = [_item("600467", "好当家")]
@@ -133,6 +137,7 @@ def test_zhaban_single_after_two_ticks(monkeypatch, tmp_path):
 
 
 def test_zhaban_transient_absence_silent(monkeypatch, tmp_path):
+    monkeypatch.setattr(W, "_break_alert_enabled", lambda: True)
     env = _Env(monkeypatch, tmp_path)
     now = datetime(2026, 11, 30, 9, 25, 5)
     env.pool = [_item("600467")]
@@ -142,3 +147,27 @@ def test_zhaban_transient_absence_silent(monkeypatch, tmp_path):
     env.pool = [_item("600467")]                 # 又回来
     W._tick(now)
     assert len(env.sent) == 1, "单拍缺失不算炸板"
+
+
+def test_炸板开关默认关(monkeypatch):
+    """2026-12-02 owner：「炸板不需要提醒」——默认关；config 可开回。"""
+    import config
+    monkeypatch.setattr(config, "load_runtime_config", lambda: {"feishu": {}})
+    assert W._break_alert_enabled() is False
+    monkeypatch.setattr(config, "load_runtime_config",
+                        lambda: {"feishu": {"notify_on_limitup_break": True}})
+    assert W._break_alert_enabled() is True
+
+
+def test_炸板关闭时不推但涨停快照照常(monkeypatch, tmp_path):
+    monkeypatch.setattr(W, "_break_alert_enabled", lambda: False)
+    env = _Env(monkeypatch, tmp_path)
+    now = datetime(2026, 12, 2, 9, 25, 5)
+    env.pool = [_item("600467", "好当家")]
+    W._tick(now)
+    assert len(env.sent) == 1, "新封照常推"
+    env.pool = []
+    W._tick(now)
+    W._tick(now)
+    W._tick(now)
+    assert len(env.sent) == 1, "炸板不再提醒"

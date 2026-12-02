@@ -250,6 +250,8 @@ _TENCENT_FREEZE = {
         "registered", "provider 门面本体：facade 是 GM/腾讯兜底链基础设施"),
     ("core/market_data/quote_bus.py", "return TencentProvider().snapshot_auction_many(list(codes)) or {}"): (
         "registered", "QuoteBus 出网腿本体（bus 唯一腾讯直连点）"),
+    ("core/market_data/quote_bus.py", "return TencentProvider().snapshot_auction_many(list(codes), chunk_size=int(chunk_size)) or {}"): (
+        "registered", "QuoteBus 全市场统计腿（get_market_snapshot：不写共享档；2026-12-02 A股平均股价）"),
     ("core/style_rotation.py", "df = TencentProvider().index_daily(sym, count, end_date=date)"): (
         "registered", "风格轮动指数日线补缺：盘后批算历史日线（index_daily），非实时快照消费"),
 }

@@ -217,6 +217,22 @@ def _fetch(codes: list) -> dict:
         return {}
 
 
+def get_market_snapshot(codes, chunk_size: int = 600) -> dict:
+    """**全市场统计专用**：分块直取腾讯快照，**不读写共享档**。
+
+    用途：多日分时的「A股平均股价」要按分钟统计 5000+ 只的均价/总成交额。
+    走 `get_quotes` 会把 5000 条塞进共享档（上限 2000）⇒ 挤掉 GUI/建仓表的热缓存、
+    每拍整份写盘放大。这里只取数不落档；行情源仍在 bus 本体（铁律③合法位置）。
+    异常 ⇒ {}（不抛）。
+    """
+    try:
+        from core.market_data.tencent_provider import TencentProvider
+        return TencentProvider().snapshot_auction_many(list(codes), chunk_size=int(chunk_size)) or {}
+    except Exception as e:
+        log.warning(f"[QuoteBus] 全市场快照取数失败: {type(e).__name__}: {str(e)[:120]}")
+        return {}
+
+
 def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
     """共享快照总线读。语义与口径见模块 docstring（P2-13 API 契约）。**永不抛异常**。"""
     try:

@@ -95,6 +95,22 @@ class TestGetCached:
         assert r2["items"]["sh000001"]["hist"] is not None
         assert [d["date"] for d in r2["items"]["sh000001"]["hist"]] == list(hist_days)
 
+    def test_实时末点透传(self, monkeypatch):
+        """2026-12-02：「多日分时要支持实时显示」——后端只下发 live_px（秒级快照），
+        点位本身不动（前端负责把今日最后一点的价格换成它）。"""
+        self._env(monkeypatch)
+        monkeypatch.setattr(IM, "_kick_live", lambda codes: None)
+        monkeypatch.setattr(IM, "_LIVE", {"ts": IM._time.time(), "px": {"sh000001": 3655.5}})
+        monkeypatch.setattr(IM, "_hist", {"sh000001": {
+            "ts": IM._time.time(), "sig": "S", "want": 5, "src": {},
+            "days": {"2026-11-28": [[931, 3600000, 1]], "2026-12-01": [[931, 3650000, 1]]}}})
+        monkeypatch.setattr(IM, "_today", {"sh000001": {
+            "ts": IM._time.time(), "date": "2026-12-02", "pts": [[930, 3650000, 1]]}})
+        r = IM.get_cached(1, None, ["sh000001"], None)
+        it = r["items"]["sh000001"]
+        assert it["live_px"] == 3655.5
+        assert it["today"][-1][1] == 3650000, "点位不被后端改写"
+
     def test_天数截断(self, monkeypatch):
         self._env(monkeypatch)
         days = {f"2026-11-{d:02d}": [[931, 3000000, 1000]] for d in range(10, 25)}
@@ -103,5 +119,7 @@ class TestGetCached:
         monkeypatch.setattr(IM, "_today", {})
         r = IM.get_cached(3, None)
         hist = r["items"]["sh000001"]["hist"]
-        assert len(hist) == 3
+        # 2026-12-02：多带 1 天基准日（只显示 3 天，但"量能 vs 昨日"需要前一日）
+        assert len(hist) == 4
         assert hist[-1]["date"] == "2026-11-24", "取最近 3 天（升序）"
+        assert hist[0]["date"] == "2026-11-21", "多出来的是基准日"

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import os
 import time as _time
 from collections import Counter
@@ -384,36 +385,332 @@ def prescreen_init(rt, today=None) -> bool:
 
 
 
-def bars_from_10am_df(df, codes, now):
-    """GM history(df=True) → {code: 10:00棒的 low/close/amount/volume}。防御式。"""
-    out = {}
-    if df is None or len(df) == 0:
-        return out
+_OSC_10AM_FIELDS = ("symbol", "eob", "open", "high", "low", "close", "volume", "amount")
+_OSC_10AM_NUMERIC_FIELDS = _OSC_10AM_FIELDS[2:]
+_OSC_10AM_FIELD_STR = ",".join(_OSC_10AM_FIELDS)
+
+
+def _add_bar_invalid(invalid: dict, code: str, reason: str) -> None:
+    reasons = invalid.setdefault(str(code), [])
+    if reason not in reasons:
+        reasons.append(reason)
+
+
+def _parse_10am_response(df, codes, now, symbol_to_code=None):
+    """严格解析一轮 GM 响应；返回 (有效棒, 非法代码原因, 重复代码, 行级错误)。
+
+    只有日期为决策日、eob=10:00:00、symbol 属于本批请求集且八字段齐全有效的行
+    才能进入决策。相同代码出现多条目标棒一律拒绝（包括内容相同的重复行），绝不
+    再用首行掩盖冲突。`row_errors` 用于无法归属到具体请求代码的坏行/异码。
+    """
+    codes = [str(c) for c in (codes or [])]
+    requested = set(codes)
+    out, invalid, duplicates, row_errors = {}, {}, [], []
+    if symbol_to_code is None:
+        # 兼容旧的直接调用；try_buy 主链会传入本批 rt.code_to_gm 的精确映射。
+        symbol_to_code = {}
+        for code in codes:
+            for prefix in ("", "SHSE.", "SZSE.", "BJSE."):
+                symbol_to_code[prefix + code] = code
+    else:
+        symbol_to_code = {str(s): str(c) for s, c in symbol_to_code.items()}
+    if df is None:
+        return out, invalid, duplicates, row_errors
     try:
-        df = df.copy()
-        df["_code"] = df["symbol"].astype(str).str.split(".").str[-1]
-        df["_hm"] = pd.to_datetime(df["eob"]).dt.strftime("%H:%M:%S")
-        df = df[df["_hm"] == "10:00:00"]
-        for c in codes:
-            _row = df[df["_code"] == c]
-            if _row.empty:
-                continue
-            _r = _row.iloc[0]
+        if isinstance(df, (list, tuple)):
+            rows = list(df)
+        else:
+            rows = df.to_dict("records")
+    except Exception as e:
+        row_errors.append({"reason": "invalid_dataframe",
+                           "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        return out, invalid, duplicates, row_errors
+    if not rows:
+        return out, invalid, duplicates, row_errors
+
+    target_rows = {c: [] for c in codes}
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            row_errors.append({"row": idx, "reason": "row_not_mapping"})
+            continue
+        raw_symbol = str(row.get("symbol") or "").strip()
+        code = symbol_to_code.get(raw_symbol)
+        if code not in requested:
+            row_errors.append({"row": idx, "symbol": raw_symbol,
+                               "reason": ("missing_field:symbol" if not raw_symbol
+                                          else "symbol_not_requested")})
+            continue
+        for field in _OSC_10AM_FIELDS:
+            if field not in row or row.get(field) is None:
+                _add_bar_invalid(invalid, code, "missing_field:" + field)
+        raw_eob = row.get("eob")
+        try:
+            eob = pd.to_datetime(raw_eob, errors="raise")
+            if pd.isna(eob):
+                raise ValueError("NaT")
+        except Exception:
+            _add_bar_invalid(invalid, code, "eob_invalid")
+            continue
+        if eob.date() != now.date():
+            _add_bar_invalid(invalid, code, "stale_date")
+            continue
+        if eob.strftime("%H:%M:%S") != "10:00:00":
+            _add_bar_invalid(invalid, code, "eob_not_1000")
+            continue
+        target_rows[code].append(row)
+
+    for code in codes:
+        candidates = target_rows.get(code) or []
+        if len(candidates) > 1:
+            duplicates.append(code)
+            _add_bar_invalid(invalid, code, "duplicate_rows")
+            continue
+        if len(candidates) != 1:
+            continue
+        row = candidates[0]
+        values = {}
+        for field in _OSC_10AM_NUMERIC_FIELDS:
+            raw = row.get(field)
+            if raw is None:
+                continue  # 前面已记录 missing_field
             try:
-                low = float(_r.get("low") or 0)
-                close = float(_r.get("close") or 0)
-                amount = float(_r.get("amount") or 0)
-                volume = float(_r.get("volume") or 0)
-                open_ = float(_r.get("open") or 0)     # G8：开盘跳空腹径（缺 open ⇒ 0 ⇒ decision 退化用 close-gap）
-            except Exception:
-                _swallow("exec.oversold_gap_confirm.hooks.bars_from_10am_df")  # 原静默吞点：计数化（P1-6 三批），行为等价
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                _add_bar_invalid(invalid, code, "non_numeric:" + field)
                 continue
-            if low > 0 and close > 0:
-                out[c] = {"low": low, "close": close, "amount": amount, "volume": volume,
-                          "open": open_}
-    except Exception:
-        _swallow("exec.oversold_gap_confirm.hooks.bars_from_10am_df")  # 原静默吞点：计数化（P1-6 三批），行为等价
+            if not math.isfinite(value):
+                _add_bar_invalid(invalid, code, "non_finite:" + field)
+                continue
+            values[field] = value
+        if len(values) != len(_OSC_10AM_NUMERIC_FIELDS):
+            continue
+        open_, high = values["open"], values["high"]
+        low, close = values["low"], values["close"]
+        volume, amount = values["volume"], values["amount"]
+        if min(open_, high, low, close) <= 0:
+            _add_bar_invalid(invalid, code, "ohlc_not_positive")
+        if volume <= 0:
+            _add_bar_invalid(invalid, code, "volume_not_positive")
+        if amount <= 0:
+            _add_bar_invalid(invalid, code, "amount_not_positive")
+        if high < low or not (low <= open_ <= high and low <= close <= high):
+            _add_bar_invalid(invalid, code, "high_low_invalid")
+        if volume > 0:
+            vwap = amount / volume
+            if not math.isfinite(vwap):
+                _add_bar_invalid(invalid, code, "vwap_not_finite")
+            elif not (low <= vwap <= high):
+                # amount/volume 必须落在本棒高低价内，防止量纲/复权错位进入信号。
+                _add_bar_invalid(invalid, code, "vwap_out_of_range")
+        if invalid.get(code):
+            continue
+        out[code] = {field: values[field] for field in _OSC_10AM_NUMERIC_FIELDS}
+    return out, invalid, duplicates, row_errors
+
+
+def bars_from_10am_df(df, codes, now, symbol_to_code=None, parse_status=None):
+    """GM history(df=True) → 严格有效的 10:00 棒；可选带出结构化解析状态。"""
+    out, invalid, duplicates, row_errors = _parse_10am_response(
+        df, codes, now, symbol_to_code=symbol_to_code)
+    if parse_status is not None:
+        parse_status.update(valid=sorted(out), invalid=invalid,
+                            duplicates=duplicates, row_errors=row_errors)
     return out
+
+
+def fetch_10am_bars(rt, codes, now, monotonic=None, sleep_fn=None):
+    """在一次买侧时点内取齐全池 10:00 棒；失败只重试缺失/非法代码。
+
+    首轮固定全池一次；随后最多两轮、每轮按 40 只分片（均可由 rt.param 收紧/调整）。
+    总预算使用单调时钟，只约束新请求与退避，无法强行中断已经进入的 GM SDK 调用。
+    备用源审计结论：现有腾讯/日K/快照/缓存均不满足个股批量 30 分钟 + amount +
+    ADJUST_PREV，本链只接 gm.history，绝不伪装备用数据。
+    """
+    monotonic = monotonic or _time.monotonic
+    sleep_fn = sleep_fn or _time.sleep
+    codes = list(dict.fromkeys(str(c) for c in (codes or []) if c))
+    started = float(monotonic())
+
+    def _float_param(key, default):
+        try:
+            value = float(rt.param(key, default))
+            return value if math.isfinite(value) else float(default)
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
+
+    def _int_param(key, default):
+        try:
+            return int(rt.param(key, default))
+        except (TypeError, ValueError, OverflowError):
+            return int(default)
+
+    budget = max(0.0, _float_param("osc_buy_data_time_budget_sec", 45.0))
+    retry_limit = min(2, max(0, _int_param("osc_buy_data_retry_rounds", 2)))
+    chunk_size = max(1, _int_param("osc_buy_data_retry_chunk_size", 40))
+    retry_sleep = max(0.0, _float_param("osc_buy_data_retry_sleep_sec", 0.2))
+    start = now.strftime("%Y-%m-%d 09:25:00")
+    end = now.strftime("%Y-%m-%d 10:01:00")
+    symbols = {c: rt.code_to_gm(c) for c in codes}
+    symbol_to_code = {symbols[c]: c for c in codes}
+    bars = {}
+    current_invalid, invalid_history = {}, {}
+    current_duplicates, duplicate_history = set(), set()
+    errors, row_errors, attempt_details = [], [], []
+    attempts = 0
+    retry_rounds = 0
+    had_failure = False
+    stop_reason = ""
+
+    def _elapsed():
+        return max(0.0, float(monotonic()) - started)
+
+    def _expired():
+        return _elapsed() >= budget
+
+    pending = list(codes)
+    for round_idx in range(retry_limit + 1):
+        if not pending or stop_reason:
+            break
+        if round_idx > 0 and retry_sleep > 0:
+            remaining = budget - _elapsed()
+            if remaining <= 0:
+                stop_reason = "time_budget"
+                break
+            sleep_fn(min(retry_sleep, remaining))
+        batches = ([pending] if round_idx == 0 else
+                   [pending[i:i + chunk_size] for i in range(0, len(pending), chunk_size)])
+        for chunk_idx, batch in enumerate(batches):
+            if _expired():
+                stop_reason = "time_budget"
+                break
+            if round_idx > 0 and chunk_idx == 0:
+                retry_rounds += 1
+            attempts += 1
+            detail = {"round": round_idx, "chunk": chunk_idx,
+                      "requested": list(batch), "attempt": attempts}
+            try:
+                df = rt.sdk_call("osc_10am_bars", partial(
+                    rt.gm.history, symbol=[symbols[c] for c in batch], frequency="1800s",
+                    start_time=start, end_time=end, fields=_OSC_10AM_FIELD_STR,
+                    adjust=rt.gm.ADJUST_PREV, df=True))
+            except Exception as e:
+                error = {"round": round_idx, "chunk": chunk_idx, "codes": list(batch),
+                         "error": "%s:%s" % (type(e).__name__, str(e)[:200])}
+                errors.append(error)
+                detail["error"] = error["error"]
+                attempt_details.append(detail)
+                had_failure = True
+                continue
+
+            got, invalid, duplicates, rejected_rows = _parse_10am_response(
+                df, batch, now, symbol_to_code=symbol_to_code)
+            # 最新一次成功响应决定该代码当前是否仍非法；历史另存，供恢复审计。
+            for code in batch:
+                current_invalid.pop(code, None)
+            current_duplicates.difference_update(batch)
+            for code, reasons in invalid.items():
+                for reason in reasons:
+                    _add_bar_invalid(invalid_history, code, reason)
+                if code not in got:
+                    current_invalid[code] = list(reasons)
+            current_duplicates.update(c for c in duplicates if c not in got)
+            duplicate_history.update(duplicates)
+            for rec in rejected_rows:
+                row_errors.append({**rec, "round": round_idx, "chunk": chunk_idx})
+            bars.update(got)
+            unresolved = [c for c in batch if c not in got]
+            had_failure = had_failure or bool(unresolved)
+            detail.update(valid=sorted(got), incomplete=unresolved,
+                          invalid={c: rs for c, rs in invalid.items() if c not in got},
+                          duplicates=[c for c in duplicates if c not in got],
+                          row_errors=rejected_rows)
+            attempt_details.append(detail)
+        pending = [c for c in codes if c not in bars]
+        if not pending:
+            break
+
+    incomplete = [c for c in codes if c not in bars]
+    invalid = {c: current_invalid[c] for c in incomplete if c in current_invalid}
+    duplicates = sorted(c for c in incomplete if c in current_duplicates)
+    missing = [c for c in incomplete if c not in invalid]
+    status = {
+        "requested": list(codes), "requested_count": len(codes),
+        "valid": sorted(bars), "valid_count": len(bars),
+        "incomplete": incomplete, "missing": missing, "invalid": invalid,
+        "duplicates": duplicates,
+        "invalid_history": {c: sorted(rs) for c, rs in sorted(invalid_history.items())},
+        "duplicate_history": sorted(duplicate_history),
+        "errors": errors, "row_errors": row_errors,
+        "attempts": attempts, "request_count": attempts, "retry_rounds": retry_rounds,
+        "attempt_details": attempt_details, "had_failure": bool(had_failure),
+        "stop_reason": stop_reason, "elapsed_sec": round(_elapsed(), 3),
+        "source": "gm.history", "backup": "not_qualified",
+        "window": {"decision_now": now.isoformat(), "start": start, "end": end,
+                   "frequency": "1800s", "fields": _OSC_10AM_FIELD_STR,
+                   "adjust": "ADJUST_PREV"},
+        "config": {"time_budget_sec": budget, "retry_rounds": retry_limit,
+                   "retry_chunk_size": chunk_size, "retry_sleep_sec": retry_sleep},
+    }
+    return bars, status
+
+
+def _buy_data_failure_reason(data_status: dict):
+    """数据未完成时的互斥原因；完整数据不在这里判 no_picks。"""
+    if not data_status.get("incomplete"):
+        return None
+    if (data_status.get("invalid") or data_status.get("duplicates")
+            or data_status.get("row_errors")):
+        return "data_invalid"
+    if not data_status.get("valid"):
+        if data_status.get("errors") or data_status.get("stop_reason"):
+            return "fetch_failed"
+        return "no_bars"
+    return "data_incomplete"
+
+
+def _emit_buy_data_risk(rt, now, kind: str, data_status: dict, disposition: str,
+                        day_state_persisted=None) -> None:
+    """risk 事件 detail 使用 JSON，watcher 无需猜测自然语言即可组专用卡。"""
+    payload = {
+        "incident": now.isoformat(timespec="seconds"),
+        "candidates": int(data_status.get("requested_count") or 0),
+        "valid": int(data_status.get("valid_count") or 0),
+        "retry_rounds": int(data_status.get("retry_rounds") or 0),
+        "attempts": int(data_status.get("attempts") or 0),
+        "source": data_status.get("source") or "gm.history",
+        "backup": data_status.get("backup") or "not_qualified",
+        "disposition": disposition,
+        "skip_reason": _buy_data_failure_reason(data_status),
+        "missing_count": len(data_status.get("incomplete") or []),
+        "invalid_count": len(data_status.get("invalid") or {}),
+        "day_state_persisted": day_state_persisted,
+    }
+    try:
+        rt.risk(str(now), kind, json.dumps(payload, ensure_ascii=False, allow_nan=False), code="")
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.hooks._emit_buy_data_risk")
+
+
+def _write_buy_data_failure(rt, context, now, data_status: dict, reason: str):
+    """数据仍不完整：写完整零委托产物并尝试保存当日 buy_done，不进执行器。"""
+    try:
+        cash0 = float(rt.gateway(context).get_cash() or 0)
+    except Exception:
+        cash0 = 0.0
+    res = executor._write_fills(
+        str(now.date()), "live", now.strftime("%Y-%m-%d %H:%M:%S"),
+        [], [], cash0, 0.0, dict(executor.DEFAULTS), rt.book_dir,
+        note=reason, spares=[], skip_reason=reason, data_status=data_status)
+    rt.audit({"event": "osc_skip", "reason": reason, "time": str(now),
+              "data_status": data_status})
+    if reason == "fetch_failed":
+        rt.audit({"event": "osc_fetch_fail", "time": str(now),
+                  "error": (data_status.get("errors") or [{}])[-1].get("error", ""),
+                  "data_status": data_status})
+    day_state_persisted = _stamp_after_buy(rt, context, now, res, {})
+    _emit_buy_data_risk(rt, now, "osc_buy_data_failure", data_status,
+                        "zero_orders:" + reason, day_state_persisted=day_state_persisted)
+    return res
 
 
 def _expected_regime_effective_date(requested_date, mode):
@@ -618,24 +915,21 @@ def try_buy(rt, context, now) -> int:
     _board = {c: v.get("board", "") for c, v in _cand.items()}
     _names = {c: (v.get("name") or "") for c, v in _cand.items()}   # 仅用于判定过程显示
     _codes = sorted(_cand)
-    _syms = [rt.code_to_gm(c) for c in _codes]
-    _start = now.strftime("%Y-%m-%d 09:25:00")
-    _end = now.strftime("%Y-%m-%d 10:01:00")
-    try:
-        _df = rt.sdk_call("osc_10am_bars", partial(
-            rt.gm.history, symbol=_syms, frequency="1800s", start_time=_start, end_time=_end,
-            fields="symbol,eob,open,high,low,close,volume,amount",
-            adjust=rt.gm.ADJUST_PREV, df=True))
-    except Exception as _e:
-        rt.log(f"[OSC] 10:00 棒取数失败（fail-closed，当日不下单）: {_e}")
-        rt.audit({"event": "osc_fetch_fail", "error": str(_e)[:200], "time": str(now)})
+    # 决策 now / 窗口 / 频率 / 字段 / 复权方式在本次 try_buy 内固定；绝不交给后续 on_bar 重试。
+    _bars, _data_status = fetch_10am_bars(rt, _codes, now)
+    rt.log(f"[OSC] 10:00 取数: 有效 {len(_bars)}/{len(_codes)} 只，"
+           f"请求 {_data_status['attempts']} 次 / 重试 {_data_status['retry_rounds']} 轮"
+           + (f"（仍缺 {len(_data_status['incomplete'])} 只，零委托）"
+              if _data_status["incomplete"] else ""))
+    _data_reason = _buy_data_failure_reason(_data_status)
+    if _data_reason:
+        _write_buy_data_failure(rt, context, now, _data_status, _data_reason)
         return 0
-    _bars = bars_from_10am_df(_df, _codes, now)
-    rt.log(f"[OSC] 10:00 取数: 拿到 {len(_bars)}/{len(_codes)} 只的 10:00 棒"
-           + (f"（缺 {len(_codes) - len(_bars)} 只，fail-closed 跳过）" if len(_bars) < len(_codes) else ""))
-    if not _bars:
-        rt.audit({"event": "osc_skip", "reason": "no_bars", "time": str(now)})
-        return 0
+    rt.audit({"event": "osc_buy_data", "time": str(now), "data_status": _data_status})
+    if _data_status.get("had_failure"):
+        # 首轮或任一中途重试曾不完整/异常，但最终代码齐全且全部合法 ⇒ 恢复卡。
+        _emit_buy_data_risk(rt, now, "osc_buy_data_recovered", _data_status,
+                            "complete_continue_to_executor")
     _book = rt.book_dir
     # pack_v2（2026-11-26 owner 拍板直投）：B40 日预算 + G8 跳空上限 + Tcombo 温度分层出场。
     # 回滚 = 掘金参数 osc_pack_v2 设 "0"（默认值随之退回旧口径），无需改代码。
@@ -687,18 +981,23 @@ def try_buy(rt, context, now) -> int:
         return 0
 
 
-def _stamp_after_buy(rt, context, now, res, prev_close) -> None:
-    """首轮买侧跑完 → 落盘补单状态及带真实输入证明的 initial gate。
+def _stamp_after_buy(rt, context, now, res, prev_close) -> bool:
+    """登记首轮买侧状态并保存 initial gate，返回 day_state 的真实保存结果。
 
-    存什么：
-      · `fills`      —— 额度账真源（`backfill.committed_notional` 用它算"已占用名义"）
-      · `pending`    —— 未成交买单（撤单对象）
-      · `spares`     —— 顺移候补（executor 落盘的那份）
-      · `done_codes` —— 今日已碰过的票（防重复顺移/追价）
-      · `buy_done`   —— 首轮已执行（**落盘**，防进程重启后重复下单）
-
-    无候补 / 无未成交时也照样落盘 `buy_done` —— 那是"今日首轮已完成"的证据。
+    `buy_done` 会先在内存置位；只有 save_day_state 返回 True 才代表落盘成功。
+    保存失败或登记异常必须留下日志和独立风险事件，既有调用方仍可忽略返回值。
     """
+
+    def _persist_failed(detail):
+        try:
+            rt.log(f"[OSC] ⚠️ 补单状态登记失败（不阻断）: {detail}")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks._stamp_after_buy.log")
+        try:
+            rt.risk(str(now), "osc_day_state_persist_failed", detail, code="")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks._stamp_after_buy.risk")
+
     try:
         _res = res or {}
         _fills = dict(_res)
@@ -730,15 +1029,31 @@ def _stamp_after_buy(rt, context, now, res, prev_close) -> None:
         _STATE["board_gate_blocked_codes"] = set()
         _STATE["board_gate_unproved"] = False
         _STATE["board_gate_persist_failed"] = False
-        save_day_state(rt, str(now.date()))
+    except Exception as _e:
+        _persist_failed(f"day_state 状态登记异常，保存未完成；重启防重无保证: {_e}")
+        return False
+
+    try:
+        persisted = bool(save_day_state(rt, str(now.date())))
+    except Exception as _e:
+        _persist_failed(f"day_state 保存异常；buy_done 仅内存置位，重启防重无保证: {_e}")
+        return False
+    if not persisted:
+        _persist_failed("day_state 保存失败：save_day_state 返回 False；"
+                        "buy_done 仅内存置位，重启防重无保证")
+        return False
+
+    try:
         if _pend:
             rt.log("[OSC] 10:00 未成交 %d 只（%s）→ 等候补轮（%d 只候补、%s 起）" % (
                 len(_pend), "/".join(p["code"] for p in _pend), len(_spares),
                 _hhmm_str(backfill_times(rt)[0]) if backfill_times(rt) else "-"))
         elif _spares:
             rt.log("[OSC] 10:00 首轮全部成交，无需补单（已备候补 %d 只）" % len(_spares))
-    except Exception as _e:
-        rt.log(f"[OSC] ⚠️ 补单状态登记失败（不阻断）: {_e}")
+    except Exception:
+        # 此处状态已经保存成功，后续日志异常不能伪报成落盘失败。
+        _swallow("exec.oversold_gap_confirm.hooks._stamp_after_buy.log")
+    return True
 
 
 def backfill_times(rt) -> list:

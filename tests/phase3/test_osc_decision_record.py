@@ -337,7 +337,8 @@ class TestIndexRegimeBuyGate(unittest.TestCase):
         }
         df = pd.DataFrame([
             {"symbol": "SHSE." + c, "eob": datetime(2026, 10, 26, 10, 0),
-             "low": 10.1, "close": 11.5, "amount": 11.4 * 1000, "volume": 1000}
+             "open": 11.0, "high": 11.8, "low": 10.1, "close": 11.5,
+             "amount": 11.4 * 1000, "volume": 1000}
             for c in codes
         ])
         gw = FakeGateway(cash=1_000_000.0, cancel_status=0, place_status="submitted")

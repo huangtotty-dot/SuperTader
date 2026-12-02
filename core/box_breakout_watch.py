@@ -24,7 +24,6 @@
 """
 from __future__ import annotations
 
-import logging
 import time as _time
 from datetime import datetime
 
@@ -32,8 +31,9 @@ import pandas as _pd
 
 import core.hunter_poll as _hp
 from core.scanners import _box_for, _cons_bars
-
-log = logging.getLogger("box_breakout_watch")
+# 2026-12-02：必须用 config 的 logger（"做T助手"）——独立 getLogger("box_breakout_watch")
+# 只往 root 传播，而本仓只给 "做T助手" 挂了文件 handler ⇒ 线程日志/异常**一条都进不了**日志文件。
+from config import log
 
 DEFAULT_POLL_SEC = 60.0
 _MAX_QUOTE_AGE_PAD = 0.8      # 行情缓存年龄 = 0.8 × 轮询周期（保证每拍取到新值）

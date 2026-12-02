@@ -460,6 +460,20 @@ class TestSchedulerGates(unittest.TestCase):
         self.assertFalse(HP.should_poll(datetime(2026, 10, 12, 12, 0), None), "非交易时段即使没跑过也不跑")
 
 
+def _payload_text(payload):
+    """兼容 text 卡与 interactive 卡：取出可断言的文本。"""
+    c = payload.get("content") or {}
+    if isinstance(c, dict) and c.get("text"):
+        return c["text"]
+    card = payload.get("card") or {}
+    parts = [((card.get("header") or {}).get("title") or {}).get("content", "")]
+    for e in (card.get("elements") or []):
+        t = (e.get("text") or {}).get("content")
+        if t:
+            parts.append(str(t))
+    return "\n".join(p for p in parts if p)
+
+
 class TestBreakoutPush(unittest.TestCase):
     """2026-12-01 owner：「轮询选股猎手 盘中如有股票突破箱体请上报飞书」。
 
@@ -495,8 +509,8 @@ class TestBreakoutPush(unittest.TestCase):
         r = HP.run_and_alert("2026-12-01")
         self.assertTrue(r["pushed"])
         self.assertEqual(len(self.spy.calls), 1, "每轮最多一条")
-        t = self.spy.calls[0]["payload"]["content"]["text"]
-        self.assertIn("刚突破箱体", t)
+        t = _payload_text(self.spy.calls[0]["payload"])
+        self.assertIn("箱体突破", t)
         self.assertIn("600000", t)
         self.assertTrue(self.spy.calls[0]["success_log"], "推送三参必传")
         self.assertTrue(self.spy.calls[0]["error_prefix"])

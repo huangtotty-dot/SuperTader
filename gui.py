@@ -759,6 +759,153 @@ def _xgb_market_breadth():
         return (None, None, None)
 
 
+# 2026-12-02 研究（scripts/experiment/sentiment_volume_relative_20261202.py，
+# 791 个三分项齐全日；量能改为**相对增量**：近 5 日均额 / 前 20 日均额 − 1）：
+# PCA 第一主成分载荷 → 涨跌停 0.368 / 上涨家数 0.329 / 量能 0.302；
+# 前后半段稳定（0.359/0.328/0.314 vs 0.383/0.332/0.286）⇒ 取整数百分比
+# 37% / 33% / 30%（合计 100%）。
+# ⚠️ 这只是"共识温度"的可读性权重，不是预测力权重：各分项与上证未来收益的 IC 很弱
+#    （涨跌停 ≈0、上涨家数 ≈0、量能 +0.07~0.16），面板仍只做温度计。
+_SENT_W_LIMIT = 0.37
+_SENT_W_BREADTH = 0.33
+_SENT_W_VOLUME = 0.30
+_TURNOVER_MEM = {"mtime": None, "val": {}}
+# 2026-12-02：本地指数日线缓存只回溯 800 个交易日（约 2023-08 起），而情绪行从 2023-07-26
+# 开始；为了**历史综合温度也能从第一天算起**，用 TDX 日线 parquet 的 999999/399001 成交额
+# 把量能序列往前补到 2021-08（两边重叠段数值完全一致：实测 2026-10-20/23 均为 7000/8987 亿、
+# 7561/10576 亿）。parquet 271MB、过滤读约 1.2s ⇒ **后台线程构建一次**（按 mtime 记忆），
+# 调用线程只做字典合并（零秒级重算，符合 js_api 铁律）。
+_TURNOVER_TDX = {"mtime": None, "val": {}, "run": False}
+
+
+def _kick_turnover_tdx():
+    try:
+        mt = (BASE / "t_io" / "tdx" / "tdx_daily.parquet").stat().st_mtime
+    except OSError:
+        return
+    if _TURNOVER_TDX["mtime"] == mt and _TURNOVER_TDX["val"]:
+        return
+    if _TURNOVER_TDX["run"]:
+        return
+    _TURNOVER_TDX["run"] = True
+
+    def _bg():
+        try:
+            import pandas as _pd
+            df = _pd.read_parquet(BASE / "t_io" / "tdx" / "tdx_daily.parquet",
+                                  columns=["code", "date", "amount"],
+                                  filters=[("code", "in", ["999999", "399001"])])
+            out = {}
+            for code, date, amt in zip(df["code"].astype(str), df["date"].astype(str),
+                                       df["amount"]):
+                d = str(date)[:10]
+                try:
+                    a = float(amt or 0)
+                except (TypeError, ValueError):
+                    continue
+                if len(d) == 10 and a > 0:
+                    out[d] = out.get(d, 0.0) + a
+            _TURNOVER_TDX.update({"mtime": mt, "val": out})
+        except Exception:
+            pass
+        finally:
+            _TURNOVER_TDX["run"] = False
+    threading.Thread(target=_bg, daemon=True, name="turnover-tdx").start()
+
+
+def _turnover_with_tdx(base):
+    """指数缓存成交额 + TDX 老历史（重叠段以指数缓存为准）。"""
+    try:
+        _kick_turnover_tdx()
+        if _TURNOVER_TDX["val"]:
+            m = dict(_TURNOVER_TDX["val"])
+            m.update(base or {})
+            return m
+    except Exception:
+        pass
+    return base or {}
+
+
+def _market_turnover_daily():
+    """本地指数日线 → {date: 两市成交额(元)}（`index_sh000001` + `index_sz399001`）。
+
+    实测 `sz399001.amount` 与深证综指 `sz399106` 的全市场成交额**相关 1.000、比值 1.00**
+    （399001 的缓存由 provider 回全市场额），两档都更新到今日 ⇒ 零网络即可得两市量能。
+    按 mtime 记忆，读不到返回 {}。
+    """
+    import json as _json
+    fps = [BASE / "t_io" / "cache" / "daily_kline" / "index_sh000001.json",
+           BASE / "t_io" / "cache" / "daily_kline" / "index_sz399001.json"]
+    try:
+        mt = tuple(p.stat().st_mtime for p in fps)
+    except OSError:
+        return {}
+    if _TURNOVER_MEM["mtime"] == mt and _TURNOVER_MEM["val"]:
+        return _turnover_with_tdx(_TURNOVER_MEM["val"])
+    out = {}
+    for p in fps:
+        try:
+            rows = _json.loads(p.read_text(encoding="utf-8")).get("rows") or []
+        except Exception:
+            continue
+        for r in rows:
+            d = str(r.get("date"))[:10]
+            try:
+                a = float(r.get("amount") or 0)
+            except (TypeError, ValueError):
+                continue
+            if len(d) == 10 and a > 0:
+                out[d] = out.get(d, 0.0) + a
+    _TURNOVER_MEM.update({"mtime": mt, "val": out})
+    return _turnover_with_tdx(out)
+
+
+_VOL_REL_S = 0.12          # tanh 尺度：较前 20 日均量 ±12% ⇒ 温度约 76 / 24
+
+
+def _volume_rel_series(turnover):
+    """相对量能：近 5 日均额 / 前 20 日均额 − 1 → {date: x}。
+
+    2026-12-02 owner：量能要看「缩量还是增量」，不看绝对高低。
+    用 5 日/20 日均额（而不是当日/昨日）是为了抹掉单日噪声：
+    实测逐日增量与涨跌停/家数温度相关仅 0.04~0.06、PCA 权重塌到 7%~9%，
+    而本口径相关 0.55/0.33、权重 30%，前后半段稳定。
+    """
+    ds = sorted(turnover)
+    a = [turnover[d] for d in ds]
+    out = {}
+    for i, d in enumerate(ds):
+        if i >= 20:
+            cur5 = sum(a[i - 4:i + 1]) / 5.0
+            prev20 = sum(a[i - 20:i]) / 20.0
+            if prev20 > 0:
+                out[d] = cur5 / prev20 - 1.0
+    return out
+
+
+def _sent_volume_temp(dates, turnover):
+    """量能温度（0~100）：相对量能经 `50 + 50·tanh(x/0.12)` 映射。
+
+    **50 = 与前 20 日均量持平；>50 放量；<50 缩量**（不再用绝对成交额的滚动分位）。
+    在成交额完整交易日序列上算（TDX 补到 2021-08），第一天情绪行就有值。
+    """
+    if not turnover:
+        return [None] * len(dates)
+    rel = _volume_rel_series(turnover)
+    return [None if rel.get(str(d)[:10]) is None
+            else round(50.0 + 50.0 * math.tanh(rel[str(d)[:10]] / _VOL_REL_S), 1)
+            for d in dates]
+
+
+def _sent_volume_rel_pct(dates, turnover):
+    """相对量能原始值（%）：近 5 日均额较前 20 日均额 ±x%（tooltip 用）。"""
+    if not turnover:
+        return [None] * len(dates)
+    rel = _volume_rel_series(turnover)
+    return [None if rel.get(str(d)[:10]) is None
+            else round(rel[str(d)[:10]] * 100.0, 1) for d in dates]
+
+
 def _sent_roll_pct(vals, w=60, min_n=20):
     """滚动分位（**含当日**，窗口 w，最少 min_n 个有效样本）；不足 → None。
 
@@ -3608,6 +3755,25 @@ _PREV_SCORE_CACHE: dict = {}
 _BREAKOUT_LOCK = _scanners._BREAKOUT_LOCK  # 同一锁保护 core.scanners 内的结果缓存
 
 
+def _sector_avg_pct(stocks):
+    """板块内**涨幅有效**成分股的等权平均 → (round(avg, 2) | None, 有效只数)。
+
+    2026-12-01 owner：「选股猎手每个板块的汇总显示平均的涨幅」。
+    只算 `pct_valid` 的票——数据缺失/NaN 在行里被兜成 0，直接平均会把板块涨幅拖向 0。
+    """
+    vals = []
+    for s in stocks or []:
+        if not isinstance(s, dict) or not s.get("pct_valid"):
+            continue
+        try:
+            vals.append(float(s.get("change_pct")))
+        except (TypeError, ValueError):
+            continue
+    if not vals:
+        return None, 0
+    return round(sum(vals) / len(vals), 2), len(vals)
+
+
 def _tier_sector_stocks(stocks, min_members=5):
     """**就地**给一个板块的个股打 龙头/中军/杂毛 —— **按阈值自适应，无固定数量、也不硬凑**。
 
@@ -5364,6 +5530,31 @@ class Api:
                                            + 0.3 * (1.0 - p_zb_ma[j])
                                            + 0.2 * (1.0 - p_dt_ma[j])), 1)
                             if None not in (p_touch_ma[j], p_zb_ma[j], p_dt_ma[j]) else None)
+        # 2026-12-02 owner：综合温度加入「量能」；三分项权重按 PCA 研究定为
+        # 涨跌停 0.37 / 上涨家数 0.32 / 量能 0.32（见 _SENT_W_* 注释）。
+        try:
+            _ratio = []
+            for r in rows:
+                u, n = r.get("up"), r.get("dn")
+                _ratio.append(100.0 * u / (u + n)
+                              if (u is not None and n is not None and (u + n) > 0) else None)
+            _bre = []
+            for j in range(len(_ratio)):
+                seg = [v for v in _ratio[max(0, j - 4):j + 1] if v is not None]
+                _bre.append(round(sum(seg) / len(seg), 1) if len(seg) >= 3 else None)
+            _turn = _market_turnover_daily()
+            _vol = _sent_volume_temp([r["date"] for r in rows], _turn)
+            _vrel = _sent_volume_rel_pct([r["date"] for r in rows], _turn)
+            for j, r in enumerate(rows):
+                r["breadth_temp"] = _bre[j]
+                r["vol_temp"] = _vol[j]
+                r["vol_rel"] = _vrel[j]
+                a, b, c = r.get("sent_ma"), _bre[j], _vol[j]
+                r["comp_temp"] = (round(_SENT_W_LIMIT * a + _SENT_W_BREADTH * b
+                                        + _SENT_W_VOLUME * c, 1)
+                                  if None not in (a, b, c) else None)
+        except Exception:
+            _swallow("gui.load_market_sentiment.composite")
         # ── 5 日斜率（2026-11-19 owner：「斜率陡 → 时间持续不长？」）───────────────
         # 口径：slope5 = (sent_ma[t] − sent_ma[t−5]) / 5（点/日），与曲线同为 5 日均值口径。
         # 研究（2023-07-26~2026-11-19，783 行，见 doc/solutions/2026-11-19_情绪温度斜率判词.md）：
@@ -5756,10 +5947,11 @@ class Api:
         return _clean(out)
 
     def _sent_comp_for_dates(self, dates):
-        """综合温度 = 0.5×涨停/跌停温度(5日均) + 0.5×上涨家数占比(5日均)，按日期对齐。
+        """综合温度（按日期对齐）：0.37×涨跌停温度 + 0.32×上涨家数温度 + 0.32×量能温度。
 
-        数据源与「市场情绪」面板完全同源（`load_market_sentiment`，两段合并 + breadth 合并）；
-        缺失日期给 None（前端断线，不插值）。
+        分项与权重在 `load_market_sentiment` 里统一算好（`comp_temp`），
+        这里只做日期对齐；缺失日期给 None（前端断线，不插值）。
+        权重依据：`scripts/experiment/sentiment_composite_weights_20261202.py`（PCA 共识）。
         """
         if not dates:
             return []
@@ -5767,20 +5959,8 @@ class Api:
             rows = (self.load_market_sentiment(1200) or {}).get("series") or []
         except Exception:
             return [None] * len(dates)
-        ratio = []
-        for r in rows:
-            u, n = r.get("up"), r.get("dn")
-            ratio.append((u / (u + n) * 100) if (u is not None and n is not None and (u + n) > 0) else None)
-        bre = []
-        for i in range(len(ratio)):
-            w = [v for v in ratio[max(0, i - 4):i + 1] if v is not None]
-            bre.append(sum(w) / len(w) if len(w) >= 3 else None)
-        comp = {}
-        for i, r in enumerate(rows):
-            sv = r.get("sent_ma")
-            if sv is None or bre[i] is None:
-                continue
-            comp[str(r.get("date"))[:10]] = round(0.5 * float(sv) + 0.5 * bre[i], 1)
+        comp = {str(r.get("date"))[:10]: r.get("comp_temp")
+                for r in rows if r.get("comp_temp") is not None}
         return [comp.get(str(d0)[:10]) for d0 in dates]
 
     def load_sector_box_table(self):
@@ -11444,6 +11624,13 @@ class Api:
                         # 「D5×N」计数 ⇒ 展开个股后看不到明细，表尾却在解释 D5/D6/D9。
                         # 只取当前 category 对应该 code 的概念；行概念用于空映射时的安全回退。
                         _con_live = "|".join(category_concepts.get(category, {}).get(code) or [])
+                        # 2026-12-01：板块「平均涨幅」用——区分「真 0%」与「数据缺失兜成的 0」
+                        _raw_pct = d.get("涨跌幅")
+                        _pct_ok = str(_raw_pct) not in ("nan", "None", "")
+                        try:
+                            _pct = round(float(_raw_pct), 2) if _pct_ok else 0.0
+                        except (TypeError, ValueError):
+                            _pct, _pct_ok = 0.0, False
                         stocks.append({
                             "name": d.get("名称", ""), "code": code,
                             "dims": self._score_dims(sm),
@@ -11451,7 +11638,7 @@ class Api:
                             "concepts": [c.strip() for c in str(
                                 _con_live or d.get("概念板块", "")).split("|") if c.strip()],
                             "score": total, "d5": d5, "d6": d6, "d9": d9,
-                            "change_pct": round(float(d.get("涨跌幅", 0) or 0), 2) if str(d.get("涨跌幅")) not in ("nan", "None", "") else 0.0,
+                            "change_pct": _pct, "pct_valid": _pct_ok,
                             "limit_up": int(float(d.get("涨停", 0) or 0)) if str(d.get("涨停")) not in ("nan", "None", "") else 0,
                             # 成交额：**已在 df_pool 里**（零额外取数），仅供板块内分层用
                             "amount": (float(d.get("成交额", 0) or 0)
@@ -11538,6 +11725,10 @@ class Api:
                 cat = row.get("板块", "")
                 ht = heat_trends.get(cat, {})
                 row["股票数"] = len(sector_stocks.get(cat, []))
+                # 2026-12-01 owner：板块汇总显示「平均涨幅」（等权、只用涨幅有效的票）
+                _avg_pct, _pct_n = _sector_avg_pct(sector_stocks.get(cat, []))
+                row["平均涨幅"] = _avg_pct
+                row["涨幅样本"] = _pct_n
                 row["热度"] = ht.get("heat")
                 trend_str = (ht.get("trend") or "")
                 if ht.get("heat") is not None and ht.get("prev_heat") is not None:
@@ -14179,6 +14370,8 @@ class Api:
                     "热度": s.get("热度分"),
                     "趋势": s.get("趋势", ""),
                     "前三强": "",
+                    # 历史视图没有实时价 ⇒ 不伪造平均涨幅（前端显示 —）
+                    "平均涨幅": None, "涨幅样本": 0,
                 })
             # 板块→成分股（精确 category/concept 配对，非实时价）。
             # 不再用 sector/全概念文本模糊匹配：那会把一只股票误塞进多个不相干板块。

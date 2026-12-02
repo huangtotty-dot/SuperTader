@@ -1,6 +1,29 @@
 {
-  "updated_at": "2026-12-01 10:00:06",
-  "open": {},
+  "updated_at": "2026-12-02 14:50:02",
+  "open": {
+    "603633": {
+      "entry_date": "2026-12-02",
+      "entry_price": 6.09,
+      "qty": 16300,
+      "dev20": -0.020534,
+      "gap": 0.07017543859649122,
+      "board": "机器人",
+      "temp": 71.3,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "600071": {
+      "entry_date": "2026-12-02",
+      "entry_price": 14.58,
+      "qty": 200,
+      "dev20": -0.002891,
+      "gap": 0.03748231966053739,
+      "board": "机器人",
+      "temp": 71.3,
+      "days_held": 0,
+      "last_check_date": null
+    }
+  },
   "closed": {
     "301373": {
       "entry_date": "2026-10-14",

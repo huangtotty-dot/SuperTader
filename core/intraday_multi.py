@@ -38,7 +38,18 @@ _INDICES = (
     ("sh000688", "科创50"),
     ("sz399006", "创业板指"),
     ("sh000852", "中证1000"),      # 2026-11-29 owner：加中证1000（小盘广度更敏感）
+    # 2026-12-02 owner：「界面中还是没有发现全A指数和平均股价」⇒ 直接进默认标的表
+    ("sh880003", "A股平均股价"),
+    ("sh880008", "全A指数"),
 )
+
+# 2026-12-02 owner：「多日分时支持显示A股平均股价 以及全A指数」。
+#   · sh880003 A股平均股价：东财 secid 47.800005（trends2 近 5 天 1min，含今日实时）；
+#     更早历史走通达信本地 vipdoc/sh/minline/sh880003.lc1（客户端下载盘后数据即更新）。
+#   · sh880008 全A指数：同花顺「同花顺全A(沪深京)」48_883957（1min ~46 天；线上 502 时
+#     退 5min ~200 天）；更早历史走通达信 sh880008.lc1（与等权全A日收益相关 0.999）。
+# 两个都是**合成/板块标的**，腾讯/新浪/掘金/tushare 均无对应分钟源。
+_SPECIAL = ("sh880003", "sh880008")
 
 _HIST_TTL = 600.0
 _TODAY_TTL = 3.0
@@ -90,9 +101,9 @@ def _parse_hist_df(df):
 
 
 # ---------------- 本地沉淀库 ----------------
-def _store_save(code, date, pts):
+def _store_save(code, date, pts, min_pts=30):
     """今日分时落盘（30s 节流；原子替换）。"""
-    if not code or not date or not pts or len(pts) < 30:
+    if not code or not date or not pts or len(pts) < int(min_pts):
         return
     now = _time.time()
     if now - float(_save_ts.get(code) or 0.0) < _SAVE_MIN_GAP:
@@ -210,6 +221,353 @@ def _from_sina(code):
         return _parse_hist_df(df) if df is not None and len(df) else {}
     except Exception:
         return {}
+
+
+# ---------------- A股平均股价（东财 trends2；含今日实时） ----------------
+_EM_AVG_HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
+_EM_AVG_URL = ("/api/qt/stock/trends2/get?secid=47.800005"
+               "&fields1=f1,f2,f3,f4,f5,f6,f7,f8"
+               "&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays={n}&iscr=0")
+_em_avg_cache = {"ts": 0.0, "data": {}}
+_EM_AVG_TTL = 10.0          # 今日 tail 依赖它：10s 级已足够“实时”，再短会反复拉 86KB
+
+
+def _from_em_avg(ndays: int = 5) -> dict:
+    """东财 trends2 → {date: pts}（近 ndays 天 1 分钟，含今日盘中）。失败回旧缓存。"""
+    now = _time.time()
+    if _em_avg_cache["data"] and (now - float(_em_avg_cache["ts"] or 0.0)) < _EM_AVG_TTL:
+        return _em_avg_cache["data"]
+    try:
+        from core.market_data.http_pool import pooled_get
+        raw = pooled_get("push2his.eastmoney.com", _EM_AVG_URL.format(n=int(ndays)),
+                         8.0, _EM_AVG_HEADERS, encoding="utf-8")
+        rows = ((json.loads(raw) or {}).get("data") or {}).get("trends") or []
+        per_day = {}
+        for row in rows:
+            try:
+                parts = str(row).split(",")
+                ts = parts[0]
+                day, hhmm = ts[:10], ts[11:16]
+                price = float(parts[2])
+                amt = float(parts[6] or 0)
+            except (IndexError, ValueError):
+                continue
+            per_day.setdefault(day, []).append((hhmm, price, amt))
+        out = {d: _norm_pts(v) for d, v in per_day.items()}
+        out = {d: p for d, p in out.items() if p}
+        if out:
+            _em_avg_cache.update({"ts": now, "data": out})
+        return out or _em_avg_cache["data"]
+    except Exception:
+        return _em_avg_cache["data"]
+
+
+# ---------------- 全A指数（同花顺 48_883957） ----------------
+_THS_HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://q.10jqka.com.cn/"}
+_THS_ALL_TIME = "/v6/time/48_883957/last.js"
+_ths_all_cache = {"ts": 0.0, "data": {}}
+_THS_ALL_TTL = 600.0        # 历史 K 线盘中不变，10 分钟足够
+_ths_today_cache = {"ts": 0.0, "date": "", "pts": []}
+_THS_TODAY_TTL = 3.0
+
+
+def _jsonp(raw):
+    import re
+    m = re.search(r"\((.*)\)\s*;?\s*$", raw or "", re.S)
+    try:
+        return json.loads(m.group(1)) if m else None
+    except Exception:
+        return None
+
+
+def _parse_ths_line(obj) -> dict:
+    """同花顺 line/*/all.js → {date: pts}。priceFactor=1000；volumn 为元/条。"""
+    try:
+        pf = float(obj.get("priceFactor") or 1000) or 1000.0
+        prices = str(obj.get("price") or "").split(",")
+        amts = str(obj.get("volumn") or "").split(",")
+        dates = str(obj.get("dates") or "").split(",")
+        years = []
+        for y, n in (obj.get("sortYear") or []):
+            try:
+                years.extend([int(y)] * int(n))
+            except (TypeError, ValueError):
+                continue
+        start_year = int(str(obj.get("start") or "")[:4] or 0)
+        per_day = {}
+        for i, ds in enumerate(dates):
+            ds = str(ds).strip()
+            if len(ds) < 8:
+                continue
+            try:
+                y = years[i] if i < len(years) else start_year
+                if y <= 0:
+                    continue
+                mm, dd, hh, mi = ds[0:2], ds[2:4], ds[4:6], ds[6:8]
+                price = float(prices[i]) / pf
+                amt = float(amts[i] or 0)
+            except (IndexError, ValueError):
+                continue
+            per_day.setdefault(f"{y:04d}-{mm}-{dd}", []).append((f"{hh}{mi}", price, amt))
+        # 不在解析层卡"每天 ≥30 点"：交给 `_kick_hist._clean` 统一判（5min 源 48 点/天）
+        return {d: _norm_pts(v) for d, v in per_day.items() if v}
+    except Exception:
+        return {}
+
+
+def _from_ths_all(days: int = 50) -> dict:
+    """同花顺全A分钟历史：1min（~46 天）优先，502/空 ⇒ 5min（~200 天）。"""
+    now = _time.time()
+    if _ths_all_cache["data"] and (now - float(_ths_all_cache["ts"] or 0.0)) < _THS_ALL_TTL:
+        return _ths_all_cache["data"]
+    out = {}
+    for typ in ("61", "31"):
+        try:
+            from core.market_data.http_pool import pooled_get
+            raw = pooled_get("d.10jqka.com.cn", f"/v6/line/48_883957/{typ}/all.js",
+                             10.0, _THS_HDR, encoding="utf-8")
+            obj = _jsonp(raw)
+            if isinstance(obj, dict):
+                part = _parse_ths_line(obj)
+                if part:
+                    out = part
+                    break
+        except Exception:
+            continue
+    if out:
+        _ths_all_cache.update({"ts": now, "data": out})
+    return out or _ths_all_cache["data"]
+
+
+def _from_ths_all_today():
+    """同花顺全A 今日分时（`time/last.js`）→ (date, pts)。
+
+    data 字段是 `时间,价,累计成交额,均价,累计量`；这里把**累计额差分成每分钟额**。
+    """
+    now = _time.time()
+    if _ths_today_cache["pts"] and (now - float(_ths_today_cache["ts"] or 0.0)) < _THS_TODAY_TTL:
+        return _ths_today_cache["date"], _ths_today_cache["pts"]
+    try:
+        from core.market_data.http_pool import pooled_get
+        raw = pooled_get("d.10jqka.com.cn", _THS_ALL_TIME, 5.0, _THS_HDR, encoding="utf-8")
+        d = _jsonp(raw) or {}
+        o = (d.get(list(d)[0]) if d else {}) or {}
+        day = str(o.get("date") or "")
+        day = f"{day[:4]}-{day[4:6]}-{day[6:8]}" if len(day) >= 8 else ""
+        rows, prev_amt = [], 0.0
+        for seg in str(o.get("data") or "").split(";"):
+            parts = str(seg).split(",")
+            if len(parts) < 3:
+                continue
+            try:
+                hhmm, price, cum = parts[0], float(parts[1]), float(parts[2])
+            except ValueError:
+                continue
+            amt = max(0.0, cum - prev_amt)
+            prev_amt = cum
+            rows.append((hhmm, price, amt))
+        pts = _norm_pts(rows)
+        if pts:
+            # 2026-12-02 实报：早盘 time/last.js 的 `date` 已滚到"今天"，但 data 仍是
+            # **上一交易日全天**（240 点、末点 15:00）⇒ 会被当成今日画成一条走完的线。
+            # 判据：末点时间晚于"此刻"超过 5 分钟 ⇒ 日期字段不可信，判无今日数据。
+            try:
+                _now_hhm = int(datetime.now().strftime("%H%M"))
+                if int(pts[-1][0]) > _now_hhm + 5:
+                    return "", []
+            except Exception:
+                pass
+            _ths_today_cache.update({"ts": now, "date": day, "pts": pts})
+            return day, pts
+    except Exception:
+        pass
+    return _ths_today_cache["date"], _ths_today_cache["pts"]
+
+
+# ---------------- A股平均股价：自采全市场均价（2026-12-02） ----------------
+# 东财 47.800005（push2his）在盘中经常被风控整段断连 ⇒ 「A股平均股价」一条线一整天不动
+# （owner 实报）。改为**自己算**：
+#   · 每分钟取一次全市场腾讯快照（`quote_bus.get_market_snapshot`，分块直取、不写共享档），
+#     均价 = 有价股票等权平均；成交额 = 全部成交额之和（与 TDX 880003 的额口径一致）；
+#   · 历史分时仍来自 通达信 880003.lc1 / 东财 / 沉淀库，但**按日缩放到我们的日均价**
+#     （本地日线全池收盘均值），保证"昨天收盘 → 今天第 1 分钟"不跳档。
+_AVG_UNIVERSE = {"date": "", "codes": []}
+_AVG_LIVE = {"date": "", "pts": {}, "cum_prev": 0.0, "ts": 0.0, "run": False}
+_AVG_SAMPLE_SEC = 55.0
+_avg_lock = _threading.Lock()
+_AVG_TS_PREFIX = ("60", "68", "00", "30", "92")
+
+
+def _avg_is_a(code: str) -> bool:
+    c = str(code)
+    return (len(c) == 6 and c.isdigit()
+            and (c[:2] in _AVG_TS_PREFIX or c.startswith(("43", "83", "87", "88"))))
+
+
+def _avg_in_session(now) -> bool:
+    if now.weekday() >= 5:
+        return False
+    t = now.hour * 100 + now.minute
+    return (930 <= t <= 1130) or (1300 <= t <= 1500)
+
+
+def _avg_universe() -> list:
+    """全 A 代码表（本地日线缓存目录 = 当前维护的全池；按日缓存）。"""
+    day = _time.strftime("%Y-%m-%d")
+    with _avg_lock:
+        if _AVG_UNIVERSE["date"] == day and _AVG_UNIVERSE["codes"]:
+            return list(_AVG_UNIVERSE["codes"])
+    try:
+        d = os.path.join(_ROOT, "t_io", "cache", "daily_kline")
+        codes = [n[:-5] for n in os.listdir(d)
+                 if n.endswith(".json") and not n.startswith("index_") and _avg_is_a(n[:-5])]
+    except Exception:
+        codes = []
+    with _avg_lock:
+        _AVG_UNIVERSE.update({"date": day, "codes": codes})
+    return list(codes)
+
+
+def _avg_from_snaps(snaps) -> tuple:
+    """腾讯快照 → (等权均价, 全市场成交额_万元, 同口径昨收均价)。
+
+    均价只算**当日有成交**的票（`vol_hand>0`）——停牌/退市票快照里仍是旧价，
+    混进来会把均价拉低（实测 878 只陈旧档均价 11.4，全量均值 23.1 vs 活跃口径 25.3，
+    与通达信 880003 的 24.85 更接近）。开盘前尚无成交（全 0）⇒ 退回全部有价票。
+    第三项 = 同一批票的 `pre_close` 均值：用来把今日点位锚到历史序列的昨收水平
+    （我们口径与通达信/东财的"平均股价"有约 7% 的系统差，不锚会在日界跳一档）。
+    有效样本 <1000 视为取数失败。
+    """
+    prices, traded, bases, amt = [], [], [], 0.0
+    for d in (snaps or {}).values():
+        try:
+            p = float(d.get("price") or 0)
+        except (TypeError, ValueError):
+            p = 0.0
+        try:
+            pc = float(d.get("pre_close") or 0)
+        except (TypeError, ValueError):
+            pc = 0.0
+        if p > 0:
+            prices.append(p)
+            try:
+                if float(d.get("vol_hand") or 0) > 0:
+                    traded.append(p)
+                    if pc > 0:
+                        bases.append(pc)
+            except (TypeError, ValueError):
+                pass
+        try:
+            amt += float(d.get("amount_wan") or 0)
+        except (TypeError, ValueError):
+            pass
+    use, use_base = traded, bases
+    if len(traded) < 1000:              # 开盘前（全 0 成交）⇒ 退回全部有价票
+        use = prices
+        use_base = [float(d.get("pre_close") or 0) for d in (snaps or {}).values()
+                    if float(d.get("price") or 0) > 0]
+        use_base = [x for x in use_base if x > 0]
+    if len(use) < 1000:
+        return None, 0.0, 0.0
+    base = (sum(use_base) / len(use_base)) if use_base else 0.0
+    return sum(use) / len(use), amt, base
+
+
+_AVG_ANCHOR = {"date": "", "close": 0.0}
+
+
+def _avg_prev_hist_close() -> float:
+    """历史序列**最后一个交易日**的收盘价（当天只算一次）。
+
+    来源：通达信 880003.lc1 / 沉淀库（取日期最新者）。用来把今日自采点位锚到
+    历史序列的昨收水平——两边"平均股价"的股票池定义不同（我们全 A 活跃口径 vs
+    通达信口径），不锚会在日界出现一档跳变。
+    """
+    day = _time.strftime("%Y-%m-%d")
+    if _AVG_ANCHOR["date"] == day:
+        return float(_AVG_ANCHOR["close"] or 0.0)
+    best_d, best_px = "", 0.0
+    try:
+        for d, pts in (_from_tdx("sh880003", 5) or {}).items():
+            if d < day and pts:
+                px = float(pts[-1][1]) / 1000.0
+                if d > best_d and px > 0:
+                    best_d, best_px = d, px
+    except Exception:
+        pass
+    try:
+        for d, pts in (_store_load("sh880003") or {}).items():
+            if d < day and pts and len(pts) >= 5:
+                px = float(pts[-1][1]) / 1000.0
+                if d > best_d and px > 0:
+                    best_d, best_px = d, px
+    except Exception:
+        pass
+    _AVG_ANCHOR.update({"date": day, "close": best_px})
+    return best_px
+
+
+def _kick_avg_sample() -> None:
+    """后台单飞采一枪（每分钟一次）。"""
+    with _avg_lock:
+        if _AVG_LIVE["run"]:
+            return
+        _AVG_LIVE["run"] = True
+
+    def _bg():
+        try:
+            from core.market_data.quote_bus import get_market_snapshot
+            snaps = get_market_snapshot(_avg_universe(), chunk_size=600)
+            mean, cum, base_px = _avg_from_snaps(snaps)
+            if mean is None:
+                return
+            # 锚到历史序列昨收（消除两套"平均股价"股票池定义约 7% 的系统差）
+            _anc = _avg_prev_hist_close()
+            if _anc > 0 and base_px > 0:
+                mean = mean * (_anc / base_px)
+            now = datetime.now()
+            day = now.strftime("%Y-%m-%d")
+            hhm = int(now.strftime("%H%M"))
+            with _avg_lock:
+                if _AVG_LIVE["date"] != day:
+                    _AVG_LIVE.update({"date": day, "pts": {}, "cum_prev": 0.0})
+                amt = max(0.0, cum - float(_AVG_LIVE["cum_prev"] or 0.0))
+                _AVG_LIVE["pts"][hhm] = [mean, amt]
+                _AVG_LIVE["cum_prev"] = cum
+                _AVG_LIVE["ts"] = _time.time()
+                pts = [[k, int(round(v[0] * 1000)), int(round(v[1]))]
+                       for k, v in sorted(_AVG_LIVE["pts"].items())]
+            # 自采均价从开盘就开始攒 ⇒ 门槛放宽到 5 点（进程中途重启也少丢一段）
+            _store_save("sh880003", day, pts, min_pts=5)
+        except Exception:
+            pass
+        finally:
+            with _avg_lock:
+                _AVG_LIVE["run"] = False
+    _threading.Thread(target=_bg, daemon=True, name="im-avg-price").start()
+
+
+def _avg_live_today():
+    """今日 A股平均股价分时 → (date, pts)。采样过期且盘中 ⇒ 踢一枪后台采样。"""
+    now = datetime.now()
+    day = now.strftime("%Y-%m-%d")
+    with _avg_lock:
+        pts = dict(_AVG_LIVE["pts"]) if _AVG_LIVE["date"] == day else {}
+        stale = (_time.time() - float(_AVG_LIVE["ts"] or 0.0)) > _AVG_SAMPLE_SEC
+    if stale and _avg_in_session(now):
+        _kick_avg_sample()
+    if pts:
+        return day, [[int(k), int(round(v[0] * 1000)), int(round(v[1]))]
+                     for k, v in sorted(pts.items())]
+    # 进程重启 / 采样尚未满 30 点：用沉淀库里的今日分时兜底
+    raw = _store_load("sh880003").get(day) or []
+    return day, raw
+
+
+_SPECIAL_HIST = {
+    "sh880003": lambda days: _from_em_avg(5),
+    "sh880008": lambda days: _from_ths_all(days),
+}
 
 
 _ts = {"pro": None, "dead": False, "ts": 0.0}
@@ -367,6 +725,21 @@ def _fetch_hist(code, days):
     """合并：沉淀库 + 通达信 + GM(短) + tushare + 新浪(短) → ({date: pts}, src_days)。"""
     merged = {}
     src_days = {}
+    # 2026-12-02：合成标的（A股平均股价 / 全A指数）走专属源，不碰 GM/tushare/新浪
+    _special = _SPECIAL_HIST.get(code)
+    if _special is not None:
+        try:
+            today_s = _time.strftime("%Y-%m-%d")
+            merged.update(_hist_disk_load(code, days) or {})
+            merged.update(_store_load(code))
+            merged.update(_from_tdx(code, days))
+            merged.update(_special(days) or {})
+            merged = {d: p for d, p in merged.items() if d < today_s and p}
+            if merged:
+                _hist_disk_save(code, len(merged), merged)
+            return merged, {"special": len(merged)}
+        except Exception:
+            return {}, {}
     # 盘缓存优先（同一交易日、深度够）⇒ 秒回；否则从它作为基底继续补
     _disk = _hist_disk_load(code, days)
     if _disk:
@@ -557,18 +930,147 @@ def _ma5_flag_calc(code, price=None):
     return out
 
 
+# ---------------- 实时末点（2026-12-02：「多日分时要支持实时显示」） ----------------
+# 分钟线源最快也是 1 分钟一个新点。这里用**秒级快照**刷新"今日最后一个点"的价格：
+#   · 指数/个股：腾讯批量快照（quote_bus 出网腿；4 个指数一次请求）
+#   · sh880008：同花顺 realhead（48_883957，字段 "10"=现价）
+#   · sh880003：用自己的全市场均价采样器最新值（约 1 分钟一更新）
+# js_api 只读内存；取数在后台单飞线程。
+_LIVE = {"ts": 0.0, "px": {}}
+_live_run = {"run": False}
+_LIVE_TTL = 2.0
+
+
+def _kick_live(codes) -> None:
+    if _live_run["run"]:
+        return
+    _live_run["run"] = True
+
+    def _bg():
+        try:
+            px = {}
+            normal = [c for c in (codes or []) if c not in ("sh880003", "sh880008")]
+            if normal:
+                try:
+                    from core.market_data.quote_bus import get_market_snapshot
+                    # ⚠️ 快照返回的键是**裸 6 位**（`snapshot_auction` 去掉了 sh/sz 前缀），
+                    # 而这里的展示码带前缀 ⇒ 必须按裸码回查、再以请求码落到 px。
+                    snaps = get_market_snapshot(normal, chunk_size=600) or {}
+                    for req in normal:
+                        base = req[2:] if req[:2].lower() in ("sh", "sz", "bj") else req
+                        d = snaps.get(base) or snaps.get(str(base).upper()) or {}
+                        try:
+                            p = float(d.get("price") or 0)
+                        except (TypeError, ValueError):
+                            p = 0.0
+                        if p > 0:
+                            px[req] = p
+                except Exception:
+                    pass
+            if "sh880008" in (codes or []):
+                try:
+                    from core.market_data.http_pool import pooled_get
+                    raw = pooled_get("d.10jqka.com.cn", "/v6/realhead/48_883957/last.js",
+                                     4.0, _THS_HDR, encoding="utf-8")
+                    # realhead 的载荷是 {"items": {"10": 现价, ...}}（不是按代码分组）
+                    o = (_jsonp(raw) or {}).get("items") or {}
+                    p = float(o.get("10") or 0)
+                    if p > 0:
+                        px["sh880008"] = p
+                except Exception:
+                    pass
+            if "sh880003" in (codes or []):
+                with _avg_lock:
+                    pts = _AVG_LIVE.get("pts") or {}
+                    if pts:
+                        px["sh880003"] = float(sorted(pts.items())[-1][1][0])
+            with _lock:
+                _LIVE["px"].update(px)
+                _LIVE["ts"] = _time.time()
+        except Exception:
+            pass
+        finally:
+            _live_run["run"] = False
+    _threading.Thread(target=_bg, daemon=True, name="im-live-px").start()
+
+
+def _hm_ord(hh: int) -> int:
+    """HHMM → 自 09:30 起的交易分钟序号（午休不计）；非法值返回 0。"""
+    try:
+        h, m = int(hh) // 100, int(hh) % 100
+    except (TypeError, ValueError):
+        return 0
+    base = (h - 9) * 60 + m - 30
+    if h >= 13:
+        base -= 90
+    return base
+
+
 def _fetch_today(code):
+    # 2026-12-02：两个合成标的的今日 tail（腾讯/新浪无对应代码）
+    if code == "sh880003":
+        # 2026-12-02：改用**自采全市场均价**（东财 push2his 盘中常被风控 ⇒ 整条线不动）
+        return _avg_live_today()
+    if code == "sh880008":
+        return _from_ths_all_today()
+    best_day, best_pts = None, []
     try:
         from core.market_data.tencent_provider import TencentProvider
         df = TencentProvider().index_minute(code)
-        if df is None or not len(df):
-            return None, []
-        _t = df["time"].astype(str)
-        day = str(_t.iloc[-1])[:10] if len(_t) else ""
-        rows = list(zip(_t.str[11:16].tolist(), df["close"].tolist(), df["amount"].tolist()))
-        return day, _norm_pts(rows)
+        if df is not None and len(df):
+            _t = df["time"].astype(str)
+            day = str(_t.iloc[-1])[:10] if len(_t) else ""
+            rows = list(zip(_t.str[11:16].tolist(), df["close"].tolist(), df["amount"].tolist()))
+            best_day, best_pts = day, _norm_pts(rows)
     except Exception:
-        return None, []
+        pass
+    # 2026-12-02 实报「其它指数一直不更新」：腾讯 minute/query 偶发整段只剩一根占位
+    # （09:30 那根，且开盘前就带未来时间）、或盘中停更几分钟 ⇒ 用新浪 1min 兜底择优。
+    _now = datetime.now()
+    try:
+        if best_pts and _hm_ord(int(best_pts[-1][0])) > _hm_ord(int(_now.strftime("%H%M"))) + 5:
+            best_day, best_pts = None, []        # 未来时间点 ⇒ 占位/昨日数据，不算今日
+    except Exception:
+        pass
+    _stale = False
+    try:
+        _stale = _avg_in_session(_now) and best_pts and (
+            _hm_ord(int(_now.strftime("%H%M"))) - _hm_ord(int(best_pts[-1][0])) > 4)
+    except Exception:
+        _stale = False
+    if len(best_pts) <= 2 or _stale:
+        try:
+            from core.market_data import sina_index
+            sdf = sina_index.fetch_index_minutes(code, scale=1, datalen=300)
+            if sdf is not None and len(sdf):
+                per = _parse_hist_df(sdf)
+                _today = datetime.now().strftime("%Y-%m-%d")
+                spts = per.get(_today) or []
+                if len(spts) > len(best_pts):
+                    best_day, best_pts = _today, spts
+        except Exception:
+            pass
+    # 腾讯 mkline m1（含未收盘根；与"个股分钟实时源"同一条腿）
+    try:
+        if _avg_in_session(_now) and len(best_pts) <= 2:
+            from core.market_data.tencent_provider import minute_kline
+            mdf = minute_kline(code, "m1", 600)
+            if mdf is not None and len(mdf):
+                t = (_parse_hist_df(mdf) or {}).get(_now.strftime("%Y-%m-%d")) or []
+                if len(t) > len(best_pts):
+                    best_day, best_pts = _now.strftime("%Y-%m-%d"), t
+    except Exception:
+        pass
+    # 最后兜底：掘金 60s 指数分钟（仅盘中且前两个源仍不够时；GM 有限流窗，别在盘前打）
+    try:
+        if _avg_in_session(_now) and len(best_pts) <= 2:
+            _today = _now.strftime("%Y-%m-%d")
+            g = (_from_gm(code, 2) or {}).get(_today) or []
+            if len(g) > len(best_pts):
+                best_day, best_pts = _today, g
+    except Exception:
+        pass
+    return best_day, best_pts
 
 
 # ---------------- 后台刷新 ----------------
@@ -582,7 +1084,9 @@ def _kick_hist(code, days):
             today_s = _time.strftime("%Y-%m-%d")
 
             def _clean(m):
-                return {d: p for d, p in (m or {}).items() if d < today_s and len(p) >= 100}
+                # 2026-12-02：门槛 100 → 30 —— 全A 的 1min 源 502 时会退 5min（48 点/天），
+                # 不放松会把整天下掉；1min 源（~241 点）不受影响。
+                return {d: p for d, p in (m or {}).items() if d < today_s and len(p) >= 30}
 
             # 阶段 1（2026-11-27 提速）：先发布**本地**（沉淀库 + 通达信 lc1，毫秒级），
             # 让 100 天视图立刻有一版；阶段 2 网络全量到达再覆盖（sig 变化 ⇒ 前端自动刷新）。
@@ -693,13 +1197,20 @@ def get_cached(days=5, hist_sig=None, codes=None, labels=None, depths=None):
     else:
         _pairs = list(_INDICES)
     now = _time.time()
+    # 实时末点：秒级快照（背景单飞）；js_api 只读内存
+    with _lock:
+        _live_px_map = dict(_LIVE.get("px") or {})
+        _live_ts = float(_LIVE.get("ts") or 0.0)
+    if _pairs and (now - _live_ts) > _LIVE_TTL:
+        _kick_live([c for c, _ in _pairs])
     items, warming = {}, False
     for code, name in _pairs:
         with _lock:
             h = _hist.get(code)
             t = _today.get(code)
+        # 2026-12-02：深度要求同步 +1（展示 days 天 + 1 天昨日基准）
         h_ok = (bool(h) and (now - float(h.get("ts") or 0.0)) < _HIST_TTL
-                and int(h.get("want") or 0) >= days)
+                and int(h.get("want") or 0) >= days + 1)
         if not h_ok:
             warming = True
             _kick_hist(code, days + 1)
@@ -707,7 +1218,10 @@ def get_cached(days=5, hist_sig=None, codes=None, labels=None, depths=None):
         if not t_ok:
             _kick_today(code)
         hist_days = (h or {}).get("days") or {}
-        dates = sorted(hist_days)[-days:]
+        # 2026-12-02：**多发一天基准日**。只显示 days 天时（尤其 days=1），最后一天
+        # 若没有前一日，"量能 vs 昨日同分钟"就整段为空（owner 实报）。
+        # 前端只画最近 days 天，但 prevIdx 建在全量 all 上 ⇒ 多带一天即可拿到基准。
+        dates = sorted(hist_days)[-(days + 1):]
         sig = (h or {}).get("sig") or ""
         # 前端报"当前本地深度"：不足 ⇒ 必须重发（2026-11-27 实报：100 天只有 1 个点，
         # 就是 sig 看起来一致而前端其实已清空 _imHist）
@@ -743,8 +1257,11 @@ def get_cached(days=5, hist_sig=None, codes=None, labels=None, depths=None):
             "today_date": today_date,
             "today": _ds_pts(t_pts, _dsf),
             "as_of": as_of,
+            # 2026-12-02：实时末点价（前端把"今日最后一个点"的价换成它，做到秒级动）
+            "live_px": _live_px_map.get(code),
             "dmas": dmas,
-            "avail_days": len(dates) + (1 if t_pts else 0),
+            # 展示深度：多带的那一天是基准日，不算进"可用天数"
+            "avail_days": min(len(dates) + (1 if t_pts else 0), days),
             "src_days": (h or {}).get("src") or {},
         }
     return {"items": items, "days": days, "max_days": _MAX_DAYS, "warming": warming}

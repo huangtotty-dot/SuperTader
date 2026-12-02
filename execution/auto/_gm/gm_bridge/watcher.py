@@ -378,6 +378,54 @@ def _ensure_singleton():
         _swallow("exec.gm_bridge.watcher._ensure_singleton")  # 原静默吞点：计数化（P1-6 三批），行为等价
 
 
+# ── OSC 买侧数据链专用卡 ──
+def _push_osc_buy_data(rec: dict) -> bool:
+    """OSC 数据故障/恢复专用分支；同一 incident 成功推送一次，失败允许重试。
+
+    去重键显式包含 kind：同一时点的 failure 与 recovered 是不同事件，绝不互相吞掉。
+    沿用 `_should_push` / `_mark_pushed` 的“发送成功才标记”语义。
+    """
+    kind = str(rec.get("kind") or "")
+    try:
+        payload = json.loads(rec.get("detail") or "{}")
+        if not isinstance(payload, dict):
+            payload = {}
+    except (TypeError, ValueError):
+        payload = {}
+    incident = str(payload.get("incident") or rec.get("time") or "")
+    dedup_key = f"osc_buy_data|{kind}|{incident}"
+    if not _should_push(kind, dedup_key):
+        return False
+    failed = kind == "osc_buy_data_failure"
+    title = ("🚨 OSC买侧数据故障｜掘金模拟盘" if failed
+             else "✅ OSC买侧数据恢复｜掘金模拟盘")
+    reason = str(payload.get("skip_reason") or "unknown")
+    if failed:
+        persisted = payload.get("day_state_persisted")
+        if persisted is True:
+            persist_text = "day_state 保存成功"
+        elif persisted is False:
+            persist_text = "day_state 保存失败；重启防重无保证，需人工核查"
+        else:
+            persist_text = "day_state 保存结果未确认，需人工核查"
+        disposition = f"零委托（{reason}）；{persist_text}"
+    else:
+        disposition = "数据完整，继续既有买侧筛选/执行"
+    content = (
+        f"候选数：{payload.get('candidates', '?')}\n"
+        f"有效数：{payload.get('valid', '?')}\n"
+        f"重试次数：{payload.get('retry_rounds', 0)} 轮"
+        f"（GM 请求 {payload.get('attempts', '?')} 次）\n"
+        f"来源：{payload.get('source', 'gm.history')}"
+        f"｜备用源：{payload.get('backup', 'not_qualified')}\n"
+        f"最终处置：{disposition}"
+    )
+    if not _push(title, content, "red" if failed else "green"):
+        return False
+    _mark_pushed(kind, dedup_key)
+    return True
+
+
 # ── 事件处理 ──
 def handle_event(rec: dict):
     event = rec.get("event", "")
@@ -414,6 +462,8 @@ def handle_event(rec: dict):
 
     elif event == "risk":
         kind = rec.get("kind", "")
+        if kind in ("osc_buy_data_failure", "osc_buy_data_recovered"):
+            return _push_osc_buy_data(rec)
         if kind == "kill_switch":
             _push(f"🛑 KILL_SWITCH — {label}", rec.get("detail", ""), "red")
         elif kind in ("position_limit", "floor_protection"):

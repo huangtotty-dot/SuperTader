@@ -48,6 +48,20 @@ _SILENT_TAKEOVER_HM = "09:31"   # 同日此时间之后重启 ⇒ 首拍静默�
 _thread = None
 
 
+def _break_alert_enabled() -> bool:
+    """炸板提示开关（2026-12-02 owner：「炸板不需要提醒」）。
+
+    默认 **关闭**；需要时在 `config.json` 的 `feishu.notify_on_limitup_break` 设 true。
+    涨停快照/新封播报不受本开关影响。
+    """
+    try:
+        from config import load_runtime_config
+        f = (load_runtime_config() or {}).get("feishu") or {}
+        return bool(f.get("notify_on_limitup_break", False))
+    except Exception:
+        return False
+
+
 def _in_window(now: datetime) -> bool:
     """只在工作日 09:20~15:05 轮询（集合竞价起；收盘后池子不再变，推了也没意义）。"""
     if now.weekday() >= 5:
@@ -227,29 +241,31 @@ def _tick(now: datetime | None = None) -> list:
         # 盘中重启：静默接管，不重推整池
         _save_state(d, codes, pushed=codes, opened=opened, pending_absent={}, names=names)
         return []
-    # ── 炸板：连续 2 拍不在池 ⇒ 推一次（同一只当天最多一条）──
-    for c in list(pending):
-        if c in codes:
-            pending.pop(c, None)
-    suspects = []
-    # 候选 = 「上一拍还在、这一拍消失」∪「已经在 pending 里继续缺席」
-    #   ⚠️ 不能只看 prev−codes：第一拍缺席后 state.codes 已写成空池，第二拍就再也数不到它
-    #      （单测 test_zhaban_single_after_two_ticks 抓的）。
-    for c in sorted((prev - codes) | set(pending)):
-        if c in opened:
-            continue
-        pending[c] = int(pending.get(c, 0)) + 1
-        if pending[c] >= 2:
-            suspects.append(c)
-    if suspects:
-        items = [{"code": c, "name": names.get(c, c)} for c in suspects]
-        ok_open = send_feishu_payload(_build_open_card(items, now),
-                                      success_log=f"✅ 涨停炸板已推送: {suspects}",
-                                      error_prefix="涨停炸板推送")
-        if ok_open:
-            opened |= set(suspects)
-            for c in suspects:
+    # ── 炸板：连续 2 拍不在池 ⇒ 推一次（同一只当天最多一条）
+    # 2026-12-02 owner：「炸板不需要提醒」⇒ **默认关闭**（config 可开回）。
+    if _break_alert_enabled():
+        for c in list(pending):
+            if c in codes:
                 pending.pop(c, None)
+        suspects = []
+        # 候选 = 「上一拍还在、这一拍消失」∪「已经在 pending 里继续缺席」
+        #   ⚠️ 不能只看 prev−codes：第一拍缺席后 state.codes 已写成空池，第二拍就再也数不到它
+        #      （单测 test_zhaban_single_after_two_ticks 抓的）。
+        for c in sorted((prev - codes) | set(pending)):
+            if c in opened:
+                continue
+            pending[c] = int(pending.get(c, 0)) + 1
+            if pending[c] >= 2:
+                suspects.append(c)
+        if suspects:
+            items = [{"code": c, "name": names.get(c, c)} for c in suspects]
+            ok_open = send_feishu_payload(_build_open_card(items, now),
+                                          success_log=f"✅ 涨停炸板已推送: {suspects}",
+                                          error_prefix="涨停炸板推送")
+            if ok_open:
+                opened |= set(suspects)
+                for c in suspects:
+                    pending.pop(c, None)
     new_items = [x for x in pool if x["code"] not in pushed]
     if not new_items:
         _save_state(d, codes, pushed=pushed, opened=opened,
@@ -285,6 +301,7 @@ def _start_limitup_alert_watch() -> None:
             return
         _thread = _threading.Thread(target=_loop, daemon=True, name="limitup-alert-watch")
         _thread.start()
-        log.info(f"⚡ 涨停快报: 已启动（全市场，{_POLL_SEC}s 一拍；同一只一天只报一次，炸板单独一条）")
+        log.info(f"⚡ 涨停快报: 已启动（全市场，{_POLL_SEC}s 一拍；同一只一天只报一次；"
+                 f"炸板提示{'开' if _break_alert_enabled() else '关'}）")
     except Exception as e:
         log.warning(f"⚠️ 涨停快报启动失败（不阻断主循环）: {str(e)[:160]}")

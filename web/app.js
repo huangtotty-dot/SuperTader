@@ -4210,11 +4210,24 @@ function _sentSeriesWithLive(base) {
        现在同一天就**并入最后一行**：只补 up/dn/flat（宽度实时值），
        并把 `breadth_live` 标出来（temp 图的 📡 语义不受影响）。 */
     const merged = base.slice();
+    // 2026-12-02：综合温度新增量能分项后，盘中今天这一行必须能算出三分项：
+    //   ① sent_ma 用盘中实时折算值；② breadth_temp 置空 ⇒ 前端按实时 up/dn 重算 5 日均值；
+    //   ③ 量能盘中只有部分成交额（直接用会把"今天"永远算成缩量）⇒ **沿用上一完成日**。
+    const _prevVol = (last.vol_temp != null) ? last.vol_temp
+      : (base.length > 1 ? (base[base.length - 2] || {}).vol_temp : null);
+    const _prevVr = (last.vol_rel != null) ? last.vol_rel
+      : (base.length > 1 ? (base[base.length - 2] || {}).vol_rel : null);
     merged[merged.length - 1] = {
       ...last,
+      sent: (lv.sent == null ? last.sent : lv.sent),
+      sent_ma: (lv.sent_ma == null ? last.sent_ma : lv.sent_ma),
       up: (lv.up == null ? last.up : lv.up),
       dn: (lv.dn == null ? last.dn : lv.dn),
       flat: (lv.flat == null ? last.flat : lv.flat),
+      breadth_temp: null,
+      vol_temp: _prevVol,
+      vol_rel: _prevVr,
+      comp_temp: null,
       breadth_live: (lv.up != null || lv.dn != null),
       provisional: !!lv.intraday,
     };
@@ -4231,6 +4244,9 @@ function _sentSeriesWithLive(base) {
     up: (lv.up == null ? null : lv.up),
     dn: (lv.dn == null ? null : lv.dn),
     flat: (lv.flat == null ? null : lv.flat),
+    // 2026-12-02：量能沿用最近完成日（盘中部分成交额不能直接当全日量）
+    vol_temp: (last.vol_temp == null ? null : last.vol_temp),
+    vol_rel: (last.vol_rel == null ? null : last.vol_rel),
     breadth_live: (lv.up != null || lv.dn != null),
     intraday: true,
     provisional: !!lv.intraday,      // false = 收盘后读到的已定型数（只是日频档还没落）
@@ -4676,10 +4692,15 @@ function _renderSentComposite(series, d) {
   if (!el) return;
   const dates = series.map(x => String(x.date).slice(5));
   const t1 = series.map(x => (x.sent_ma == null ? null : x.sent_ma));
-  const t2 = _sentBreadthRatioMa5(series);
+  const _bdFallback = _sentBreadthRatioMa5(series);
+  const t2 = series.map((x, i) => (x.breadth_temp == null ? _bdFallback[i] : x.breadth_temp));
+  const t3 = series.map(x => (x.vol_temp == null ? null : x.vol_temp));
+  /* 2026-12-02 owner：综合温度加入量能；权重 = PCA 研究结论 0.37/0.32/0.32。
+     后端已按同一权重给 `comp_temp`，优先用它（两处口径不会漂）；缺字段时本地兜底算。 */
   const comp = series.map((x, i) => {
-    if (t1[i] == null || t2[i] == null) return null;
-    return +(((t1[i] + t2[i]) / 2).toFixed(1));
+    if (x.comp_temp != null) return x.comp_temp;
+    if (t1[i] == null || t2[i] == null || t3[i] == null) return null;
+    return +((0.37 * t1[i] + 0.33 * t2[i] + 0.30 * t3[i]).toFixed(1));
   });
   const _last = comp.length ? comp[comp.length - 1] : null;
   const sig = `C|${series.length}|${series[0] && series[0].date}|${d && d.end}|${_last}`;
@@ -4727,11 +4748,14 @@ function _renderSentComposite(series, d) {
         if (!x) return "";
         const c = comp[i];
         const bd = sentBand(c);
+        const _vr = series[i] ? series[i].vol_rel : null;
         return `<div style="font-weight:bold;margin-bottom:3px">${esc(x.date)}</div>`
           + `综合温度 <b style="color:${bd.color}">${c == null ? "—" : c.toFixed(1)}（${c == null ? "—" : bd.name}）</b>`
           + `<br>① 涨停/跌停温度 <b>${t1[i] == null ? "—" : t1[i].toFixed(1)}</b>`
           + ` · ② 涨跌家数温度 <b>${t2[i] == null ? "—" : t2[i].toFixed(1)}</b>`
-          + `<br><span style="color:#8b949e">综合 = 0.5×① + 0.5×②（都是 5 日均值），只做温度计</span>`;
+          + ` · ③ 量能温度 <b>${t3[i] == null ? "—" : t3[i].toFixed(1)}</b>`
+          + (_vr == null ? "" : `（较前20日均量 ${_vr >= 0 ? "+" : ""}${_vr.toFixed(1)}%）`)
+          + `<br><span style="color:#8b949e">综合 = 0.37×① + 0.33×② + 0.30×③（分项均为 5 日均值；权重按 PCA 共识），只做温度计</span>`;
       },
     },
     xAxis: {
@@ -4745,7 +4769,7 @@ function _renderSentComposite(series, d) {
       axisLabel: { color: "#8b949e", fontSize: 9 },
       splitLine: { lineStyle: { color: "rgba(139,148,158,.2)" } } },
     series: [
-      { name: "综合温度(1:1)", type: "line", data: comp, symbol: "none",
+      { name: "综合温度(涨跌停+家数+量能)", type: "line", data: comp, symbol: "none",
         connectNulls: false, z: 5, lineStyle: { width: 2.6 },
         markArea: { silent: true, z: 1, data: SENT_BANDS.map(b =>
           _area(b.lo, b.hi, b.fill, b.color, b.name)) },
@@ -4772,6 +4796,9 @@ function _renderSentComposite(series, d) {
       { name: "② 涨跌家数温度", type: "line", data: t2, symbol: "none",
         connectNulls: false, z: 3,
         lineStyle: { width: 1, color: "rgba(88,166,255,.65)", type: "dashed" } },
+      { name: "③ 量能温度", type: "line", data: t3, symbol: "none",
+        connectNulls: false, z: 3,
+        lineStyle: { width: 1, color: "rgba(240,136,62,.70)", type: "dashed" } },
     ],
     visualMap: {
       type: "piecewise", show: false, seriesIndex: 0, dimension: 1,
@@ -13956,6 +13983,18 @@ function renderHunter(h) {
           ${d5Hits > 0 ? ` · <b class="up">D5×${d5Hits}</b>` : ""}
           ${d6Hits > 0 ? ` · <b class="warn">D6×${d6Hits}</b>` : ""}
           · 涨停 <b>${r["涨停数"]||0}</b>
+          ${(() => {
+            // 2026-12-01 owner：「每个板块的汇总显示平均的涨幅」。
+            // 后端按**涨幅有效**的成分股等权平均下发（缺数据的票不参与，避免被 0 拖低）；
+            // 历史视图没有实时价 ⇒ 显示 —，不伪造 0.00%。
+            const _avg = r["平均涨幅"];
+            if (_avg == null || isNaN(Number(_avg))) {
+              return ' · <span class="cell-dim" title="板块内涨幅有效成分股的等权平均（扫描时快照；历史视图无实时价）">均涨 —</span>';
+            }
+            const v = Number(_avg);
+            const cls = v > 0.005 ? "up" : v < -0.005 ? "down" : "cell-dim";
+            return ` · <span class="${cls}" title="板块内 ${Number(r["涨幅样本"] || 0)} 只涨幅有效成分股的等权平均（扫描时快照）">均涨 <b>${v >= 0 ? "+" : ""}${v.toFixed(2)}%</b></span>`;
+          })()}
         </div>
         <div class="hunter-dims" title="本板块最突出的 D 维度（按贡献总分降序；悬停看命中只数与占比）">
           ${dimChips || (_hasAnyDims
@@ -15318,12 +15357,15 @@ function startLivePoll() {
      历史只在指纹变化时下发一次（hist_sig 握手），5s 轮询实际只过今日 ~240 个点。
    数据契约见 core/intraday_multi.py（hhm=分钟右端, px1000=价×1000, amt_wan=万元）。 */
 const IM_INDICES = [["sh000001", "上证指数"], ["sh000688", "科创50"],
-                    ["sz399006", "创业板指"], ["sh000852", "中证1000"]];
+                    ["sz399006", "创业板指"], ["sh000852", "中证1000"],
+                    // 2026-12-02 owner：「界面中还是没有发现全A指数和平均股价」⇒ 默认就展示
+                    ["sh880003", "A股平均股价"], ["sh880008", "全A指数"]];
 // 2026-11-29 owner：「指数名字换一种醒目的颜色」⇒ 每个指数一个高对比色，标题加粗放大
 const IM_COLORS = { sh000001: "#f0b90b", sh000688: "#bc8cff",
-                    sz399006: "#ff7b72", sh000852: "#2dd4bf" };
-const INTRADAY_POLL_MS = 5000;
-let intradayDays = 5;
+                    sz399006: "#ff7b72", sh000852: "#2dd4bf",
+                    sh880003: "#79c0ff", sh880008: "#ffa657" };
+const INTRADAY_POLL_MS = 3000;   // 2026-12-02：「支持实时显示」⇒ 5s → 3s（配合后端 live_px 秒级末点）
+let intradayDays = 1;   // 2026-12-02 owner：「默认显示当日分时」（原来默认 5 天）
 // 2026-11-25 owner：「价格纵轴必须是具体点数，用涨幅是本质错误」⇒ 纵轴=点数；
 // 按日归一**只作用于量能副图**（每天按自身最大累计差铺满，单日形态最清楚）。
 let _imNorm = true;
@@ -15337,6 +15379,9 @@ const _imCharts = {};
 // 当前窗口展示哪些标的：默认三大指数；K 线窗点「📈 多日分时」= 该股一张
 let _imCodes = IM_INDICES.map(([c]) => c);
 let _imLabels = Object.fromEntries(IM_INDICES.map(([c, n]) => [c, n]));
+// 2026-12-02 owner：「换成 tab，点击不同 tab 查看不同指数，全屏显示一只」——
+// 只渲染当前选中的这一张 pane；其余标的的数据照常拉取（切 tab 秒开）。
+let _imActive = _imCodes[0] || "";
 /* 2026-11-29 owner：「多日分时提供品种叠加，可选择股票和指数对比」。
    叠加线画在**第 1 格**（上证/个股那一格），纵轴用"当日涨跌幅%"独立的右轴，
    这样不同价位/不同品种也能直接对读形态与强弱。 */
@@ -15346,6 +15391,10 @@ const IM_INDEX_ALIAS = {
   "创业板指": "sz399006", "创业板": "sz399006", "中证1000": "sh000852",
   "沪深300": "sh000300", "中证500": "sh000905", "中证A500": "sh000510",
   "深证成指": "sz399001", "中证全指": "sh000985",
+  // 2026-12-02 owner：「多日分时支持显示A股平均股价 以及全A指数」
+  // 880003/880008 是通达信板块指数码；6 位裸码默认会被当北交所，故这里先按别名拦下。
+  "平均股价": "sh880003", "A股平均股价": "sh880003", "880003": "sh880003",
+  "全A": "sh880008", "全A指数": "sh880008", "同花顺全A": "sh880008", "880008": "sh880008",
 };
 let _imOverlays = [];
 try {
@@ -15405,28 +15454,41 @@ async function imAddOverlay() {
       name = hit.name || text;
     } catch (e) { toast("搜索失败：" + (e && e.message ? e.message : e), "warn"); return; }
   }
-  if (_imOverlays.some(x => x.code === code)) { if (inp) inp.value = ""; return; }
-  if (_imOverlays.length >= 5) { toast("最多叠加 5 条", "warn"); return; }
-  _imOverlays.push({ code, name, color: IM_OVERLAY_COLORS[_imOverlays.length % 5] });
-  _imSaveOverlays();
   if (inp) inp.value = "";
+  _imPushOverlay(code, name);
+}
+
+/* 叠加一条（供输入框与「＋平均股价 / ＋全A」预设按钮共用）。 */
+function _imPushOverlay(code, name) {
+  if (!code) return;
+  if (_imOverlays.some(x => x.code === code)) { toast("已在叠加里", "warn"); return; }
+  if (_imOverlays.length >= 5) { toast("最多叠加 5 条", "warn"); return; }
+  _imOverlays.push({ code, name: name || code, color: IM_OVERLAY_COLORS[_imOverlays.length % 5] });
+  _imSaveOverlays();
   _imRenderOverlayChips();
   drawIntradayMulti();
+}
+
+/* 2026-12-02 owner：「打开多日分时没有发现（平均股价/全A）」⇒ 一键叠加预设标的。 */
+function imAddOverlayPreset(code, name) {
+  _imPushOverlay(code, name);
 }
 
 /* 动态生成 pane（代码变了就重建容器；旧的 ECharts 实例一并 dispose） */
 function _imEnsurePanes() {
   const wrap = document.getElementById("imPanes");
-  if (!wrap) return;
-  const sig = _imCodes.join(",");
-  if (wrap.dataset.sig === sig) return;
+  if (!wrap || !_imCodes.length) return;
+  if (!_imActive || !_imCodes.includes(_imActive)) _imActive = _imCodes[0];
+  // 只建当前 tab 的一张 pane（占满高度）；切 tab 时重建。
+  if (wrap.dataset.sig === _imActive) return;
   Object.values(_imCharts).forEach(c => { try { c.dispose(); } catch (e) { } });
   Object.keys(_imCharts).forEach(k => { delete _imCharts[k]; });
-  wrap.dataset.sig = sig;
-  wrap.innerHTML = _imCodes.map(c => `<div class="im-pane">
+  wrap.dataset.sig = _imActive;
+  const c = _imActive;
+  wrap.innerHTML = `<div class="im-pane">
       <div class="im-head" id="imHead_${c}"></div>
       <div id="imChart_${c}" class="im-chart"></div>
-    </div>`).join("");
+    </div>`;
 }
 
 function _imStopLoop() {
@@ -15471,6 +15533,7 @@ function _openIntradayForChartImpl() {
     : (code.startsWith("4") || code.startsWith("8") || code.startsWith("92")) ? "bj" : "sz";
   const full = mkt + code;
   _imCodes = [full];
+  _imActive = full;
   _imLabels = { [full]: stockChartName || code };
   _imHist = {}; _imHistSig = {}; _imData = {};
   const t = document.getElementById("intradayWinTitle");
@@ -15486,10 +15549,13 @@ function _openIntradayForChartImpl() {
 /* 回到三大指数模式（标题/按钮恢复；若当前是个股，点开浮层时用这个复位） */
 function _imResetToIndices() {
   _imCodes = IM_INDICES.map(([c]) => c);
+  _imActive = _imCodes[0] || "";
   _imLabels = Object.fromEntries(IM_INDICES.map(([c, n]) => [c, n]));
   _imHist = {}; _imHistSig = {}; _imData = {};
+  _imRenderTabs();
   const t = document.getElementById("intradayWinTitle");
-  if (t && t.firstElementChild) t.firstElementChild.textContent = "📈 多日分时 · 上证 / 科创50 / 创业板指 / 中证1000";
+  if (t && t.firstElementChild) t.firstElementChild.textContent =
+    "📈 多日分时 · 上证 / 科创50 / 创业板指 / 中证1000 / 平均股价 / 全A";
   const det = document.getElementById("intradayDetachBtn");
   if (det) det.style.display = "";
 }
@@ -15502,7 +15568,38 @@ function toggleIntradayNorm() {
 }
 
 function _imRerender() {
-  _imCodes.forEach(c => { _renderImPane(c, _imLabels[c] || c); });
+  _imEnsurePanes();
+  if (_imActive) _renderImPane(_imActive, _imLabels[_imActive] || _imActive);
+}
+
+/* tab 条：每个标的 (含 K 线窗进来的个股) 一个按钮；点击切换全屏查看。 */
+function _imRenderTabs() {
+  const el = document.getElementById("imTabs");
+  if (!el) return;
+  const _sig = _imCodes.join(",") + "|" + _imActive + "|"
+    + _imCodes.map(c => _imLabels[c] || c).join(",");
+  if (el.dataset.sig === _sig) return;      // 5s 轮询每拍都调；内容没变别重建 DOM（防闪烁）
+  el.dataset.sig = _sig;
+  el.innerHTML = _imCodes.map(c => {
+    const nm = _imLabels[c] || c;
+    return `<button class="mini-btn${c === _imActive ? " primary" : ""}"`
+      + ` onclick="imSetTab('${esc(c)}')" title="查看 ${esc(nm)}">${esc(nm)}</button>`;
+  }).join("");
+}
+
+function imSetTab(code) {
+  if (!_imCodes.includes(code) || code === _imActive) return;
+  _imActive = code;
+  _imEnsurePanes();
+  _imRenderTabs();
+  const nm = _imLabels[code] || code;
+  _ensureEcharts().catch(() => { }).then(() => {
+    _renderImPane(code, nm);
+    setTimeout(() => {
+      const inst = _imCharts[code];
+      if (inst) { try { inst.resize(); } catch (e) { } }
+    }, 60);
+  });
 }
 
 function setIntradayDays(d) {
@@ -15519,6 +15616,7 @@ async function openIntradayWin() {
   if (!win) return;
   win.style.display = "flex";
   _imEnsurePanes();
+  _imRenderTabs();
   _bindHeaderDrag(win, document.getElementById("intradayWinTitle"), null, true);
   _imSetDaysBtn();
   // ⚠️ 独立窗口（?mode=intraday）不跑 init()，图库是按需注入的 ⇒ 这里必须显式等它。
@@ -15754,7 +15852,8 @@ async function drawIntradayMulti() {
         + ` hist=${_imCodes.map(c => ((r.items[c] || {}).hist || []).length).join("/")}`
         + ` warm=${r.warming ? 1 : 0}` + short;
     }
-    _imCodes.forEach(c => { _renderImPane(c, _imLabels[c] || c); });
+    _imRenderTabs();
+    if (_imActive) _renderImPane(_imActive, _imLabels[_imActive] || _imActive);
     _imRenderOverlayChips();
     // 历史未就绪（warming 或 pane 还没有历史）⇒ 0.8s 快速轮询
     try {
@@ -15775,10 +15874,11 @@ async function drawIntradayMulti() {
 
 /* 组装一张 pane 的数据：把「历史 days 天 + 今日 live」连成一条 x 轴 */
 function _imBuildSeries(code) {
-  // 不含今天。后端已剔除残日（<100 条原始分钟）；**长区间会按 2/3 分钟合桶**（~81 点/天），
+  // 不含今天。后端已剔除残日（<30 条原始分钟；5min 源 48 点/天也算有效）；**长区间会按 2/3 分钟合桶**（~81 点/天），
   // 这里绝不能再按 100 点过滤，否则 100 天视图所有历史日都会被滤掉（2026-11-27 实报）。
   const hist = (_imHist[code] || []).filter(d => (d.pts || []).length >= 20).slice();
   const it = _imData[code] || {};
+  const _livePx = Number(it.live_px) || 0;   // 2026-12-02：秒级实时末点价
   const all = hist.map(d => ({ date: d.date, pts: d.pts, live: false }));
   if (it.today && it.today.length && it.today_date) {
     all.push({ date: it.today_date, pts: it.today, live: true });
@@ -15794,7 +15894,7 @@ function _imBuildSeries(code) {
      ② 量能改成**相对昨日同分钟的 %**，并做 5 点平滑（原先是绝对亿元，跨日尺度差太大、
         1min 噪声又把一天的形状糊成一团）；黄线 = 该 % 的 20 点均线（趋势）。 */
   const xs = [], px = [], pct = [], pn = [], amt = [], diffP = [], vn = [], ma5 = [],
-    pma = [], hm = [], dates = [];
+    pma = [], hm = [], dates = [], bases = [];
   const dayStart = [];
   let idx = 0;
   shown.forEach(d => {
@@ -15811,23 +15911,33 @@ function _imBuildSeries(code) {
        零轴上方红面积 = 到此刻为止**比昨天多成交**的累计量，下方绿面积 = 少成交；
        一天的"越走越放量/越走越缩量"直接由面积形状读出来（参考图那种驼峰就是它），
        比"逐分钟差值的百分比"稳得多（后者被单分钟噪声主导）。黄线 = 该累计额的 10 点均线。 */
+    // 2026-12-02：「多日分时支持实时显示」——今日最后一个点的**价格**换成秒级快照价，
+    // 分钟线源还没出新点时，线尾也会动（量额保持不变，不影响量能对比）。
+    let _pts = d.pts || [];
+    if (d.live && _livePx > 0 && _pts.length) {
+      _pts = _pts.slice();
+      const _lp = _pts[_pts.length - 1].slice();
+      _lp[1] = Math.round(_livePx * 1000);
+      _pts[_pts.length - 1] = _lp;
+    }
     // 当日价格区间（按日归一：每天铺满纵轴 −1..1）
-    const _pxs = (d.pts || []).map(p => p[1] / 1000);
+    const _pxs = _pts.map(p => p[1] / 1000);
     // 价格平滑线（2026-11-25 owner：「黄色线=做完平滑的线，能看到趋势」）：10 点均线，每日重置
     const _pmaDay = [];
     const _dmin = _pxs.length ? Math.min(..._pxs) : 0;
     const _dmax = _pxs.length ? Math.max(..._pxs) : 0;
     let cum = 0, hasPrev = false;
     const dayCum = [];
-    (d.pts || []).forEach(p => {
+    _pts.forEach(p => {
       const hh = p[0], price = p[1] / 1000, a = p[2];   // a=万元
       const base = prevClose || price;
       const pc = base > 0 ? (price / base - 1) * 100 : 0;
       const pv = prevMap[hh];
       if (pv != null) { hasPrev = true; cum += (a - pv) / 1e4; }   // 亿元
       xs.push(idx); px.push(price); pct.push(+pc.toFixed(3)); amt.push(a / 1e4);
+      bases.push(prevClose && prevClose > 0 ? prevClose : null);
       pn.push(_dmax > _dmin ? +(((price - _dmin) / (_dmax - _dmin)) * 2 - 1).toFixed(4) : 0);
-      _pmaDay.push(price);
+      _pmaDay.push(+pc.toFixed(3));   // 平滑线也按涨跌幅%算（与主图同轴）
       dayCum.push(hasPrev ? +cum.toFixed(2) : null);
       hm.push(hh); dates.push(d.date);
       idx++;
@@ -15853,7 +15963,7 @@ function _imBuildSeries(code) {
   const prevD = prevIdx[lastD.date];
   const sum = d => (d && d.pts ? d.pts.reduce((s, p) => s + (p[2] || 0), 0) / 1e4 : 0);
   return {
-    xs, px, pct, pn, pma, amt, diffP, vn, ma5, hm, dates, dayStart,
+    xs, px, pct, pn, pma, amt, diffP, vn, ma5, hm, dates, dayStart, bases,
     dates0: shown.map(d => d.date),
     lastDate: lastD.date, lastAmt: sum(lastD), prevDate: prevD ? prevD.date : "",
     prevAmt: sum(prevD), live: !!lastD.live,
@@ -15907,7 +16017,8 @@ function _renderImPane(code, name) {
   /* 叠加品种：按"当日涨跌幅%"（与主图 pct 同口径）画在第 1 格的独立右轴。
      对齐方式用 (date, hhmm) 键匹配，缺分钟即 null（不插值）。 */
   const _ovSeries = [], _ovVals = [];
-  if (code === _imCodes[0] && _imOverlays.length) {
+  // 2026-12-02 tab 化后只有当前一张 pane ⇒ 叠加线画在当前 tab 上
+  if (_imOverlays.length) {
     const _keys = S.dates.map((d, i) => d + ":" + S.hm[i]);
     _imOverlays.forEach(o => {
       const OS = _imBuildSeries(o.code);
@@ -15967,12 +16078,20 @@ function _renderImPane(code, name) {
   const _dmArr = i0 => _dmCarry(i0);
   const _dm5 = _dmArr(0), _dm13 = _dmArr(1), _dm21 = _dmArr(2), _dm34 = _dmArr(3),
     _dm55 = _dmArr(4);
+  // 2026-12-02 owner：「纵轴显示涨幅百分比」——日均线也换算成"相对各自昨收的 %"，
+  // 否则点位(3000+)和涨幅(±3%)无法同轴。
+  const _pctOfDm = arr => arr.map((v, i) => (v == null || !(S.bases[i] > 0) ? null
+    : +(((v / S.bases[i]) - 1) * 100).toFixed(3)));
+  const _dm5p = _pctOfDm(_dm5), _dm13p = _pctOfDm(_dm13), _dm21p = _pctOfDm(_dm21),
+    _dm34p = _pctOfDm(_dm34), _dm55p = _pctOfDm(_dm55);
   const posData = volBase.map(v => (v == null || v <= 0 ? 0 : +v.toFixed(_vPrec)));
   const negData = volBase.map(v => (v == null || v >= 0 ? 0 : +v.toFixed(_vPrec)));
-  // 价格纵轴 = **具体点数**（owner：指数就该给点数）；只留 4% 余量把纵轴拉满（越发陡）
-  const _pMin = Math.min(...S.px);
-  const _pMax = Math.max(...S.px);
-  const _pPad = Math.max((_pMax - _pMin) * 0.04, _pMax * 0.0005, 0.01);
+  // 价格纵轴 = **当日涨跌幅%（0 = 昨收）**；只留 6% 余量把纵轴拉满（越发陡）
+  const _pctAll = S.pct.concat(_dm5p, _dm13p, _dm21p, _dm34p, _dm55p)
+    .filter(v => v != null && isFinite(v));
+  const _pMin = _pctAll.length ? Math.min(..._pctAll) : -0.5;
+  const _pMax = _pctAll.length ? Math.max(..._pctAll) : 0.5;
+  const _pPad = Math.max((_pMax - _pMin) * 0.06, 0.05);
   // 量能纵轴（绝对亿元，用于关归一模式）
   const _vMax = Math.max(10, ...S.diffP.map(v => (v == null ? 0 : Math.abs(v))));
   const _vLim = +(_vMax * 1.05).toFixed(0);
@@ -15980,9 +16099,11 @@ function _renderImPane(code, name) {
   inst.setOption({
     backgroundColor: "transparent",
     animation: false,
+    // 2026-12-02：默认 6 张 pane 后每格变矮 ⇒ 主图 56%→52%、量能 21%→27%，
+    // 保证"与昨日对比的成交额"仍有可读高度。
     grid: [
-      { left: 52, right: 62, top: 6, height: "56%" },
-      { left: 52, right: 62, top: "69%", height: "21%" },
+      { left: 52, right: 62, top: 6, height: "52%" },
+      { left: 52, right: 62, top: "61%", height: "28%" },
     ],
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     tooltip: {
@@ -16043,9 +16164,9 @@ function _renderImPane(code, name) {
     yAxis: [
       { type: "value", gridIndex: 0, position: "right",
         min: +(_pMin - _pPad).toFixed(2), max: +(_pMax + _pPad).toFixed(2),
-        name: "点数", nameTextStyle: { color: "#8b949e", fontSize: 9 },
+        name: "涨跌幅%", nameTextStyle: { color: "#8b949e", fontSize: 9 },
         axisLabel: { color: "#8b949e", fontSize: 9,
-                     formatter: v => (v >= 1000 ? v.toFixed(0) : v.toFixed(2)) },
+                     formatter: v => (v > 0 ? "+" : "") + Number(v).toFixed(2) + "%" },
         splitLine: { lineStyle: { color: "rgba(139,148,158,.15)" } } },
       _imNorm
         ? { type: "value", gridIndex: 1, position: "right", min: -1.05, max: 1.05, splitNumber: 2,
@@ -16063,37 +16184,47 @@ function _renderImPane(code, name) {
       { type: "inside", xAxisIndex: [0, 1], filterMode: "none" },
     ],
     series: [
-      { name: "分时", type: "line", data: S.px, xAxisIndex: 0, yAxisIndex: 0,
-        sampling: "lttb", z: 2,
-        symbol: "none", showSymbol: false, lineStyle: { width: 0.9, color: "#9aa4af" },
-        markLine: sepLines.length ? {
+      // 2026-12-02 owner：「纵轴显示涨幅百分比」+「0 轴线请画出来」
+      // 白线加粗压在日MA之上（趋势线仍最上）；data 改成当日涨跌幅%。
+      { name: "分时", type: "line", data: S.pct, xAxisIndex: 0, yAxisIndex: 0,
+        sampling: "lttb", z: 5,
+        symbol: "none", showSymbol: false,
+        lineStyle: { width: 1.6, color: "#f0f6fc", shadowBlur: 2,
+                     shadowColor: "rgba(240,246,252,.25)" },
+        markLine: {
           silent: true, symbol: "none",
           lineStyle: { color: "rgba(139,148,158,.45)", type: "dashed", width: 1 },
-          label: { show: false }, data: sepLines,
-        } : undefined },
+          label: { show: false },
+          data: sepLines.concat([{
+            yAxis: 0,
+            lineStyle: { color: "rgba(230,237,243,.55)", type: "solid", width: 1 },
+            label: { show: true, formatter: "0%", position: "insideEndTop",
+                     color: "#8b949e", fontSize: 9 },
+          }]),
+        } },
       /* 日线均线 5/13/21（按天横线，不同颜色）——与多窗口日MA同色系 */
-      { name: "日MA5", type: "line", sampling: "lttb", data: _dm5, xAxisIndex: 0, yAxisIndex: 0,
+      { name: "日MA5", type: "line", sampling: "lttb", data: _dm5p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 4,
         lineStyle: { width: _wMa5, color: _cMa5 } },
-      { name: "日MA13", type: "line", sampling: "lttb", data: _dm13, xAxisIndex: 0, yAxisIndex: 0,
+      { name: "日MA13", type: "line", sampling: "lttb", data: _dm13p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
         lineStyle: { width: 1.1, color: "#bc8cff" } },
-      { name: "日MA21", type: "line", sampling: "lttb", data: _dm21, xAxisIndex: 0, yAxisIndex: 0,
+      { name: "日MA21", type: "line", sampling: "lttb", data: _dm21p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
         lineStyle: { width: 1.1, color: "#2dd4bf" } },
       /* 2026-11-26 owner：再加一条 34 日线（与多窗口日MA34 同色橙） */
-      { name: "日MA34", type: "line", sampling: "lttb", data: _dm34, xAxisIndex: 0, yAxisIndex: 0,
+      { name: "日MA34", type: "line", sampling: "lttb", data: _dm34p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
         lineStyle: { width: 1.1, color: "#f0883e" } },
       /* 2026-11-27 owner：再追加 55 日线（紫，与多窗口日MA55 同色） */
-      { name: "日MA55", type: "line", sampling: "lttb", data: _dm55, xAxisIndex: 0, yAxisIndex: 0,
+      { name: "日MA55", type: "line", sampling: "lttb", data: _dm55p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
         lineStyle: { width: 1.1, color: "#a371f7" } },
-      /* 价格平滑线（黄）：30 点均线，用于看"趋势"而不是被 1 分钟噪声带节奏 */
+      /* 价格平滑线（黄）：30 点均线，用于看"趋势"而不是被 1 分钟噪声带节奏。
+         2026-12-02 owner：「黄色的线显得太粗」——2px + 4px 外发光 → 1.2px 实线。 */
       { name: "平滑(30分)", type: "line", data: S.pma, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", showSymbol: false, sampling: "lttb", z: 6,
-        lineStyle: { width: 2, color: "#f0b90b", shadowBlur: 4,
-                     shadowColor: "rgba(240,185,11,.35)" } },
+        lineStyle: { width: 1.2, color: "#f0b90b" } },
       /* 量能对比（2026-11-25 owner：照参考图的"驼峰"效果）：
          零轴上方红面积 = 该分钟比昨日同分钟**放量**的部分；下方绿面积 = 缩量部分；
          黄线 = 当日 5 分钟均量（逐日重置）。三条都用 same category 轴，日分隔线同款。 */

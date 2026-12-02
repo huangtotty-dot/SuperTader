@@ -848,13 +848,24 @@ body.twin-winmode #turnoverWinTitle { cursor: default; }
 /* 多日分时浮窗：**必须高于 K 线弹窗**（#stockModal 是 .modal-mask z-index:400）。
    .mw-win 默认 380 ⇒ 从 K 线窗里点「多日分时」会开到弹窗背后，看起来"点了没反应"（2026-11-25 实报）。 */
 #intradayWin { z-index: 620; }
-/* 多日指数分时（2026-11-25 owner）：三张 pane（分时上 / 量能下），天与天用竖虚线分隔 */
+/* 多日指数分时（2026-11-25 owner）：每个标的一张 pane（分时上 / 量能下），天与天用竖虚线分隔。
+   2026-12-02 owner：「调整显示比例 能在一个界面上观察所有」——固定 246px 高会让 4 张 pane
+   超出窗口（截图里上证被顶出可视区）。改成 flex 均分：#imPanes 吃满剩余高度，每张 pane
+   等分，窗口越矮每张越扁，但**永远都看得见**；最小高度兜底，实在放不下才滚动。 */
+#intradayBody { display: flex; flex-direction: column; }
+/* tab 条（2026-12-02）：横向可滚，当前 tab 用 .primary 高亮 */
+.im-tabs { display: flex; gap: 4px; padding: 3px 8px 4px; flex: 0 0 auto;
+  overflow-x: auto; border-bottom: 1px solid var(--border-soft); }
+.im-tabs .mini-btn { white-space: nowrap; }
+#imPanes { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .im-pane { border: 1px solid var(--border-soft); border-radius: 8px; margin: 0 0 8px;
-  background: rgba(139, 148, 158, .03); overflow: hidden; }
+  background: rgba(139, 148, 158, .03); overflow: hidden;
+  flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; }
+.im-pane:last-child { margin-bottom: 0; }
 .im-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
-  font-size: 11px; color: var(--text-dim); padding: 4px 8px 2px; }
+  font-size: 11px; color: var(--text-dim); padding: 4px 8px 2px; flex: 0 0 auto; }
 .im-head b { color: var(--text); font-size: 12px; }
-.im-chart { width: 100%; height: 246px; }
+.im-chart { width: 100%; height: auto; flex: 1 1 auto; min-height: 90px; }
 /* 独立原生窗口模式：只留本窗，铺满 */
 body.im-winmode { overflow: hidden; background: var(--bg); }
 body.im-winmode > *:not(#intradayWin) { display: none !important; }

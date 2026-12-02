@@ -908,18 +908,45 @@ def _breakout_feishu_enabled() -> bool:
 
 
 def format_breakout_card(res: dict, date_str: str, now: datetime = None) -> dict:
-    """「刚突破箱体」专用飞书卡（2026-12-01 owner）。
+    """「刚突破箱体」专用飞书**交互卡片**（2026-12-02 owner：纯文本消息不够醒目）。
 
-    行格式与心跳卡里的突破段完全一致（`_breakout_lines` 单一渲染器）；
-    标题带时间与只数，手机上一眼可读。
+    红色卡片头 + 每只票单独一段（代码/名称/突破幅度加粗），关键数字分行，
+    `notify_type: 1` 走强提醒；标题/正文都带群关键词（飞书关键词安全设置）。
     """
     now = now or datetime.now()
     bk = res.get("breakouts") or []
-    lines = [f"📦 猎手盘中 · 刚突破箱体 {len(bk)} 只 · {now.strftime('%m-%d %H:%M')}"]
-    body = _breakout_lines(res)
-    if body:
-        lines.extend(body[1:])      # 首行「📦 刚突破箱体 N 只（今日首次…）」已由标题涵盖
-    return {"msg_type": "text", "content": {"text": "\n".join(lines)}}
+    try:
+        from config import FEISHU_KEYWORD as _kw
+    except Exception:
+        _kw = ""
+    _kw = _kw or ""
+    try:
+        from core.feishu_cards import (feishu_card_header as _hdr,
+                                       feishu_hr as _hr,
+                                       feishu_md_div as _md)
+    except Exception:                         # 兜底：退回纯文本
+        return {"msg_type": "text",
+                "content": {"text": "\n".join(_breakout_lines(res))}}
+    els = [_md(f"**📦 盘中箱体突破 · 今日首次 · 按突破幅度排序**"
+               + (f"　{_kw}" if _kw else ""))]
+    for i, b in enumerate(bk, 1):
+        bits = [f"现价 {b.get('price')}", f"箱顶 {b.get('box_top')}",
+                f"今日 +{b.get('chg')}%"]
+        if b.get("cons_bars"):
+            bits.append(f"横盘 {b['cons_bars']}日")
+        if b.get("box_width"):
+            bits.append(f"箱宽 {b['box_width']}%")
+        if b.get("vol_ratio"):
+            bits.append(f"量比 {b['vol_ratio']}")
+        els.append(_md(f"**{i}. {b.get('code')} {b.get('name')}**"
+                       f"　突破 **+{b.get('pct')}%**\n" + " · ".join(bits)))
+        if i < len(bk):
+            els.append(_hr())
+    return {"msg_type": "interactive", "notify_type": 1, "card": {
+        "config": {"wide_screen_mode": True},
+        "header": _hdr(f"📦 箱体突破 · {len(bk)} 只 · {now.strftime('%m-%d %H:%M')}"
+                       + (f" - {_kw}" if _kw else ""), "red"),
+        "elements": els}}
 
 
 def push_breakouts(res: dict, date_str: str = None, now: datetime = None) -> bool:

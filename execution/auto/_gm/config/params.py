@@ -243,6 +243,12 @@ PARAMS = {
     "osc_exec_time_hhmm": 1000,     # 10:00 触发（GM 1800s 首根 10:00 棒）
     "osc_order_poll_rounds": 3,
     "osc_order_poll_sleep_sec": 2.0,
+    # 10:00 买侧数据链：同一 try_buy 内首轮全池 + 最多两轮缺失代码重试。
+    # 预算只约束新请求/退避，不能中断已陷入阻塞的 GM SDK 调用；备用源仍未接入。
+    "osc_buy_data_time_budget_sec": 45.0,
+    "osc_buy_data_retry_rounds": 2,
+    "osc_buy_data_retry_chunk_size": 40,
+    "osc_buy_data_retry_sleep_sec": 0.2,
     # ── 买不进替补（顺移）：2026-10-14 首日事故对策 ────────────────────────────
     # 事故：gap 最大的两只全天封死涨停，市价单排巨量封单后到 15:00 才过期，19.8 万冻结一天。
     # 方案：10:00 首单未成交 ⇒ 撤单 ⇒ 候补**时效复检**（现价≥昨收 且 ≥当日累计VWAP 且非封死）

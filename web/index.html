@@ -295,11 +295,14 @@
         三区同温度口径 0~40 弱势 / 40~60 平稳 / 60~100 强势
       </div>
       <div id="sentBreadthChart" class="echart" style="height:210px"></div>
-      <!-- 2026-11-25 owner：「第三个图标：把上面两个温度合成综合温度，权重 1:1」 -->
+      <!-- 2026-11-25 owner：把上面两个温度合成综合温度；2026-12-02 owner：
+           「加入量能的判断」，三分项权重由研究（PCA 共识）定为 0.37 / 0.32 / 0.32。 -->
       <div class="cell-dim" style="font-size:11px;margin:8px 0 4px">
-        <b>综合情绪温度</b> = 0.5 × ①涨停/跌停温度（上方大数字那条 `sent_ma`）
-        + 0.5 × ②涨跌家数温度（上涨占比 5 日均值）。两条虚线是分项，粗线是合成值；
-        三区同口径 0~40 弱势 / 40~60 平稳 / 60~100 强势
+        <b>综合情绪温度</b> = <b>0.37 × ①涨停/跌停温度</b>（上方大数字那条 `sent_ma`）
+        + <b>0.33 × ②涨跌家数温度</b>（上涨占比 5 日均值）
+        + <b>0.30 × ③量能温度</b>（近 5 日均额 vs 前 20 日均额：<b>50=持平，&gt;50 放量，&lt;50 缩量</b>）。
+        三条虚线是分项，粗线是合成值；三区同口径 0~40 弱势 / 40~60 平稳 / 60~100 强势。
+        <br>权重来自 769 个三分项齐全交易日的 PCA 第一主成分（前后半段稳定），**只做可读性温度计、非信号**。
       </div>
       <div id="sentCompositeChart" class="echart" style="height:190px"></div>
       <!-- 2026-11-28 owner：板块 × 情绪周期（顺/逆）表 -->
@@ -817,11 +820,13 @@
      强实时：今日 tail 来自腾讯分时（3s 缓存），前端 5s 轮询；历史一次性下发（指纹不变只发 tail）。 -->
 <div id="intradayWin" class="mw-win" style="display:none;width:1180px;height:980px;min-width:720px;min-height:560px">
   <div class="mw-title" id="intradayWinTitle">
-    <span>📈 多日分时 · 上证 / 科创50 / 创业板指</span>
+    <span>📈 多日分时 · 上证 / 科创50 / 创业板指 / 中证1000 / 平均股价 / 全A</span>
     <span id="intradayDaysBar" style="display:flex;gap:4px;align-items:center">
       <span class="cell-dim" style="font-size:11px">天数</span>
+      <!-- 2026-12-02 owner：「默认显示当日分时」⇒ 新增「1」（默认选中，只看今天） -->
+      <button class="mini-btn primary" id="imDays1" onclick="setIntradayDays(1)" title="只看当日分时">1</button>
       <button class="mini-btn" id="imDays3" onclick="setIntradayDays(3)">3</button>
-      <button class="mini-btn primary" id="imDays5" onclick="setIntradayDays(5)">5</button>
+      <button class="mini-btn" id="imDays5" onclick="setIntradayDays(5)">5</button>
       <button class="mini-btn" id="imDays10" onclick="setIntradayDays(10)">10</button>
       <button class="mini-btn" id="imDays20" onclick="setIntradayDays(20)">20</button>
       <button class="mini-btn" id="imDays30" onclick="setIntradayDays(30)">30</button>
@@ -829,14 +834,19 @@
       <button class="mini-btn" id="imDays100" onclick="setIntradayDays(100)">100</button>
       <span style="display:flex;gap:4px;align-items:center;margin-left:8px">
         <span class="cell-dim" style="font-size:11px">叠加</span>
-        <input id="imOverlayInput" class="mini-input" style="width:120px;font-size:11px"
-               placeholder="代码/名称/指数" onkeydown="if(event.key==='Enter'){event.preventDefault();imAddOverlay();}">
+        <input id="imOverlayInput" class="mini-input" style="width:150px;font-size:11px"
+               placeholder="代码/名称/指数（平均股价/全A）" onkeydown="if(event.key==='Enter'){event.preventDefault();imAddOverlay();}">
         <button class="mini-btn" onclick="imAddOverlay()" title="叠加到第 1 格（按当日涨跌幅%对读）">＋叠加</button>
+        <!-- 2026-12-02 owner：「打开多日分时没有发现」⇒ 两个常用合成标的给一键入口 -->
+        <button class="mini-btn" onclick="imAddOverlayPreset('sh880003','A股平均股价')"
+                title="叠加 A股平均股价（东财 trends2 近 5 天 + 通达信历史）">＋平均股价</button>
+        <button class="mini-btn" onclick="imAddOverlayPreset('sh880008','全A指数')"
+                title="叠加 全A指数（同花顺全A 1min/5min + 通达信历史）">＋全A</button>
         <span id="imOverlayChips" style="display:flex;gap:4px;flex-wrap:wrap"></span>
       </span>
       <button class="mini-btn primary" id="imNormBtn" onclick="toggleIntradayNorm()"
-              title="按日归一（默认开）：每一天的价格/量能都按**当日自身幅度**缩放到满格，
-                     单日形态最清楚；关掉 = 价格用统一涨跌幅%、量能用绝对亿元（跨天可比）">📐 按日归一</button>
+              title="量能按日归一（默认开）：每一天的量能按**当日自身最大累计差**缩放到满格，
+                     单日形态最清楚；关掉 = 量能用绝对亿元（跨天可比）。价格纵轴固定为涨跌幅%。">📐 按日归一</button>
       <span class="cell-dim" id="intradayAsOf" style="font-size:11px;margin-left:8px"></span>
     </span>
     <span style="display:flex;gap:6px">
@@ -845,9 +855,12 @@
       <button class="mini-btn" onclick="closeIntradayWin()" title="关闭">×</button>
     </span>
   </div>
+  <!-- 2026-12-02 owner：「纵向太短，换成 tab，点击不同 tab 看不同指数，全屏显示一只」
+       ⇒ 标题栏下方一条 tab，只渲染当前选中的一张 pane（占满整个高度）。 -->
+  <div id="imTabs" class="im-tabs"></div>
   <div id="intradayBody" style="flex:1 1 auto;min-height:0;overflow:auto;padding:2px 8px 8px">
     <div class="cell-dim" style="font-size:11px;padding:2px 2px 6px">
-      上方分时：白线 = 指数点数（纵轴），<b style="color:#f0b90b">黄线 = 30 分钟平滑线（趋势，加粗置顶）</b>，
+      上方分时：白线 = **当日涨跌幅%**（纵轴，<b>0 轴 = 昨收</b>，带 0% 实线），<b style="color:#f0b90b">黄线 = 30 分钟平滑线（趋势）</b>，
       <span style="color:#58a6ff">日MA5</span>/<span style="color:#bc8cff">日MA13</span>/<span style="color:#2dd4bf">日MA21</span>/<span style="color:#f0883e">日MA34</span>/<span style="color:#a371f7">日MA55</span>
       画成连续折线（不同颜色），涨跌幅见 tooltip；「📐 量能按日归一」默认开
       （每天量能按自身最大累计差铺满，单日形态最清楚；关掉则用绝对亿元、跨天可比）。
@@ -963,6 +976,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261201f"></script>
+<script src="app.js?v=20261202i"></script>
 </body>
 </html>

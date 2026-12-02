@@ -184,6 +184,20 @@ class TestBreakoutCard(unittest.TestCase):
     def test_轮询里调用探测(self):
         self.assertIn("find_box_breakouts(wl, date_str)", self.src)
 
+    def test_突破卡是红色交互卡片(self):
+        """2026-12-02 owner：「箱体突破提示的消息不够醒目」⇒ 红色交互卡 + 强提醒。"""
+        import json
+        res = {"breakouts": [{"code": "000860", "name": "顺鑫农业", "price": 11.51,
+                              "box_top": 11.475, "pct": 0.3, "chg": 4.8,
+                              "cons_bars": 58, "box_width": 12.2, "vol_ratio": 7.81}]}
+        card = HP.format_breakout_card(res, "2026-12-02")
+        self.assertEqual(card.get("msg_type"), "interactive")
+        self.assertEqual(card.get("notify_type"), 1)
+        self.assertEqual(((card.get("card") or {}).get("header") or {}).get("template"), "red")
+        txt = json.dumps(card, ensure_ascii=False)
+        for frag in ("000860", "顺鑫农业", "突破", "做T猎手预警"):
+            self.assertIn(frag, txt)
+
     def test_默认全列不截断(self):
         """owner 2026-10-29：「突破箱体通知的数量不全」—— 默认必须把命中的**全部**列出来。"""
         bk = [{"code": f"0000{i:02d}", "name": "样本", "prev_close": 10.0, "price": 10.2,

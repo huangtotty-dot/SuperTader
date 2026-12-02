@@ -91,7 +91,7 @@ def _history(symbol=None, frequency=None, fields=None, start_time=None, end_time
             rows.append({"symbol": s, "eob": "%s 10:00:00" % day, "open": pc,
                          "high": pc * (1 + sp["gap"]), "low": pc,          # low == 昨收 ⇒ 缺口未回补
                          "close": pc * (1 + sp["gap"]),
-                         "volume": 1000.0, "amount": pc * 0.99 * 1000.0})  # VWAP < close
+                         "volume": 1000.0, "amount": pc * 1000.0})         # VWAP == low < close
         elif df and frequency == "1800s" and "high" in (fields or ""):     # 次日早盘最高
             rows.append({"symbol": s, "eob": "%s 10:00:00" % day,
                          "high": entry_price(c) * sp["pop"]})
@@ -114,7 +114,7 @@ class FakeProvider(object):
         out = {}
         for c in codes:
             sp = SPEC.get(c)
-            if not sp:
+            if not sp or c not in ACTIVE:  # 未激活票不进预筛，避免制造全池 10:00 数据不完整
                 continue
             closes = [BASE * (1.0 + sp["slope"] * i) for i in range(NDAYS)]
             if sp["lu"]:

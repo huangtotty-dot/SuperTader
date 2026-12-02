@@ -371,3 +371,68 @@ class TestMarketSentiment(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestVolumeTemp(unittest.TestCase):
+    """2026-12-02：量能温度 = 近5日均额 / 前20日均额 − 1 → 50+50·tanh(x/0.12)。
+
+    「50 = 持平，>50 放量，<50 缩量」——owner 要的相对增量，不是绝对量能。
+    """
+
+    def _dates(self, n=40):
+        import datetime as _dt
+        d0 = _dt.date(2026, 1, 1)
+        return [str(d0 + _dt.timedelta(days=i)) for i in range(n)]
+
+    def test_持平为50(self):
+        dates = self._dates()
+        turn = {d: 1e11 for d in dates}
+        out = gui._sent_volume_temp(dates, turn)
+        self.assertIsNone(out[19], "前 20 日样本不足")
+        self.assertAlmostEqual(out[-1], 50.0, places=1)
+        self.assertAlmostEqual(gui._sent_volume_rel_pct(dates, turn)[-1], 0.0, places=1)
+
+    def test_放量高于50_缩量低于50(self):
+        dates = self._dates()
+        up = {d: (2e11 if i >= 35 else 1e11) for i, d in enumerate(dates)}
+        dn = {d: (0.5e11 if i >= 35 else 1e11) for i, d in enumerate(dates)}
+        self.assertGreater(gui._sent_volume_temp(dates, up)[-1], 90.0)
+        self.assertLess(gui._sent_volume_temp(dates, dn)[-1], 10.0)
+        self.assertGreater(gui._sent_volume_rel_pct(dates, up)[-1], 30.0)
+        self.assertLess(gui._sent_volume_rel_pct(dates, dn)[-1], -30.0)
+
+    def test_缺量能判None(self):
+        self.assertEqual(gui._sent_volume_temp(["2026-01-01"], {}), [None])
+
+
+class TestCompositeWeights(unittest.TestCase):
+    """2026-12-02：三分项权重 37% / 32% / 31%（PCA 研究）。"""
+
+    def test_权重合计为1(self):
+        self.assertAlmostEqual(
+            gui._SENT_W_LIMIT + gui._SENT_W_BREADTH + gui._SENT_W_VOLUME, 1.0, places=9)
+
+    def test_综合等于加权三分项(self):
+        rows = (gui.Api().load_market_sentiment(400) or {}).get("series") or []
+        ok = [r for r in rows
+              if None not in (r.get("sent_ma"), r.get("breadth_temp"), r.get("vol_temp"))]
+        if not ok:
+            self.skipTest("本地情绪缓存不足（运行期数据）")
+        r = ok[-1]
+        want = round(gui._SENT_W_LIMIT * r["sent_ma"]
+                     + gui._SENT_W_BREADTH * r["breadth_temp"]
+                     + gui._SENT_W_VOLUME * r["vol_temp"], 1)
+        self.assertAlmostEqual(r["comp_temp"], want, places=1)
+
+    def test_前端画量能分项(self):
+        from pathlib import Path
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("③ 量能温度", js)
+        self.assertIn("x.vol_temp", js)
+        self.assertIn("comp_temp", js)
+        self.assertIn("0.37 * t1[i] + 0.33 * t2[i] + 0.30 * t3[i]", js)
+        self.assertIn("较前20日均量", js)
+        self.assertIn("vol_rel", js)
+        # 盘中今天那一行：量能沿用上一完成日（部分日成交额不能当全日）
+        self.assertIn("vol_temp: _prevVol", js)
+        self.assertIn("breadth_temp: null", js)
