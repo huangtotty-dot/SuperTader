@@ -39,7 +39,7 @@ class _FakeConn:
     made = []
     resp_body = b""          # 本轮所有实例统一返回体（测试里设）
 
-    def __init__(self, host=None, timeout=None, broken=False):
+    def __init__(self, host=None, timeout=None, broken=False, **kw):
         self.host = host
         self.timeout = timeout
         self.sock = None

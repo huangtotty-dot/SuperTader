@@ -442,10 +442,31 @@ def cancel_and_confirm(gateway, pending, poll_rounds=3, poll_sleep=2.0, sleep_fn
 
 # ════════════════════════ 一轮补单的编排 ════════════════════════
 
+def _read_cash_snapshot(gateway) -> dict:
+    """读取真实可用现金；生产接口显式区分失败，旧测试桩保留 get_cash 兼容。"""
+    reader = getattr(gateway, "get_cash_snapshot", None)
+    if not callable(reader):
+        reader = getattr(gateway, "get_account_snapshot", None)
+    if callable(reader):
+        raw = reader()
+        if not isinstance(raw, dict) or not raw.get("ok"):
+            raise ValueError("cash_snapshot_unavailable:%s" % (
+                (raw or {}).get("error") if isinstance(raw, dict) else type(raw).__name__))
+        value = float(raw.get("available"))
+        source = raw.get("source") or "account_snapshot"
+    else:
+        # 仅兼容既有 FakeGateway；生产 GmGateway 必须走上面的显式快照路径。
+        value = float(gateway.get_cash())
+        source = "legacy_get_cash"
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("invalid_cash_available:%s" % value)
+    return {"available": value, "source": source}
+
+
 def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
                       positions=None, params=None, dry_run=False,
                       sleep_fn=None, log=print, book_dir=None) -> dict:
-    """一轮补单：逐委托撤单/终态结算后，才以原数量和真实限价安排新 BUY。"""
+    """一轮补单：撤单终态后，还须证明真实可用现金已恢复，才允许新 BUY。"""
     import copy
     from . import executor as _ex                      # 函数级 import，避免与 executor 循环
     cfg = {**_ex.DEFAULTS, **(params or {})}
@@ -455,11 +476,29 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
     headroom = float(cfg["cash_headroom"])
     poll_rounds = int(cfg["order_poll_rounds"])
     poll_sleep = float(cfg["order_poll_sleep_sec"])
+    cash_poll_rounds = max(1, int(cfg["cash_release_poll_rounds"]))
+    cash_poll_sleep = max(0.0, float(cfg["cash_release_poll_sleep_sec"]))
     sleep_fn = sleep_fn or time.sleep
 
     out = {"date": str(date), "cancel": None, "committed": {}, "reserved": {},
            "cash_budget": 0.0, "placed": [], "skipped": [], "released": [], "note": "",
-           "budget_bound_breaches": []}
+           "budget_bound_breaches": [],
+           "cash_release": {"baseline": None, "expected": 0.0, "required": None,
+                            "orders": [], "poll_attempts": 0, "confirmed": False,
+                            "available": None, "source": None, "read_errors": [],
+                            "error": ""}}
+
+    # 基线必须在任何撤单之前取得；否则后续高现金可能被误认作本次撤单解冻。
+    try:
+        baseline = _read_cash_snapshot(gateway)
+        out["cash_release"].update({
+            "baseline": baseline["available"], "required": baseline["available"],
+            "source": baseline["source"]})
+    except Exception as exc:
+        out["note"] = "cash_release_unconfirmed"
+        out["cash_release"]["error"] = "baseline:%s:%s" % (type(exc).__name__, exc)
+        log(f"[OSC] ⛔ 撤单前现金基线不可读 ⇒ 不撤单、不新 BUY: {exc}")
+        return out
 
     cres = cancel_and_confirm(gateway, pending, poll_rounds, poll_sleep, sleep_fn, log)
     out["cancel"] = cres
@@ -507,6 +546,20 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
             "filled_qty": int(terminal.get("filled_qty") or 0),
             "filled_price": terminal.get("filled_price"),
             "message": terminal.get("message") or ""})
+        # status=5 只说明撤单终态。预期解冻额仅作现金恢复核验，绝不直接加入预算。
+        if int(terminal.get("raw_status") or 0) == 5:
+            remaining = max(0, int(hit.get("qty_placed") or 0)
+                            - int(hit.get("filled_qty") or 0))
+            limit = _execution_limit(hit)
+            if remaining > 0 and limit is None:
+                match_issues.append({"kind": "cash_release_execution_limit_missing",
+                                     "code": code, "order_id": oid})
+            else:
+                expected = remaining * float(limit or 0)
+                out["cash_release"]["orders"].append({
+                    "code": code, "order_id": oid, "qty_remaining": remaining,
+                    "execution_limit_price": limit, "expected": expected})
+                out["cash_release"]["expected"] += expected
         _persist_terminal_intent(hit, code, oid)
     for race in (cres.get("filled") or []):
         code, oid = race.get("code"), str(race.get("order_id") or "")
@@ -520,6 +573,9 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
             "message": "撤单竞态成交"})
         _persist_terminal_intent(hit, code, oid)
 
+    expected = float(out["cash_release"]["expected"] or 0)
+    required = float(out["cash_release"]["baseline"]) + expected
+    out["cash_release"]["required"] = required
     bound_issues = match_issues + _ex._budget_bound_issues(budget_view, prev_close)
     out["budget_bound_breaches"] = list(bound_issues)
     try:
@@ -540,13 +596,35 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
         log(f"[OSC] ⛔ 在途/成交上界不可证明 ⇒ 本轮禁止新 BUY: {bound_issues}")
         return out
 
-    try:
-        cash_free = float(gateway.get_cash() or 0)
-    except Exception:
-        cash_free = 0.0
+    # 有撤单释放时，真实 available 至少恢复 baseline+expected-0.01 才放行；
+    # 无释放（含 status=6 未确认、status=3 竞态成交）只重读真实现金，不虚构等待目标。
+    cash_free = 0.0
+    for attempt in range(1, cash_poll_rounds + 1):
+        out["cash_release"]["poll_attempts"] = attempt
+        try:
+            current = _read_cash_snapshot(gateway)
+            cash_free = current["available"]
+            out["cash_release"]["available"] = cash_free
+            out["cash_release"]["source"] = current["source"]
+            if expected <= 0 or cash_free >= required - 0.01:
+                out["cash_release"]["confirmed"] = True
+                break
+        except Exception as exc:
+            out["cash_release"]["read_errors"].append(
+                "attempt=%s:%s:%s" % (attempt, type(exc).__name__, exc))
+        if attempt < cash_poll_rounds:
+            sleep_fn(cash_poll_sleep)
+    if not out["cash_release"]["confirmed"]:
+        out["note"] = "cash_release_unconfirmed"
+        out["cash_release"]["error"] = (
+            "available=%s required=%.6f" % (out["cash_release"]["available"], required))
+        out["cash_budget"] = 0.0
+        log(f"[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {out['cash_release']}")
+        return out
+
     cash_budget, _single = budget_for_round(daily, single, committed, cash_free, headroom)
     out["cash_budget"] = round(cash_budget, 2)
-    if cash_budget < lot * 1:
+    if cash_budget <= 0:
         out["note"] = "budget_exhausted"
         return out
 

@@ -53,10 +53,7 @@
 
 <nav class="sidebar">
   <div class="sidebar-nav">
-    <div class="sidebar-item active" data-tab="overview">
-      <span class="sidebar-icon">📊</span><span>概览仪表盘</span>
-    </div>
-    <div class="sidebar-item" data-tab="charts">
+    <div class="sidebar-item active" data-tab="charts">
       <span class="sidebar-icon">📈</span><span>图表分析</span>
     </div>
     <div class="sidebar-item" data-tab="signals">
@@ -108,37 +105,8 @@
 
 <main class="content">
 
-  <!-- ====== Tab 1: 概览仪表盘 ====== -->
-  <div class="tab-page active" id="tab-overview">
-    <div class="section" id="position-manager">
-      <h2>仓位管理器 <span class="cell-dim" style="font-size:12px;font-weight:normal">手动盘（截图 reconcile 口径）· 总资金=历史投入本金 · 目标=现有总资金×个股比例 · 超配应减 / 欠配可加</span></h2>
-      <div id="positionManagerBody"></div>
-    </div>
-
-    <div class="section" id="auto-overview">
-      <h2>自动盘持仓 <span class="cell-dim" style="font-size:12px;font-weight:normal">仿真/纸面（gm 账户口径，读 t_io/bridge）· 目标底仓=镜像手动盘 base（auto_pool 可覆盖）</span></h2>
-      <div id="autoOverviewBody"><div class="empty">无自动盘持仓数据</div></div>
-    </div>
-
-    <div class="section">
-      <h2>图表速览</h2>
-      <div class="overview-grid">
-        <div class="card"><div class="card-title">大盘跨日 S</div><div id="echMarket" class="echart ech-sm"></div></div>
-      </div>
-    </div>
-
-    <div class="section" id="live-preview">
-      <h2>盘中实时概览</h2>
-      <div id="livePreview"></div>
-    </div>
-  </div>
-
   <!-- ====== Tab 2: 图表分析 ====== -->
-  <div class="tab-page" id="tab-charts">
-    <div class="section">
-      <h2>大盘趋势</h2>
-      <div class="card"><div class="card-title">跨日 S 打分</div><div id="echMarketFull" class="echart"></div></div>
-    </div>
+  <div class="tab-page active" id="tab-charts">
     <div class="section" id="trade-history">
       <h2>历史成交盈亏
         <span class="cell-dim" style="font-size:12px;font-weight:normal">券商「历史成交」导出 · 按移动加权平均成本复原每只股票的已实现盈亏 · 做T收益=同账户同票同日买卖配对（扣费净价差）· 导出里没有资金账号时**文件名即账户名**（一个账户一个文件）</span>
@@ -625,7 +593,7 @@
       <div id="autoPositionsBody"><div class="empty">无自动盘持仓数据</div></div>
     </div>
     <!-- 2026-10-24 owner：「自动盘我没有看到每支股票的盈亏」——
-         这张**逐股盈亏账单**原来挂在「概览仪表盘」页，自动盘页里根本没有 ⇒ 挪到这里（持仓之后、流水之前）。 -->
+         这张**逐股盈亏账单**原挂在旧概览页，自动盘页里根本没有 ⇒ 挪到这里（持仓之后、流水之前）。 -->
     <div class="section" id="auto-pnl">
       <h2>自动盘逐股盈亏（点行展开历史）
         <span class="cell-dim" style="font-size:12px;font-weight:normal">每次建仓→清仓为一个周期（同一只票清仓后再次建仓重新计数）· 未平仓周期按最新收盘算浮盈 · 点任意一行展开该票的历史周期</span>
@@ -976,6 +944,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261202i"></script>
+<script src="app.js?v=20261202o"></script>
 </body>
 </html>

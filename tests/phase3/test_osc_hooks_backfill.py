@@ -44,6 +44,8 @@ class FakeGateway(object):
         self.cancel_ok = cancel_ok
         self.placed = []
         self.cancelled = []
+        self.release_overrides = {}
+        self._release_done = set()
 
     def get_cash(self):
         return self.cash
@@ -55,6 +57,10 @@ class FakeGateway(object):
         if not self.cancel_ok:
             return {"ok": False, "message": "cancel_unavailable"}
         self.cancelled.append((order_id, code))
+        if self.cancel_status == 5 and (order_id, code) not in self._release_done:
+            self._release_done.add((order_id, code))
+            self.cash += float(self.release_overrides.get(
+                order_id, self.release_overrides.get(code, 10000.0)))
         return {"ok": True, "order_id": order_id, "message": ""}
 
     def poll_order(self, order_id, code):
@@ -153,6 +159,7 @@ class TestRunBackfillExec(unittest.TestCase):
     def test_single_budget_cap_after_partial_fill(self):
         """部分成交的票若再次出现在候补里，单票上限要扣掉**已成交**部分。"""
         gw = FakeGateway(cancel_status=5)
+        gw.release_overrides["o2"] = 20000.0  # 撤单余量 2,000 股 × 实际限价 10 元
         fills = {"buys": [{"code": "600002", "order_id": "o2", "status": "submitted",
                            "qty_placed": 8000, "filled_qty": 6000, "price": 10.0,
                            "execution_limit_price": 10.0, "filled_price": 10.0}]}

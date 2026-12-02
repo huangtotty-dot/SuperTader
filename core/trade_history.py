@@ -1093,6 +1093,19 @@ def trades_of(path, diag=None):
 
 
 
+_GENERIC_ACCOUNT_NAMES = {
+    "table", "sheet", "sheet1", "sheet2", "export", "data", "history",
+    "历史成交", "交割单", "成交记录", "导出", "明细",
+}
+
+
+def _is_generic_account_name(name: str) -> bool:
+    """文件名兜底出来的“假账户”名（table.xls / Sheet1 / 导出 …）——不是真资金账号。"""
+    n = str(name or "").strip().lower()
+    return (n in _GENERIC_ACCOUNT_NAMES or n.startswith("sheet")
+            or n.endswith("_table") or n == "table")
+
+
 def build_from_files(paths, prev_trades=None):
     """**多份**历史成交 → 单一台账（含 `sources` / `dup_dropped` / `parse_warnings` / `trades`）。
 
@@ -1104,8 +1117,9 @@ def build_from_files(paths, prev_trades=None):
     返回的台账里带 `trades`（合并后的原始成交行），供调用方落盘当下一轮的记忆。
     """
     lists, sources, errors, diag = [], [], [], []
-    if prev_trades:
-        lists.append(list(prev_trades))
+    prev_trades = list(prev_trades or [])
+    prev_accs = {str(t.get("account") or "").strip() for t in prev_trades} - {""}
+    prev_dates = [str(t.get("date") or "") for t in prev_trades if t.get("date")]
     for p in paths:
         name = os.path.basename(str(p))
         try:
@@ -1114,17 +1128,32 @@ def build_from_files(paths, prev_trades=None):
             errors.append(diag[-1] if diag else f"{name}: 解析失败")
             continue
         if rows:
-            # 账户归属：文件里有账户列就用它；**没有就用文件名当账户名**。
-            # 券商导出常常不带资金账号（实测两份文件都没有该列），若不这样兜底，两个账户的
-            # 同代码成交会并进同一个加权平均成本，逐股盈亏整个失真。
+            # 账户归属：文件里有账户列就用它；没有时的兜底（2026-12-02 修正）：
+            #   · 前一次只有**一个**真实账户 ⇒ 视为同一账户的增量/重导，**沿用该账户名**
+            #     （原实现用文件名，`table.xls` 会造出一个假账户 "table"，逐股图出现两张）；
+            #   · 覆盖了旧区间（起≤旧起 且 止≥旧止）⇒ 判定为**全量重导**，替换该账户旧流水，
+            #     否则同一段历史会按两个账户各算一遍、总已实现翻倍；
+            #   · 多个旧账户 / 首次导入 ⇒ 文件名兜底；文件名是 table/sheet/导出 这类泛名时
+            #     记为「未标注」，不再冒充独立账户。
             if not any((t.get("account") or "").strip() for t in rows):
                 stem = os.path.splitext(name)[0]
+                if len(prev_accs) == 1:
+                    acc = next(iter(prev_accs))
+                    _d = [str(t.get("date") or "") for t in rows if t.get("date")]
+                    if prev_dates and _d and min(_d) <= min(prev_dates) and max(_d) >= max(prev_dates):
+                        prev_trades = [t for t in prev_trades
+                                       if str(t.get("account") or "").strip() != acc]
+                        prev_dates = [str(t.get("date") or "") for t in prev_trades if t.get("date")]
+                else:
+                    acc = "未标注" if _is_generic_account_name(stem) else stem
                 for t in rows:
-                    t["account"] = stem
+                    t["account"] = acc
             lists.append(rows)
             sources.append(name)
         else:
             errors.append(f"{name}: 未解析到成交记录")
+    if prev_trades:
+        lists.insert(0, prev_trades)
     trades, dup = merge_trades(lists)
     led = build_ledger(trades, price_fn=daily_last_close)
     led["trades"] = trades

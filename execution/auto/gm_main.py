@@ -343,7 +343,7 @@ INITIAL_CASH = 150000
 #    （HEARTBEAT_STALE_SEC=180 判死拉起）都以文件 mtime 判活，mtime 节拍不变 ⇒
 #    两处看门狗阈值**无需**联动放宽。SDK 调用量 480 → ~100 次/日。
 _HB_SNAPSHOT_INTERVAL_SEC = 300
-_HB_CACHE = {"ts": None, "positions": {}, "cash": float(INITIAL_CASH)}
+_HB_CACHE = {"ts": None, "positions": {}, "cash": None, "account_snapshot": None}
 
 
 def _raw_code(symbol: str) -> str:
@@ -1244,22 +1244,21 @@ def on_bar(context, bars):
                 if _as not in _hb_positions and int(_ap.get("qty", 0) or 0) > 0:
                     _hb_positions[_as] = {"qty": int(_ap["qty"]),
                                           "cost": float(_ap.get("cost", 0) or 0)}
-            # ①-3: 实时读取可用现金
-            _hb_cash = INITIAL_CASH
+            # 候选㊻：现金/NAV 来自同一次账户真源快照；失败保持未知，不用 INITIAL_CASH 冒充。
             try:
-                _acct = _sdk_call("account", context.account)
-                _c = getattr(_acct, 'cash', None)
-                if _c is not None:
-                    _c = _c() if callable(_c) else _c
-                    if isinstance(_c, dict):
-                        _hb_cash = float(_c.get('available', _c.get('total', INITIAL_CASH)))
-                    else:
-                        _hb_cash = float(_c)
-            except Exception:
-                _swallow("exec.gm_main.on_bar")  # 原静默吞点：计数化（P1-6 三批），行为等价
+                _hb_account = OSC_RT.gateway(context).get_account_snapshot()
+                if not isinstance(_hb_account, dict):
+                    raise ValueError("account_snapshot_not_dict")
+            except Exception as _hae:
+                _hb_account = {"ok": False, "available": None, "account_nav": None,
+                               "cash_frozen": None, "snapshot_at": None,
+                               "error": "%s:%s" % (type(_hae).__name__, str(_hae)[:160])}
+            _hb_cash = (_hb_account.get("available")
+                        if _hb_account.get("ok") else None)
             _HB_CACHE["ts"] = _hb_now
             _HB_CACHE["positions"] = _hb_positions
             _HB_CACHE["cash"] = _hb_cash
+            _HB_CACHE["account_snapshot"] = _hb_account
         # 文件写**每根 bar 照走**（成本极低；watcher/guardian 以 mtime 判活，节拍不变）。
         # positions/cash 距上次 SDK 刷新最多陈旧 5 分钟（纯监控展示，不参与决策）。
         write_heartbeat(
@@ -1268,6 +1267,7 @@ def on_bar(context, bars):
             cash=_HB_CACHE["cash"],
             index_regime=context.last_index_regime,
             index_score=context.last_index_score,
+            account_snapshot=_HB_CACHE.get("account_snapshot"),
         )
 
     # ⚠️ 2026-10-12：逐票循环（bar 累积 / `_ogr_pc_cache` / 旧引擎决策链）已随旧引擎删除。

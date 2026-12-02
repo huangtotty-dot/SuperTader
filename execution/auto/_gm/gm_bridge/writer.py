@@ -256,8 +256,10 @@ def write_buyback(time_str: str, code: str, kind: str, detail: str = "", **kw):
 
 
 def write_heartbeat(time_str: str, bar: str, positions: Dict[str, Any],
-                    cash: float = 0.0, index_regime: str = "", index_score: float = 0.0):
-    """每分钟心跳（同时写实时覆盖文件 + 追加历史jsonl）"""
+                    cash: float = 0.0, index_regime: str = "", index_score: float = 0.0,
+                    account_snapshot=None):
+    """每分钟心跳；`cash` 保持可用现金兼容口径，账户 NAV/冻结款分栏留真。"""
+    snap = account_snapshot if isinstance(account_snapshot, dict) else {}
     rec = {
         "event": "heartbeat",
         "time": time_str,
@@ -266,6 +268,11 @@ def write_heartbeat(time_str: str, bar: str, positions: Dict[str, Any],
         "cash": cash,
         "index_regime": index_regime,
         "index_score": index_score,
+        "account_nav": snap.get("account_nav"),
+        "cash_available": snap.get("available"),
+        "cash_frozen": snap.get("cash_frozen"),
+        "account_snapshot_at": snap.get("snapshot_at"),
+        "account_snapshot_ok": bool(snap.get("ok")),
     }
     _write_json(_heartbeat_path(), rec)
     # L3: 追加历史时序快照(不覆盖)

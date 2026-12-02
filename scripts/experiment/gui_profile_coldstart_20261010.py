@@ -25,8 +25,6 @@ FIRST_FRAME = [
     "load_day",
     "load_ob_analysis",
     "load_quotes",
-    "load_position_manager",
-    "load_market_score",
     "load_auto_pnl",
     "load_auto_status",
     "load_buy_confirm_pending",

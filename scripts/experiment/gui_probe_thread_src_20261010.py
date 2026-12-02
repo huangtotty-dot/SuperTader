@@ -17,8 +17,8 @@ import gui  # noqa: E402
 
 TODAY = datetime.now().strftime("%Y-%m-%d")
 
-NAMES = ["load_day", "load_position_manager", "load_auto_pnl", "load_auto_status",
-         "load_ob_analysis", "load_quotes", "load_market_score", "load_stock_tags_batch",
+NAMES = ["load_day", "load_auto_pnl", "load_auto_status",
+         "load_ob_analysis", "load_quotes", "load_stock_tags_batch",
          "load_index_divergence", "load_live", "load_console", "available_dates"]
 
 print(f"起始线程 {threading.active_count()}\n")

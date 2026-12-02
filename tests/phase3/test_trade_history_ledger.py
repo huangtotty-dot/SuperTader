@@ -423,11 +423,17 @@ class TestIncrementalImport(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.d = Path(self._tmp.name)
         self._orig = gui.TRADE_HISTORY_LEDGER
+        self._porig = gui.PORTFOLIO
+        self._snap_orig = gui.IMPORT_SNAPSHOT_DIR
         gui.TRADE_HISTORY_LEDGER = self.d / "led.json"
+        gui.PORTFOLIO = self.d / "accounts_config.json"   # 导入会写 realized_pnl，别碰真实配置
+        gui.IMPORT_SNAPSHOT_DIR = self.d / "snapshots"    # 导入会存快照，别落真实 state
         self.api = gui.Api()
 
     def tearDown(self):
         self.gui.TRADE_HISTORY_LEDGER = self._orig
+        self.gui.PORTFOLIO = self._porig
+        self.gui.IMPORT_SNAPSHOT_DIR = self._snap_orig
         self._tmp.cleanup()
 
     def _mk(self, name, rows):
@@ -467,6 +473,54 @@ class TestIncrementalImport(unittest.TestCase):
         self.assertEqual(r2["range"]["n_trades"], r1["range"]["n_trades"])
         self.assertAlmostEqual(r2["total_realized"], r1["total_realized"], places=2)
         self.assertEqual(r2["dup_dropped"], 2)
+
+    def _mk_noacc(self, name, rows):
+        import openpyxl
+        p = self.d / name
+        wb = openpyxl.Workbook(); ws = wb.active
+        ws.append(["成交日期", "证券代码", "证券名称", "买卖标志",
+                   "成交数量", "成交价格", "佣金"])
+        for r in rows:
+            ws.append(list(r))
+        wb.save(p)
+        return p
+
+    def test_05_无账户列时不造Table假账户(self):
+        """2026-12-02 owner 报「table 出现了两次」：table.xls 无资金账号列，原逻辑用文件名
+        造出假账户 ⇒ 逐股盈亏图出现两张。现在泛名兜底为「未标注」。"""
+        p = self._mk_noacc("table.xlsx", [("2026-10-08", "600000", "甲", "买入", 100, 10.0, 5)])
+        r = self.api.import_trade_history(p)
+        self.assertEqual([a["account"] for a in r["accounts"]], ["未标注"])
+
+    def test_06_同一账户全量重导不叠加(self):
+        """前次只有一个账户、新文件覆盖旧区间 ⇒ 替换旧流水（否则历史算两遍）。"""
+        p1 = self._mk_noacc("t1.xlsx", [("2026-10-08", "600000", "甲", "买入", 100, 10.0, 5),
+                                        ("2026-10-09", "600000", "甲", "卖出", 100, 11.0, 5)])
+        r1 = self.api.import_trade_history(p1)
+        self.assertEqual(r1["range"]["n_trades"], 2)
+        p2 = self._mk_noacc("t2.xlsx", [("2026-10-08", "600000", "甲", "买入", 100, 10.0, 6),
+                                        ("2026-10-09", "600000", "甲", "卖出", 100, 11.0, 6)])
+        r2 = self.api.import_trade_history(p2)
+        self.assertEqual(r2["range"]["n_trades"], 2, "覆盖旧区间应替换而非叠加")
+        self.assertEqual([a["account"] for a in r2["accounts"]],
+                         [a["account"] for a in r1["accounts"]], "沿用前次账户名，不新增")
+
+    def test_04_导入后写回全部已实现(self):
+        """2026-12-02 owner：「加载最新交割单后更新所有的盈亏信息」——accounts_config 要跟着台账。"""
+        import json as _json
+        p1 = self._mk("d1.xlsx", [("A1", "2026-10-08", "600000", "甲", "买入", 100, 10.0, 5),
+                                  ("A1", "2026-10-09", "600000", "甲", "卖出", 100, 11.0, 5)])
+        r = self.api.import_trade_history(p1)
+        acc = _json.loads((self.d / "accounts_config.json").read_text(encoding="utf-8"))
+        want = round(sum(float(s.get("realized") or 0) for s in r["stocks"]), 2)
+        self.assertAlmostEqual(acc["realized_pnl"]["600000"], want, places=2)
+        self.assertIn("导入历史成交后按台账更新", acc["_updated"])
+        # 2026-12-02：「更新后要保存最新状态」——台账里记保存时间 + 落一份快照
+        self.assertTrue(r.get("saved_at"))
+        snaps = list((self.d / "snapshots").glob("import_*"))
+        self.assertEqual(len(snaps), 1)
+        self.assertTrue((snaps[0] / "manifest.json").exists())
+        self.assertTrue((snaps[0] / "led.json").exists(), "快照里要有导入后的台账")
 
     def test_03_账户列表来自历史成交(self):
         p1 = self._mk("d1.xlsx", [("A1", "2026-10-08", "600000", "甲", "买入", 100, 10.0, 5)])

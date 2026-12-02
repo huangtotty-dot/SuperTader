@@ -1257,6 +1257,8 @@ def try_backfill(rt, context, now, today, round_idx) -> int:
         "cash_headroom": float(rt.param("osc_cash_headroom", 0.95)),
         "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
         "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
+        "cash_release_poll_rounds": int(rt.param("osc_cash_release_poll_rounds", 3)),
+        "cash_release_poll_sleep_sec": float(rt.param("osc_cash_release_poll_sleep_sec", 2.0)),
     }
     try:
         _res = backfill.run_backfill_exec(
@@ -1279,6 +1281,7 @@ def try_backfill(rt, context, now, today, round_idx) -> int:
     rt.audit({"event": "osc_backfill", "date": str(now.date()), "round": int(round_idx),
               "released": _cr.get("released"), "unconfirmed": _cr.get("unconfirmed"),
               "failed": _cr.get("failed"), "cash_budget": _res.get("cash_budget"),
+              "cash_release": _res.get("cash_release") or {},
               "placed": [{"code": p["code"], "qty": p["qty"], "status": p["status"]}
                          for p in _placed],
               "skipped": _res.get("skipped"), "note": _res.get("note"),
@@ -1675,9 +1678,26 @@ def try_morning_sell(rt, context, now, today) -> int:
         _STATE["cash_before_morning_sell"] = float(rt.gateway(context).get_cash() or 0)
     except Exception:
         _STATE["cash_before_morning_sell"] = None
+    _book = rt.book_dir
+    _params = {
+        "pop_target_pct": float(rt.param("osc_pop_target_pct", 0.03)),
+        # Tcombo 温度分层出场（弱势 pop+2%/强势 pop+5%，随 osc_pack_v2 总开关）
+        "tcombo": str(rt.param("osc_pack_v2", "1")).strip() == "1",
+        "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
+        "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
+    }
     _codes = sell_codes(rt)
     if not _codes:
-        rt.log("[OSC] 10:00 早盘冲高卖: 账本无持仓，跳过")
+        # MORNING-OBS：空 D+1 持仓也落标准产物；不取行情、不发委托，写盘失败向上抛以保留重试。
+        _open_pos = dict((executor.load_book(_book).get("open") or {}))
+        _res = executor._finish_sell(
+            str(today), "live", now.strftime("%Y-%m-%d %H:%M:%S"), [], _open_pos,
+            "no_d1_positions", "morning", _book, {**executor.DEFAULTS, **_params})
+        _sm = _res.get("summary") or {}
+        rt.audit({"event": "osc_morning_sell_exec", "date": str(today),
+                  "sells": 0, "pops": 0, "open_after": _sm.get("open_after"),
+                  "rejected": 0, "note": "no_d1_positions"})
+        rt.log("[OSC] 10:00 早盘冲高卖: 无 D+1 持仓，已落 no_d1_positions 标准产物")
         return 0
     rt.log(f"[OSC] 10:00 早盘冲高卖: 持仓 {len(_codes)} 只 → {_codes}")
     _syms = [rt.code_to_gm(c) for c in _codes]
@@ -1695,14 +1715,6 @@ def try_morning_sell(rt, context, now, today) -> int:
     if not _highs:
         rt.audit({"event": "osc_morning_sell_skip", "reason": "no_highs", "time": str(now)})
         return 0
-    _book = rt.book_dir
-    _params = {
-        "pop_target_pct": float(rt.param("osc_pop_target_pct", 0.03)),
-        # Tcombo 温度分层出场（弱势 pop+2%/强势 pop+5%，随 osc_pack_v2 总开关）
-        "tcombo": str(rt.param("osc_pack_v2", "1")).strip() == "1",
-        "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
-        "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
-    }
     try:
         _res = executor.run_morning_sell_exec(rt.gateway(context), str(today), _highs,
                                           book_dir=_book, params=_params, dry_run=False, log=print)

@@ -49,6 +49,52 @@ PORTFOLIO = STATE_DIR / "accounts_config.json"  # 2026-08-30 合并：账户配�
 PORTFOLIO_LEGACY = STATE_DIR / "portfolio_config.json"  # 旧部署回退（.gszq 等）
 BRIDGE_DIR = BASE / "t_io" / "bridge"  # P4-2/3: 自动盘事件总线（heartbeat.json + events_*.jsonl + KILL_SWITCH）
 TRADE_HISTORY_LEDGER = STATE_DIR / "trade_history_ledger.json"  # 券商交割单解析后的逐股盈亏台账（2026-10-10 owner 需求3）
+IMPORT_SNAPSHOT_DIR = STATE_DIR / "snapshots"  # 导入历史成交后的状态快照（测试可 patch）
+
+
+def _save_import_snapshot(led: dict, keep: int = 20) -> str:
+    """导入历史成交后保存**最新状态快照**（2026-12-02 owner）。
+
+    拷贝：交割单台账 / accounts_config / 手动持仓 / 自动持仓 + manifest（范围、笔数、盈亏）。
+    只保留最近 `keep` 份；返回快照目录。失败由调用方吞掉（不阻断导入）。
+    """
+    import shutil
+    root = IMPORT_SNAPSHOT_DIR
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dst = root / f"import_{stamp}"
+    dst.mkdir(parents=True, exist_ok=True)
+    files = []
+    for fp in (TRADE_HISTORY_LEDGER, PORTFOLIO, HOLDINGS_MANUAL,
+               STATE_DIR / "holdings_auto.json"):
+        try:
+            if fp.exists():
+                shutil.copy2(fp, dst / fp.name)
+                files.append(fp.name)
+        except Exception:
+            continue
+    manifest = {
+        "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "source": led.get("source") or "",
+        "imported_at": led.get("imported_at") or "",
+        "range": led.get("range") or {},
+        "data_through": led.get("data_through"),
+        "total_realized": led.get("total_realized"),
+        "total_unrealized": led.get("total_unrealized"),
+        "total_pnl": led.get("total_pnl"),
+        "files": files,
+    }
+    try:
+        (dst / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+    try:
+        old = sorted(root.glob("import_*"))
+        for d in old[:-keep]:
+            shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
+    return str(dst)
 
 # 内置名称映射（数据缺失 code 时兜底；可由 holdings/sig_stat/trace 补充）
 NAMES = {
@@ -1388,6 +1434,14 @@ _MA365_WORKERS = 1             # JSON 解析持 GIL：实测 **1 线程 9.2s 反
 # ⚠️ 曾试过把日线截到尾 120 根再算，实测只快 1.17x（真正的成本是整份 json.loads），
 #    却会让 Wilder RSI/EMA 的预热种子产生微小漂移 ⇒ **不做截尾**，保持逐位同结果。
 _HUNTER_CONF_CACHE = {}
+# 2026-12-02（CPU 优化）：再叠一层 **60s TTL**。原缓存键含文件 mtime_ns，而盘中当日 forming
+# bar 每隔几分钟被回写 ⇒ 猎手/风向标/异常池三条路径都会整批重算同一票（main 峰值里 hunter
+# 线程约 32%、GUI 的 beacon-enrich 约 10%）。GO/得分对这种分钟级波动不敏感，60s 内直接复用。
+# 键 = (6位码, 日期, regime)；命中时同时回填精确缓存，`_pool_conformance_budgeted` 的
+# "已算过"判据不受影响。测试若改同一票/日的数据，先清这两个缓存（见 conftest 说明）。
+_HUNTER_CONF_TTL = 60.0
+_HUNTER_CONF_TTL_CACHE = {}
+_HUNTER_CONF_TTL_LOCK = threading.Lock()
 # 「排名持续提升」的判定阈值（load_sector_constellation）：至少过半天数名次变好 + 净提升 ≥5 名。
 _SUSTAIN_UPS_MIN = 5
 _SUSTAIN_NET_MIN = 5
@@ -4506,31 +4560,6 @@ class Api:
                 "sell_n": sell.get("n"),
             })
         return _clean(pts)
-
-    # ---------- 大盘趋势打分 ----------
-    def load_market_score(self):
-        """跨日 S 打分曲线（日频）。
-
-        2026-10-10: 原「当日盘中曲线」随「今日盘中 S」图表一同下线——解析
-        index_regime_{date}.jsonl（50~220KB）在主线程上没有消费者了。
-        """
-        out = {"history": []}
-        state = _load_json(IDX_REGIME / "state.json", {})
-        hist = state.get("history") or state.get("score_history") or []
-        if state.get("history"):
-            out["history"] = [
-                {"date": h.get("date"), "S": h.get("S"), "sadj": h.get("sadj"),
-                 "regime": h.get("regime")}
-                for h in state["history"][-20:]
-            ]
-        else:
-            out["history"] = [
-                {"date": h.get("date"), "S": h.get("S"), "regime": None}
-                for h in hist
-            ]
-        out["last_regime"] = state.get("last_regime")
-        out["days_in_regime"] = state.get("days_in_regime")
-        return _clean(out)
 
     # ---------- 两市成交额（2026-09-30） ----------
     # 成交额只看分钟线（见 _market_turnover 的三条口径说明），60s 去重：GUI 10s 轮询不至于每轮打两次 GM。
@@ -7843,7 +7872,8 @@ class Api:
             self._ob_overlay_live(_c[1])
             # 结果不完整（图表未热 / 结构层未热 / 30min 判定未热）时用短 TTL：前端重试即重算；
             # 完整则 45s 内直返（结构列/现价由上面的覆盖保持新鲜，不受 TTL 钉住）。
-            _stale = _c[1].get("pending") or _c[1].get("struct_pending") or _c[1].get("m30_pending")
+            _stale = (_c[1].get("pending") or _c[1].get("struct_pending")
+                      or _c[1].get("m30_pending") or _c[1].get("scan_pending"))
             _ttl = 10.0 if _stale else self._OB_TTL
             if (now - _c[0]) < _ttl:
                 return _c[1]
@@ -8183,6 +8213,7 @@ class Api:
                 "bias5": _tagres.get("bias5"),
                 "up30": _tagres.get("up30"),
                 "up30_prev": _tagres.get("up30_prev"),
+                "chg5": _tagres.get("chg5"),
                 # 20 日线观察（2026-10-14）：`above_ma20` True/False/None(数据不足)，
                 # `ma20_daily` 供 tooltip。**观察列、不驱动任何判定**（前端 ma20FlagCellHtml 同款）。
                 "above_ma20": _above_ma20,
@@ -8223,6 +8254,50 @@ class Api:
                 self._kick_pb_struct_warm([s.get("code") for s in out["stocks"] if s.get("code")])
             except Exception:
                 _swallow("gui._load_ob_analysis_impl")  # 原裸 pass：计数化（P1-6），行为等价
+        # 2026-12-02 owner：「持仓股的列的显示和建仓信号扫描对齐」——用建仓表同款行构造
+        # （`_pool_rows_compute`，与异常监控池/避风港湾同源）给每只持仓补一份 `scan` 行，
+        # 前端直接复用建仓表的 池/得分/通过/突破/时机条件 渲染。
+        # ⚠️ 不能走 `_pool_rows` 包装：它在冷启动时会持锁 join 后台线程（本文件既有死锁），
+        #    在 OB 的后台算里套用会卡住整只表。这里直接单飞后台算 + 60s 内存缓存。
+        try:
+            _hold = {}
+            for s in out["stocks"]:
+                _bc = str(s.get("code") or "").split("_")[0]
+                if _bc:
+                    _hold.setdefault(_bc, str(s.get("name") or _bc))
+            if _hold:
+                _ck = (str(_today), tuple(sorted(_hold)))
+                _mem = getattr(self, "_ob_scan_mem", None)
+                _fresh = (_mem and _mem.get("key") == _ck
+                          and (_time_mod.time() - float(_mem.get("ts") or 0)) < 60)
+                _smap = dict((_mem or {}).get("val") or {}) if _fresh else {}
+                if not _fresh and not getattr(self, "_ob_scan_running", False):
+                    self._ob_scan_running = True
+
+                    def _bg_scan(_h=dict(_hold), _k=_ck, _d=str(_today)):
+                        try:
+                            _pay = self._pool_rows_compute(
+                                {c: {"name": n} for c, n in _h.items()},
+                                _d, "持仓股：与建仓信号扫描同源")
+                            self._ob_scan_mem = {
+                                "key": _k, "ts": _time_mod.time(),
+                                "val": {r.get("code"): r for r in (_pay.get("rows") or [])}}
+                        except Exception:
+                            _swallow("gui._load_ob_analysis_impl.scan")
+                        finally:
+                            self._ob_scan_running = False
+
+                    _th.Thread(target=_bg_scan, daemon=True, name="ob-scan").start()
+                _miss = 0
+                for s in out["stocks"]:
+                    s["scan"] = _smap.get(str(s.get("code") or "").split("_")[0])
+                    if s["scan"] is None:
+                        _miss += 1
+                # 只在「首轮还没算完」时短轮询；若算完仍缺（无日线缓存等），别让前端 3s 空转
+                if _miss and (getattr(self, "_ob_scan_running", False) or not _mem):
+                    out["scan_pending"] = True
+        except Exception:
+            _swallow("gui._load_ob_analysis_impl.scan")
         return _clean(out)
 
     # ---------- 入场三层评判（L1/L2/L3建议） ----------
@@ -11325,6 +11400,15 @@ class Api:
                     # 正是它们同时跑同一算法把耗时放大 2~4 倍的解药（2026-10-17）。
                     result[str(code)] = _hit
                     continue
+                # 60s TTL 层（2026-12-02）：文件 mtime 因盘中 forming 回写而变化时，
+                # 同一票同一日不重复算；命中后回填精确缓存，分批预算照旧认它"已算过"。
+                _tkey = (_c6, str(date), _regime)
+                with _HUNTER_CONF_TTL_LOCK:
+                    _te = _HUNTER_CONF_TTL_CACHE.get(_tkey)
+                if _te is not None and (_time_mod.time() - float(_te[0])) < _HUNTER_CONF_TTL:
+                    result[str(code)] = _te[1]
+                    _HUNTER_CONF_CACHE[_ck] = _te[1]
+                    continue
                 try:
                     rows = json.loads(_fp.read_text(encoding="utf-8")).get("rows", [])
                     if len(rows) < 61:
@@ -11382,6 +11466,10 @@ class Api:
                     if len(_HUNTER_CONF_CACHE) > 50000:
                         _HUNTER_CONF_CACHE.clear()
                     _HUNTER_CONF_CACHE[_ck] = result[str(code)]
+                    with _HUNTER_CONF_TTL_LOCK:
+                        if len(_HUNTER_CONF_TTL_CACHE) > 20000:
+                            _HUNTER_CONF_TTL_CACHE.clear()
+                        _HUNTER_CONF_TTL_CACHE[_tkey] = (_time_mod.time(), result[str(code)])
                 except Exception:
                     continue
         except Exception:
@@ -13207,9 +13295,19 @@ class Api:
                     up30_prev = round(float((_rp > 0).mean() * 100.0), 1)
         except Exception:
             up30_prev = None
+        # 近 5 日涨幅（2026-12-02 owner：「建仓信号扫描增加一列近5日涨幅」）
+        # = 现价 / 5 个交易日前收盘 − 1，**描述列**；不足 6 根 → None（显示 —，不猜）。
+        chg5 = None
+        try:
+            if n >= 6:
+                _c5 = float(closes[-6])
+                if _c5 > 0:
+                    chg5 = round((cur / _c5 - 1.0) * 100.0, 2)
+        except Exception:
+            chg5 = None
         return {"trend": trend, "box_pos": box_pos, "price": round(cur, 3),
                 "dev365": dev365, "bias5": bias5, "up30": up30, "up30_prev": up30_prev,
-                "trend_src": _trend_src, "tags": tags[:7]}
+                "chg5": chg5, "trend_src": _trend_src, "tags": tags[:7]}
 
     @staticmethod
     def _tags_partial(codes, offline, date=None):
@@ -15938,6 +16036,15 @@ class Api:
         srcs = led.get("sources") or [p.name for p in fps]
         led["source"] = " + ".join(srcs) if len(srcs) > 1 else (srcs[0] if srcs else "")
         led["imported_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # 保存时间也落进台账（导入响应/后续加载都能显示"状态已保存"）
+        led["saved_at"] = led["imported_at"]
+        # 2026-12-02 owner：「加载最新交割单后更新所有的盈亏信息」——
+        # ① 台账补到最近已完成交易日（浮动/合计跟当日收盘）；
+        # ② 把台账的有符号已实现写回 accounts_config.realized_pnl（侧栏/账户汇总的单一来源）。
+        try:
+            self._ledger_append_today(led)
+        except Exception:
+            _swallow("gui.import_trade_history.append")
         try:
             TRADE_HISTORY_LEDGER.parent.mkdir(parents=True, exist_ok=True)
             tmp = TRADE_HISTORY_LEDGER.with_suffix(".tmp")
@@ -15946,113 +16053,37 @@ class Api:
             tmp.replace(TRADE_HISTORY_LEDGER)
         except Exception as e:
             return {"imported": False, "error": f"写缓存失败: {str(e)[:200]}"}
+        try:
+            _rp = {}
+            for _s in (led.get("stocks") or []):
+                _c = str(_s.get("code") or "")
+                if _c:
+                    _rp[_c] = round(_rp.get(_c, 0.0) + float(_s.get("realized") or 0.0), 2)
+            if _rp:
+                _acc = _load_json(PORTFOLIO, {}) or {}
+                _acc["realized_pnl"] = _rp
+                _rng = led.get("range") or {}
+                _acc["_updated"] = (
+                    f"{datetime.now():%Y-%m-%d %H:%M} 导入历史成交后按台账更新"
+                    f"（{_rng.get('start')}~{_rng.get('end')}，{_rng.get('n_trades')} 笔）")
+                PORTFOLIO.parent.mkdir(parents=True, exist_ok=True)
+                _tmp = PORTFOLIO.with_suffix(".tmp")
+                with open(_tmp, "w", encoding="utf-8") as f:
+                    json.dump(_acc, f, ensure_ascii=False, indent=1)
+                _tmp.replace(PORTFOLIO)
+        except Exception:
+            _swallow("gui.import_trade_history.realized")
+                # 2026-12-02 owner：「更新后要保存最新状态」——把**导入后的全套状态**落一份快照，
+        # 台账/账户配置/手动持仓/自动持仓各拷一份 + manifest；只保留最近 20 份。
+        # 这样即使后续误操作或次日增量导入出问题，也能回到这次导入后的状态。
+        try:
+            _snap = _save_import_snapshot(led)
+            led["snapshot_dir"] = _snap
+        except Exception:
+            _swallow("gui.import_trade_history.snapshot")
         _ACCT_MAP_CACHE.update({"ts": 0.0, "map": {}})   # 账户名以新台账为准，立即失效重算
         led.pop("trades", None)                          # 原始成交行只落盘，不下发前端
         return _clean(led)
-
-    def load_position_manager(self):
-        """仓位管理器：每只持仓的目标/当前市值、资金占比、超配欠配。
-        目标比例 = STOCK_PARAMS 个股 stock_qty_base_pct 或 全局默认。"""
-        try:
-            import config
-        except Exception:
-            config = None
-        pcfg = _load_json(PORTFOLIO, {})
-        accounts = pcfg.get("accounts", {})
-        # 2026-10-10: 手动/自动资金分离——本表行来自 HOLDINGS_MANUAL（手动盘），
-        # 分母若含 paper 账户（账户C 国盛掘金仿真=自动盘）会让仓位占比被稀释偏小。
-        # 口径同 _reconcile_cash：paper=true 归自动盘，单独汇总为 auto_capital 供展示。
-        # 2026-11-02 owner：「总资金是我初始时的资金，现在的资金已经亏损，还要显示现有总资金」
-        #   · 总资金     = 历史投入本金（principal / deposits 之和，不随盈亏漂移）；
-        #   · 现有总资金 = 持仓市值 + 各账户可用（随行情实时）—— **目标配比的分母用它**，
-        #     否则拿本金当分母会把"已亏损"当成"还欠配"，目标股数整体偏大。
-        def _principal_of(a):
-            if not isinstance(a, dict):
-                return 0.0
-            if a.get("principal") is not None:
-                return float(a.get("principal") or 0)
-            deps = a.get("deposits")
-            if isinstance(deps, list) and deps:
-                return sum(float(d.get("amount") or 0) for d in deps if isinstance(d, dict))
-            return float(a.get("total_capital") or 0)   # 都没有才回退旧口径
-
-        manual_accts = [a for a in accounts.values()
-                        if isinstance(a, dict) and not a.get("paper")]
-        total_capital = sum(_principal_of(a) for a in manual_accts)
-        _stale_assets = sum(float(a.get("total_capital") or 0) for a in manual_accts)
-        # available 是否存在决定"现有总资金"能不能算：全仓时可用确实可以是 0，
-        # 但若配置里**根本没有 available 字段**，就只能退回券商快照的 total_capital。
-        _has_avail = any("available" in a for a in manual_accts)
-        _avail = sum(float(a.get("available") or 0) for a in manual_accts)
-        auto_capital = sum(float(a.get("total_capital") or 0) for a in accounts.values()
-                           if isinstance(a, dict) and a.get("paper"))
-        cur = _load_json(HOLDINGS_MANUAL, {})
-        # 实时价
-        px_map = {}
-        try:
-            for q in self.load_quotes().get("quotes", []):
-                if q.get("price"):
-                    px_map[q.get("code")] = float(q["price"])
-        except Exception:
-            _swallow("gui.load_position_manager")  # 原裸 pass：计数化（P1-6），行为等价
-        # 按基础代码合并 A/B 双账户
-        merged = {}
-        for code, h in cur.items():
-            if not isinstance(h, dict):
-                continue
-            base = str(code).split("_")[0]
-            merged.setdefault(base, {"name": h.get("name", code), "codes": []})
-            merged[base]["codes"].append((code, h))
-        default_pct = 0.30
-        if config is not None:
-            default_pct = config.PARAMS.get("stock_qty_base_pct", 0.30)
-        # 第一遍：收集各股原始比例 + 当前市值，归一化使总和=100%（目标市值总和=总资金）
-        raw = []
-        for base, info in merged.items():
-            sp = {}
-            if config is not None:
-                sp = config.STOCK_PARAMS.get(base, {}) or {}
-            raw_pct = sp.get("stock_qty_base_pct", default_pct)
-            mkt_val = 0.0
-            total_qty = 0
-            cost_total = 0.0
-            for code, h in info["codes"]:
-                px = px_map.get(code) or px_map.get(base) or float(h.get("pre_close") or 0)
-                qty = int(h.get("qty") or 0)
-                mkt_val += px * qty
-                total_qty += qty
-                cost_total += float(h.get("cost") or 0) * qty
-            if total_qty <= 0:
-                continue  # fix 2026-08-20: 已清仓(base 全部 qty=0)不进仓位管理器
-            raw.append({"base": base, "code": base, "name": info["name"], "raw_pct": raw_pct,
-                        "mkt_val": mkt_val, "total_qty": total_qty,
-                        "cost": (cost_total / total_qty) if total_qty else 0})
-        # W33 A3: 归一化/欠配缺口/分批 抽到 config.build_position_gap 共享（避免 GUI/扫描器两处漂移）
-        _cost_map = {r["base"]: r["cost"] for r in raw}
-        mkt_now = sum(r["mkt_val"] for r in raw)
-        current_assets = (mkt_now + _avail) if _has_avail else _stale_assets
-        # 目标配比分母：现有总资金（算不出来才退回本金，再不行退回券商快照）
-        target_capital = current_assets or total_capital or _stale_assets
-        gap_ctx = config.build_position_gap(target_capital, raw, default_pct) if config else None
-        # 2026-09-14: manual 做T 下线——"可T仓位"列（config.suggest_t_budget → t_suggest/t_ratio/t_amp）删除。
-        rows = []
-        for r in (gap_ctx["rows"] if gap_ctx else []):
-            row = dict(r)
-            row["cost"] = round(_cost_map.get(r["code"], 0), 3) if r.get("total_qty") else 0
-            rows.append(row)
-        rows.sort(key=lambda x: -x["pct"])
-        return _clean({
-            "total_capital": round(total_capital, 0),        # 历史投入本金（不随盈亏漂移）
-            "current_assets": round(current_assets, 0),     # 现有总资金 = 持仓市值 + 可用
-            # 配置里没有 available 字段时给 None（而不是 0）——"没记录"≠"可用为 0"
-            "available": (round(_avail, 0) if _has_avail else None),
-            "target_capital": round(target_capital, 0),     # 目标配比分母（=现有总资金）
-            "auto_capital": round(auto_capital, 0),
-            "rows": rows,
-            "sum_mkt": round(mkt_now, 0),
-            "sum_pct": round(sum(r["pct"] for r in rows), 1),
-        })
-
 
     def _parse_log_line(self, line):
         """HH:MM:SS [LEVEL] msg  →  {t, level, msg}。"""
@@ -16121,7 +16152,7 @@ class Api:
         out["intraday_state"] = _load_json(INTRADAY_STATE, {})
         # 2026-10-10: 「今日盘中 S」图表下线 ⇒ 删掉这里的 market_intraday。它每次 10s 轮询都要
         # 解析整个 index_regime_{date}.jsonl（50~220KB / 约 4400 行）且**跑在主线程**，
-        # 是纯浪费。跨日 S 由图表的 load_market_score 单独提供。
+        # 是纯浪费。（跨日 S 图已随「概览仪表盘 / 大盘趋势」一并下线。）
         return _clean(out)
 
     # ---------- 建仓/加仓信号增量轮询 ----------
@@ -16679,6 +16710,22 @@ class Api:
                 finally:
                     _POOL_ROWS_RUN.discard(key)
             if key not in _POOL_ROWS_RUN:
+                # 2026-12-02 修死锁：原实现在**持 `_POOL_ROWS_LOCK` 的状态下** `join(1.2)`
+                # 等后台线程，而后台线程算完第一件事就是抢同一把锁 ⇒ 实测 `load_abnormal_pool`
+                # / `load_shelter_pool` 永久卡死（py-spy: _pool_rows + pool-rows-cold 互相等锁，
+                # 60s 超时退出）。⇒ 小池（≤6）直接同步算（不建线程）；大池后台算、**不 join**，
+                # 本拍回 warming 由前端 15s 轮询取。
+                if len(codes) <= 6:
+                    _POOL_ROWS_RUN.add(key)
+                    try:
+                        payload = self._pool_rows_compute(stocks, date, note)
+                        if len(_POOL_ROWS_MEM) > 8:
+                            _POOL_ROWS_MEM.clear()
+                        _POOL_ROWS_MEM[key] = {"payload": payload,
+                                               "ts": _time_mod.time(), "fp": fp}
+                        return payload
+                    finally:
+                        _POOL_ROWS_RUN.discard(key)
                 _POOL_ROWS_RUN.add(key)
 
                 def _bg_cold(_stocks=stocks, _date=date, _note=note, _key=key, _fp=fp):
@@ -16694,16 +16741,8 @@ class Api:
                     finally:
                         with _POOL_ROWS_LOCK:
                             _POOL_ROWS_RUN.discard(_key)
-                _th = threading.Thread(target=_bg_cold, daemon=True,
-                                       name="pool-rows-cold")
-                _th.start()
-                # 小池（测试/避风港湾十几只）1.2s 内就绪 ⇒ 同步语义保留给调用方；
-                # 大池（646 只 43s）必然超时 ⇒ 回 warming，后台继续算，前端 15s 短轮询自取。
-                _th.join(1.2)
-                with _POOL_ROWS_LOCK:
-                    _ready = _POOL_ROWS_MEM.get(key)
-                if _ready is not None:
-                    return _ready["payload"]
+                threading.Thread(target=_bg_cold, daemon=True,
+                                 name="pool-rows-cold").start()
         return _clean({"has_data": True, "date": date, "rows": [], "counts": {},
                        "cond_labels": COND_LABELS, "note": note, "pending": 0,
                        "warming": True})
@@ -16768,6 +16807,7 @@ class Api:
             _bias5 = (_tags_map.get(c) or {}).get("bias5")
             _up30 = (_tags_map.get(c) or {}).get("up30")
             _up30_prev = (_tags_map.get(c) or {}).get("up30_prev")
+            _chg5 = (_tags_map.get(c) or {}).get("chg5")
             for _ld, _ev in _event_items:
                 _ld10 = str(_ld)[:10]
                 rows.append({
@@ -16794,6 +16834,7 @@ class Api:
                     "bias5": _bias5,
                     "up30": _up30,
                     "up30_prev": _up30_prev,
+                    "chg5": _chg5,
                     # —— 以下与建仓表同名列同义 ——
                     "verdict": k.get("verdict") or ("insufficient_data" if not k else "pending"),
                     "composite_score": int(k.get("score") or 0),
@@ -17882,6 +17923,7 @@ class Api:
                         r["bias5"] = info.get("bias5")
                         r["up30"] = info.get("up30")
                         r["up30_prev"] = info.get("up30_prev")
+                        r["chg5"] = info.get("chg5")
         except Exception:
             _swallow("gui.get_high_confidence_signals")  # 原裸 pass：计数化（P1-6），行为等价
         return result
@@ -17984,6 +18026,7 @@ class Api:
                         r["bias5"] = info.get("bias5")
                         r["up30"] = info.get("up30")
                         r["up30_prev"] = info.get("up30_prev")
+                        r["chg5"] = info.get("chg5")
         except Exception:
             _swallow("gui.refresh_pb")  # 原裸 pass：计数化（P1-6），行为等价
         # 当日「均线回站」+ 突破时刻（2026-10-23 owner，三张表同源）
@@ -18017,9 +18060,9 @@ class Api:
             _swallow("gui.prewarm_stock_tags")  # 原裸 pass：计数化（P1-6），行为等价
 
     def prewarm_overview(self):
-        """启动预热（2026-10-07）：后台**并发**跑一遍总览页的重端点（指数板/大盘成交额/成交额历史/
-        指数背离），把冷启动成本（东财重试、多笔指数日线、12+ GM 调用）挪到后台，避免前端首帧在主
-        线程上等十几秒（实测这几个端点冷启动合计 ~15s）。失败静默。"""
+        """启动预热（2026-10-07）：后台**并发**跑一遍指数板/大盘成交额/成交额历史/指数背离等重端点，
+        把冷启动成本（东财重试、多笔指数日线、12+ GM 调用）挪到后台，避免前端首帧在主线程上等十几秒
+        （实测这几个端点冷启动合计 ~15s）。失败静默。"""
         from concurrent.futures import ThreadPoolExecutor
 
         def _safe(fn):

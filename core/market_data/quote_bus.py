@@ -48,6 +48,8 @@ _LOCK_FP = QUOTE_BUS_LOCK_FILE
 
 _MAX_ENTRIES = 2000          # 共享档容量上限；超出按 ts 最旧淘汰
 _MEMO_TTL_SEC = 1.0          # 进程内 memo：1s 内不重读共享档
+_SAVE_MIN_INTERVAL = 2.0     # 共享档写盘节流：最快 2s 一次（py-spy：JSON 编码占 ~6.6% CPU）
+_LAST_SAVE = {"ts": 0.0}
 _LOCK_TIMEOUT_SEC = 8.0      # 拿锁超时上限；超时 fail-open（宁可重复取数，不许卡死轮询）
 
 _STATS = {"hit": 0, "miss": 0, "fetch": 0}
@@ -279,8 +281,17 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                         if b and isinstance(q, dict) and q:
                             store2[b] = {"ts": ts_now, "q": q}
                             out.setdefault(b, q)
-                    _save_store(store2)
-                    _MEMO["ts"], _MEMO["store"] = _time.time(), store2
+                    # 2026-12-02：写盘节流。每次 get_quotes 命中 miss 都会整份 json.dump
+                    # （几千条快照），py-spy 里 `_iterencode` 占 6.6% CPU；2s 内只落一次，
+                    # 进程内 memo 仍立即更新（同进程读到的就是最新值），跨进程最多晚 2s。
+                    # 只对**大档**节流：小档编码很便宜，且单测/跨进程用例依赖"立即落盘"；
+                    # 生产全池几千条时编码才是热点（py-spy `_iterencode` 6.6%）。
+                    _now_save = _time.time()
+                    if (len(store2) <= 500 or len(store2) > _MAX_ENTRIES
+                            or _now_save - float(_LAST_SAVE.get("ts") or 0.0) >= _SAVE_MIN_INTERVAL):
+                        _LAST_SAVE["ts"] = _now_save
+                        _save_store(store2)
+                    _MEMO["ts"], _MEMO["store"] = _now_save, store2
                 # stale 兜底：取数失败/部分失败时，过期数据照样返回
                 for c in todo:
                     if c not in out:

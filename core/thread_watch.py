@@ -36,7 +36,8 @@ from core.log_rotation import cap_log_file
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _LOG_FP = os.path.join(_BASE, "t_io", "logs", "thread_cpu.jsonl")
 
-_INTERVAL = 5.0
+_INTERVAL = 10.0             # 2026-12-02：5→10s。psutil.threads() 枚举 35+ 线程占 ~3.4% CPU，
+                             # 归因粒度 10s 足够（窗口仍是 60s 平均）。
 _FLUSH_SEC = 60.0
 _MAX_TOP = 12
 _lock = threading.Lock()

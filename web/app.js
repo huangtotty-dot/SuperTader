@@ -325,8 +325,6 @@ async function loadAndRender(date, silent) {
     loadOBAnalysis();
     loadMarketBeacon();          // 🧭 市场风向标（独立 section，自带调度）
     apiCall("load_quotes").then(q => updateSidebarSummary((q && q.quotes) || [])).catch(() => {});
-    apiCall("load_position_manager").then(pm => renderPositionManager(pm || {})).catch(() => {});
-    apiCall("load_market_score").then(ms => renderMarket(ms || {})).catch(() => {});
     loadAutoPnl();
     refreshAccountLabels();   // 全站账户列表（历史成交为源）：一次拉取，导入后刷新
     // 2026-11-02 owner：点「刷新」/轮询重载时，图表分析（交割单台账）也要跟着更新。
@@ -1305,7 +1303,7 @@ function renderAll(p, tradePnl) {
   renderPB(p.position_builder);
   loadAbnormalPool();          // 「建仓信号扫描」下面的异常监控池（2026-10-22）
   loadShelterPool();           // ⚓ 避风港湾（2026-10-29 owner，同款表）
-  // P4-3: 概览页自动盘持仓卡片 + 全页 KILL_SWITCH 横幅
+  // P4-3: 自动盘状态 + 全页 KILL_SWITCH 横幅
   loadAutoStatus();
 }
 
@@ -1368,15 +1366,6 @@ function echGuard(name, fn) {
   try { fn(); }
   catch (e) { console.error(`[图表] ${name} 渲染失败：`, e); }
 }
-// 渲染到概览(ech-sm)和图表tab(Full)两个容器
-function tabEch(baseId, opt) {
-  echRender(baseId, opt);
-  echRender(baseId + "Full", opt);
-}
-function tabClear(baseId) {
-  echClear(baseId);
-  echClear(baseId + "Full");
-}
 // tab 切换时 resize 所有 ECharts
 function resizeAllEch() {
   Object.values(echInstances).forEach(i => i.resize());
@@ -1423,36 +1412,6 @@ const ECH_BASE = {
   },
 };
 
-/* ---- 大盘趋势打分 ---- */
-function renderMarket(ms) {
-  if (!ms || !ms.history || !ms.history.length) {
-    tabClear("echMarket");
-    return;
-  }
-  // 跨日 S
-  const hist = ms.history || [];
-  if (hist.length >= 2) {
-    tabEch("echMarket", {
-      ...ECH_BASE,
-      xAxis: { ...ECH_BASE.xAxis, type: "category", data: hist.map(h => h.date.slice(5)) },
-      yAxis: { ...ECH_BASE.yAxis },
-      tooltip: { ...ECH_BASE.tooltip, trigger: "axis", formatter: p => {
-        const i = p[0].dataIndex, h = hist[i];
-        return `${h.date}<br/>S=${fmt(h.S, 1)}${h.sadj != null ? ` · sadj=${fmt(h.sadj, 1)}` : ""}<br/>regime=${h.regime || "—"}`;
-      }},
-      series: [
-        { name: "S", type: "line", data: hist.map(h => h.S), symbol: "circle", symbolSize: 5,
-          lineStyle: { color: "#ff8c5a", width: 2 }, itemStyle: { color: p => {
-            const r = hist[p.dataIndex].regime;
-            return r === "uni_up" ? "#f85149" : r === "uni_down" ? "#3fb950" : r === "range" ? "#d29922" : "#ff8c5a";
-          }} },
-        { name: "Sadj", type: "line", data: hist.map(h => h.sadj != null ? h.sadj : null),
-          lineStyle: { color: "rgba(139,148,158,.5)", width: 1, type: "dashed" }, symbol: "none" },
-      ],
-    });
-  } else tabClear("echMarket");
-}
-
 /* ---- 历史成交盈亏（2026-10-10 需求3）：券商「历史成交」→ 逐股已实现盈亏 · 做T收益 ----
    全站账户列表的唯一来源就是这份台账；改完要连带刷新账户相关的各面板。 */
 /* 交割单台账（2026-10-28）：加 30s TTL。原来每次切到「图表分析」都重拉一次 ——
@@ -1483,6 +1442,16 @@ async function importTradeHistory() {
     }
     renderTradeHistory(d);
     refreshAccountLabels();   // 账户名以新台账为准，持仓表等要跟着更新
+    // 2026-12-02 owner：「加载最新交割单后更新所有的盈亏信息」——
+    // 导入接口已把台账的已实现写回 accounts_config ⇒ 立即重拉侧栏/账户汇总/仓位管理器，
+    // 不等下一次 10s 指纹轮询（否则用户看到的还是旧已实现/旧收益率）。
+    apiCall("load_portfolio_config").then(cfg => {
+      if (!cfg) return;
+      portfolioCfg = cfg;
+      if (state.quotes && state.quotes.length) updateSidebarSummary(state.quotes);
+    }).catch(() => {});
+    // 台账变了 ⇒ 历史成交/累计曲线的 30s 缓存丢掉，避免切页又回到旧值
+    _tradeHistCache = { ts: 0, data: null };
   } catch (e) {
     if (meta) meta.innerHTML = `<span class="down">导入失败：${esc(e.message)}</span>`;
   }
@@ -1516,7 +1485,6 @@ function _applyStateRev(rev, baselineOnly) {
   const ch = k => (rev[k] || "") !== (old[k] || "");
   // 持仓文件变 → 仓位管理器（股数/市值/欠配）
   if (ch("holdings") || ch("accounts")) {
-    apiCall("load_position_manager").then(pm => renderPositionManager(pm || {})).catch(() => {});
   }
   // 账户配置变 → 侧栏总资金/已实现 + 仓位管理器的本金/可用
   if (ch("accounts")) {
@@ -1625,6 +1593,7 @@ function renderTradeHistory(d) {
       + (v.totalFees ? ` · 交易费用 <b style="color:#d29922">${fmt(v.totalFees, 0)}</b>` : "")
       + (acc ? "" : (d.total_misc ? ` · 其他收支 <span class="${clsOf(d.total_misc)}">${f(d.total_misc)}</span>` : ""))
       + (d.imported_at ? ` · 导入于 ${esc(d.imported_at)}` : "")
+      + (d.saved_at ? ` · <span style="color:#3fb950">状态已保存 ${esc(d.saved_at)}</span>` : "")
       + (d.data_through
           ? `<br>已记忆到 <b>${esc(d.data_through)}</b> —— 下次请导入该日**之后**的历史成交`
             + (d.prev_data_through && d.advanced === false
@@ -1671,9 +1640,13 @@ function renderTradeHistory(d) {
   const bars = document.getElementById("thBars");
   if (bars) {
     const acctsAll = (d.accounts || []);
+    // 单账户时 key 必须用**账户名**（原先写死 ""，而 stocks.account 是"东方" ⇒ 过滤为空，
+    // 2026-12-02 owner 报「柱状图消失」）。多账户按各自 account 分组。
     const groups = acctsAll.length > 1
       ? acctsAll.map(a => ({ key: a.account || "", label: a.account || "（未标注账户）", rows: a }))
-      : [{ key: "", label: "", rows: acctsAll[0] || {} }];
+      : [{ key: (acctsAll[0] && acctsAll[0].account) || "",
+           label: (acctsAll[0] && acctsAll[0].account) || "",
+           rows: acctsAll[0] || {} }];
     // 已选的账户只影响下方月度/做T等图；逐股图始终**每账户一张**，天然分开
     bars.innerHTML = groups.map((g, gi) => {
       const sub = stocks.filter(x => (x.account || "") === g.key);
@@ -1816,9 +1789,16 @@ function renderTradeHistory(d) {
               data: [{ yAxis: 0 }] } },
           // 黄色虚线 = 右轴(元)的**累计总盈亏（含浮动）**。颜色 #d29922（琥珀）刻意与蓝线拉
           // 开色相：蓝=比例、黄=金额，两个口径别混读（详见上方注释块与「历史 bug」）。
+          // 2026-12-02 owner：「黄色线区域」用面积图 —— 以 0 元为基线填充：
+          // 累计总盈亏在 0 以下时是回撤面积、以上时是盈利面积（右轴单位：元）。
           { name: "累计总盈亏(右·元)", type: "line", yAxisIndex: 1, smooth: true, symbol: "none",
             data: curve.map(x => x.cum_total ?? x.cum_realized), lineStyle: { color: "rgba(210,153,34,.8)", width: 1, type: "dashed" },
             itemStyle: { color: "#d29922" },
+            areaStyle: { origin: 0, opacity: 1,
+              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: "rgba(210,153,34,.30)" },
+                { offset: 1, color: "rgba(210,153,34,.02)" },
+              ]) },
             // ① 每月起点竖虚线 + 「N月」标签（2026-11-17：月度可读性）。首月不画（贴着 Y 轴没意义）。
             markLine: { silent: true, symbol: "none",
               lineStyle: { color: "rgba(139,148,158,.35)", type: "dashed", width: 1 },
@@ -4972,8 +4952,6 @@ function renderLive(live, isToday) {
     if (document.hidden) return;       // P1-10
     el.innerHTML = '<div class="empty">选择今天（' + state.date + '）查看盘中实时数据</div>';
     tag.style.display = "none";
-    const prev = document.getElementById("livePreview");
-    if (prev) prev.innerHTML = '<div class="empty">仅今日可用盘中实时数据</div>';
     return;
   }
   tag.style.display = "";
@@ -5047,25 +5025,6 @@ function renderLive(live, isToday) {
   // 🧭 市场风向标已**搬出** #liveBody（独立 section，自带调度）—— 原来长在这里，
   //   被 refreshLive 每 10s 整体覆写 ⇒ 点开板块后一直跳闪（2026-10-13 实测）。
 
-  // 概览仪表盘简版（overview tab；便宜。P1-10：页面隐藏时同样跳过，回可见补画）
-  const prev = document.getElementById("livePreview");
-  if (prev && !document.hidden) {
-    const sigs = live.signals || [];
-    const nonHolds = sigs.filter(s => s.decision !== "HOLD").slice(0, 5);
-    const trends = (live.intraday_state || {}).trend_regimes || {};
-    const buys = Object.values(trends).filter(t => (t.state || "").includes("BULL")).length;
-    const bears = Object.values(trends).filter(t => (t.state || "").includes("BEAR")).length;
-    prev.innerHTML = (isToday
-      ? `<div class="card" style="margin-bottom:8px;padding:8px 12px">
-          <span class="cell-dim">趋势: </span><span class="up">${buys}只偏多</span>
-          <span class="cell-dim"> / </span><span class="down">${bears}只偏空</span>
-          <span class="cell-dim"> · 最近信号: </span>
-          ${nonHolds.length ? nonHolds.map(s =>
-            `<span class="badge signal">${esc(s.decision)} ${esc(s.code)} ${fmt(s.buy_score||s.sell_score,0)}分</span>`).join(" ")
-            : '<span class="cell-dim">无</span>'}
-        </div>`
-      : ""); // 历史日留空（在 renderLive 主调用时已被 if(!isToday) 直接返回填充"非今日日期"）
-  }
 }
 
 /* ================= 报警音 + 闪烁横幅 ================= */
@@ -5261,80 +5220,6 @@ function renderPositions(pos, nameMap) {
         当前 holdings.json vs 前日快照（${esc(prevDate)}）· T模式来自 t_mode.json（正T=先买后卖 / 反T=先卖后买）
       </div>
     </div>`;
-}
-
-/* ---- 仓位管理器 ---- */
-function renderPositionManager(pm) {
-  const el = document.getElementById("positionManagerBody");
-  if (!el) return;
-  const rows = (pm && pm.rows) || [];
-  if (!rows.length) {
-    el.innerHTML = '<div class="empty">无持仓数据</div>';
-    return;
-  }
-  const totalCap = pm.total_capital || 0;        // 历史投入本金（不随盈亏漂移）
-  const curAssets = pm.current_assets || 0;      // 现有总资金 = 持仓市值 + 可用
-  const sumMkt = pm.sum_mkt || 0;
-  const sumPct = pm.sum_pct || 0;
-  const rowsHtml = rows.map(r => {
-    const badge = r.over
-      ? `<span class="badge t-short">超配 应减</span>`
-      : r.under
-        ? `<span class="badge t-long">欠配 可加</span>`
-        : `<span class="badge chop">正常</span>`;
-    const gapCls = r.gap_pct > 5 ? "down" : r.gap_pct < -5 ? "up" : "cell-dim";
-    const pctCls = r.pct >= (r.target_pct * 100 * 0.9) ? "down" : "cell-dim";
-    // 分批加仓：欠配分3批(不足3手则2批/1批)
-    const batches = (r.add_batches || []);
-    const batchTxt = batches.length
-      ? batches.map((b, i) => `<span class="badge ${i === 0 ? 't-long' : 'chop'}" title="第${i + 1}次加仓">${i + 1}次 ${fmt(b, 0)}股</span>`).join(" ")
-      : (r.gap_qty < 0 ? '<span class="cell-dim">—</span>' : '<span class="cell-dim">已达标</span>');
-    return `<tr>
-      <td>${esc(r.name)} <span class="mono cell-dim">${esc(r.code)}</span></td>
-      <td class="num">${fmt(r.total_qty, 0)}</td>
-      <td class="num">${fmt(r.price, 2)}</td>
-      <td class="num">${fmt(r.mkt_val, 0)}</td>
-      <td class="num cell-dim">${fmt(r.target_val, 0)} (${(r.target_pct * 100).toFixed(0)}%)</td>
-      <td class="num ${pctCls}">${fmt(r.pct, 1)}%</td>
-      <td class="num ${gapCls}">${r.gap_pct >= 0 ? "+" : ""}${fmt(r.gap_pct, 1)}%<br>
-        <span class="mono cell-dim" style="font-size:10px">${r.gap_qty > 0 ? "可加" : r.gap_qty < 0 ? "应减" : ""}${Math.abs(r.gap_qty || 0)}股</span></td>
-      <td class="num" title="可T仓位：股数×ρ；ρ=clamp(风险预算R/近250日median日内振幅,15%,50%)，R 见 config.t_budget_risk_pct（2026-09-11 实验口径）">
-        <b>${fmt(r.t_suggest, 0)}</b>股<br>
-        <span class="mono cell-dim" style="font-size:10px">ρ${((r.t_ratio || 0.3) * 100).toFixed(0)}% · 振幅${((r.t_amp || 0) * 100).toFixed(1)}%</span></td>
-      <td style="min-width:130px">${batchTxt}</td>
-      <td>${badge}</td>
-    </tr>`;
-  }).join("");
-
-  // 总仓位进度条
-  const barW = Math.min(100, sumPct);
-  el.innerHTML = `
-    <div class="card" style="margin-bottom:10px;padding:10px 14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
-        <div style="display:flex;gap:16px;font-size:12px;flex-wrap:wrap">
-          <span title="历史投入本金（principal / deposits 之和，不随盈亏漂移）">总资金 <b class="mono">${fmt(totalCap, 0)}</b></span>
-          <span title="现有总资金 = 持仓市值 + 各账户可用（随行情实时）">现有总资金 <b class="mono">${fmt(curAssets, 0)}</b>${pm.available != null
-            ? ` <span class="cell-dim" style="font-size:10px">可用 ${fmt(pm.available, 0)}</span>` : ""}</span>
-          <span>总市值 <b class="mono">${fmt(sumMkt, 0)}</b></span>
-          <span>总仓位 <b class="mono ${sumPct >= 100 ? 'down' : ''}">${fmt(sumPct, 1)}%</b></span>
-          ${totalCap ? `<span class="cell-dim" title="现有总资金 − 历史投入本金">累计盈亏 <b class="mono ${clsOf(curAssets - totalCap)}">${(curAssets - totalCap) >= 0 ? "+" : ""}${fmt(curAssets - totalCap, 0)}</b></span>` : ""}
-        </div>
-        <span class="cell-dim mono" style="font-size:10px">目标=现有总资金×个股配比 · 数据随行情刷新</span>
-      </div>
-      <div class="h-bar-track" style="height:6px;margin-top:6px">
-        <div class="h-bar-fill ${sumPct >= 100 ? 'down' : 'up'}" style="width:${barW}%"></div>
-      </div>
-    </div>
-    <table class="h-table">
-      <thead><tr>
-        <th>股票</th><th class="num">股数</th><th class="num">现价</th>
-        <th class="num">当前市值</th><th class="num">目标市值</th>
-        <th class="num">资金占比</th><th class="num" title="偏差百分比 + 折算股数(取整一手100股)">偏差(股)</th>
-        <th class="num" title="可T仓位=股数×ρ；ρ 由风险预算 R/日内振幅 定（实验）">可T仓位</th>
-        <th class="num" title="欠配股数分3次加仓">分批加仓</th><th>状态</th>
-      </tr></thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>`;
 }
 
 /* ---- ④ 信号结算 ---- */
@@ -5692,6 +5577,21 @@ function bias5CellHtml(v, extra, cls) {
     + bias5InnerHtml(v) + `</td>`;
 }
 
+/* 近5日涨幅（2026-12-02 owner）：现价 / 5 个交易日前收盘 − 1。
+   **描述列**（这 5 天整体涨了还是跌了），不参与任何判定/排序；A股口径红涨绿跌。 */
+function chg5CellHtml(v, extra, cls) {
+  const tip = "近5日涨幅 = 现价 / 5 个交易日前收盘 − 1（描述列，不参与判定/排序）"
+    + (extra ? String.fromCharCode(10) + extra : "")
+    + ((v == null || v === "" || isNaN(Number(v))) ? String.fromCharCode(10) + "（该票日线不足 6 根，无法计算）" : "");
+  if (v == null || v === "" || isNaN(Number(v))) {
+    return `<td class="num cell-dim ${cls || ""}" style="text-align:center" title="${esc(tip)}">—</td>`;
+  }
+  const n = Number(v);
+  return `<td class="num ${cls || ""}" style="text-align:center" title="${esc(tip)}">`
+    + `<b class="${n > 0 ? "up" : n < 0 ? "down" : "cell-dim"}">`
+    + `${n >= 0 ? "+" : ""}${n.toFixed(2)}%</b></td>`;
+}
+
 /* 近 30 日上涨次数占比（2026-10-30 owner：五个表各加一列）。
    = 最近 30 个交易日里**收盘上涨**的天数 / 30 × 100（数据来自后端 `up30`，不足 31 根给 —）。
    ⚠️ **描述列**：衡量"这一个月涨的天数多不多"（持续性/胜率口径），**不是涨幅** ——
@@ -5754,6 +5654,8 @@ function up30CellHtml(v, prev, extra, cls) {
     + up30InnerHtml(v, prev) + `</td>`;
 }
 const UP30_TH = `<th class="num" title="最近 30 个交易日里**收盘上涨**的天数 / 30 × 100。**描述列**（持续性/胜率口径，不是涨幅）：两天大涨+28天阴跌也可能只有 7%；不参与任何判定/排序。着色（2026-10-30 研究，2.10M 股票·日）：红 = 45%~55% 且较 5 日前上升（未来 5 日绝对收益/胜率最高的一档，但仍无超额）；其余绿；判不了方向灰。箭头 = 与 5 个交易日前的同口径占比比较：▲ 上升 / ▼ 下降 / → 持平">近30日上涨<br><span style="font-size:9px;opacity:.6">次数占比·红=45~55升</span></th>`;
+/* 近5日涨幅（2026-12-02 owner）：现价 / 5 个交易日前收盘 − 1。**描述列**，红=涨绿=跌。 */
+const CHG5_TH = `<th class="num" title="近5日涨幅 = 现价 / 5 个交易日前收盘 − 1。**描述列**：正=这 5 个交易日整体上涨（红）、负=下跌（绿）；不参与任何判定/排序。日线不足 6 根显示 —">近5日涨幅<br><span style="font-size:9px;opacity:.6">(价/5日前−1)</span></th>`;
 
 /* 时机条件列（2026-10-16 owner：「选股猎手的时机条件列与建仓信号扫描的该列保持一致」）。
    **建仓信号扫描 / 选股猎手 共用本渲染**（同 `structCellHtml`/`dayStageCellHtml`/`pctHtml` 的做法），
@@ -5841,15 +5743,21 @@ function applyQuotesToPB(pb) {
 function applyQuotesToOB() {
   const qs = state.quotes || [];
   if (!qs.length) return;
-  const pxMap = {}, mcMap = {};
+  const pxMap = {}, chgMap = {}, mcMap = {};
   qs.forEach(x => {
     const c = String(x.code || "").split("_")[0];
     if (x.price != null) pxMap[c] = x.price;
+    if (x.change_pct != null) chgMap[c] = x.change_pct;
     if (x.mktcap != null) mcMap[c] = x.mktcap;      // 市值列（2026-10-22）
   });
   document.querySelectorAll("#obBody td[data-obcode]").forEach(td => {
-    const px = pxMap[String(td.getAttribute("data-obcode") || "").split("_")[0]];
-    if (px != null) td.textContent = fmt(px, 2);
+    const c = String(td.getAttribute("data-obcode") || "").split("_")[0];
+    const px = pxMap[c];
+    if (px != null) {
+      // 2026-12-02：与建仓表「价/涨幅」同款，现价下面带实时涨幅
+      td.innerHTML = fmt(px, 2) + `<div style="font-size:10px">${
+        pctHtml(chgMap[c], "实时涨幅（随行情每 10s 刷新）")}</div>`;
+    }
   });
   document.querySelectorAll("#obBody td[data-obmkt]").forEach(td => {
     const mc = mcMap[String(td.getAttribute("data-obmkt") || "").split("_")[0]];
@@ -6924,6 +6832,7 @@ function renderPB(pb) {
         ${stCell}
         ${ma5CellHtml(r.structure)}
         ${up30CellHtml(r.up30, r.up30_prev)}
+        ${chg5CellHtml(r.chg5)}
         ${bias5CellHtml(r.bias5)}
         ${dev365CellHtml(r.dev365)}
         <td>${!r.in_holdings ? `<button class="mini-btn" style="font-size:10px;padding:0 5px;color:#3fb950" onclick="confirmPosition('${esc(r.code||'')}',document.getElementById('pb-row-${esc(r.code||'')}'))" title="人工确认建仓（回写 signal_history）">✓确认</button><button class="mini-btn" style="font-size:10px;padding:0 5px;color:#f85149" onclick="removeFromWatchlist('${esc(r.code||'')}',document.getElementById('pb-row-${esc(r.code||'')}'))" title="从股池移除">✕</button>` : ""}</td>
@@ -6965,11 +6874,12 @@ function renderPB(pb) {
           <th title="仓位结构（30min/10min，供仓位管理参考）：止损=10min 最近已确认摆动低点；阶段=10min 四阶段(①蓄势/②抬升/③派发/④下跌)；30m=30min MA65 中期方向；折价=现价/止损-1（到-4.3%记满）。破位时给出三档下档支撑挂单价与5日成交率估计。⚠️ 是**结构参考、不是买卖信号**——机械按阶段加减仓经实测无正贡献(纯择时-1.4~+2.7pp不显著)，「破前低就清仓」-30pp强有害；唯一有证据的是破位后在下档支撑挂限价补仓(改善成本结构、不提高期望)。悬停看明细">仓位结构</th>
           <th title="30min MA5 状态（**纯展示**）：现价相对 5×30min 均线 站上/跌破，及距上次翻转几根。⚠️ 实测**无前瞻信息量**（状态/跃迁 × 站上/跌破 四口径，同日同bar-of-day对照 |diff|≤0.03pp、|t|≤2.4）⇒ 仅供参考，不参与任何判定。朴素对照的 −0.343pp(t=−25.5) 是日内时段伪影">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
           ${UP30_TH}
+          ${CHG5_TH}
           <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
           <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。日线不足 365 根显示 —">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
           <th></th>
         </tr></thead>
-        <tbody>${rows || '<tr><td colspan="19" class="empty">无扫描结果</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="20" class="empty">无扫描结果</td></tr>'}</tbody>
       </table>
       <div class="cell-dim" style="font-size:11px;margin-top:8px">●=通过 ○=未通过 · 时机条件：${Object.values(condLabels).join(" / ")} · 第5位🚫=否决因子(爆量≥3倍或偏离MA60超+20%) · GO(多头追强/空头抄底)→signal，震荡→降频 · 观察=震荡市结构达标(不推送) · 盘中每10s刷新</div>
     </div>`;
@@ -7126,8 +7036,8 @@ function renderAutoStatus(d) {
 }
 
 function renderAutoPositions(positions) {
-  // 双台账并列（P4-3）：自动盘 tab 全量 + overview 紧凑卡片，来源标注「自动」
-  const els = ["autoPositionsBody", "autoOverviewBody"].map(
+  // 自动盘持仓台账（P4-3），来源标注「自动」
+  const els = ["autoPositionsBody"].map(
     id => document.getElementById(id)).filter(Boolean);
   if (!els.length) return;
   if (!positions || !Object.keys(positions).length) {
@@ -14215,8 +14125,10 @@ async function loadOBAnalysis() {
     let delay = 60000;
     // 2026-10-23：`ma_reclaim_pending`（当日均线突破时刻）同 30min 判定/结构层一样是后台预热，
     // 未热就 3s 重拉，别让它钉到 60s 才自填。
-    if (ob && (ob.pending || ob.m30_pending || ob.struct_pending || ob.ma_reclaim_pending)) {
-      if ((ob.m30_pending || ob.struct_pending || ob.ma_reclaim_pending) && !ob.pending) delay = 3000;
+    if (ob && (ob.pending || ob.m30_pending || ob.struct_pending || ob.ma_reclaim_pending
+        || ob.scan_pending)) {
+      if ((ob.m30_pending || ob.struct_pending || ob.ma_reclaim_pending || ob.scan_pending)
+          && !ob.pending) delay = 3000;
       else if (ob.pending) delay = 5000;
       else delay = 12000;
     }
@@ -14255,8 +14167,17 @@ function renderOB(ob) {
     return;
   }
   const _VCLS = { high: "badge signal", watch: "badge approach", bull: "badge bear" };
+  // 2026-12-02：列与「建仓信号扫描」对齐 —— 扫描侧字段由后端 `scan` 行提供（`_pool_rows` 同源），
+  // 现价/涨幅用 10s 行情，其余列与扫描表共用同一渲染器。
+  const _qmap = {};
+  (state.quotes || []).forEach(q => {
+    const c = String(q.code || "").split("_")[0];
+    if (c) _qmap[c] = q;
+  });
+  const _pb = (state.payload && state.payload.position_builder) || {};
+  const _condLabels = _pb.cond_labels || {};
   const rows = ob.stocks.map(s => {
-    if (s.error) return `<tr><td colspan="14" class="cell-dim">${esc(s.code)}: ${esc(s.error)}</td></tr>`;
+    if (s.error) return `<tr><td colspan="20" class="cell-dim">${esc(s.code)}: ${esc(s.error)}</td></tr>`;
     const ob_ = s.overbought || {};
     const vd = s.verdict || {};           // 2026-10-09：30min 综合判定 {level,label,reason}
     const dv = s.divergence || {};        // 30min {type,bars_ago}（进 tooltip）
@@ -14283,23 +14204,45 @@ function renderOB(ob) {
       : "判定依据：—";
     const _obBg = ((s.tags || []).some(t => (t.label || "") === "破5日线"))
       ? "background:rgba(248,81,73,.10);" : "";
+    const _base = String(s.code || "").split("_")[0];
+    const _q = _qmap[_base] || {};
+    const _px = (_q.price != null ? _q.price : s.price);
+    const _chg = (_q.change_pct != null ? _q.change_pct : s.change_pct);
+    const sc = s.scan || {};                       // 建仓表同款行（后端 _pool_rows）
+    const conds = sc.conditions || {};
+    const isNoData = !s.scan || sc.verdict === "insufficient_data";
+    const metCount = ["t_regime", "t_trend", "t_drawdown"].filter(k => conds[k]).length;
+    const metCls = metCount >= 3 ? "up" : metCount >= 2 ? "warn" : "cell-dim";
+    const boxMet = !!conds["c2_box_breakout"];
+    const poolBadge = (sc.pool === "auto")
+      ? `<span class="badge" style="background:#2a4a5a;color:#8ad4ff" title="自动盘池（goldminer auto 侧管理）">自动</span>`
+      : `<span class="badge" style="background:#3a3a3a;color:#bbb" title="人工池（superTrader manual 侧管理）">人工</span>`;
+    const _score = (sc.composite_score != null && !isNaN(Number(sc.composite_score)))
+      ? Number(sc.composite_score) : null;
     return `<tr ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')" style="cursor:pointer;${_obBg}" title="双击看K线">
-      <td>${focusStarHtml(s.code)}${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span></td>
-      <td class="num" data-obcode="${esc(s.code)}">${fmt(s.price, 2)}</td>
+      <td>${focusStarHtml(s.code)}${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span> ${vCell}</td>
+      <td style="text-align:center">${poolBadge}</td>
       <td class="num" data-obmkt="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）"><span class="cell-dim">—</span></td>
-      <td title="30min 三层状态机趋势${s.trend_src === 'daily' ? '（30min不可用，已回退日线）' : ''}">${trendTxt}${trendSrc}</td>
+      <td class="num" title="综合得分（与建仓信号扫描同源：build_decision）">${_score == null
+        ? '<span class="cell-dim">—</span>' : `<b>${_score}</b>`}</td>
+      <td class="num ${metCls}"><b>${isNoData ? "—" : metCount + "/3"}</b></td>
       ${dayStageCellHtml(s.structure)}
       ${ma20FlagCellHtml(s.above_ma20,
         "日线不足 20 根或未预热 —— 显示 — 而不当作「未站上」",
-        s.ma20_daily ? `MA20=${s.ma20_daily}，现价=${s.price}` : "")}
+        s.ma20_daily ? `MA20=${s.ma20_daily}，现价=${_px}` : "")}
+      <td class="num" data-obcode="${esc(s.code)}">${fmt(_px, 2)}<div style="font-size:10px">${pctHtml(_chg, "实时涨幅（随行情每 10s 刷新）")}</div></td>
+      <td style="text-align:center">${boxMet ? '<span class="badge signal">🚀突破</span>' : '<span class="off">—</span>'}</td>
       <td style="max-width:200px;line-height:1.7">${(s.tags || []).map(t => tagBadge(t)).join(" ") || '<span class="cell-dim">—</span>'}</td>
       ${maReclaimCellHtml(s.ma_reclaim)}
+      ${condCellHtml(conds, _condLabels, isNoData, (sc.timing || {}).veto)}
       <td style="text-align:center">${ma5StreakHtml(s.ma5_streak)}</td>
       ${structCellHtml(s.structure)}
       ${ma5CellHtml(s.structure)}
       ${up30CellHtml(s.up30, s.up30_prev, vd.reason || "")}
+      ${chg5CellHtml(s.chg5, vd.reason || "")}
       ${bias5CellHtml(s.bias5, vd.reason || "")}
       ${dev365CellHtml(s.dev365, vd.reason || "")}
+      <td title="30min 三层状态机趋势${s.trend_src === 'daily' ? '（30min不可用，已回退日线）' : ''}">${trendTxt}${trendSrc}</td>
     </tr>`;
   }).join("");
   el.innerHTML = `
@@ -14312,19 +14255,26 @@ function renderOB(ob) {
         随 10s 行情刷新；收盘后以日线缓存为准）。
       </div>
       <table><thead><tr>
-        <th>股票</th><th class="num">现价</th>
-        <th class="num" title="总市值（亿元，腾讯实时快照；悬停看流通市值）。与「现价」同一轮 10s 刷新；取不到显示 —">市值<br><span style="font-size:9px;opacity:.6">亿</span></th>
-        <th>趋势(30m)</th>
-        <th title="日线三态（描述状态，紧挨得分/通过便于对照）：多头=MA60 近20个交易日上涨>3%；空头=MA60 近20日下跌>3%；震荡=其余（60日线走平）。⚠️ 实测(977只×2017-2026/156万股票·日)：分布 多头31%/震荡39%/空头30%；未来20日超额 多头 +0.05% ≈ 震荡 +0.03% > 空头 −0.35%(t=−3.5)，H=5/10/20 排序一致。仅作状态描述，不是买卖信号。⚠️ 得分里的阶段项**仍是旧四阶段口径**（三态映射会让得分 IC 变负）">日线阶段</th>
-        <th title="是否站上 20 日线（观察列，不驱动判定）。口径与「建仓信号扫描」/「选股猎手」同款：收盘价 > 20 日简单均线。⚠️ 本表不做 −70 悬崖扣分（那是建仓表 5 日线的口径），本列纯展示">20日线<br><span style="font-size:9px;opacity:.6">观察</span></th>
+        <th>股票</th>
+        <th title="P3-2 池分管：人工=manual侧 / 自动=auto侧">池</th>
+        <th class="num" title="总市值（亿元，腾讯实时快照；悬停看流通市值）。与「价」同一轮 10s 刷新；取不到显示 —">市值<br><span style="font-size:9px;opacity:.6">亿</span></th>
+        <th class="num" title="综合得分（与建仓信号扫描同源：build_decision）">得分</th>
+        <th class="num" title="通过 X/3（t_regime + t_trend + t_drawdown，与建仓信号扫描同口径）">通过</th>
+        <th title="日线三态（描述状态，紧挨得分/通过便于对照）：多头=MA60 近20个交易日上涨>3%；空头=MA60 近20日下跌>3%；震荡=其余（60日线走平）。仅作状态描述，不是买卖信号">日线阶段</th>
+        <th title="是否站上 20 日线（观察列，不驱动判定）。口径与「建仓信号扫描」/「选股猎手」同款：收盘价 > 20 日简单均线">20日线<br><span style="font-size:9px;opacity:.6">观察</span></th>
+        <th class="num" title="实时价 + 实时涨幅（随行情每 10s 刷新）。取不到显示 — 而不是 0.00%">价<br><span style="font-size:9px;opacity:.6">涨幅</span></th>
+        <th title="突破箱体=第一优先级（与建仓信号扫描同源）">突破</th>
         <th title="与建仓扫描同口径（通道/箱体/筑底顶/背离/超买/破均线）">技术标签</th>
-        <th title="**当日**刚站上 5/10/20/30/60 日线的**时刻**（与「建仓信号扫描」「异常监控池」同源同渲染）。持仓票若刚回站 MA20/MA60，常是「趋势修复」的第一根证据">均线突破<br><span style="font-size:9px;opacity:.6">当日·时刻</span></th>
+        <th title="**当日**刚站上 5/10/20/30/60 日线的**时刻**（与「建仓信号扫描」「异常监控池」同源同渲染）">均线突破<br><span style="font-size:9px;opacity:.6">当日·时刻</span></th>
+        <th title="时机门控（与建仓信号扫描同源）：市场有方向/多头结构/回撤到位">时机条件</th>
         <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破 5 日线即归零）。🔥 颜色越深=连续越久">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
-        <th title="仓位结构（30min/10min，与建仓信号扫描**同一真源**，供仓位管理参考）：止损=10min 最近已确认摆动低点；阶段=10min 四阶段；30m=30min MA65 中期方向；折价=现价/止损-1（到-4.3%记满）。破位时给三档下档支撑挂单价与5日成交率。⚠️ 是**结构参考、不是买卖信号**。悬停看明细">仓位结构</th>
-        <th title="30min MA5 状态（**纯展示**）：站上/跌破 5×30min 均线，及距上次翻转几根。⚠️ 实测**无前瞻信息量**（同日同bar-of-day对照 |diff|≤0.03pp）⇒ 仅供参考，不参与任何判定">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
+        <th title="仓位结构（30min/10min，与建仓信号扫描**同一真源**，供仓位管理参考）">仓位结构</th>
+        <th title="30min MA5 状态（**纯展示**）：站上/跌破 5×30min 均线，及距上次翻转几根。⚠️ 实测**无前瞻信息量** ⇒ 仅供参考，不参与任何判定">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
         ${UP30_TH}
+        ${CHG5_TH}
         <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
-        <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。原来的「依据」已挪到本格 tooltip">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
+        <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
+        <th title="30min 三层状态机趋势（持仓表特有列）">趋势(30m)</th>
       </tr></thead><tbody>${rows}</tbody></table>
       <div class="cell-dim" style="font-size:10px;margin-top:4px">口径(2026-10-09)：判定=30min顶部/底背离特征综合（依据 t_io/validation/m30_top 981只×540日离线验证）· 趋势=30min三层状态机 · <b>20日线</b>=收盘价 vs 20 日简单均线（2026-10-14 新增，与建仓表/猎手表同口径；**观察列，不驱动判定**）· 双击行看K线</div>
     </div>`;
@@ -15335,12 +15285,12 @@ function startLivePoll() {
   // 价格突破提醒的事件轮询（响铃用）。**不受 chartModalOpen 影响** —— 正看 K 线时更要响。
   // P2-6：hiddenKeep=true —— 隐藏期**不降频**（响铃/告警音授权条款，见 _startStaggered 注释）。
   _startStaggered("pricealert", () => pollPriceAlerts(), 10000, 5200, true);
-  // P4-3: 自动盘 10s 轮询（自动盘 tab 或概览页（含自动盘持仓卡片）激活时拉取 bridge）
+  // P4-3: 自动盘 10s 轮询（自动盘 tab 激活时拉取 bridge）
   _startStaggered("auto", () => {
     if (chartModalOpen) return;        // K 线弹窗打开：暂停 auto_pnl/auto_status（3~5s 重活）
     const act = document.querySelector(".sidebar-item.active");
     const t = act && act.dataset.tab;
-    if (t !== "auto" && t !== "overview") return;
+    if (t !== "auto") return;
     // 2026-10-10: auto tab 也要流水/每日盈亏
     return Promise.all([loadAutoStatus(), loadAutoPnl()]);
   }, 10000, 2200);

@@ -243,6 +243,9 @@ PARAMS = {
     "osc_exec_time_hhmm": 1000,     # 10:00 触发（GM 1800s 首根 10:00 棒）
     "osc_order_poll_rounds": 3,
     "osc_order_poll_sleep_sec": 2.0,
+    # 候选㊻：status=5 后再核验账户真实可用现金恢复；预期解冻额绝不直接计入预算。
+    "osc_cash_release_poll_rounds": 3,
+    "osc_cash_release_poll_sleep_sec": 2.0,
     # 10:00 买侧数据链：同一 try_buy 内首轮全池 + 最多两轮缺失代码重试。
     # 预算只约束新请求/退避，不能中断已陷入阻塞的 GM SDK 调用；备用源仍未接入。
     "osc_buy_data_time_budget_sec": 45.0,

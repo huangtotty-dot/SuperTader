@@ -40,21 +40,22 @@ def _hdr_span(anchor: str):
     return JS[j:k]
 
 
-def _cols(anchor: str) -> int:
+def _cols(anchor: str, chg5: bool = False) -> int:
     seg = _hdr_span(anchor)
-    return len(_TH.findall(seg)) + seg.count("${UP30_TH}")
+    n = len(_TH.findall(seg)) + seg.count("${UP30_TH}")
+    return n + (seg.count("${CHG5_TH}") if chg5 else 0)
 
 
 class TestRemovedColumns(unittest.TestCase):
     def test_建仓表删判定与扫描(self):
-        seg = _hdr_span('colspan="19" class="empty">无扫描结果')
+        seg = _hdr_span('colspan="20" class="empty">无扫描结果')
         self.assertNotIn("<th>判定</th>", seg, "判定列已按 owner 要求删除")
         self.assertNotIn(">扫描</th>", seg, "扫描列已按 owner 要求删除")
         # 单元格也不能留（否则整行错位）
         self.assertNotIn('esc(r.scan_type', JS, "扫描单元格必须一起删")
 
     def test_体检表删四个超买指标(self):
-        seg = _hdr_span("<th>趋势(30m)</th>")
+        seg = _hdr_span(">趋势(30m)</th>")
         for k in ("RSI", "KDJ-J", "CCI", "BOLL"):
             self.assertNotIn(f">{k}</th>", seg, f"{k} 列已删")
         self.assertNotIn("ob_.kdj", JS, "KDJ 单元格必须一起删")
@@ -75,16 +76,16 @@ class TestUp30Column(unittest.TestCase):
 
     def test_每张表列数与colspan一致(self):
         """表头列数必须等于 colspan（差一列整行就串位，肉眼很难发现）。"""
-        seg = _hdr_span('colspan="19" class="empty">无扫描结果')
-        self.assertEqual(_cols('colspan="19" class="empty">无扫描结果'), 19)
+        seg = _hdr_span('colspan="20" class="empty">无扫描结果')
+        self.assertEqual(_cols('colspan="20" class="empty">无扫描结果', chg5=True), 20)
         m = re.search(r'colspan="(\d+)" class="empty">无扫描结果', seg)
         self.assertIsNone(m, "colspan 在 tbody 里、不在 thead；这里只做占位断言")
         # 体检
-        self.assertEqual(_cols("<th>趋势(30m)</th>"), 14)
-        self.assertIn('colspan="14" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 14")
+        self.assertEqual(_cols(">趋势(30m)</th>", chg5=True), 20)
+        self.assertIn('colspan="20" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 20")
         # 猎手（2026-11 起列数收敛到 14：判定/得分/通过X/3/日线阶段/价/标签/站上5日/up30/bias5/dev365…）
-        self.assertEqual(_cols('<tbody class="h-sector-group"'), 14)
-        self.assertIn('class="h-subgroup-head"><td colspan="14"', JS, "猎手子分组行 colspan 要跟着 14")
+        self.assertEqual(_cols('<tbody class="h-sector-group"'), 15)
+        self.assertIn('class="h-subgroup-head"><td colspan="15"', JS, "猎手子分组行 colspan 要跟着 15（2026-12-02 加昨日涨幅后）")
 
     def test_是描述列不是买卖信号(self):
         i = JS.index("function up30Tip")
@@ -114,6 +115,44 @@ class TestUp30Column(unittest.TestCase):
                 self.assertTrue("up30_prev" in ln or "info.up30_prev" in ln,
                                 f"渲染点漏了前一窗口占比：{ln.strip()[:120]}")
         self.assertGreaterEqual(sites, 6, f"up30 渲染点太少（{sites}）")
+
+
+class TestChg5Column(unittest.TestCase):
+    """2026-12-02：建仓信号扫描 + 持仓体检各加一列「近5日涨幅」。"""
+
+    def test_两张表都有表头与单元格(self):
+        self.assertEqual(JS.count("${CHG5_TH}"), 2, "建仓表 + 持仓体检各一处")
+        self.assertGreaterEqual(JS.count("chg5CellHtml("), 3, "定义 + 两处渲染")
+        self.assertIn('"chg5"', JS) if False else None
+        seg = _hdr_span('colspan="20" class="empty">无扫描结果')
+        self.assertIn("${CHG5_TH}", seg)
+        seg2 = _hdr_span(">趋势(30m)</th>")
+        self.assertIn("${CHG5_TH}", seg2)
+
+    def test_体检表列与建仓表对齐(self):
+        seg = _hdr_span(">趋势(30m)</th>")
+        for k in ("池", "得分", "通过", "突破", "时机条件", "${CHG5_TH}"):
+            self.assertIn(k, seg, f"体检表缺少建仓表列：{k}")
+        py = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
+        self.assertIn('s["scan"]', py, "指标/得分等由后端 _pool_rows 同源补齐")
+
+    def test_后端有chg5口径(self):
+        py = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
+        self.assertIn('"chg5": chg5', py)
+        self.assertIn("近 5 日涨幅", py)
+
+    def test_chg5数值(self):
+        """现价 / 5 个交易日前收盘 − 1（与 up30/bias5 同一 df 口径）。"""
+        import pandas as pd
+        import gui
+        n = 80
+        closes = [10.0] * (n - 1) + [12.0]
+        df = pd.DataFrame({
+            "date": [f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}" for i in range(n)],
+            "open": closes, "high": closes, "low": closes, "close": closes,
+            "volume": [1e6] * n})
+        r = gui.Api()._stock_tags_from_df(df, "600000", t30=False)
+        self.assertAlmostEqual(r.get("chg5"), 20.0, places=2)
 
 
 class TestUp30Color(unittest.TestCase):

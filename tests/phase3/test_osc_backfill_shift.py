@@ -57,6 +57,8 @@ class FakeGateway(object):
         self.place_fills = place_fills          # True ⇒ 下单即全成（顺移单秒成）
         self.placed = []
         self.cancelled = []
+        self.release_overrides = {}
+        self._release_done = set()
 
     def get_cash(self):
         return self.cash
@@ -68,6 +70,10 @@ class FakeGateway(object):
         if not self.cancel_ok:
             return {"ok": False, "order_id": order_id, "message": "cancel_unavailable"}
         self.cancelled.append((order_id, code))
+        if self.cancel_status == 5 and (order_id, code) not in self._release_done:
+            self._release_done.add((order_id, code))
+            self.cash += float(self.release_overrides.get(
+                order_id, self.release_overrides.get(code, 10000.0)))
         return {"ok": True, "order_id": order_id, "message": ""}
 
     def poll_order(self, order_id, code):

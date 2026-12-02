@@ -229,12 +229,11 @@ _cash_estimate: float = 200000
 
 
 def _account_truth_today():
-    """账户真源：读今日 heartbeat 尾行 → (cash, {code: {qty,cost}})；不可用 ⇒ None。
+    """账户真源：heartbeat 尾行中的可用现金、NAV 与全量持仓；文件不可用 ⇒ None。
 
-    ㉜（2026-11-13）：watcher 无 GM 查询通道，但策略每根 bar 都写 heartbeat
-    （含真实 cash 与全量持仓），这就是告警该用的口径——不再用「本地估计仓
-    （初始现金 20 万 + 仅本进程可见的成交）」算仓位占比（11-13 曾因此误报
-    「佳驰科技市值占比 96% > 80%」，真实口径该票约占 24%、总仓位约 70.7%）。
+    2026-12-02 起仓位分母只认账户真源 NAV。撤单冻结款不等于可用现金，旧公式
+    `成本市值/(可用现金+成本市值)` 会把冻结款漏出分母，制造 97% 满仓假告警。
+    缺 NAV 时仍返回持仓快照，但调用方不得告警，也不回退旧公式。
     """
     fp = os.path.join(BRIDGE_DIR, "heartbeat_%s.jsonl" % datetime.now().strftime("%Y-%m-%d"))
     try:
@@ -251,7 +250,10 @@ def _account_truth_today():
             qty = int((v or {}).get("qty") or 0)
             if qty > 0:
                 positions[code] = {"qty": qty, "cost": float((v or {}).get("cost") or 0)}
-        return float(last["cash"]), positions
+        nav = last.get("account_nav")
+        return {"cash": float(last["cash"]), "positions": positions,
+                "account_nav": float(nav) if nav is not None else None,
+                "snapshot_at": last.get("account_snapshot_at")}
     except Exception:
         _swallow("exec.gm_bridge.watcher._account_truth_today")  # 原静默吞点：计数化（P1-6 三批），行为等价
         return None
@@ -276,17 +278,19 @@ def _track_position(rec: dict):
         else:  # SELL
             _positions[code]["qty"] = max(0, _positions[code]["qty"] - qty)
             _cash_estimate += qty * price
-        # 仓位超限告警（㉜）：按账户真源（heartbeat 尾行）计算**账户总仓位**；
-        # 真源不可用时不告警（宁可缺一条，不可再发误导性假告警）。
+        # 持仓按成本估值，分母只认账户 NAV；NAV/心跳不可读时不告警，绝不回退现金+成本估算。
         truth = _account_truth_today()
         if truth is not None:
-            cash_t, pos_t = truth
+            import math
+            cash_t, pos_t = truth["cash"], truth["positions"]
+            nav = truth.get("account_nav")
             total_mv = sum(p["qty"] * p["cost"] for p in pos_t.values())
-            total_eq = cash_t + total_mv
-            if total_eq > 0 and total_mv / total_eq > 0.80:
+            if nav is not None and math.isfinite(nav) and nav > 0 \
+                    and total_mv / nav > 0.80:
                 _push("⚠️ 仓位超限",
-                      f"账户总仓位 {total_mv/total_eq:.0%} > 80%（{_stock_label(code)} 成交后，"
-                      f"按账户真源复核）",
+                      f"账户总仓位 {total_mv/nav:.0%} > 80%（{_stock_label(code)} 成交后，"
+                      f"按账户真源复核；持仓按成本估值）\n"
+                      f"账户NAV：{nav:.2f} 元｜可用现金：{cash_t:.2f} 元",
                       "orange")
 
 

@@ -75,27 +75,44 @@ class TestPositionAlarmTruth(unittest.TestCase):
                                     "side": "BUY", "qty": 100, "price": 37.0})
 
     def test_false_alarm_suppressed_with_account_truth(self):
-        """11-13 场景复现：真源总仓位 ≈71.8% < 80% ⇒ 不得告警（本地估计仓曾误报 96%）。"""
-        # 首行：现金被掏空口径（若误用首行会告警 96.6%）⇒ 同时钉住「取尾行」语义
+        """真实 NAV 下总仓位约 70%，即使可用现金很低也不得按旧公式误报。"""
         self._write_heartbeat([
-            {"cash": 10000.0, "positions": _REAL_POSITIONS},
-            {"cash": 111203.22, "positions": _REAL_POSITIONS},
+            {"cash": 10000.0, "positions": _REAL_POSITIONS, "account_nav": 400000.0},
+            {"cash": 3147.2036, "positions": _REAL_POSITIONS,
+             "account_nav": _REAL_MV / 0.70},
         ])
         self._buy_fill()
-        self.assertEqual(self.pushes, [],
-                         "真源口径总仓位 %.1f%% < 80%%，告警必须静默"
-                         % (100 * _REAL_MV / (111203.22 + _REAL_MV)))
+        self.assertEqual(self.pushes, [], "NAV 口径约 70% < 80%，必须忽略现金+成本旧口径")
+
+    def test_cancel_frozen_cash_does_not_create_97_percent_alarm(self):
+        """12-02：成本 99,267、现金 3,147 旧口径 96.9%；NAV 33 万时仅约 30%。"""
+        pos = {"SHSE.603958": {"qty": 5900, "cost": 16.74}}
+        self._write_heartbeat([{"cash": 3147.2036, "cash_frozen": 234746.0,
+                                "positions": pos, "account_nav": 330000.0}])
+        self._buy_fill("603958")
+        self.assertEqual(self.pushes, [])
 
     def test_real_over_limit_still_alerts(self):
-        """真源总仓位 > 80% ⇒ 告警照常发出，文案含「账户总仓位」与触发票代码。"""
-        self._write_heartbeat([{"cash": 50000.0, "positions": _REAL_POSITIONS}])
+        """NAV 下成本估值仓位 >80% 仍告警，文案同时给出 NAV 与可用现金。"""
+        nav = _REAL_MV / 0.85
+        self._write_heartbeat([{"cash": 50000.0, "positions": _REAL_POSITIONS,
+                                "account_nav": nav}])
         self._buy_fill()
         self.assertEqual(len(self.pushes), 1, "真超限必须告警")
         title, msg, color = self.pushes[0]
         self.assertEqual(title, "⚠️ 仓位超限")
         self.assertIn("账户总仓位", msg)
+        self.assertIn("持仓按成本估值", msg)
+        self.assertIn("账户NAV", msg)
+        self.assertIn("可用现金", msg)
         self.assertIn("688708", msg)
         self.assertEqual(color, "orange")
+
+    def test_missing_nav_never_falls_back_to_legacy_ratio(self):
+        """旧心跳没有 NAV：可解析，但不得回退现金+成本公式告警。"""
+        self._write_heartbeat([{"cash": 1000.0, "positions": _REAL_POSITIONS}])
+        self._buy_fill()
+        self.assertEqual(self.pushes, [])
 
     def test_no_heartbeat_no_alarm_no_crash(self):
         """heartbeat 缺失 ⇒ 真源不可用 ⇒ 不告警、不抛错（fail-silent，宁缺毋滥）。"""
@@ -107,14 +124,15 @@ class TestPositionAlarmTruth(unittest.TestCase):
         fp = os.path.join(self._tmp,
                           "heartbeat_%s.jsonl" % datetime.now().strftime("%Y-%m-%d"))
         with open(fp, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"cash": 50000.0, "positions": _REAL_POSITIONS}) + "\n")
+            f.write(json.dumps({"cash": 50000.0, "positions": _REAL_POSITIONS,
+                                "account_nav": 400000.0}) + "\n")
             f.write("{bad json line\n")
         self._buy_fill()
         self.assertEqual(self.pushes, [])
 
     def test_empty_positions_low_ratio_no_alarm(self):
         """真源无持仓（空仓）⇒ 0% < 80% ⇒ 不告警。"""
-        self._write_heartbeat([{"cash": 400000.0, "positions": {}}])
+        self._write_heartbeat([{"cash": 400000.0, "positions": {}, "account_nav": 400000.0}])
         self._buy_fill()
         self.assertEqual(self.pushes, [])
 

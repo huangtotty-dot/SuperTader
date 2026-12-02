@@ -16,7 +16,14 @@
 B 主机（实测 fqkline 发到 `ifzq` 上返 501 ⇒ 静默拿空）。`host_pool(host)` 按 host 各管各的。
 """
 import http.client as _hc
+import ssl
 import threading
+
+# 2026-12-02：**全进程共享一个 SSLContext**。`HTTPSConnection` 默认每次建连都会
+# `ssl.create_default_context()`（Windows 上要读系统证书库）——py-spy 显示 GUI 里
+# `_load_windows_store_certs` + `ssl_wrap_socket` 合计约 6% CPU，且每次新连接都要重做。
+# 连接池本身已复用连接；这里把"建连时的证书库加载"再省掉，语义不变（默认校验照旧）。
+_SSL_CTX = ssl.create_default_context()
 
 _DEFAULT_MAX_IDLE = 8
 
@@ -50,7 +57,7 @@ def conn_take(host, pool, lock, timeout):
                     c.close()
                 except Exception:
                     pass
-    return _hc.HTTPSConnection(host, timeout=timeout)
+    return _hc.HTTPSConnection(host, timeout=timeout, context=_SSL_CTX)
 
 
 def conn_put(pool, lock, conn, max_idle):
@@ -76,7 +83,7 @@ def pooled_get_raw(host, path, timeout, headers):
     last = None
     for attempt in (0, 1):
         conn = (conn_take(host, pool, lock, timeout) if attempt == 0
-                else _hc.HTTPSConnection(host, timeout=timeout))
+                else _hc.HTTPSConnection(host, timeout=timeout, context=_SSL_CTX))
         try:
             conn.request("GET", path, headers=headers)
             resp = conn.getresponse()

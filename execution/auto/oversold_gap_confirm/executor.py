@@ -77,6 +77,8 @@ DEFAULTS = {
     "min_lot": 100,
     "order_poll_rounds": 3,
     "order_poll_sleep_sec": 2.0,
+    "cash_release_poll_rounds": 3,     # 撤单后真实可用现金恢复核验（安全时序，不改策略参数）
+    "cash_release_poll_sleep_sec": 2.0,
     "hold_days": 5,                 # 卖侧：持有满 N 交易日到期平仓（exp6/7 死拿5天 horizon）
     "stop_pct": 0.05,               # 卖侧：深超跌 close 止损线（−5%）
     "stop_deep_dev20": -0.07,       # 卖侧：dev20 < 此值才挂止损（SL5只深，owner 拍板）
@@ -1658,6 +1660,7 @@ def merge_backfill_fills(book_dir: str, date: str, round_no: int, round_res: dic
                               "failed": _cr.get("failed") or [],
                               "race_filled": _cr.get("filled") or []},
                    "cash_budget": (round_res or {}).get("cash_budget"),
+                   "cash_release": dict((round_res or {}).get("cash_release") or {}),
                    "shift_from": shift,
                    "placed": [{"code": r["code"], "qty": r["qty_placed"], "status": r["status"]}
                               for r in recs],

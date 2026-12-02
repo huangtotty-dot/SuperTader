@@ -58,18 +58,71 @@ class GmGateway(object):
         return self.sv.param("%s_%s" % (self.strategy_id, suffix), default)
 
     # ── 账户 ────────────────────────────────────────────────
-    def get_cash(self) -> float:
+    def get_account_snapshot(self) -> dict:
+        """读取账户现金/NAV 真源；读取失败与真实 0 现金严格分开。
+
+        `get_cash()` 的旧契约仍是失败返回 0，不能直接用于撤单后的资金恢复证明：
+        第一次读取失败后若后续读到高现金，会被误判成“撤单资金已解冻”。本方法显式
+        返回 `ok`，并且只用真实 `available` 计算补单预算。NAV 仅接受账户真源的
+        `nav/account_nav`，绝不用 `available + 持仓成本` 自行拼凑。
+        """
         try:
+            import math
             _acct = self.sv.sdk_call("%s_cash" % self.strategy_id, self.context.account)
             _c = getattr(_acct, "cash", None)
-            if _c is not None:
-                _c = _c() if callable(_c) else _c
-                if isinstance(_c, dict):
-                    return float(_c.get("available") or _c.get("available_cash")
-                                 or _c.get("cash") or _c.get("total") or 0)
-                return float(_c or 0)
+            _c = _c() if callable(_c) else _c
+            if _c is None:
+                raise ValueError("cash_missing")
+            if not isinstance(_c, dict):
+                _c = {"available": _c}
+
+            def _number(names, required=False, positive=False):
+                raw = None
+                for name in names:
+                    if _c.get(name) is not None:
+                        raw = _c.get(name)
+                        break
+                if raw is None:
+                    if required:
+                        raise ValueError("missing_" + names[0])
+                    return None
+                value = float(raw)
+                if not math.isfinite(value) or (positive and value <= 0):
+                    raise ValueError("invalid_" + names[0])
+                return value
+
+            available = _number(("available", "available_cash"), required=True)
+            nav = _number(("nav", "account_nav"), positive=True)
+            order_frozen = _number(("order_frozen",))
+            frozen = _number(("frozen",))
+            return {
+                "ok": True, "source": "gm.account.cash",
+                "available": available, "cash_available": available,
+                "account_nav": nav,
+                "order_frozen": order_frozen, "frozen": frozen,
+                "cash_frozen": order_frozen if order_frozen is not None else frozen,
+                "snapshot_at": datetime.now().isoformat(timespec="seconds"),
+                "error": "",
+            }
         except Exception as _e:
-            self.log("[%s] ⚠️ get_cash 失败（按 0，买单将全部截断）: %s" % (self.strategy_id, _e))
+            return {
+                "ok": False, "source": "gm.account.cash",
+                "available": None, "cash_available": None, "account_nav": None,
+                "order_frozen": None, "frozen": None, "cash_frozen": None,
+                "snapshot_at": datetime.now().isoformat(timespec="seconds"),
+                "error": "%s:%s" % (type(_e).__name__, str(_e)[:160]),
+            }
+
+    def get_cash_snapshot(self) -> dict:
+        """补单资金证明使用的显式快照接口（与 get_account_snapshot 同真源）。"""
+        return self.get_account_snapshot()
+
+    def get_cash(self) -> float:
+        snap = self.get_cash_snapshot()
+        if snap.get("ok"):
+            return float(snap["available"])
+        self.log("[%s] ⚠️ get_cash 失败（按 0，买单将全部截断）: %s"
+                 % (self.strategy_id, snap.get("error") or "unknown"))
         return 0.0
 
     def get_positions(self) -> dict:
