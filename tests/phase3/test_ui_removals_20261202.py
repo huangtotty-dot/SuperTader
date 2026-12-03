@@ -41,6 +41,26 @@ class TestMarketTrendRemoved(unittest.TestCase):
         self.assertNotIn("def load_market_score", PY)
 
 
+class TestHuaweiTaxonomy(unittest.TestCase):
+    def test_二级三级渲染与半导体同款(self):
+        for k in ("HW_SECOND_LEVEL", "hwSecond", "华为产业链", "h-third-chip"):
+            self.assertIn(k, JS)
+        self.assertIn('HW_SECOND_LEVEL.has(category)', JS)
+        self.assertIn('_hwCat && !hwSecond(c)', JS)
+
+
+class TestSectorCardTopSubs(unittest.TestCase):
+    def test_卡片显示二级前三(self):
+        for k in ("top_subs", "hunter-sub-chip", "二级前三"):
+            self.assertIn(k, JS)
+
+    def test_冰雪经济并入大消费(self):
+        py = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
+        self.assertIn('"冰雪经济": "大消费"', py)
+        dl = (Path(_ROOT) / "stock_hunter" / "modules" / "data_loader.py").read_text(encoding="utf-8")
+        self.assertIn('"冰雪经济": "大消费"', dl)
+
+
 class TestSingleAccountBars(unittest.TestCase):
     def test_单账户分组key用账户名(self):
         i = JS.index("const groups = acctsAll.length > 1")

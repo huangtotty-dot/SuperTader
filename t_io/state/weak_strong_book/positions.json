@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-02 14:50:02",
+  "updated_at": "2026-12-03 14:50:02",
   "open": {
     "603633": {
       "entry_date": "2026-12-02",
@@ -9,8 +9,13 @@
       "gap": 0.07017543859649122,
       "board": "机器人",
       "temp": 71.3,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-03",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-03"
+      }
     },
     "600071": {
       "entry_date": "2026-12-02",
@@ -20,6 +25,44 @@
       "gap": 0.03748231966053739,
       "board": "机器人",
       "temp": 71.3,
+      "days_held": 1,
+      "last_check_date": "2026-12-03",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-03"
+      }
+    },
+    "300892": {
+      "entry_date": "2026-12-03",
+      "entry_price": 20.7932,
+      "qty": 4700,
+      "dev20": -0.021678,
+      "gap": 0.09429020429544277,
+      "board": "大消费",
+      "temp": 70.1,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "605198": {
+      "entry_date": "2026-12-03",
+      "entry_price": 47.14,
+      "qty": 700,
+      "dev20": -0.059448,
+      "gap": 0.081105780214759,
+      "board": "大消费",
+      "temp": 70.1,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "002633": {
+      "entry_date": "2026-12-03",
+      "entry_price": 12.87,
+      "qty": 400,
+      "dev20": -0.058842,
+      "gap": 0.056650246305418595,
+      "board": "机器人",
+      "temp": 70.1,
       "days_held": 0,
       "last_check_date": null
     }

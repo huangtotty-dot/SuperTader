@@ -603,6 +603,12 @@ body.mw-winmode #multiWatchWin {
 
 /* 2026-11-29：半导体三级产品标签。放在个股名称下方，不增加表格列；
    低饱和度底色与既有概念说明区分，允许长标签列表自然换行。 */
+.hunter-subs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:4px 0 2px; }
+.hunter-sub-chip { display:inline-flex; align-items:center; gap:3px; padding:1px 6px;
+  border:1px solid rgba(88,166,255,.28); border-radius:9px; font-size:10px;
+  color:#8ad4ff; background:rgba(88,166,255,.08); }
+.hunter-sub-chip i { font-style:normal; color:#8b949e; font-size:9px; }
+.hunter-sub-chip b { color:#e6edf3; font-weight:600; }
 .h-third-concepts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; max-width: 360px; }
 .h-third-chip { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 9px;
   background: rgba(210, 153, 34, .08); border: 1px solid rgba(210, 153, 34, .20);

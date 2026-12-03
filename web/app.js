@@ -13806,17 +13806,34 @@ function renderHunter(h) {
       const second = String(c || "").split("-")[0];
       return SEMI_SECOND_LEVEL.has(second) ? second : "";
     };
+    // 2026-12-03：华为产业链沿用半导体「二级环节-三级产品」taxonomy。
+    const HW_SECOND_LEVEL = new Set([
+      "昇腾（AI芯片）", "鲲鹏（通用算力）", "欧拉（服务器OS）", "CANN/昇思（AI框架）",
+      "盘古（大模型）", "MLOps（工程化）", "灵衢（高速互联）", "配套（液冷/PCB/电源）"
+    ]);
+    const HW_PREFIX = { "昇腾": "昇腾（AI芯片）", "鲲鹏": "鲲鹏（通用算力）",
+      "欧拉": "欧拉（服务器OS）", "框架": "CANN/昇思（AI框架）",
+      "盘古": "盘古（大模型）", "MLOps": "MLOps（工程化）",
+      "灵衢": "灵衢（高速互联）", "配套": "配套（液冷/PCB/电源）" };
+    const hwSecond = c => {
+      const s = String(c || "").trim();
+      if (HW_SECOND_LEVEL.has(s)) return s;
+      return HW_PREFIX[s.split("-")[0]] || "";
+    };
     const gkDesc = gk => {
       const k = _keyIn(conceptDescs, gk);
       return k ? conceptDescs[k] : "";
     };
     // category 由 sumRows 的逐板块回调显式传入；此处处于回调外，不能读取其局部变量。
     const gkReasons = (gk, category) => {
-      if (category === "半导体" && SEMI_SECOND_LEVEL.has(gk)) {
+      if ((category === "半导体" && SEMI_SECOND_LEVEL.has(gk))
+          || ((category === "华为产业链" || HW_SECOND_LEVEL.has(category))
+              && HW_SECOND_LEVEL.has(gk))) {
         // 二级组不能只取第一个三级概念的理由：聚合同组全部三级，并按行内容去重。
         const rows = [], seen = new Set();
         for (const [concept, items] of Object.entries(conceptReasons)) {
-          if (semiSecond(concept) !== gk) continue;
+          const _sec = category === "半导体" ? semiSecond(concept) : hwSecond(concept);
+          if (_sec !== gk) continue;
           for (const x of (items || [])) {
             if (!x || !x[0] || !x[1]) continue;
             const key = `${x[0]}|${x[1]}|${x[2] || ""}`;
@@ -13862,9 +13879,13 @@ function renderHunter(h) {
     for (const s of stocks) {
       if (useIndustryGroups && s.industry_group) { _fl.add(s.industry_group); continue; }
       for (const c of ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"])) {
-        // 个股 concepts 同时携带其他板块标签；半导体页只认本板块 taxonomy，禁止外来行业组串入。
+        // 个股 concepts 同时携带其他板块标签；半导体/华为页只认本板块 taxonomy，禁止外来行业组串入。
         if (category === "半导体" && !semiSecond(c)) continue;
-        _fl.add(category === "半导体" ? semiSecond(c) : c.split("-")[0]);
+        const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
+        if (_hwCat && !hwSecond(c)) continue;
+        _fl.add(category === "半导体" ? semiSecond(c)
+          : _hwCat ? (HW_SECOND_LEVEL.has(category) ? category : hwSecond(c))
+          : c.split("-")[0]);
       }
     }
     const firstLevelCount = _fl.size;
@@ -13905,8 +13926,13 @@ function renderHunter(h) {
       const _stageSlope = (s.build_stage_slope20 == null || isNaN(Number(s.build_stage_slope20)))
         ? "" : ` MA60 20日变化 ${Number(s.build_stage_slope20) > 0 ? "+" : ""}${Number(s.build_stage_slope20).toFixed(2)}%。`;
       // 半导体：二级组头之下，在名称下方列出本组内的三级产品标签；不增加表格列。
+      const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
       const _thirdConcepts = category === "半导体"
-        ? [...new Set((s.concepts || []).filter(c => semiSecond(c) === gk))] : [];
+        ? [...new Set((s.concepts || []).filter(c => semiSecond(c) === gk))]
+        : _hwCat
+          ? [...new Set((s.concepts || []).filter(c => c !== gk && c.includes("-")
+              && hwSecond(c) === (HW_SECOND_LEVEL.has(category) ? category : gk)))]
+          : [];
       const _thirdHtml = _thirdConcepts.length ? `<div class="h-third-concepts">${_thirdConcepts.map(c => {
         const third = c.split("-").slice(1).join("-");
         const desc = gkDesc(c);
@@ -13975,8 +14001,12 @@ function renderHunter(h) {
       const cons = useIndustry ? [s.industry_group]
         : ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"]);
       for (const c of cons) {
+        const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
         if (category === "半导体" && !semiSecond(c)) continue;
-        const gk = category === "半导体" ? semiSecond(c) : useIndustry ? c : normGk(c);
+        if (_hwCat && !hwSecond(c)) continue;
+        const gk = category === "半导体" ? semiSecond(c)
+          : _hwCat ? (HW_SECOND_LEVEL.has(category) ? category : hwSecond(c))
+          : useIndustry ? c : normGk(c);
         (subSeen[gk] = subSeen[gk] || new Set());
         if (subSeen[gk].has(s.code)) continue;
         subSeen[gk].add(s.code);
@@ -14118,6 +14148,15 @@ function renderHunter(h) {
             return ` · <span class="${cls}" title="板块内 ${Number(r["涨幅样本"] || 0)} 只涨幅有效成分股的等权平均（扫描时快照）">均涨 <b>${v >= 0 ? "+" : ""}${v.toFixed(2)}%</b></span>`;
           })()}
         </div>
+        ${(() => {
+          const ts = r["top_subs"] || [];
+          if (!ts.length) return "";
+          return `<div class="hunter-subs" title="当日该板块排名前三的二级概念（按细分平均分）">`
+            + `<span class="cell-dim" style="font-size:10px">二级前三</span>`
+            + ts.map((x, i) => `<span class="hunter-sub-chip" title="${esc(x.name)} · ${x.n} 只 · 涨停 ${x.lu}">`
+                + `<i>${i + 1}</i>${esc(x.name)} <b>${fmt(x.avg, 1)}</b></span>`).join("")
+            + `</div>`;
+        })()}
         <div class="hunter-dims" title="本板块最突出的 D 维度（按贡献总分降序；悬停看命中只数与占比）">
           ${dimChips || (_hasAnyDims
             ? '<span class="cell-dim" style="font-size:10px">无 D 命中</span>'

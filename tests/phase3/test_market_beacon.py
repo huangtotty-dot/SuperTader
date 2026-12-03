@@ -77,8 +77,11 @@ class TestSectorJoin(unittest.TestCase):
         bmap = gui._concept_board()
         from collections import Counter
         cnt = Counter(v for v in bmap.values() if v)
+        # 2026-12-03：「超节点」整合为「华为产业链」，历史 daily_summary 仍用旧名
+        alias = {"超节点": "华为产业链"}
         missing = [x.get("板块") for x in (s[days[-1]] or [])[:20]
-                   if not cnt.get(str(x.get("板块") or ""))]
+                   if not cnt.get(str(x.get("板块") or ""))
+                   and not cnt.get(alias.get(str(x.get("板块") or ""), ""))]
         self.assertFalse(missing,
                          f"最新日(={days[-1]}) 前 20 板块里有 join 不上的：{missing} —— "
                          "面板会静默少行（看起来像『今天没热度』）")

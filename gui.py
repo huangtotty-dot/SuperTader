@@ -194,6 +194,68 @@ CATEGORY_GUIDES = {
 }
 
 
+HW_SECOND_LEVEL = {"昇腾（AI芯片）", "鲲鹏（通用算力）", "欧拉（服务器OS）",
+                   "CANN/昇思（AI框架）", "盘古（大模型）", "MLOps（工程化）",
+                   "灵衢（高速互联）", "配套（液冷/PCB/电源）"}
+
+
+def _is_hw_chain_tag(x) -> bool:
+    x = str(x or "")
+    return x in HW_SECOND_LEVEL or x.startswith(
+        ("昇腾-", "鲲鹏-", "欧拉-", "盘古-", "MLOps-", "灵衢-", "配套-", "框架-"))
+
+
+_DAILY_SUMMARY_MEM = {"mt": None, "val": {}}
+
+
+def _daily_summary_rows():
+    """`daily_summary.json` 的 (mtime, size) 记忆化读取（零网络）。"""
+    fp = BASE / "stock_hunter" / "history" / "daily_summary.json"
+    try:
+        st = fp.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _DAILY_SUMMARY_MEM["mt"] == key and _DAILY_SUMMARY_MEM["val"]:
+        return _DAILY_SUMMARY_MEM["val"]
+    try:
+        val = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:
+        return _DAILY_SUMMARY_MEM["val"]
+    _DAILY_SUMMARY_MEM.update({"mt": key, "val": val})
+    return val
+
+
+def _top_subs(board, subs):
+    """当日该板块排名前三的**二级概念**（按平均分降序）。
+
+    · 华为产业链：只保留 L2（昇腾（AI芯片）…），L3 是更细的标签不作「二级」；
+    · 半导体：`细分明细` 是「二级-三级」全串，先按 `-` 前缀聚合成二级（股票数加权平均分）；
+    · 其余板块：沿用原细分。
+    """
+    items = [x for x in (subs or []) if isinstance(x, dict) and x.get("细分")]
+    if board == "华为产业链":
+        items = [x for x in items if str(x.get("细分")) in HW_SECOND_LEVEL]
+    elif board == "半导体":
+        agg = {}
+        for x in items:
+            k = str(x.get("细分")).split("-")[0]
+            n = int(x.get("股票数") or 0)
+            a = float(x.get("平均分") or 0)
+            e = agg.setdefault(k, {"name": k, "n": 0, "score": 0.0, "lu": 0})
+            e["n"] += n
+            e["score"] += a * n
+            e["lu"] += int(x.get("涨停数") or 0)
+        items = [{"细分": v["name"], "股票数": v["n"],
+                  "平均分": round(v["score"] / v["n"], 2) if v["n"] else 0,
+                  "涨停数": v["lu"]} for v in agg.values()]
+    top = sorted(items, key=lambda x: -(float(x.get("平均分") or 0)))[:3]
+    return [{"name": str(x.get("细分") or ""),
+             "avg": round(float(x.get("平均分") or 0), 2),
+             "n": int(x.get("股票数") or 0),
+             "lu": int(x.get("涨停数") or 0)} for x in top]
+
+
 def _concept_board() -> dict:
     """概念 watchlist → {6位码: 主板块}。**与 `oversold_gap_confirm.prescreen.sym2board_map()`
     同口径**（取第 1 个有值的 `category{1..9}`，再过 MERGES；全空则按 `category`
@@ -210,7 +272,7 @@ def _concept_board() -> dict:
             return _JY_BOARD_CACHE["map"]
     except OSError:
         return _JY_BOARD_CACHE["map"]
-    merges = {"创新药": "医药", "中药": "医药"}
+    merges = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "冰雪经济": "大消费"}
     out = {}
     try:
         d = json.loads(fp.read_text(encoding="utf-8"))
@@ -11374,6 +11436,55 @@ class Api:
                 items[c] = {"pending": True}
         return _clean({"items": items})
 
+    def _attach_top_subs(self, result):
+        """2026-12-03：给猎手汇总行补「当日前三二级概念」。
+
+        旧结果没有 `top_subs`（新跑由 `_load_hunter_impl` 直接写入）；这里从
+        `daily_summary.json` 的 `细分明细` 现算一次（按细分平均分降序），按 mtime 缓存。
+        """
+        try:
+            rows = result.get("summary_rows") or []
+            if not rows or all(r.get("top_subs") is not None for r in rows):
+                return
+            days = _daily_summary_rows()
+            if not days:
+                return
+            ymd = str(result.get("date") or "").replace("-", "")[:8]
+            keys = sorted(k for k in days if not ymd or str(k) <= ymd)
+            if not keys:
+                return
+            by_board = {str(x.get("板块") or ""): x for x in (days[keys[-1]] or [])
+                        if isinstance(x, dict)}
+            for r in rows:
+                if r.get("top_subs") is not None:
+                    continue
+                src = by_board.get(str(r.get("板块") or "")) or {}
+                r["top_subs"] = _top_subs(r.get("板块"), src.get("细分明细") or [])
+        except Exception:
+            _swallow("gui._attach_top_subs")
+
+    def _attach_hw_chain_concepts(self, result):
+        """2026-12-03：给猎手结果的华为产业链个股挂**当前** L2/L3 概念。
+
+        猎手结果是按钮跑完后冻结的快照；watchlist 改了二级/三级标签后，旧结果里的
+        `s.concepts` 只有旧二级 ⇒ 三级 chip 不显示。这里在**读**路径按代码补一次
+        （只补华为板块，≤61 只，零网络），不必为了标签重新跑全池。
+        """
+        try:
+            from core.concept_tags import concepts_of
+            sectors = (result or {}).get("sector_stocks") or {}
+            for cat, rows in sectors.items():
+                if cat != "华为产业链" and cat not in HW_SECOND_LEVEL:
+                    continue
+                for s in rows or []:
+                    if not isinstance(s, dict):
+                        continue
+                    cs = [x for x in (concepts_of(s.get("code")) or []) if _is_hw_chain_tag(x)]
+                    if cs:
+                        s["concepts"] = cs
+        except Exception:
+            _swallow("gui._attach_hw_chain_concepts")
+
     def load_hunter(self, date=None):
         """选股猎手数据。运行中→running；有该日结果→返回；都没有→返回空（**不再懒触发扫描**）。
 
@@ -11383,7 +11494,10 @@ class Api:
         if HUNTER_RUN_STATE.get("running") and HUNTER_RUN_STATE.get("date") == date:
             return {"available": False, "running": True, "date": date}
         if HUNTER_RUN_STATE.get("date") == date and HUNTER_RUN_STATE.get("result"):
-            return HUNTER_RUN_STATE["result"]
+            _r = HUNTER_RUN_STATE["result"]
+            self._attach_hw_chain_concepts(_r)
+            self._attach_top_subs(_r)
+            return _r
         return {"available": False, "running": False, "date": date}
 
     def _hunter_build_conformance(self, codes, date):
@@ -11867,7 +11981,13 @@ class Api:
             try:
                 _subd = dict((getattr(df_summary, "attrs", {}) or {}).get("sub_details") or {})
                 for _r in sum_rows:
-                    _r["细分明细"] = _subd.get(_r.get("板块"), [])
+                    _subs = _subd.get(_r.get("板块"), []) or []
+                    _r["细分明细"] = _subs
+                    # 2026-12-03 owner：卡片显示当日排名前三的二级概念（按平均分）
+                    try:
+                        _r["top_subs"] = _top_subs(_r.get("板块"), _subs)
+                    except Exception:
+                        _r["top_subs"] = []
             except Exception:
                 _swallow("gui._load_hunter_impl")  # 原裸 pass：计数化（P1-6），行为等价
             sum_cols = ["排名", "板块", "平均分", "涨停数", "热度", "趋势", "前三强", "股票数"]
@@ -12374,10 +12494,16 @@ class Api:
                 return None, None
 
         sectors, all_codes = [], []
+        _alias = {"超节点": "华为产业链"}      # 2026-12-03 概念改名：历史 daily_summary 仍用旧名
+        _seen = set()
         for x in _rank:
             name = str(x.get("板块") or "")
             if not name:
                 continue
+            name = _alias.get(name, name)
+            if name in _seen:
+                continue
+            _seen.add(name)
             ms = []
             for c in members.get(name, []):
                 pct, amt = _daily_stats(c)
@@ -14419,14 +14545,19 @@ class Api:
             return {"available": False, "error": "该日期之前没有板块排名记录",
                     "dates": [], "sectors": [], "max_rank": 0, "note": ""}
         per = {}
+        _alias = {"超节点": "华为产业链", "冰雪经济": "大消费", "有机硅": "化工"}
         for k in keys:
+            # 2026-12-03 owner：卡片排名与星轨不一致——daily_summary 的 `排名` 字段
+            # 是多写入方留下的旧值（会出现 1,2,10,27… 的非连续排名），而卡片按
+            # 平均分排序。这里**按当日平均分重算名次**，与卡片同口径。
+            _day_rows = {}
             for r in d[k]:
                 nm = str(r.get("板块") or "").strip()
                 if not nm:
                     continue
+                nm = _alias.get(nm, nm)
                 try:
-                    per.setdefault(nm, {})[k] = {
-                        "rank": int(r.get("排名") or 0),
+                    _row = {
                         "score": float(r.get("平均分") or 0.0),
                         "lu": int(r.get("涨停数") or 0),
                         "top": str(r.get("最强细分") or ""),
@@ -14434,6 +14565,12 @@ class Api:
                     }
                 except Exception:
                     continue
+                # 同一天两个旧名归并到同一板块时，保留平均分更高的一行
+                if nm not in _day_rows or _row["score"] > _day_rows[nm]["score"]:
+                    _day_rows[nm] = _row
+            for _rank, nm in enumerate(sorted(_day_rows, key=lambda x: (-_day_rows[x]["score"], x)), 1):
+                _row = dict(_day_rows[nm]); _row["rank"] = _rank
+                per.setdefault(nm, {})[k] = _row
         # 「排名持续提升」口径（2026-10-17 owner 要按钮筛出来）：
         #   ① 窗口内**至少过半的天数**名次变好（`_SUSTAIN_UPS_MIN`）——排除"靠某一天暴涨"；
         #   ② **首尾净提升 ≥ 5 名**（`_SUSTAIN_NET_MIN`）——排除天天小步上挪但最终没上去的。
@@ -14592,6 +14729,8 @@ class Api:
         board = str(board or "").strip()
         if not board:
             return {"available": False, "error": "缺少板块名"}
+        _alias = {"华为产业链": "超节点", "超节点": "华为产业链"}
+        _names = [board] + ([_alias[board]] if board in _alias else [])
         fp = BASE / "stock_hunter" / "history" / "daily_summary.json"
         try:
             d = json.loads(fp.read_text(encoding="utf-8"))
@@ -14612,13 +14751,19 @@ class Api:
         keys = keys_all[-n:]
         out_days = []
         for k in keys:
-            row = next((r for r in d[k] if str(r.get("板块")) == board), None)
+            row = next((r for r in d[k] if str(r.get("板块")) in _names), None)
             if not row:
                 continue
+            # 与星轨/卡片同口径：名次按当日平均分重算（不信任旧 `排名` 字段）
+            _cur = float(row.get("平均分") or 0)
+            _same = [(_alias.get(str(x.get("板块") or ""), str(x.get("板块") or "")),
+                      float(x.get("平均分") or 0)) for x in d[k] if x.get("板块")]
+            _rank = 1 + sum(1 for n, a in _same
+                            if a > _cur or (a == _cur and n < board))
             out_days.append({
                 "ymd": k, "date": f"{k[:4]}-{k[4:6]}-{k[6:]}",
-                "rank": int(row.get("排名") or 0),
-                "score": float(row.get("平均分") or 0),
+                "rank": _rank,
+                "score": _cur,
                 "lu": int(row.get("涨停数") or 0),
                 "n": int(row.get("股票数") or 0),
                 "subs": row.get("细分明细") or [],
