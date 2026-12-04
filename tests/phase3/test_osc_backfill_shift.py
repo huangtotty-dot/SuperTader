@@ -41,6 +41,19 @@ from oversold_gap_confirm import executor as wse                          # noqa
 from oversold_gap_confirm import hooks as osc_hooks                       # noqa: E402
 from oversold_gap_confirm.gateway import OscGateway                       # noqa: E402
 
+_SENT_MA_READER = None
+
+
+def setUpModule():
+    """账本均落在临时目录，温度标签也不得读取生产 t_io。"""
+    global _SENT_MA_READER
+    _SENT_MA_READER = wse._latest_sent_ma
+    wse._latest_sent_ma = lambda: None
+
+
+def tearDownModule():
+    wse._latest_sent_ma = _SENT_MA_READER
+
 
 # ════════════════════════ 鸭子类型 FakeGateway（补单编排用） ════════════════════════
 

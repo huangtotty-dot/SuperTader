@@ -31,6 +31,14 @@ H2_CODES = ("600629", "688708", "300534")
 H2_ENTRY_DATES = ("2026-11-11", "2026-11-12", "2026-11-13")
 H4_ENTRY = {"300508": 43.7824, "300354": 28.4233}
 
+# 冻结原投机温度实验臂：本文件的 MA5 与 composite_temp 的 MA3 不拼接、不择优。
+TEMP_VERSION = {
+    "version": "speculation_ma5_w050_030_020_v1",
+    "field": "sent_ma", "smooth_days": 5, "min_periods": 3,
+    "weights": {"touch_pct": 0.5, "inverse_zb_pct": 0.3, "inverse_dt_pct": 0.2},
+    "mixing_allowed": False,
+}
+
 
 def J(fp):
     with open(fp, encoding="utf-8") as f:
@@ -300,6 +308,7 @@ def mas(code, as_of, base=None):
 
 
 def run(as_of, base=None):
+    """打印既有日报并返回同批结构化结果；原 MA5 公式保持不变。"""
     as_of = str(as_of)[:10]
     root = Path(base or BASE)
     print(f"数据时点 as_of={as_of}；全部结果仅使用该日及此前缓存，不访问当前快照")
@@ -315,9 +324,16 @@ def run(as_of, base=None):
     triggers = scan_triggers(rows)
     for name, days in triggers.items():
         print(f"{name}: {len(days)} 天，近6次 {days[-6:]}")
+    target = next((r for r in rows if r["date"] == as_of), None)
+    sentiment = {
+        "series_end": rows[-1]["date"] if rows else None,
+        "target_status": ("missing" if target is None else
+                          "ready" if target.get("sent_ma") is not None else "na"),
+        "target": target,
+    }
 
-    h1_settlement(as_of, root)
-    h2_samples(as_of, root)
+    h1 = h1_settlement(as_of, root)
+    h2 = h2_samples(as_of, root)
 
     print("\n=== 3. H3 上轮主线板块目标日表现 ===")
     try:
@@ -340,37 +356,62 @@ def run(as_of, base=None):
                    or ("金融" in c and "银行" in s)
                    or ("大消费" in c and ("家电" in s or "白酒" in s))
                    or "石油" in c or "高速" in s)
-    perf(b_robot, f"机器人({len(b_robot)}只)", as_of, root)
-    perf(b_phys, f"物理AI({len(b_phys)}只)", as_of, root)
-    perf(b_film, f"AI影视({len(b_film)}只)", as_of, root)
+    h3 = {
+        "robot": {"universe_size": len(b_robot),
+                  "performance": perf(b_robot, f"机器人({len(b_robot)}只)", as_of, root)},
+        "physical_ai": {"universe_size": len(b_phys),
+                        "performance": perf(b_phys, f"物理AI({len(b_phys)}只)", as_of, root)},
+        "ai_film": {"universe_size": len(b_film),
+                    "performance": perf(b_film, f"AI影视({len(b_film)}只)", as_of, root)},
+    }
     print("\n=== 4. H5 风格篮子目标日表现 ===")
     tech = perf(b_tech, f"科技进攻篮子({len(b_tech)}只)", as_of, root)
     defensive = perf(b_def, f"红利防守篮子({len(b_def)}只)", as_of, root)
     if tech and defensive:
         print(f"  科技-防守均值差 {tech['mean'] - defensive['mean']:+.2f}pp")
     benchmarks = []
+    benchmark_values = {}
     for code, name in (("sh000300", "沪深300"), ("sz399006", "创业板"), ("sh000688", "科创50")):
         value = session_return(code, as_of, root)
+        benchmark_values[code] = value
         benchmarks.append(f"{name} {value * 100:+.2f}%" if value is not None else f"{name} 无缓存")
     print("  指数对照（缓存计算）:", " / ".join(benchmarks))
 
     print("\n=== 5. H4 手工活体样本压力位距离 ===")
+    h4 = []
     for code, entry_price in H4_ENTRY.items():
         ma, close, day = mas(code, as_of, root)
         if close is None:
             print(f"  {code}: 无 {as_of} 前有效缓存")
+            h4.append({"code": code, "date": None, "status": "missing"})
             continue
         above = {n: v for n, v in ma.items() if v > close}
         nearest = min(above.items(), key=lambda kv: kv[1]) if above else None
         pressure = (f"MA{nearest[0]}={nearest[1]}(距离{(nearest[1] / close - 1) * 100:+.1f}%)"
                     if nearest else "上方无均线压力")
-        atk5 = "✅站上" if close > ma.get(5, 1e18) else "❌未站上"
+        atk5 = close > ma.get(5, 1e18)
         pop_line = entry_price * 1.03
         relation = "H4更高" if nearest and nearest[1] > pop_line else "pop先到"
-        print(f"  {code}: 收{close}({day}) | MA5={ma.get(5)}({atk5}MA5) "
+        h4.append({"code": code, "date": day, "status": "ready", "close": close,
+                   "ma": ma, "on_ma5": atk5,
+                   "nearest_pressure": ({"window": nearest[0], "value": nearest[1]}
+                                        if nearest else None),
+                   "osc_pop_line": pop_line, "relation": relation})
+        print(f"  {code}: 收{close}({day}) | MA5={ma.get(5)}({'✅站上' if atk5 else '❌未站上'}MA5) "
               f"MA21={ma.get(21)} MA34={ma.get(34)} MA55={ma.get(55)}")
         print(f"       最近压力: {pressure} | OSC pop={pop_line:.2f} | {relation}")
     print("\n完成。")
+    return {
+        "schema": 1, "as_of": as_of, "temperature_version": dict(TEMP_VERSION),
+        "production_signal": False, "sentiment": sentiment, "triggers": triggers,
+        "H1": h1, "H2": h2, "H3": h3,
+        "H4": h4,
+        "H5": {"tech": {"universe_size": len(b_tech), "performance": tech},
+               "defensive": {"universe_size": len(b_def), "performance": defensive},
+               "tech_minus_defensive_pp": (tech["mean"] - defensive["mean"]
+                                           if tech and defensive else None)},
+        "benchmarks": benchmark_values,
+    }
 
 
 def main(argv=None):

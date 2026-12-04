@@ -104,6 +104,17 @@ class TestHypothesisAsOf(unittest.TestCase):
         self.assertEqual(ma[5], 68.0)
         self.assertEqual(ma[21], 60.0)
 
+    def test_run_empty_cache_returns_missing_and_frozen_ma5_arm(self):
+        with mock.patch("sys.stdout", new=io.StringIO()):
+            result = H.run("2026-12-04", self.base)
+        self.assertEqual(result["sentiment"]["target_status"], "missing")
+        self.assertIsNone(result["sentiment"]["series_end"])
+        self.assertEqual(result["temperature_version"]["version"],
+                         "speculation_ma5_w050_030_020_v1")
+        self.assertEqual(result["temperature_version"]["smooth_days"], 5)
+        self.assertFalse(result["temperature_version"]["mixing_allowed"])
+        self.assertFalse(result["production_signal"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -61,6 +61,16 @@ except Exception:
     pass
 GM._AUDIT_LOG_PATH = str(TMP / "backtrace.jsonl")
 GM._AUDIT_MIRROR_PATH = str(TMP / "auto_backtrace.jsonl")
+terminal_write_order_ids = []
+_real_write_order_terminal = GM.write_order_terminal
+
+
+def _counting_write_order_terminal(*args, **kwargs):
+    terminal_write_order_ids.append(str(kwargs.get("order_id") or ""))
+    return _real_write_order_terminal(*args, **kwargs)
+
+
+GM.write_order_terminal = _counting_write_order_terminal
 FB = GM._osc_fillbackfill
 
 DATE = "2026-11-03"
@@ -101,6 +111,7 @@ for raw, code, scenario in (
         (5, "600003", "prior_fill_200"),
         (12, "600002", "submitted_zero"),
         (12, "600004", "prior_fill_200")):
+    ctx.now = NOW
     symbol = "SHSE." + code
     order_id = "sell-partial-%s-%s" % (raw, scenario)
     book_dir = TMP / ("book_%s" % code)
@@ -151,11 +162,50 @@ for raw, code, scenario in (
     reject_replay = FB.apply_reject(str(book_dir), terminal_event, log=lambda *_: None)
     reject_replay_idempotent = before_reject_replay == _snapshot(symbol)
 
-    position = dict(ctx.manual_position[symbol])
-    osc_after = int(_read_json(book_dir / "positions.json")["open"][code]["qty"])
-    sell = _read_json(sells_path)["sells"][0]
+    # 相同累计量、不同事件时间不能被 journal 同键去重掩护：必须真走终态认领，
+    # 仍保持 OSC=600、原终态与 partial_exits 不变；journal 新审计和 intent.updated_at 允许变化。
+    late_event = dict(terminal_event, time=DATE + " 14:50:01")
+    late_book_before = _read_json(book_dir / "positions.json")
+    late_sell_before = dict(_read_json(sells_path)["sells"][0])
+    late_manual_before = copy.deepcopy(ctx.manual_position[symbol])
+    late_reject = FB.apply_reject(str(book_dir), late_event, log=lambda *_: None)
+    late_book_after = _read_json(book_dir / "positions.json")
+    late_sell_after = dict(_read_json(sells_path)["sells"][0])
+    late_replay_semantic_idempotent = (
+        late_book_after == late_book_before
+        and ctx.manual_position[symbol] == late_manual_before
+        and int((late_book_after.get("open") or {}).get(code, {}).get("qty") or 0) == 600
+        and late_sell_after.get("status") == late_sell_before.get("status")
+        and late_sell_after.get("filled_qty") == late_sell_before.get("filled_qty")
+        and late_sell_after.get("qty_remaining") == late_sell_before.get("qty_remaining"))
+
+    # 修正前保留原留痕，供既有精确 VWAP/fee 断言继续使用。
+    sell = dict(late_sell_after)
     intent = next(r for r in order_intents.load(str(book_dir), DATE, strict=True)
                   if r.get("intent_id") == rec["intent_id"])
+    late_partial_exits = copy.deepcopy(
+        (late_book_after.get("open") or {}).get(code, {}).get("partial_exits") or [])
+
+    # 真实宿主 + 真实 OSC：同量、异时、不同累计价费只允许重放 OSC 对账。
+    corrected_order = dict(order, filled_vwap=VWAP + 1.0,
+                           filled_commission=FEE + 1.0)
+    ctx.now = datetime(2026, 11, 3, 14, 50, 2)
+    GM.on_order_status(ctx, corrected_order)
+    corrected_book = _read_json(book_dir / "positions.json")
+    corrected_sell = dict(_read_json(sells_path)["sells"][0])
+    corrected_intent = next(
+        r for r in order_intents.load(str(book_dir), DATE, strict=True)
+        if r.get("intent_id") == rec["intent_id"])
+    correction_position = copy.deepcopy(ctx.manual_position[symbol])
+    correction_partial_exits = copy.deepcopy(
+        (corrected_book.get("open") or {}).get(code, {}).get("partial_exits") or [])
+    before_correction_replay = _snapshot(symbol)
+    ctx.now = datetime(2026, 11, 3, 14, 50, 3)
+    GM.on_order_status(ctx, dict(corrected_order))
+    correction_replay_idempotent = before_correction_replay == _snapshot(symbol)
+
+    position = dict(ctx.manual_position[symbol])
+    osc_after = int(_read_json(book_dir / "positions.json")["open"][code]["qty"])
     rows.append({
         "raw_status": raw, "scenario": scenario, "code": code,
         "volume": 1000, "filled_volume": 400, "position": position,
@@ -166,6 +216,18 @@ for raw, code, scenario in (
         "reject_replay_action": reject_replay.get("action"),
         "reject_replay_reason": reject_replay.get("reason"),
         "reject_replay_idempotent": reject_replay_idempotent,
+        "late_reject_action": late_reject.get("action"),
+        "late_reject_terminal_replay": late_reject.get("terminal_replay"),
+        "late_replay_semantic_idempotent": late_replay_semantic_idempotent,
+        "late_partial_exits": late_partial_exits,
+        "correction_position": correction_position,
+        "correction_osc_qty_after": int(
+            (corrected_book.get("open") or {}).get(code, {}).get("qty") or 0),
+        "correction_sell": corrected_sell,
+        "correction_intent": corrected_intent,
+        "correction_partial_exits_unchanged": correction_partial_exits == late_partial_exits,
+        "correction_replay_idempotent": correction_replay_idempotent,
+        "order_terminal_write_count": terminal_write_order_ids.count(order_id),
     })
 
 GM._audit_close()
@@ -210,11 +272,32 @@ checks = {
     "reject_replay_fully_idempotent": all(
         r["reject_replay_idempotent"] and r["reject_replay_action"] == "skipped" and
         r["reject_replay_reason"] == "duplicate_key" for r in rows),
+    "late_terminal_replay_never_double_counts": all(
+        r["late_replay_semantic_idempotent"] and r["late_reject_terminal_replay"] and
+        r["late_reject_action"] == "sell_" + expected_status[r["raw_status"]]
+        for r in rows),
+    "cross_time_vwap_fee_correction_only_replays_osc": all(
+        r["correction_position"] == {"qty": 600, "available": 600, "t_qty": 600} and
+        r["correction_osc_qty_after"] == 600 and
+        r["correction_sell"]["status"] == expected_status[r["raw_status"]] and
+        r["correction_sell"]["filled_qty"] == 400 and
+        r["correction_sell"]["qty_remaining"] == 0 and
+        r["correction_sell"]["filled_price"] == VWAP + 1.0 and
+        r["correction_sell"]["fee_actual"] == FEE + 1.0 and
+        r["correction_intent"]["status"] == expected_status[r["raw_status"]] and
+        r["correction_intent"]["filled_price"] == VWAP + 1.0 and
+        r["correction_intent"]["fee_actual"] == FEE + 1.0 and
+        r["correction_partial_exits_unchanged"] and
+        r["correction_replay_idempotent"] and
+        r["order_terminal_write_count"] == 1
+        for r in rows),
     "rollback_audit_uses_600": len(rollbacks) == len(rows) * 2 and all(
         int(r.get("qty") or 0) == 600 for r in rollbacks),
 }
 result = {"ok": all(checks.values()), "checks": checks, "cases": rows,
-          "expected": {"filled_vwap": VWAP, "filled_commission": FEE},
+          "expected": {"filled_vwap": VWAP, "filled_commission": FEE,
+                       "corrected_filled_vwap": VWAP + 1.0,
+                       "corrected_filled_commission": FEE + 1.0},
           "rollback_audits": rollbacks, "production_access": "none; offline stubs only"}
 
 parser = argparse.ArgumentParser()

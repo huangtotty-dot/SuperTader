@@ -12,9 +12,11 @@ gm_bridge/watcher.py — 事件桥监听进程（去重/限流/心跳监控/旁�
   - E:\06_T\config.py 的 send_feishu_payload（若不可用则降级为 print）
 """
 
+import hashlib
 import json
 import os
 import sys
+import threading
 import time
 import signal
 from datetime import datetime, timedelta
@@ -119,6 +121,9 @@ def _stock_label(code: str) -> str:
 FEISHU_AVAILABLE = False
 _send_feishu = None
 _send_feishu_ex = None
+_message_delivered = None
+_deadletter_exists = None
+_resend_deadletters = None
 _FEISHU_KEYWORD = "掘金模拟盘"
 
 try:
@@ -139,19 +144,35 @@ if FEISHU_AVAILABLE:
             from feishu import send_feishu_payload_ex as _send_feishu_ex
     except Exception:
         _send_feishu_ex = None
+    # PUSH-19006：均为可选追加能力，旧 feishu 模块缺失时保持原推送路径可用。
+    try:
+        try:
+            from gm_bridge.feishu import was_message_delivered as _message_delivered
+            from gm_bridge.feishu import deadletter_exists as _deadletter_exists
+            from gm_bridge.feishu import resend_deadletters as _resend_deadletters
+        except ImportError:
+            from feishu import was_message_delivered as _message_delivered
+            from feishu import deadletter_exists as _deadletter_exists
+            from feishu import resend_deadletters as _resend_deadletters
+    except Exception:
+        _message_delivered = None
+        _deadletter_exists = None
+        _resend_deadletters = None
 
 
-def _log_push(title: str, content: str, level: str, sent: bool, error: str = ""):
-    """推送留痕（0806 红日整改）：每次推送尝试落 pushes_YYYYMMDD.jsonl，
-    C1-5 对账不再依赖做T系统共用的 sender 日志。
-    2026-10-14 起失败记录附 error 字段——当日成交推送 sent=false 无任何错误信息，
-    watcher stdout 又未落盘（非 ops_guard 拉起），故障完全不可观测。"""
+def _log_push(title: str, content: str, level: str, sent: bool, error: str = "",
+              message_id: str = "", action: str = ""):
+    """推送留痕；稳定 message_id 同时进入 pushes 与 deadletter，支持跨重启对账。"""
     try:
         rec = {"time": datetime.now().isoformat(timespec="seconds"),
                "title": title, "level": level, "sent": sent,
                "content": content[:300]}
         if error:
             rec["error"] = error[:300]
+        if message_id:
+            rec["message_id"] = message_id
+        if action:
+            rec["action"] = action
         path = os.path.join(BRIDGE_DIR, f"pushes_{datetime.now().strftime('%Y%m%d')}.jsonl")
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -159,8 +180,8 @@ def _log_push(title: str, content: str, level: str, sent: bool, error: str = "")
         _swallow("exec.gm_bridge.watcher._log_push")  # 原静默吞点：计数化（P1-6 三批），行为等价
 
 
-def _push(title: str, content: str, level: str = "info") -> bool:
-    """推送通知（飞书优先，不可用时 print）；每次尝试落 pushes 留痕。返回是否发送成功(sent)。"""
+def _push(title: str, content: str, level: str = "info", message_id: str = "") -> bool:
+    """推送通知；原三参数调用不变，fill 可额外传稳定 message_id 做持久防重。"""
     if FEISHU_AVAILABLE:
         try:
             template = {"green": "green", "orange": "orange", "red": "red"}.get(level, "blue")
@@ -178,19 +199,20 @@ def _push(title: str, content: str, level: str = "info") -> bool:
             if _send_feishu_ex is not None:
                 sent, err = _send_feishu_ex(
                     payload=card, success_log="", error_prefix="watcher",
-                    trigger_urgent_alarm_after_success=(level == "red"))
+                    trigger_urgent_alarm_after_success=(level == "red"),
+                    message_id=message_id)
                 sent = bool(sent)
-            else:  # 旧版 feishu 模块（无 _ex）兼容回退
+            else:  # 旧版 feishu 模块（无 _ex）兼容回退：不传新增参数
                 sent = bool(_send_feishu(payload=card, success_log="", error_prefix="watcher",
                                          trigger_urgent_alarm_after_success=(level == "red")))
                 err = ""
-            _log_push(title, content, level, sent, "" if sent else err)
+            _log_push(title, content, level, sent, "" if sent else err, message_id)
             return sent
         except Exception as e:
-            _log_push(title, content, level, False, f"{type(e).__name__}: {e}")
+            _log_push(title, content, level, False, f"{type(e).__name__}: {e}", message_id)
             print(f"[watcher] 推送异常 {title}: {e}")
             return False
-    _log_push(title, content, level, False, "feishu_unavailable")
+    _log_push(title, content, level, False, "feishu_unavailable", message_id)
     print(f"[watcher] {level.upper()} {title}: {content[:200]}")
     return False
 
@@ -204,6 +226,49 @@ _last_heartbeat_ok = True
 def _dedup_key(rec: dict) -> str:
     """去重键：event + code + action + bar"""
     return f"{rec.get('event')}|{rec.get('code','')}|{rec.get('action',rec.get('side',''))}|{rec.get('time','')}"
+
+
+def _fill_message_id(rec: dict) -> str:
+    """由 writer 原始稳定字段生成确定 ID；禁止随机 UUID，重启回放结果必须一致。"""
+    identity = {k: rec.get(k, "") for k in
+                ("event", "code", "side", "time", "order_id", "qty", "price")}
+    canonical = json.dumps(identity, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), default=str)
+    return "gm_fill_" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _fill_already_sent(message_id: str) -> bool:
+    """先查 feishu 持久回执，再查 pushes 成功记录（回执落盘失败时的本地兜底）。"""
+    try:
+        if callable(_message_delivered) and _message_delivered(message_id):
+            return True
+    except Exception:
+        _swallow("exec.gm_bridge.watcher._fill_already_sent")
+    try:
+        for name in os.listdir(BRIDGE_DIR):
+            if not (name.startswith("pushes_") and name.endswith(".jsonl")):
+                continue
+            with open(os.path.join(BRIDGE_DIR, name), encoding="utf-8") as f:
+                for ln in f:
+                    try:
+                        rec = json.loads(ln)
+                    except Exception:
+                        continue
+                    if isinstance(rec, dict) and rec.get("sent") is True \
+                            and rec.get("message_id") == message_id:
+                        return True
+    except Exception:
+        _swallow("exec.gm_bridge.watcher._fill_already_sent")
+    return False
+
+
+def _fill_deadletter_pending(message_id: str) -> bool:
+    """已在死信队列的 fill 不再走正常发送，等待统一的有界补投。"""
+    try:
+        return bool(callable(_deadletter_exists) and _deadletter_exists(message_id))
+    except Exception:
+        _swallow("exec.gm_bridge.watcher._fill_deadletter_pending")
+        return False
 
 
 def _should_push(event_type: str, dedup_key: str, code: str = "") -> bool:
@@ -227,6 +292,18 @@ def _mark_pushed(event_type: str, dedup_key: str, code: str = ""):
 _positions: Dict[str, Dict] = {}
 _cash_estimate: float = 200000
 
+# NAV-ALERT：按“高仓位状态”去重，而不是按心跳行去重。心跳每根 bar 覆写，但账户
+# 快照可能仍是 gm_main 的 5 分钟缓存；snapshot_at + 账户内容才是快照身份。
+_NAV_ALERT_THRESHOLD = 0.80
+_NAV_ALERT_MAX_ATTEMPTS = 3
+_NAV_ALERT_RETRY_SEC = 30.0
+_NAV_ALERT_STATE = {
+    "active": False,             # 已成功告警且尚未见到恢复快照
+    "attempts": 0,              # 本次高仓位状态的推送尝试数（含失败）
+    "next_retry_at": 0.0,
+    "pending_fill": None,        # 成交时只有旧快照：等待新账户快照补报
+}
+
 
 def _account_truth_today():
     """账户真源：heartbeat 尾行中的可用现金、NAV 与全量持仓；文件不可用 ⇒ None。
@@ -234,6 +311,7 @@ def _account_truth_today():
     2026-12-02 起仓位分母只认账户真源 NAV。撤单冻结款不等于可用现金，旧公式
     `成本市值/(可用现金+成本市值)` 会把冻结款漏出分母，制造 97% 满仓假告警。
     缺 NAV 时仍返回持仓快照，但调用方不得告警，也不回退旧公式。
+    任一非空心跳行损坏都按不可读处理，避免拿前一行旧账户状态补位。
     """
     fp = os.path.join(BRIDGE_DIR, "heartbeat_%s.jsonl" % datetime.now().strftime("%Y-%m-%d"))
     try:
@@ -242,7 +320,7 @@ def _account_truth_today():
             for line in f:
                 if line.strip():
                     last = json.loads(line)
-        if not last or last.get("cash") is None:
+        if not isinstance(last, dict) or last.get("cash") is None:
             return None
         positions = {}
         for sym, v in (last.get("positions") or {}).items():
@@ -251,12 +329,157 @@ def _account_truth_today():
             if qty > 0:
                 positions[code] = {"qty": qty, "cost": float((v or {}).get("cost") or 0)}
         nav = last.get("account_nav")
-        return {"cash": float(last["cash"]), "positions": positions,
-                "account_nav": float(nav) if nav is not None else None,
-                "snapshot_at": last.get("account_snapshot_at")}
+        truth = {"cash": float(last["cash"]), "positions": positions,
+                 "account_nav": float(nav) if nav is not None else None,
+                 "snapshot_at": last.get("account_snapshot_at"),
+                 # 缺字段仅兼容 12-02 前的历史夹具；writer 新记录始终显式写 True/False。
+                 "account_snapshot_ok": last.get("account_snapshot_ok"),
+                 "cash_available": last.get("cash_available"),
+                 "cash_frozen": last.get("cash_frozen")}
+        identity = {"snapshot_at": truth["snapshot_at"],
+                    "cash": truth["cash"], "account_nav": truth["account_nav"],
+                    "positions": truth["positions"],
+                    "account_snapshot_ok": truth["account_snapshot_ok"],
+                    "cash_available": truth["cash_available"],
+                    "cash_frozen": truth["cash_frozen"]}
+        # 刻意不含 heartbeat.time/_ts：缓存快照被重复写入时指纹保持不变。
+        truth["fingerprint"] = json.dumps(identity, ensure_ascii=False, sort_keys=True,
+                                          separators=(",", ":"), default=str)
+        return truth
     except Exception:
-        _swallow("exec.gm_bridge.watcher._account_truth_today")  # 原静默吞点：计数化（P1-6 三批），行为等价
+        _swallow("exec.gm_bridge.watcher._account_truth_today")
         return None
+
+
+def _position_alarm_assessment(truth: dict) -> dict:
+    """纯仓位评估：只读账户快照，不读文件、不推送，便于离线复用。
+
+    NAV 缺失/非有限数/<=0、快照显式失败或成本估值非法均返回 ok=False；
+    任何情况下都不得回退“可用现金 + 成本估值”的旧分母。
+    """
+    invalid = {"ok": False, "over_limit": False}
+    if not isinstance(truth, dict) or truth.get("account_snapshot_ok") is False:
+        return invalid
+    import math
+    try:
+        nav = float(truth.get("account_nav"))
+        if not math.isfinite(nav) or nav <= 0:
+            return invalid
+        cash = float(truth.get("cash"))
+        total_mv = sum(float(p["qty"]) * float(p["cost"])
+                       for p in (truth.get("positions") or {}).values())
+        if not math.isfinite(total_mv) or total_mv < 0:
+            return invalid
+        ratio = total_mv / nav
+        if not math.isfinite(ratio):
+            return invalid
+        return {"ok": True, "over_limit": ratio > _NAV_ALERT_THRESHOLD,
+                "nav": nav, "cash": cash, "cost_mv": total_mv, "ratio": ratio,
+                "snapshot_at": truth.get("snapshot_at"),
+                "fingerprint": truth.get("fingerprint")}
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return invalid
+
+
+def _parse_alarm_time(value):
+    """解析 fill/snapshot 时间；无法比较时由调用方退到快照指纹口径。"""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _snapshot_stale_for_fill(truth: dict, fill_at) -> bool:
+    """有成交时间时，旧于/等于成交的账户快照不能作为成交后告警依据。
+
+    无 fill.time 仅用于兼容既有离线入口与历史回放；真实 writer.write_fill 必带时间。
+    有 fill.time 却无可比较的 snapshot_at 时保守延后，等指纹变化再评估。
+    """
+    if not fill_at:
+        return False
+    fill_dt = _parse_alarm_time(fill_at)
+    snapshot_dt = _parse_alarm_time((truth or {}).get("snapshot_at"))
+    if fill_dt is not None and snapshot_dt is not None:
+        try:
+            return snapshot_dt <= fill_dt
+        except TypeError:  # naive/aware 混用：不能证明新鲜，按旧快照处理
+            return True
+    return True
+
+
+def _snapshot_refreshes_pending_fill(truth: dict, pending: dict) -> bool:
+    """主循环据此决定成交后的补报时机；缓存重写不会被误判为新账户快照。"""
+    fill_dt = _parse_alarm_time(pending.get("time"))
+    snapshot_dt = _parse_alarm_time(truth.get("snapshot_at"))
+    if fill_dt is not None and snapshot_dt is not None:
+        try:
+            return snapshot_dt > fill_dt
+        except TypeError:
+            pass
+    # 缺时间戳时只认账户内容指纹变化；当前 writer 会写 snapshot_at。
+    return truth.get("fingerprint") != pending.get("baseline_fingerprint")
+
+
+def _push_position_alarm(assessment: dict, source: str, code: str = "") -> bool:
+    """统一告警文案：NAV、现金、成本估值、来源与快照时间均可审计。"""
+    ratio = assessment["ratio"]
+    if source == "fill":
+        trigger = f"{_stock_label(code)} 成交后，按账户真源复核"
+    elif source == "fill_snapshot":
+        trigger = f"{_stock_label(code)} 成交后新账户快照补报，按账户真源复核"
+    else:
+        trigger = "账户快照变化，按账户真源复核"
+    snapshot_at = assessment.get("snapshot_at") or "未提供"
+    return bool(_push(
+        "⚠️ 仓位超限",
+        f"账户总仓位 {ratio:.2%} > 80%（{trigger}；持仓按成本估值）\n"
+        f"账户NAV：{assessment['nav']:.2f} 元｜可用现金：{assessment['cash']:.2f} 元\n"
+        f"成本估值：{assessment['cost_mv']:.2f} 元｜触发来源：{source}\n"
+        f"快照时间：{snapshot_at}",
+        "orange"))
+
+
+def _evaluate_position_alarm(truth: dict, source: str = "snapshot", code: str = ""):
+    """可复用告警状态机：fill 与 heartbeat/账户快照共用同一评估和去重口径。
+
+    返回评估 dict；无效快照、未到重试时间或已告警的高仓位状态均不推送。
+    只有真实有效快照恢复到 <=80% 才重新武装；无效快照不会伪造“恢复”。
+    """
+    state = _NAV_ALERT_STATE
+    assessment = _position_alarm_assessment(truth)
+    if not assessment["ok"]:
+        return assessment
+    if not assessment["over_limit"]:
+        state.update(active=False, attempts=0, next_retry_at=0.0)
+        return assessment
+    if state["active"] or state["attempts"] >= _NAV_ALERT_MAX_ATTEMPTS:
+        return assessment
+    now = time.time()
+    if now < state["next_retry_at"]:
+        return assessment
+    state["attempts"] += 1  # 限本次高仓位状态的总尝试数，包含发送失败
+    if _push_position_alarm(assessment, source, code):
+        state["active"] = True
+        state["next_retry_at"] = 0.0
+    else:
+        state["next_retry_at"] = now + _NAV_ALERT_RETRY_SEC
+    return assessment
+
+
+def _check_position_snapshot():
+    """主循环入口：无 fill 也检查账户快照；必要时完成成交后的延后补报。"""
+    truth = _account_truth_today()
+    if truth is None:
+        return None
+    pending = _NAV_ALERT_STATE["pending_fill"]
+    if pending is not None:
+        if not _snapshot_refreshes_pending_fill(truth, pending):
+            return None
+        _NAV_ALERT_STATE["pending_fill"] = None
+        return _evaluate_position_alarm(truth, "fill_snapshot", pending.get("code", ""))
+    return _evaluate_position_alarm(truth, "snapshot")
 
 
 def _track_position(rec: dict):
@@ -278,20 +501,18 @@ def _track_position(rec: dict):
         else:  # SELL
             _positions[code]["qty"] = max(0, _positions[code]["qty"] - qty)
             _cash_estimate += qty * price
-        # 持仓按成本估值，分母只认账户 NAV；NAV/心跳不可读时不告警，绝不回退现金+成本估算。
         truth = _account_truth_today()
+        fill_at = rec.get("time")
+        if fill_at and _snapshot_stale_for_fill(truth, fill_at):
+            # gm_main 虽已在成交回调失效缓存，但下一根 bar 前 heartbeat 仍是旧账户快照。
+            # 不在此处猜成交后仓位；主循环会在 snapshot_at/指纹更新后补报。
+            _NAV_ALERT_STATE["pending_fill"] = {
+                "time": fill_at, "code": code,
+                "baseline_fingerprint": (truth or {}).get("fingerprint"),
+            }
+            return
         if truth is not None:
-            import math
-            cash_t, pos_t = truth["cash"], truth["positions"]
-            nav = truth.get("account_nav")
-            total_mv = sum(p["qty"] * p["cost"] for p in pos_t.values())
-            if nav is not None and math.isfinite(nav) and nav > 0 \
-                    and total_mv / nav > 0.80:
-                _push("⚠️ 仓位超限",
-                      f"账户总仓位 {total_mv/nav:.0%} > 80%（{_stock_label(code)} 成交后，"
-                      f"按账户真源复核；持仓按成本估值）\n"
-                      f"账户NAV：{nav:.2f} 元｜可用现金：{cash_t:.2f} 元",
-                      "orange")
+            _evaluate_position_alarm(truth, "fill", code)
 
 
 # ── 心跳监控 ──
@@ -443,8 +664,13 @@ def handle_event(rec: dict):
         return
 
     elif event == "fill":
-        _track_position(rec)
-        if _should_push("fill", dk, code):
+        _track_position(rec)  # 防重只作用于通知，不影响既有持仓/NAV 事件处理
+        message_id = _fill_message_id(rec)
+        if _fill_already_sent(message_id):
+            _seen_signals.add(dk)  # 重启后重读同一 writer 事件：不得再次推送
+        elif _fill_deadletter_pending(message_id):
+            _seen_signals.add(dk)  # 已由补投链路接管；不重复发送/落多条死信
+        elif _should_push("fill", dk, code):
             side = rec.get("side", "")
             emoji = "🔵" if side == "BUY" else "🔴"
             side_cn = "买入" if side == "BUY" else "卖出"
@@ -452,7 +678,7 @@ def handle_event(rec: dict):
                     f"{emoji} 成交 — {label}",
                     f"{side_cn} {rec.get('qty',0)}股 @ {rec.get('price',0):.2f} | "
                     f"成交后持仓: {rec.get('pos_after', '?')}股",
-                    "green"):
+                    "green", message_id=message_id):
                 _mark_pushed("fill", dk, code)  # S-2: 发送成功才写防重
 
     elif event == "reject":
@@ -485,6 +711,64 @@ def handle_event(rec: dict):
 
     elif event == "heartbeat":
         _last_hb_ts = time.time()
+
+
+# ── PUSH-19006：低频、有界、单飞的后台死信补投 ──
+_DEADLETTER_RESEND_INTERVAL_SEC = 300
+_DEADLETTER_RESEND_BATCH_SIZE = 2
+_DEADLETTER_RESEND_STATE = {"running": False, "next_at": 0.0, "thread": None}
+_DEADLETTER_RESEND_LOCK = threading.Lock()
+
+
+def _deadletter_resend_worker():
+    """只调 feishu 单次直投接口；审计写日志，不调用 _push，不产生递归通知。"""
+    try:
+        report = _resend_deadletters(limit=_DEADLETTER_RESEND_BATCH_SIZE) or {}
+        for result in report.get("results", []):
+            sent = bool(result.get("sent"))
+            mid = str(result.get("message_id") or "")
+            title = ("✅ 死信补投 — " if sent else "⚠️ 死信补投待重试 — ") + (
+                str(result.get("title") or "") or "无标题")
+            content = f"message_id: {mid or 'legacy-no-id'}"
+            if result.get("already_sent"):
+                content += "\n已有送达回执，仅清理死信，未再次请求 webhook"
+            _log_push(title, content, "green" if sent else "orange", sent,
+                      "" if sent else str(result.get("error") or "unknown"),
+                      message_id=mid, action="deadletter_resend")
+    except Exception as e:
+        print(f"[watcher] 死信补投后台异常: {type(e).__name__}: {e}")
+        _swallow("exec.gm_bridge.watcher._deadletter_resend_worker")
+    finally:
+        with _DEADLETTER_RESEND_LOCK:
+            _DEADLETTER_RESEND_STATE["running"] = False
+
+
+def _maybe_resend_deadletters(now=None) -> bool:
+    """主循环低频触发；后台 daemon 单飞，网络等待不阻塞 fill/风控主链。"""
+    if not FEISHU_AVAILABLE or not callable(_resend_deadletters):
+        return False
+    now = time.time() if now is None else float(now)
+    with _DEADLETTER_RESEND_LOCK:
+        if _DEADLETTER_RESEND_STATE["running"] \
+                or now < _DEADLETTER_RESEND_STATE["next_at"]:
+            return False
+        _DEADLETTER_RESEND_STATE.update(running=True, next_at=now + _DEADLETTER_RESEND_INTERVAL_SEC)
+        try:
+            worker = threading.Thread(target=_deadletter_resend_worker,
+                                      name="feishu-deadletter-resend", daemon=True)
+            _DEADLETTER_RESEND_STATE["thread"] = worker
+        except Exception as e:
+            _DEADLETTER_RESEND_STATE["running"] = False
+            print(f"[watcher] 死信补投线程创建失败: {type(e).__name__}: {e}")
+            return False
+    try:
+        worker.start()
+        return True
+    except Exception as e:
+        with _DEADLETTER_RESEND_LOCK:
+            _DEADLETTER_RESEND_STATE["running"] = False
+        print(f"[watcher] 死信补投线程启动失败: {type(e).__name__}: {e}")
+        return False
 
 
 # ── 主循环 ──
@@ -532,6 +816,8 @@ def run(date_str: str = None):
             last_size = 0
             _seen_signals.clear()
             _last_push.clear()
+            _NAV_ALERT_STATE.update(active=False, attempts=0, next_retry_at=0.0,
+                                    pending_fill=None)
             print(f"[watcher] 跨日切换 → {path}")
         try:
             if os.path.exists(path):
@@ -552,6 +838,11 @@ def run(date_str: str = None):
         except Exception as e:
             print(f"[watcher] 读取异常: {e}")
 
+        # 正常常驻模式才自动补投；--date 历史回放绝不产生额外外部发送。
+        if not fixed_date:
+            _maybe_resend_deadletters()
+        # NAV-ALERT：账户快照可能在没有新 fill 时变为高仓位，主循环每拍都实际复核。
+        _check_position_snapshot()
         _write_self_heartbeat()
         _check_heartbeat()
         time.sleep(2)

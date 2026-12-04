@@ -131,6 +131,16 @@ class TestFullCycle(unittest.TestCase):
                          "合并后 entry_date 必须是**首次入场日**（被覆盖会变成次日）")
         self.assertEqual(bk["600002"]["days_held"], 1, "持有天数按首次入场算")
 
+    def test_t6b_late_cash_uses_fixed_snapshot_relay(self):
+        """卖单留痕先确认、账户回款后到：10:00 waiting，10:01 接力一次完成。"""
+        relay = self.d2["cash_relay"]
+        self.assertEqual(relay.get("status"), "done")
+        self.assertEqual(relay.get("attempt_count"), 2)
+        self.assertTrue(str(relay.get("decision_time")).endswith("10:00:00"))
+        self.assertTrue(str(relay.get("last_attempt_at")).endswith("10:01:00"))
+        self.assertEqual([h.get("status") for h in relay.get("history") or []],
+                         ["waiting", "done"])
+
     def test_t7_sl5_deep_only_deep(self):
         """14:50 止损：深超跌（dev20<−7%）跌破 −5% ⇒ sl5_deep；浅/中不挂。"""
         c = {x[0]: x[1] for x in self.d2["close_sells"]}

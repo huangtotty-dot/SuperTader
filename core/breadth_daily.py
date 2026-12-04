@@ -130,15 +130,17 @@ def _read_disk() -> dict:
     return {}
 
 
-def _write_disk(d: dict) -> None:
+def _write_disk(d: dict) -> bool:
+    """原子落盘；调用方必须区分写成功与异常，不能仅凭扫描结束触发下游。"""
     try:
         os.makedirs(os.path.dirname(_CACHE_FP), exist_ok=True)
         tmp = _CACHE_FP + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, ensure_ascii=False)
         os.replace(tmp, _CACHE_FP)
+        return True
     except Exception:
-        pass
+        return False
 
 
 def _today() -> str:
@@ -146,11 +148,12 @@ def _today() -> str:
 
 
 def _kick_build(expected_date: str | None = None, include_as_of: bool = False,
-                eod_verified: bool = False) -> None:
-    """后台单飞重建。
+                eod_verified: bool = False, on_complete=None) -> None:
+    """后台单飞重建；``on_complete`` 只在后台收到真实构建结果后调用。
 
     历史日可由普通缓存刷新包含；**当日**只有 ``refresh_eod()`` 在今日行修复成功后
     才能传 ``eod_verified=True``。普通 SWR 即使发现当日缺口，也不能借时钟绕过 forming 闸。
+    回调收到的是小型结果元数据，不是整份序列；异常和空结果同样回调，供下游显式闭锁。
     """
     as_of = str(expected_date or datetime.now().strftime("%Y-%m-%d"))[:10]
     today_iso = datetime.now().strftime("%Y-%m-%d")
@@ -158,33 +161,73 @@ def _kick_build(expected_date: str | None = None, include_as_of: bool = False,
                                       (eod_verified and as_of == today_iso)))
 
     def _bg():
+        result = {"status": "failed", "as_of": as_of, "includes_as_of": include}
         try:
             series = build(as_of=as_of, include_as_of=include)
-            if series:
+            if not series:
+                result["error"] = "empty_series"
+            else:
                 d = {"schema": _SCHEMA, "date": _today(),
                      "built_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                      "as_of": as_of, "includes_as_of": include, "series": series}
-                _write_disk(d)
-                with _lock:
-                    _state.update({"data": d, "ts": _time.time()})
-        except Exception:
-            pass
+                if not _write_disk(d):
+                    result["error"] = "cache_write_failed"
+                else:
+                    with _lock:
+                        _state.update({"data": d, "ts": _time.time()})
+                    result = {"status": "ready", "as_of": as_of,
+                              "includes_as_of": include, "built_at": d["built_at"],
+                              "series_end": max(series), "n_days": len(series)}
+        except Exception as e:
+            result["error"] = f"{type(e).__name__}: {str(e)[:200]}"
         finally:
             with _lock:
                 _state["running"] = False
+                pending_eod = _state.pop("eod_pending", None)
+        if on_complete is not None:
+            try:
+                on_complete(result)
+            except Exception:
+                # 回调属于下游编排，不得反噬 breadth 的完成态。
+                pass
+        if pending_eod:
+            # 当前可能是普通 SWR 构建；它不含已验证当日行，不能替代排队的 EOD。
+            refresh_eod(pending_eod)
     _threading.Thread(target=_bg, daemon=True, name="breadth-daily").start()
 
 
-def refresh_eod(as_of: str) -> bool:
-    """今日行修复成功后的唯一当日 EOD 构建入口；返回是否已启动后台单飞。"""
+def refresh_eod(as_of: str, on_complete=None) -> bool:
+    """今日行修复成功后的唯一当日 EOD 构建入口；返回是否立即启动。
+
+    已有构建在跑时登记回调并排队，不再把 ``already_running`` 当作下游链已接好。
+    """
     day = str(as_of or "")[:10]
     if len(day) != 10:
         return False
     with _lock:
+        callbacks = list(_state.get("eod_callbacks") or [])
+        if on_complete is not None:
+            callbacks.append((day, on_complete))
+        _state["eod_callbacks"] = callbacks
         if _state.get("running"):
+            _state["eod_pending"] = day
             return False
         _state["running"] = True
-    _kick_build(day, include_as_of=True, eod_verified=True)
+        mine = [cb for d, cb in callbacks if d == day]
+        _state["eod_callbacks"] = [(d, cb) for d, cb in callbacks if d != day]
+
+    callback = None
+    if mine:
+        def callback(result):
+            for cb in mine:
+                try:
+                    cb(result)
+                except Exception:
+                    pass
+    kwargs = {"include_as_of": True, "eod_verified": True}
+    if callback is not None:
+        kwargs["on_complete"] = callback
+    _kick_build(day, **kwargs)
     return True
 
 

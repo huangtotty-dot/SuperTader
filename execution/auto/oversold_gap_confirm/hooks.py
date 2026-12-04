@@ -77,6 +77,8 @@ _STATE = {"date": None, "prepare": False, "buy": False, "sell": False,
           "prepare_skip_logged": False,  # 09:31 钩子「跳过」日志只打一行（不刷屏）
           # 预挂目标限价 S0 影子探测（2026-10-19，只记录不下单）
           "probe_plan": False, "probe_final": False,
+          # W49：卖前真实基线、已确认净回款、固定 10:00 快照与跨 bar 接力。
+          "morning_cash": {}, "cash_relay": {},
           }
 
 
@@ -96,7 +98,8 @@ def reset_day(today, preserve_prescreen: bool = False) -> None:
                   prepare_via=None, prepare_skip_logged=False,
                   sell_retries=0, morning_retries=0,
                   probe_plan=False, probe_final=False,
-                  morning_sell_proceeds=0.0, cash_before_morning_sell=None)
+                  morning_sell_proceeds=0.0, cash_before_morning_sell=None,
+                  morning_cash={}, cash_relay={})
     if _keep is not None:
         _STATE.update(_keep)
 
@@ -152,13 +155,16 @@ def _day_state_fp(rt, date):
 
 
 def save_day_state(rt, date) -> bool:
-    """把补单状态与分板过滤证明一起落盘；调用方必须用返回值决定是否继续执行。"""
+    """持久化补单、早盘卖完成态、真实现金目标与固定快照接力状态。"""
     try:
         fp = _day_state_fp(rt, date)
         os.makedirs(os.path.dirname(fp), exist_ok=True)
         tmp = fp + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"date": str(date), "buy_done": bool(_STATE.get("buy_done")),
+                       "morning_done": bool(_STATE.get("morning")),
+                       "morning_cash": _STATE.get("morning_cash") or {},
+                       "cash_relay": _STATE.get("cash_relay") or {},
                        "pending": _STATE.get("pending") or [],
                        "spares": _STATE.get("spares") or [],
                        "done_codes": sorted(_STATE.get("done_codes") or []),
@@ -166,7 +172,7 @@ def save_day_state(rt, date) -> bool:
                        "board_gate_blocked_codes": sorted(
                            _STATE.get("board_gate_blocked_codes") or []),
                        "backfill": {str(k): v for k, v in (_STATE.get("backfill") or {}).items()}},
-                      f, ensure_ascii=False)
+                      f, ensure_ascii=False, allow_nan=False)
         os.replace(tmp, fp)
         return True
     except Exception:
@@ -174,9 +180,13 @@ def save_day_state(rt, date) -> bool:
         return False
 
 
-def load_day_state(rt, date) -> bool:
-    """回读当日状态；无当日分板过滤证明的旧状态会标记为不可执行。"""
-    if _STATE.get("pending") or _STATE.get("buy_done"):
+def load_day_state(rt, date, force=False) -> bool:
+    """回读当日状态；`force=True` 供 fill 回调后的接力读取最新磁盘真源。
+
+    无当日分板过滤证明的旧状态仍会标记为不可执行。完成标记采用内存/磁盘 OR，
+    避免旧磁盘 false 覆盖内存 true；其余挂单与接力字段以磁盘为准。
+    """
+    if not force and (_STATE.get("pending") or _STATE.get("buy_done")):
         return False
     try:
         fp = _day_state_fp(rt, date)
@@ -186,7 +196,14 @@ def load_day_state(rt, date) -> bool:
             d = json.load(f) or {}
         if str(d.get("date")) != str(date):
             return False
-        _STATE["buy_done"] = bool(d.get("buy_done"))
+        _STATE["buy_done"] = bool(_STATE.get("buy_done") or d.get("buy_done"))
+        _STATE["morning"] = bool(_STATE.get("morning") or d.get("morning_done"))
+        _STATE["morning_cash"] = dict(d.get("morning_cash") or {})
+        _STATE["cash_relay"] = dict(d.get("cash_relay") or {})
+        _cash = _STATE["morning_cash"]
+        _STATE["cash_before_morning_sell"] = _cash.get("baseline_available")
+        _STATE["morning_sell_proceeds"] = float(
+            _cash.get("confirmed_net_proceeds") or 0.0)
         _STATE["pending"] = list(d.get("pending") or [])
         _STATE["spares"] = list(d.get("spares") or [])
         _STATE["done_codes"] = set(d.get("done_codes") or [])
@@ -943,25 +960,71 @@ def try_buy(rt, context, now) -> int:
         "tcombo": _v2,
         "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
         "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
+        "cash_recovery_poll_rounds": int(rt.param("osc_cash_recovery_poll_rounds", 3)),
+        "cash_recovery_poll_sleep_sec": float(
+            rt.param("osc_cash_recovery_poll_sleep_sec", 2.0)),
     }
+    # 只有早盘卖单确有成交、部分成交或仍在等待时，才启用真实现金接力。
+    _cash = dict(_STATE.get("morning_cash") or {})
     try:
-        # 候选㊱：现金下限 = 早盘卖前基线 + 已成交净回款（仅在确有回款时启用；
-        # GM 回款到账有一拍延迟，买侧同一秒读 get_cash() 会低估——11-19 事故）
-        _cash_floor = None
-        _cb = _STATE.get("cash_before_morning_sell")
-        _pr = float(_STATE.get("morning_sell_proceeds") or 0.0)
-        if _cb is not None and _pr > 0:
-            _cash_floor = float(_cb) + _pr
-        _res = executor.run_buy_exec(rt.gateway(context), str(now.date()),
-                                 prev_close=_pc, ma20=_ma, bars=_bars, board=_board,
-                                 allowed_boards=None, book_dir=_book, params=_params,
-                                 dry_run=False, log=print, names=_names,
-                                 prescreen_meta=_STATE.get("prescreen_meta") or {},
-                                 cash_floor=_cash_floor)
+        _proceeds = float(_cash.get("confirmed_net_proceeds") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        _proceeds = 0.0
+    _target = _cash.get("target_available")
+    _awaiting = list(_cash.get("awaiting_codes") or [])
+    _coordinated = bool(_target is not None or _proceeds > 0 or _awaiting)
+    _require_target = bool(_coordinated and _target is None)
+    _stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+    if _coordinated:
+        # 执行前先落完整固定快照。若进程在执行中消失，重启只闭锁对账，绝不重发 BUY。
+        _STATE["cash_relay"] = {
+            "version": 1, "date": str(now.date()), "status": "executing",
+            "created_at": _stamp, "decision_time": _stamp, "last_attempt_at": _stamp,
+            "attempt_count": 0, "history": [],
+            "prev_close": _pc, "ma20": _ma, "bars": _bars, "board": _board,
+            "names": _names, "params": _params,
+            "prescreen_meta": _STATE.get("prescreen_meta") or {}}
+        if not save_day_state(rt, str(now.date())):
+            _STATE["cash_relay"].update(
+                status="blocked", reason="relay_state_persist_failed")
+            try:
+                rt.risk(str(now), "osc_cash_relay_persist_failed",
+                        "固定 10:00 快照/executing 未能落盘，首轮 BUY 未调用", code="")
+            except Exception:
+                _swallow("exec.oversold_gap_confirm.hooks.try_buy.relay_persist")
+            return 0
+    try:
+        _res = executor.run_buy_exec(
+            rt.gateway(context), str(now.date()), prev_close=_pc, ma20=_ma,
+            bars=_bars, board=_board, allowed_boards=None, book_dir=_book,
+            params=_params, dry_run=False, log=print, names=_names,
+            prescreen_meta=_STATE.get("prescreen_meta") or {},
+            cash_target=_target, require_cash_target=_require_target)
         _sm = (_res or {}).get("summary") or {}
+        if _coordinated:
+            _relay = _STATE["cash_relay"]
+            _reason = str(_sm.get("skip_reason") or "")
+            if _reason in ("cash_recovery_timeout", "cash_read_failed",
+                           "cash_target_unavailable"):
+                _status = "waiting"
+            elif _reason in ("cash_target_invalid", "cash_recovery_unconfirmed"):
+                _status = "blocked"
+            else:
+                _status = "done"
+            _history = list(_relay.get("history") or [])
+            _history.append({"time": _stamp, "phase": "initial", "status": _status,
+                             "reason": _reason, "buys_placed": _sm.get("buys_placed"),
+                             "cash_available": _sm.get("cash_available"),
+                             "cash_target": _sm.get("cash_target")})
+            _relay.update(status=_status, reason=_reason,
+                          last_attempt_at=_stamp,
+                          attempt_count=int(_relay.get("attempt_count") or 0) + 1,
+                          history=_history[-8:])
         rt.audit({"event": "osc_buy_exec", "date": str(now.date()),
                       "candidates": _sm.get("candidates"), "buys": _sm.get("buys_placed"),
                       "rejected": _sm.get("rejected_count"),
+                      "cash_target_confirmed": _sm.get("cash_target_confirmed"),
+                      "cash_relay": (_STATE.get("cash_relay") or {}).get("status"),
                       "picks": [p["code"] for p in (_res or {}).get("picks") or []]})
         _pk = (_res or {}).get("picks") or []
         if _pk:
@@ -973,6 +1036,7 @@ def try_buy(rt, context, now) -> int:
         _stamp_after_buy(rt, context, now, _res, _pc)
         return int(_sm.get("buys_placed") or 0)
     except Exception as _e:
+        # 协调路径保留磁盘 executing；随后的接力/重启将其闭锁，不把异常当可重试。
         rt.log(f"[OSC] 买侧执行失败（不阻断主循环）: {_e}")
         try:
             rt.risk(str(now), "osc_exec_error", f"超跌跳空确认执行异常: {str(_e)[:200]}", code="")
@@ -1054,6 +1118,181 @@ def _stamp_after_buy(rt, context, now, res, prev_close) -> bool:
         # 此处状态已经保存成功，后续日志异常不能伪报成落盘失败。
         _swallow("exec.oversold_gap_confirm.hooks._stamp_after_buy.log")
     return True
+
+
+def try_cash_relay(rt, context, now, today) -> int:
+    """下一根 bar 复用固定 10:00 快照，等待真实回款后接力买侧。
+
+    不重新取更晚行情、不重跑早盘卖。磁盘 `executing` 表示上次执行结果可能未知，
+    重启/异常后一律 fail-closed 人工对账；10:20（含）到期，不再接力开仓。
+    """
+    today = str(today)
+    load_day_state(rt, today, force=True)
+    _relay = dict(_STATE.get("cash_relay") or {})
+    if not _relay:
+        return 0
+    _status = str(_relay.get("status") or "")
+    _stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+
+    if _status == "executing":
+        # 可能已下单但结果尚未登记；自动续单会重复买入，只能闭锁。
+        _relay.update(status="blocked", reason="restart_during_execution",
+                      blocked_at=_stamp)
+        _STATE["cash_relay"] = _relay
+        save_day_state(rt, today)
+        rt.log("[OSC] ⛔ 现金接力读到 executing：上次 BUY 结果未知，"
+               "禁止自动续单，需人工对账")
+        try:
+            rt.risk(str(now), "osc_cash_relay_restart_during_execution",
+                    "现金接力在 executing 状态中断，已闭锁；先人工对账再处理", code="")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.try_cash_relay.executing")
+        return 0
+    if _status != "waiting":
+        return 0
+    if str(_relay.get("last_attempt_at") or "") == _stamp:
+        return 0
+    try:
+        if rt.kill_switch():
+            rt.audit({"event": "osc_cash_relay", "status": "waiting",
+                      "reason": "kill_switch", "time": str(now)})
+            return 0
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.hooks.try_cash_relay.kill_switch")
+    if now.time() >= backfill_deadline(rt):
+        _relay.update(status="expired", reason="backfill_deadline",
+                      expired_at=_stamp, last_attempt_at=_stamp)
+        _STATE["cash_relay"] = _relay
+        save_day_state(rt, today)
+        rt.audit({"event": "osc_cash_relay", "status": "expired",
+                  "reason": "backfill_deadline", "time": str(now)})
+        rt.log("[OSC] 现金接力已到补单截止点（含本刻）⇒ expired，零 BUY")
+        return 0
+
+    # fill/终态回调直接更新磁盘；这里强制重算，兼容重启后内存尚未收到回调。
+    try:
+        _cash = fillbackfill.sync_morning_cash_state(rt.book_dir, today)
+        if isinstance(_cash, dict):
+            _STATE["morning_cash"] = dict(_cash)
+            _STATE["cash_before_morning_sell"] = _cash.get("baseline_available")
+            _STATE["morning_sell_proceeds"] = float(
+                _cash.get("confirmed_net_proceeds") or 0.0)
+    except Exception as _e:
+        rt.log(f"[OSC] ⚠️ 接力前现金目标重算失败（沿用已持久化状态，不虚构回款）: {_e}")
+    _cash = dict(_STATE.get("morning_cash") or {})
+    _awaiting = list(_cash.get("awaiting_codes") or [])
+    _target_raw = _cash.get("target_available")
+    try:
+        _proceeds = float(_cash.get("confirmed_net_proceeds") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        _proceeds = 0.0
+    if _target_raw is None:
+        if _awaiting:
+            _relay.update(status="waiting", reason="morning_sell_awaiting_fill")
+            _STATE["cash_relay"] = _relay
+            save_day_state(rt, today)
+            rt.audit({"event": "osc_cash_relay", "status": "waiting",
+                      "reason": "morning_sell_awaiting_fill", "time": str(now),
+                      "awaiting_codes": sorted(set(_awaiting))})
+            return 0
+        _reason = ("cash_target_unavailable" if _proceeds > 0
+                   else "morning_sell_terminal_without_fill")
+        _relay.update(status="blocked", reason=_reason, blocked_at=_stamp,
+                      last_attempt_at=_stamp)
+        _STATE["cash_relay"] = _relay
+        save_day_state(rt, today)
+        rt.audit({"event": "osc_cash_relay", "status": "blocked",
+                  "reason": _reason, "time": str(now)})
+        rt.log(f"[OSC] ⛔ 早盘卖单已无在途回款且恢复目标不可用 ⇒ {_reason}，零 BUY")
+        return 0
+    try:
+        _target = float(_target_raw)
+        if not math.isfinite(_target) or _target < 0:
+            raise ValueError("invalid_cash_target")
+    except (TypeError, ValueError, OverflowError):
+        _relay.update(status="blocked", reason="cash_target_invalid",
+                      blocked_at=_stamp, last_attempt_at=_stamp)
+        _STATE["cash_relay"] = _relay
+        save_day_state(rt, today)
+        return 0
+
+    _required = ("prev_close", "ma20", "bars", "board", "names", "params")
+    if (str(_relay.get("date")) != today
+            or any(not isinstance(_relay.get(k), dict) for k in _required)
+            or not _relay.get("prev_close") or not _relay.get("ma20")
+            or not _relay.get("bars")):
+        _relay.update(status="blocked", reason="fixed_snapshot_invalid",
+                      blocked_at=_stamp, last_attempt_at=_stamp)
+        _STATE["cash_relay"] = _relay
+        save_day_state(rt, today)
+        try:
+            rt.risk(str(now), "osc_cash_relay_snapshot_invalid",
+                    "固定 10:00 快照缺失/损坏，禁止用更晚行情替代", code="")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.try_cash_relay.snapshot")
+        return 0
+
+    # 每次真正进入执行器前，executing 必须先落盘；保存失败则本轮零 BUY。
+    _relay.update(status="executing", reason="", last_attempt_at=_stamp)
+    _STATE["cash_relay"] = _relay
+    if not save_day_state(rt, today):
+        _relay.update(status="blocked", reason="relay_state_persist_failed")
+        try:
+            rt.risk(str(now), "osc_cash_relay_persist_failed",
+                    "接力 executing 落盘失败，未调用 BUY", code="")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.try_cash_relay.persist")
+        return 0
+    try:
+        _res = executor.run_buy_exec(
+            rt.gateway(context), today,
+            prev_close=dict(_relay["prev_close"]), ma20=dict(_relay["ma20"]),
+            bars=dict(_relay["bars"]), board=dict(_relay["board"]),
+            allowed_boards=None, book_dir=rt.book_dir,
+            params=dict(_relay["params"]), dry_run=False, log=print,
+            names=dict(_relay["names"]),
+            prescreen_meta=dict(_relay.get("prescreen_meta") or {}),
+            cash_target=_target, require_cash_target=True,
+            persist_decision=False)
+    except Exception as _e:
+        _relay.update(status="blocked", reason="execution_unknown",
+                      blocked_at=_stamp, error=str(_e)[:200])
+        _STATE["cash_relay"] = _relay
+        save_day_state(rt, today)
+        try:
+            rt.risk(str(now), "osc_cash_relay_execution_unknown",
+                    f"接力 BUY 异常，结果未知且已闭锁: {str(_e)[:200]}", code="")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.try_cash_relay.exec")
+        return 0
+
+    _sm = (_res or {}).get("summary") or {}
+    _reason = str(_sm.get("skip_reason") or "")
+    if _reason in ("cash_recovery_timeout", "cash_read_failed",
+                   "cash_target_unavailable"):
+        _next = "waiting"
+    elif _reason in ("cash_target_invalid", "cash_recovery_unconfirmed"):
+        _next = "blocked"
+    else:
+        _next = "done"
+    _history = list(_relay.get("history") or [])
+    _history.append({"time": _stamp, "phase": "relay", "status": _next,
+                     "reason": _reason, "buys_placed": _sm.get("buys_placed"),
+                     "cash_available": _sm.get("cash_available"),
+                     "cash_target": _sm.get("cash_target")})
+    _relay.update(status=_next, reason=_reason,
+                  attempt_count=int(_relay.get("attempt_count") or 0) + 1,
+                  history=_history[-8:])
+    _STATE["cash_relay"] = _relay
+    _stamp_after_buy(rt, context, now, _res, dict(_relay["prev_close"]))
+    rt.audit({"event": "osc_cash_relay", "status": _next, "reason": _reason,
+              "time": str(now), "decision_time": _relay.get("decision_time"),
+              "buys_placed": _sm.get("buys_placed"),
+              "cash_available": _sm.get("cash_available"),
+              "cash_target": _sm.get("cash_target")})
+    rt.log(f"[OSC] 固定 10:00 快照现金接力: {_next} · "
+           f"真实 available={_sm.get('cash_available')} · BUY={_sm.get('buys_placed') or 0}")
+    return int(_sm.get("buys_placed") or 0)
 
 
 def backfill_times(rt) -> list:
@@ -1148,7 +1387,29 @@ def _backfill_gate_abort(rt, now, round_idx, reason, message) -> int:
     return 0
 
 
+def _backfill_lifecycle(rt, now, round_idx, status, **fields) -> None:
+    """逐轮状态审计；与既有 osc_backfill/_skip 明细并存，不参与任何交易判断。"""
+    rt.audit({"event": "osc_backfill_state", "status": str(status),
+              "date": str(now.date()), "round": int(round_idx), "time": str(now),
+              **fields})
+
+
 def try_backfill(rt, context, now, today, round_idx) -> int:
+    """补单入口：统一触发/启始/失败状态；关闭总闸时保持完全无审计的旧行为。"""
+    if not bool(rt.param("osc_backfill_enabled", False)):
+        return 0
+    _backfill_lifecycle(rt, now, round_idx, "triggered")
+    _backfill_lifecycle(rt, now, round_idx, "started")
+    try:
+        return _try_backfill_impl(rt, context, now, today, round_idx)
+    except Exception as exc:
+        rt.log(f"[OSC] 补单第{int(round_idx) + 1}轮异常（fail-closed，不阻断主循环）: {exc}")
+        _backfill_lifecycle(rt, now, round_idx, "failed",
+                            error="%s:%s" % (type(exc).__name__, exc))
+        return 0
+
+
+def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
     """一轮补单：**未成交 ⇒ 撤单 ⇒ 候补复检 ⇒ 顺移**（2026-10-14）。
 
     返回本轮新下单腿数。全程 fail-closed：取数失败/无候补/额度不足 ⇒ 这轮不动（既不撤也不买）。
@@ -1196,7 +1457,8 @@ def try_backfill(rt, context, now, today, round_idx) -> int:
             save_day_state(rt, str(now.date()))
     _pend = list(_STATE.get("pending") or [])
     if not _pend:
-        return 0                              # 首轮全成 / 无挂单 ⇒ 空转（不写日志刷屏）
+        _backfill_lifecycle(rt, now, round_idx, "noop", reason="no_pending")
+        return 0                              # 首轮全成 / 无挂单 ⇒ 只留审计，不写日志刷屏
     # 候补按 done_codes 与当日持久化 tombstone 剪枝；已拦代码不得因后续 range 复活。
     _done0 = set(_STATE.get("done_codes") or ())
     _tombstones = set(_STATE.get("board_gate_blocked_codes") or ())
@@ -1260,14 +1522,11 @@ def try_backfill(rt, context, now, today, round_idx) -> int:
         "cash_release_poll_rounds": int(rt.param("osc_cash_release_poll_rounds", 3)),
         "cash_release_poll_sleep_sec": float(rt.param("osc_cash_release_poll_sleep_sec", 2.0)),
     }
-    try:
-        _res = backfill.run_backfill_exec(
-            rt.gateway(context), str(now.date()), _fills, _pend, _spares, _pc, _quotes,
-            positions=None, params=_params, dry_run=False,
-            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
-    except Exception as _e:
-        rt.log(f"[OSC] 补单第{int(round_idx) + 1}轮执行失败（不阻断主循环）: {_e}")
-        return 0
+    # 执行异常交外层统一写 failed；外层仍按原行为吞回主循环，且不下新 BUY。
+    _res = backfill.run_backfill_exec(
+        rt.gateway(context), str(now.date()), _fills, _pend, _spares, _pc, _quotes,
+        positions=None, params=_params, dry_run=False,
+        sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
 
     _cr = _res.get("cancel") or {}
     _placed = _res.get("placed") or []
@@ -1373,7 +1632,14 @@ def try_backfill(rt, context, now, today, round_idx) -> int:
                                                       or p.get("price") or 0)})
         _STATE["pending"] = _next_pend
     _STATE["done_codes"] = _done
-    save_day_state(rt, str(now.date()))
+    _state_saved = bool(save_day_state(rt, str(now.date())))
+    _backfill_lifecycle(
+        rt, now, round_idx, "completed", placed_count=len(_placed),
+        released_count=len(_cr.get("released") or []),
+        unconfirmed_count=len(_cr.get("unconfirmed") or []),
+        failed_count=len(_cr.get("failed") or []),
+        pending_after=len(_STATE.get("pending") or []),
+        note=_res.get("note") or "", state_saved=_state_saved)
     return len(_placed)
 
 
@@ -1510,7 +1776,12 @@ def try_sell(rt, context, now, today) -> int:
         rt.audit({"event": "osc_sell_exec", "date": str(today),
                       "sells": _sm.get("sells_placed"), "stops": _sm.get("stop_count"),
                       "expired": _sm.get("expired_count"),
+                      "open_before": _sm.get("open_before"),
                       "open_after": _sm.get("open_after"),
+                      "open_after_decision": _sm.get("open_after_decision"),
+                      "open_confirmed": _sm.get("open_confirmed"),
+                      "open_confirmed_at": _sm.get("open_confirmed_at"),
+                      "open_after_scope": _sm.get("open_after_scope"),
                       "rejected": _sm.get("rejected_count")})
         rt.log(f"[OSC] 卖侧执行: {json.dumps(_sm, ensure_ascii=False)}")
         return int(_sm.get("sells_placed") or 0)
@@ -1666,36 +1937,50 @@ def _reconcile_book(rt, context) -> None:
 
 
 def try_morning_sell(rt, context, now, today) -> int:
-    """10:00 超跌跳空确认早盘冲高卖（每日一次，先于买侧）：D+1 持仓早盘冲 ≥ entry×(1+target) 就卖。
-
-    只卖 days_held==0（次日）持仓；更老持仓不动，交 14:50 止损/到期。与买侧同刻触发，
-    但钩子排在买侧之前，先卖回笼现金再买。
-    """
+    """10:00 早盘卖；卖前基线只用于构造恢复目标，绝不虚增买侧预算。"""
     _exec = executor
+    _cash = dict(_STATE.get("morning_cash") or {})
+    if _cash.get("execution_started") and not _STATE.get("morning"):
+        # 已进入过执行器，重发卖单可能重复减仓；由 on_bar 转为当日闭锁。
+        raise RuntimeError("morning_sell_execution_already_started")
     _reconcile_book(rt, context)                 # ⚠️ 必须先对账：挂单未成交会让账本虚高
-    # 候选㊱：卖前基线现金（供买侧现金下限 = 基线 + 已成交净回款兜底）
-    try:
-        _STATE["cash_before_morning_sell"] = float(rt.gateway(context).get_cash() or 0)
-    except Exception:
-        _STATE["cash_before_morning_sell"] = None
+    if not _cash.get("baseline_captured"):
+        _cash = {"version": 1, "date": str(today),
+                 "created_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+                 "baseline_captured": True, "baseline_available": None,
+                 "execution_started": False, "confirmed_net_proceeds": 0.0,
+                 "target_available": None, "awaiting_codes": [], "terminal_codes": []}
+        try:
+            _snap = executor._read_available_cash(rt.gateway(context))
+            _cash["baseline_available"] = float(_snap["available"])
+            _cash["baseline_source"] = _snap.get("source")
+        except Exception as _e:
+            # 读取失败不是 0；保留 None，后续有成交但没有合法基线时买侧闭锁。
+            _cash["baseline_read_error"] = "%s:%s" % (type(_e).__name__, str(_e)[:160])
+        _STATE["morning_cash"] = _cash
+        _STATE["cash_before_morning_sell"] = _cash.get("baseline_available")
+        save_day_state(rt, str(today))
     _book = rt.book_dir
     _params = {
         "pop_target_pct": float(rt.param("osc_pop_target_pct", 0.03)),
-        # Tcombo 温度分层出场（弱势 pop+2%/强势 pop+5%，随 osc_pack_v2 总开关）
         "tcombo": str(rt.param("osc_pack_v2", "1")).strip() == "1",
         "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
         "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
     }
     _codes = sell_codes(rt)
     if not _codes:
-        # MORNING-OBS：空 D+1 持仓也落标准产物；不取行情、不发委托，写盘失败向上抛以保留重试。
         _open_pos = dict((executor.load_book(_book).get("open") or {}))
         _res = executor._finish_sell(
             str(today), "live", now.strftime("%Y-%m-%d %H:%M:%S"), [], _open_pos,
             "no_d1_positions", "morning", _book, {**executor.DEFAULTS, **_params})
         _sm = _res.get("summary") or {}
         rt.audit({"event": "osc_morning_sell_exec", "date": str(today),
-                  "sells": 0, "pops": 0, "open_after": _sm.get("open_after"),
+                  "sells": 0, "pops": 0, "open_before": _sm.get("open_before"),
+                      "open_after": _sm.get("open_after"),
+                      "open_after_decision": _sm.get("open_after_decision"),
+                      "open_confirmed": _sm.get("open_confirmed"),
+                      "open_confirmed_at": _sm.get("open_confirmed_at"),
+                      "open_after_scope": _sm.get("open_after_scope"),
                   "rejected": 0, "note": "no_d1_positions"})
         rt.log("[OSC] 10:00 早盘冲高卖: 无 D+1 持仓，已落 no_d1_positions 标准产物")
         return 0
@@ -1708,6 +1993,7 @@ def try_morning_sell(rt, context, now, today) -> int:
             rt.gm.history, symbol=_syms, frequency="1800s", start_time=_start, end_time=_end,
             fields="symbol,eob,high", adjust=rt.gm.ADJUST_PREV, df=True))
     except Exception as _e:
+        # 尚未进入执行器，保留原取数失败重试语义；首次基线不随重试改写。
         rt.log(f"[OSC] 早盘最高价取数失败（本次放弃，下一根 bar 重试）: {_e}")
         rt.audit({"event": "osc_morning_sell_fetch_fail", "error": str(_e)[:200], "time": str(now)})
         raise
@@ -1715,36 +2001,123 @@ def try_morning_sell(rt, context, now, today) -> int:
     if not _highs:
         rt.audit({"event": "osc_morning_sell_skip", "reason": "no_highs", "time": str(now)})
         return 0
+    _cash = dict(_STATE.get("morning_cash") or {})
+    _cash.update(execution_started=True,
+                 execution_started_at=now.strftime("%Y-%m-%d %H:%M:%S"))
+    _STATE["morning_cash"] = _cash
+    if not save_day_state(rt, str(today)):
+        raise RuntimeError("morning_sell_execution_started_persist_failed")
     try:
-        _res = executor.run_morning_sell_exec(rt.gateway(context), str(today), _highs,
-                                          book_dir=_book, params=_params, dry_run=False, log=print)
+        _res = executor.run_morning_sell_exec(
+            rt.gateway(context), str(today), _highs, book_dir=_book,
+            params=_params, dry_run=False, log=print)
         _sm = (_res or {}).get("summary") or {}
-        # 候选㊱：已成交卖出净回款（Σ 成交股数×成交价 − 实际费用），供买侧现金下限
-        _proceeds = 0.0
-        for _s in (_res or {}).get("sells") or []:
-            _fq = float(_s.get("filled_qty") or 0)
-            if _fq > 0:
-                _proceeds += _fq * float(_s.get("filled_price") or 0) \
-                    - float(_s.get("fee_actual") or _s.get("fee_est") or 0)
-        _STATE["morning_sell_proceeds"] = _proceeds
+        try:
+            _synced = fillbackfill.sync_morning_cash_state(rt.book_dir, str(today))
+            if isinstance(_synced, dict):
+                _STATE["morning_cash"] = dict(_synced)
+        except Exception as _e:
+            # 同步失败不得虚构回款；接力会再次从卖单留痕重算。
+            rt.log(f"[OSC] ⚠️ 早盘现金目标同步失败（等待接力重算）: {_e}")
+        _cash = dict(_STATE.get("morning_cash") or {})
+        _cash["executor_returned"] = True
+        _STATE["morning_cash"] = _cash
+        _STATE["morning_sell_proceeds"] = float(
+            _cash.get("confirmed_net_proceeds") or 0.0)
+        _STATE["cash_before_morning_sell"] = _cash.get("baseline_available")
+        _proceeds = float(_cash.get("confirmed_net_proceeds") or 0.0)
+        _target = _cash.get("target_available")
         if _proceeds > 0:
-            _base = _STATE.get("cash_before_morning_sell")
-            _fl = (_base + _proceeds) if _base is not None else None
-            rt.log(f"[OSC] 早盘卖成交净回款 {_proceeds:.0f}"
-                   + (f" → 买侧现金下限 {_fl:.0f}" if _fl is not None else "（无卖前基线，不设下限）"))
+            rt.log(f"[OSC] 早盘卖已确认净回款 {_proceeds:.0f}"
+                   + (f" → 真实现金恢复目标 {float(_target):.0f}（不直接计入预算）"
+                      if _target is not None else "（无合法卖前基线，不设目标）"))
+        if not save_day_state(rt, str(today)):
+            raise RuntimeError("morning_sell_result_persist_failed")
         rt.audit({"event": "osc_morning_sell_exec", "date": str(today),
                       "sells": _sm.get("sells_placed"), "pops": _sm.get("pop_count"),
+                      "open_before": _sm.get("open_before"),
                       "open_after": _sm.get("open_after"),
-                      "rejected": _sm.get("rejected_count")})
+                      "open_after_decision": _sm.get("open_after_decision"),
+                      "open_confirmed": _sm.get("open_confirmed"),
+                      "open_confirmed_at": _sm.get("open_confirmed_at"),
+                      "open_after_scope": _sm.get("open_after_scope"),
+                      "rejected": _sm.get("rejected_count"),
+                      "confirmed_net_proceeds": _proceeds,
+                      "cash_target": _target,
+                      "awaiting_codes": _cash.get("awaiting_codes") or []})
         rt.log(f"[OSC] 早盘冲高卖执行: {json.dumps(_sm, ensure_ascii=False)}")
         return int(_sm.get("sells_placed") or 0)
     except Exception as _e:
-        rt.log(f"[OSC] 早盘冲高卖执行失败（本次放弃，下一根 bar 重试）: {_e}")
+        rt.log(f"[OSC] 早盘冲高卖执行异常: {_e}；若已发委托，下一根 bar 将闭锁防重")
         try:
-            rt.risk(str(now), "osc_morning_sell_error", f"超跌跳空确认早盘卖侧异常: {str(_e)[:200]}", code="")
+            rt.risk(str(now), "osc_morning_sell_error",
+                    f"超跌跳空确认早盘卖侧异常: {str(_e)[:200]}", code="")
         except Exception:
-            _swallow("exec.oversold_gap_confirm.hooks.try_morning_sell")  # 原静默吞点：计数化（P1-6 三批），行为等价
+            _swallow("exec.oversold_gap_confirm.hooks.try_morning_sell")
         raise
+
+# ── H6 峰后降温影子：早盘卖后、买前；只读行情/持仓，绝不进入委托链 ──────────
+def _h6_morning_shadow_status() -> str:
+    cash = _STATE.get("morning_cash") or {}
+    explicit = str(cash.get("shadow_status") or "")
+    if explicit in ("pending", "completed", "unknown", "gaveup"):
+        return explicit
+    if not _STATE.get("morning"):
+        return "pending"
+    if cash.get("execution_started") and (
+            not cash.get("executor_returned") or not cash.get("synced_at")):
+        return "unknown"
+    return "completed"
+
+
+def run_h6_postpeak_shadow(rt, context, now, today) -> dict:
+    """生产旁路适配器；所有外部能力经 rt 注入，所有产物由 H6 写入影子目录。"""
+    from core import h6_postpeak_shadow as H6
+
+    if not rt.is_live(context):
+        return {"status": "no_action", "reason": "mode_not_live", "production_gate": False}
+    status = _h6_morning_shadow_status()
+    if status != "completed":
+        return {"status": "no_action", "reason": "morning_" + status,
+                "production_gate": False}
+    root = H6.root_for_book_dir(rt.book_dir)
+    codes = H6.pending_action_codes(str(today), root=root)
+    if not codes:
+        return {"status": "no_action", "reason": "no_pending_actions",
+                "production_gate": False}
+
+    # get_positions 是只读接口；这里不保存网关、不调用任何 place/order/save 方法。
+    gateway = rt.gateway(context)
+    account_positions = rt.sdk_call("osc_h6_shadow_positions", partial(gateway.get_positions))
+    symbols = {code: rt.code_to_gm(code) for code in codes}
+    symbol_to_code = {symbol: code for code, symbol in symbols.items()}
+    index_symbol = "SHSE.000001"
+    request_symbols = list(symbols.values())
+    if index_symbol not in request_symbols:
+        request_symbols.append(index_symbol)
+    symbol_to_code[index_symbol] = "INDEX_SH000001"
+    start = now.strftime("%Y-%m-%d 09:30:00")
+    end = now.strftime("%Y-%m-%d %H:%M:%S")
+    response = rt.sdk_call("osc_h6_shadow_first_60s", partial(
+        rt.gm.history, symbol=request_symbols, frequency="60s", start_time=start,
+        end_time=end, fields="symbol,eob,open", adjust=rt.gm.ADJUST_PREV, df=True))
+    bars = H6.history_open_bars(response, symbol_to_code, str(today))
+    proof = bars.pop("INDEX_SH000001", None)
+    if not H6.positive_number((proof or {}).get("open")):
+        proof = next((bar for _, bar in sorted(bars.items())
+                      if H6.positive_number(bar.get("open")) is not None), None)
+
+    # 缺个股当日首根 60 秒棒就是无价/停牌风险；绝不读取 current.open 补价，
+    # 动作时增量 MTM 固定为 -fee，后续估值由 mark_events 按观察时间另行留痕。
+    result = H6.run_actions(
+        str(today), root=root, book_dir=rt.book_dir, mode="live",
+        account_positions=account_positions, bars=bars, live_bar=proof,
+        awaiting_codes=(_STATE.get("morning_cash") or {}).get("awaiting_codes") or [],
+        morning_status=status, now=now)
+    rt.log("[OSC] H6影子(不下单): %s；%s" %
+           (result.get("status"), result.get("reason") or "详见 shadow actions"))
+    return result
+
 
 # ════════════════════════ 分发（宿主唯一入口）════════════════════════
 
@@ -1779,44 +2152,82 @@ def on_bar(rt, context, now, today, t) -> None:
     # P1-7（2026-10-26）：每日一次标记改为「成功才置位」——原前置位写法令
     # 钩子一抛异常就当日上午永久缺席。抛异常 ⇒ 不置位 + 计重试，下一根 bar 再试；
     # 重试上限/最晚时限（默认 10:30）耗尽 ⇒ 置位放弃 + risk 告警。首试不受时限限制。
+    if live and t >= morning_sell_time(rt):
+        # 重启后先恢复 morning_done，避免在早盘卖分发前重跑同一卖单。
+        load_day_state(rt, today, force=True)
     if (live and sell_enabled(rt) and t >= morning_sell_time(rt)
             and not _STATE["morning"]):
-        _mr = int(_STATE.get("morning_retries") or 0)
-        if _mr > 0 and (_mr >= MORNING_SELL_RETRY_MAX
-                        or t > morning_sell_retry_deadline(rt)):
+        _mc = _STATE.get("morning_cash") or {}
+        if _mc.get("execution_started"):
+            _mc["shadow_status"] = "unknown"
+            _STATE["morning_cash"] = _mc
             _STATE["morning"] = True
-            rt.log(f"[OSC] 10:00 早盘冲高卖：已重试 {_mr} 次仍失败 / 已过重试时限 ⇒ 今日放弃"
-                   f"（D+1 持仓交 14:50 卖侧兜底）")
+            save_day_state(rt, today)
+            rt.log("[OSC] ⛔ 早盘卖单曾进入执行器但完成态未确认 ⇒ 当日闭锁，禁止重发")
             try:
-                rt.risk(str(now), "osc_morning_sell_giveup",
-                        f"早盘冲高卖重试 {_mr} 次仍失败，今日放弃该钩子", code="")
+                rt.risk(str(now), "osc_morning_sell_execution_unknown",
+                        "早盘卖单执行中异常/重启，禁止自动重发；需人工对账", code="")
             except Exception:
-                _swallow("exec.oversold_gap_confirm.hooks.on_bar")  # 原静默吞点：计数化（P1-6 三批），行为等价
+                _swallow("exec.oversold_gap_confirm.hooks.on_bar.morning_unknown")
         else:
-            try:
-                try_morning_sell(rt, context, now, today)
+            _mr = int(_STATE.get("morning_retries") or 0)
+            if _mr > 0 and (_mr >= MORNING_SELL_RETRY_MAX
+                            or t > morning_sell_retry_deadline(rt)):
+                _mc["shadow_status"] = "gaveup"
+                _STATE["morning_cash"] = _mc
                 _STATE["morning"] = True
-            except Exception as _e:
-                _STATE["morning_retries"] = _mr + 1
-                rt.log(f"[OSC] 10:00 早盘冲高卖失败（第 {_mr + 1} 次，下一根 bar 重试，"
-                       f"不阻断主循环）: {_e}")
-    # 10:00 买侧
-    # ⚠️ `buy_done` 是**落盘**标记：进程在 10:00 之后重启时 `_STATE["buy"]` 已被 `reset_day`
-    #    清掉，下一根 bar 会**再跑一次首轮**（可能重复下单）。回读当日状态后据此跳过。
-    # P1-7 审视结论（2026-10-26）：买侧**刻意保留前置位**，不做失败重试——try_buy 内部
-    #    部分下单后才抛异常的场景下，重试 = 重复下单（卖侧重试是减仓、幂等方向安全；
-    #    买侧重试是加仓、方向不安全）。候选/取数失败本就是 fail-closed「当日不下单」设计。
+                save_day_state(rt, today)
+                rt.log(f"[OSC] 10:00 早盘冲高卖：已重试 {_mr} 次仍失败 / 已过重试时限 ⇒ 今日放弃"
+                       f"（D+1 持仓交 14:50 卖侧兜底）")
+                try:
+                    rt.risk(str(now), "osc_morning_sell_giveup",
+                            f"早盘冲高卖重试 {_mr} 次仍失败，今日放弃该钩子", code="")
+                except Exception:
+                    _swallow("exec.oversold_gap_confirm.hooks.on_bar")
+            else:
+                try:
+                    _mc["shadow_status"] = "pending"
+                    _STATE["morning_cash"] = _mc
+                    try_morning_sell(rt, context, now, today)
+                    _mc = _STATE.get("morning_cash") or {}
+                    _mc["shadow_status"] = (
+                        "unknown" if _mc.get("execution_started") and not _mc.get("synced_at")
+                        else "completed")
+                    _STATE["morning_cash"] = _mc
+                    _STATE["morning"] = True
+                    save_day_state(rt, today)
+                except Exception as _e:
+                    _STATE["morning_retries"] = _mr + 1
+                    rt.log(f"[OSC] 10:00 早盘冲高卖失败（第 {_mr + 1} 次；"
+                           f"若已入执行器则下根闭锁）: {_e}")
+    # 10:00 买侧：buy_done 或任一接力状态都表明首轮已启动，不得重入 try_buy。
     if live and t >= dtime(10, 0) and not _STATE["buy"]:
-        load_day_state(rt, today)
-        if _STATE.get("buy_done"):
+        load_day_state(rt, today, force=True)
+        _relay_status = str((_STATE.get("cash_relay") or {}).get("status") or "")
+        if _STATE.get("buy_done") or _relay_status:
             _STATE["buy"] = True
-            rt.log("[OSC] 10:00 买侧：当日状态显示首轮已执行（重启回读）⇒ 跳过，不重复下单")
+            rt.log("[OSC] 10:00 买侧：首轮完成/接力状态已回读 ⇒ 跳过，不重复下单")
         else:
             _STATE["buy"] = True
+            try:
+                run_h6_postpeak_shadow(rt, context, now, today)
+            except Exception as _e:
+                rt.log(f"[OSC] H6影子失败（不阻断买侧/不通知）: {_e}")
             try:
                 try_buy(rt, context, now)
             except Exception as _e:
                 rt.log(f"[OSC] 10:00 买侧失败（不阻断主循环）: {_e}")
+    # 固定 10:00 快照的现金接力；必须早于原补单轮，且同 bar 由 last_attempt_at 去重。
+    if live and t >= dtime(10, 0):
+        try:
+            try_cash_relay(rt, context, now, today)
+        except Exception as _e:
+            rt.log(f"[OSC] 现金接力失败（未获授权重试 BUY）: {_e}")
+            try:
+                rt.risk(str(now), "osc_cash_relay_error",
+                        f"现金接力异常: {str(_e)[:200]}", code="")
+            except Exception:
+                _swallow("exec.oversold_gap_confirm.hooks.on_bar.cash_relay")
     # 10:00 预挂目标限价 S0 探测完成（**排在卖侧/买侧之后**：交易时效优先；只读行情）
     if (live and preplace_probe_enabled(rt) and t >= morning_sell_time(rt)
             and not _STATE["probe_final"]):

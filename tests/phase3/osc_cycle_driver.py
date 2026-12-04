@@ -332,6 +332,9 @@ def events():
 # 都会回报成交（`_get_orders` 恒回 status=3）⇒ `pending` 为空 ⇒ 补单轮**空转**（不撤单、
 # 不下新单）。用途：验证两个新钩子在**真 gm_main.on_bar** 里确实被分发到，且不影响既有行为。
 GM.PARAMS["osc_backfill_enabled"] = True
+# 现金恢复有界等待在离线驱动中不退让语义，只消除真实 sleep。
+GM.PARAMS["osc_cash_recovery_poll_rounds"] = 3
+GM.PARAMS["osc_cash_recovery_poll_sleep_sec"] = 0.0
 d1 = drive(0, [(9, 31), (10, 0), (10, 8), (10, 14), (14, 50)])
 f1 = jload("fills_%s.json" % d1)
 out["days"]["d1"] = {
@@ -359,9 +362,12 @@ unlock_all()
 ACTIVE.add("600099")                                  # 新票进候选，但账户已持有它（无人认领）
 ACCT.pos["SHSE.600099"] = {"qty": 500, "available": 500, "vwap": 9.0}
 n_ord_before = len(ORDERS)
-d2 = drive(1, [(9, 31), (10, 0), (14, 50)])
+# 10:00 卖单留痕已确认，但 ACCT.cash 要等 on_bar 返回后的 feed_fills 才增加；
+# 首轮因此 waiting，10:01 必须只复用固定快照完成接力，而不是重跑首轮。
+d2 = drive(1, [(9, 31), (10, 0), (10, 1), (14, 50)])
 s_m = jload("sells_morning_%s.json" % d2)
 s_c = jload("sells_close_%s.json" % d2)
+d2_state = jload("day_state_%s.json" % d2)
 out["days"]["d2"] = {
     "date": d2,
     "candidates": sorted(OSC.hooks._STATE["candidates"]),
@@ -371,6 +377,9 @@ out["days"]["d2"] = {
     "morning_summary": s_m.get("summary"),
     "close_sells": [(x["code"], x["reason"], x["status"]) for x in s_c.get("sells", [])],
     "close_summary": s_c.get("summary"),
+    "cash_relay": d2_state.get("cash_relay") or {},
+    "morning_cash": d2_state.get("morning_cash") or {},
+    "morning_sell_records": s_m.get("sells") or [],
     "book_after": {c: {k: v[k] for k in ("entry_date", "qty", "days_held")}
                    for c, v in book().items()},
     "acct": {s: v["qty"] for s, v in ACCT.pos.items()},

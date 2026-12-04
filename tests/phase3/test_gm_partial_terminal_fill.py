@@ -294,6 +294,180 @@ class TestPartialTerminalHostBranch(unittest.TestCase):
         self.assertEqual(self.write_order_terminal.call_count, 1)
         self.assertEqual(len(ctx._terminal_done), 1)
 
+    def test_same_terminal_quantity_vwap_fee_correction_only_replays_osc(self):
+        """同量异时价费修正只补 OSC，不重复拒单计数、余量回补与通用留痕。"""
+        ctx = _fresh_context()
+        ctx.manual_position["SHSE.600001"] = {"qty": 0, "available": 0, "t_qty": 0}
+        order = {"symbol": "SHSE.600001", "status": 4, "volume": 1000, "side": 2,
+                 "id": "OID-S-CORRECT", "filled_volume": 400, "filled_vwap": 10.5,
+                 "filled_commission": 7.9, "price": 10.0,
+                 "ord_rej_reason_detail": "mock reject"}
+        _GM.on_order_status(ctx, order)
+        ctx.now = "2026-11-23 14:55:01"
+        correction = dict(order, filled_vwap=10.6, filled_commission=8.1)
+        _GM.on_order_status(ctx, correction)
+
+        self.assertEqual(self.apply_reject.call_count, 2)
+        first, second = [c.args[1] for c in self.apply_reject.call_args_list]
+        self.assertEqual((first["filled_vwap"], first["fee"]), (10.5, 7.9))
+        self.assertEqual((second["time"], second["filled_vwap"], second["fee"]),
+                         ("2026-11-23 14:55:01", 10.6, 8.1))
+        self.assertEqual(ctx.manual_position["SHSE.600001"],
+                         {"qty": 600, "available": 600, "t_qty": 600})
+        self.assertEqual(ctx.rejected_order_count, 1)
+        self.write_reject.assert_called_once()
+        rejected_risks = [c for c in self.write_risk.call_args_list
+                          if len(c.args) > 1 and c.args[1] == "order_rejected"]
+        self.assertEqual(len(rejected_risks), 1)
+        rollbacks = [c.args[0] for c in self._audit_write.call_args_list
+                     if c.args and c.args[0].get("event") == "sell_rollback"]
+        self.assertEqual(len(rollbacks), 1)
+
+        ctx.now = "2026-11-23 14:55:02"
+        _GM.on_order_status(ctx, dict(correction))
+        self.assertEqual(self.apply_reject.call_count, 2)
+        self.assertEqual(ctx.rejected_order_count, 1)
+        self.write_reject.assert_called_once()
+        self.assertEqual(len(ctx._terminal_done), 1)
+        self.assertEqual(len(ctx._terminal_osc_done), 2)
+
+
+class TestSellPartialFillHostBranch(unittest.TestCase):
+    """LIVE OSC SELL status=2/3：累计成交解析、费用透传与闭锁边界。"""
+
+    def setUp(self):
+        for name in ("write_reject", "write_risk", "write_order_terminal",
+                     "write_fill", "_audit_write"):
+            p = mock.patch.object(_GM, name, mock.MagicMock(name=name))
+            setattr(self, name, p.start())
+            self.addCleanup(p.stop)
+        p = mock.patch.object(_GM, "_strategy_ordered_today", return_value=True)
+        self.strategy_ordered = p.start()
+        self.addCleanup(p.stop)
+        fb_ns = mock.MagicMock(name="_osc_fillbackfill")
+        fb_ns.apply_fill.return_value = {"action": "sell_reduced", "detail": "mock"}
+        self.apply_fill = fb_ns.apply_fill
+        self.apply_reject = fb_ns.apply_reject
+        p = mock.patch.object(_GM, "_osc_fillbackfill", fb_ns)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def _order(status=2):
+        return {"symbol": "SHSE.600001", "status": status, "volume": 1000,
+                "side": 2, "id": "OID-S-PARTIAL", "filled_volume": 400,
+                "filled_vwap": 100.0, "filled_commission": 4.0,
+                "price": 99.0, "ord_rej_reason_detail": ""}
+
+    def _context(self):
+        return _fresh_context(executed_orders={"SHSE.600001": {
+            "qty": 1000, "available": 1000, "t_qty": 1000, "cost": 90.0}})
+
+    def _assert_no_generic_fill(self, ctx):
+        self.write_fill.assert_not_called()
+        self.assertEqual(ctx._fills_done, set())
+        self.assertEqual(ctx.executed_orders["SHSE.600001"]["qty"], 1000)
+
+    def test_status2_cumulative_fields_fee_and_generic_ledger_separation(self):
+        ctx = self._context()
+        _GM.on_order_status(ctx, self._order())
+        self.apply_fill.assert_called_once()
+        args, kwargs = self.apply_fill.call_args
+        self.assertEqual(args[0], _GM._OSC_BOOK_DIR)
+        self.assertEqual(args[1], {
+            "time": _NOW, "code": "600001", "side": "SELL", "qty": 400,
+            "price": 100.0, "fill_vwap": 100.0, "order_id": "OID-S-PARTIAL",
+            "fee": 4.0})
+        self.assertIs(kwargs["log"], print)
+        self.apply_reject.assert_not_called()
+        self.write_risk.assert_not_called()
+        self._assert_no_generic_fill(ctx)
+
+    def test_status2_filled_qty_alias_and_missing_fee(self):
+        for missing_fee in (False, True):
+            with self.subTest(missing_fee=missing_fee):
+                self.apply_fill.reset_mock()
+                self.write_risk.reset_mock()
+                order = self._order()
+                order.pop("filled_volume")
+                order["filled_qty"] = 400
+                if missing_fee:
+                    order.pop("filled_commission")
+                ctx = self._context()
+                _GM.on_order_status(ctx, order)
+                event = self.apply_fill.call_args[0][1]
+                self.assertEqual(event["qty"], 400)
+                self.assertEqual(event["fee"], None if missing_fee else 4.0)
+                self.write_risk.assert_not_called()
+                self._assert_no_generic_fill(ctx)
+
+    def test_status2_invalid_fields_fail_closed(self):
+        cases = (
+            ("missing_qty", {}, ("filled_volume", "filled_qty")),
+            ("zero_qty", {"filled_volume": 0}, ()),
+            ("over_qty", {"filled_volume": 1001}, ()),
+            ("nan_vwap", {"filled_vwap": float("nan")}, ()),
+            ("inf_vwap", {"filled_vwap": float("inf")}, ()),
+            ("text_fee", {"filled_commission": "bad"}, ()),
+            ("nan_fee", {"filled_commission": float("nan")}, ()),
+            ("inf_fee", {"filled_commission": float("inf")}, ()),
+            ("negative_fee", {"filled_commission": -0.01}, ()),
+        )
+        for label, updates, drops in cases:
+            with self.subTest(case=label):
+                self.apply_fill.reset_mock()
+                self.write_risk.reset_mock()
+                self.write_fill.reset_mock()
+                order = self._order()
+                order.update(updates)
+                for key in drops:
+                    order.pop(key, None)
+                ctx = self._context()
+                _GM.on_order_status(ctx, order)
+                self.apply_fill.assert_not_called()
+                self.write_risk.assert_called_once()
+                self.assertEqual(self.write_risk.call_args[0][1],
+                                 "osc_partial_fill_invalid")
+                self._assert_no_generic_fill(ctx)
+
+    def test_status3_missing_cumulative_volume_falls_back_to_full(self):
+        order = self._order(status=3)
+        order.pop("filled_volume")
+        order["filled_commission"] = 9.0
+        ctx = self._context()
+        _GM.on_order_status(ctx, order)
+        event = self.apply_fill.call_args[0][1]
+        self.assertEqual((event["qty"], event["price"], event["fee"]),
+                         (1000, 100.0, 9.0))
+        self.write_risk.assert_not_called()
+        self.write_fill.assert_called_once()
+        self.assertEqual(len(ctx._fills_done), 1)
+        self.assertEqual(ctx.executed_orders["SHSE.600001"]["qty"], 0)
+
+    def test_status3_invalid_fields_skip_only_osc_backfill(self):
+        cases = (
+            ("zero_qty", {"filled_volume": 0}),
+            ("over_qty", {"filled_volume": 1001}),
+            ("nan_vwap", {"filled_vwap": float("nan")}),
+            ("negative_fee", {"filled_commission": -0.01}),
+        )
+        for label, updates in cases:
+            with self.subTest(case=label):
+                self.apply_fill.reset_mock()
+                self.write_risk.reset_mock()
+                self.write_fill.reset_mock()
+                order = self._order(status=3)
+                order.update(updates)
+                ctx = self._context()
+                _GM.on_order_status(ctx, order)
+                self.apply_fill.assert_not_called()
+                self.write_risk.assert_called_once()
+                self.assertEqual(self.write_risk.call_args[0][1],
+                                 "osc_fill_backfill_invalid")
+                # OSC 非法字段闭锁不撤回已确认的通用全成台账，但也绝不调 OSC apply_fill。
+                self.write_fill.assert_called_once()
+                self.assertEqual(len(ctx._fills_done), 1)
+
 
 def _write_json(fp, payload):
     os.makedirs(os.path.dirname(fp), exist_ok=True)

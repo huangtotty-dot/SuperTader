@@ -35,6 +35,7 @@ from datetime import datetime, time as dtime
 import os
 import sys
 import json
+import math
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 # P4-1: 支撑模块整体副本在 _gm/（goldminer 内部 import 相对路径不变，仅指向 _gm）。
@@ -86,6 +87,8 @@ import atexit as _atexit
 def _gm_atexit_banner():
     try:
         _ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        # JSONL 审计按 run_id 去重；原有 risk/横幅保留，供 watcher 与控制台使用。
+        _audit_strategy_exit("atexit")
         write_risk(_ts, "strategy_exit", "策略进程退出(atexit 优雅路径)")
         print(f"\n===== strategy exit atexit {_ts} (pid={os.getpid()}) =====", flush=True)
     except Exception:
@@ -503,10 +506,12 @@ _AUDIT_MIRROR_PATH = os.path.join(
 _audit_file = None
 _audit_mirror_file = None
 _AUDIT_RUN_ID = ""
+_STRATEGY_EXIT_RUN_ID = ""
+
 
 def _audit_write(rec: dict):
+    """追加一条决策审计记录；本轮 run_id 由宿主统一补齐。"""
     rec['_run_id'] = _AUDIT_RUN_ID
-    """追加一条决策审计记录"""
     global _audit_file, _audit_mirror_file
     try:
         if _audit_file is None:
@@ -526,6 +531,7 @@ def _audit_write(rec: dict):
     except Exception:
         _swallow("exec.gm_main._audit_write")  # 原静默吞点：计数化（P1-6 三批），行为等价
 
+
 def _audit_close():
     global _audit_file, _audit_mirror_file
     if _audit_file:
@@ -534,6 +540,29 @@ def _audit_close():
     if _audit_mirror_file:
         _audit_mirror_file.close()
         _audit_mirror_file = None
+
+
+def _audit_strategy_start(context=None) -> None:
+    """每次 init 写一条带 run_id 的启动事件；审计失败仍不阻断主链。"""
+    _audit_write({"event": "strategy_start", "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                  "pid": os.getpid(), "mode": getattr(context, "mode", None)})
+
+
+def _audit_strategy_exit(exit_path, context=None) -> bool:
+    """每个 run_id 只写一条 strategy_exit，并明确首个观察到的优雅退出路径。
+
+    on_backtest_finished / run() 返回 / atexit 可能相继触发，去重避免同一运行重复计退出。
+    硬 kill 与 os._exit 不执行 Python 回调，仍只能由 watcher 心跳发现，不能伪造本事件。
+    """
+    global _STRATEGY_EXIT_RUN_ID
+    if not _AUDIT_RUN_ID or _STRATEGY_EXIT_RUN_ID == _AUDIT_RUN_ID:
+        return False
+    # 先认领再写：_audit_write 自身 fail-open，重入不会刷出多条无法证明已落盘的事件。
+    _STRATEGY_EXIT_RUN_ID = _AUDIT_RUN_ID
+    _audit_write({"event": "strategy_exit", "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                  "pid": os.getpid(), "mode": getattr(context, "mode", None),
+                  "exit_path": str(exit_path)})
+    return True
 
 
 def _reconcile_positions_at_init(context):
@@ -688,8 +717,9 @@ def _needed_index_gm_symbols():
 
 
 def init(context):
-    global _AUDIT_RUN_ID
+    global _AUDIT_RUN_ID, _STRATEGY_EXIT_RUN_ID
     _AUDIT_RUN_ID = datetime.now().strftime("%Y%m%d_%H%M%S")
+    _STRATEGY_EXIT_RUN_ID = ""
     # 版本探针：用于确认掘金策略加载的是哪一版 gm_main.py（2026-10-26 = P0-3 预筛前移 init 版）
     print(f"[INIT] gm_main.py 2026-10-26 ws-only+P0-3 loaded")
     # 运维自举（0806 红日整改）：控制台日志落盘 + watcher 自动拉起
@@ -712,6 +742,8 @@ def init(context):
             f"请修正 superTrader watchlist_buy.json 的 pool 字段或 config/auto_pool.py。")
     # D8/F10: 仅回测模式清空审计文件（模拟盘重启不丢当日段）
     _maybe_clear_audit_log(context)
+    # 必须放在回测清档之后，否则 strategy_start 会被同一轮 init 自己删除。
+    _audit_strategy_start(context)
     # 数据源自检（2026-10-12）：盘前预筛靠 `core.market_data.facade`，路径不对会**静默**
     # fail-closed（当日永不下单）⇒ 启动时就探一次并显式告警（08:55 看见，而不是 09:31 才猜）。
     try:
@@ -1300,6 +1332,51 @@ def _strategy_ordered_today(code: str) -> bool:
         return True
 
 
+def _osc_sell_cumulative_fill(order, allow_full_fallback=False):
+    """解析 OSC SELL 的累计成交字段；非法输入返回错误，绝不猜量/猜价/估费。
+
+    status=2 缺累计量时严禁回退委托量；status=3 仅因“全成”语义允许该回退。
+    ``filled_commission`` 是累计实收费用，缺失保持 None，不用费率估算冒充。
+    """
+    try:
+        placed = int(order.get("volume") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None, "invalid_order_volume"
+    if placed <= 0:
+        return None, "invalid_order_volume"
+    missing = object()
+    raw_qty = order.get("filled_volume", missing)
+    if raw_qty is missing or raw_qty is None:
+        raw_qty = order.get("filled_qty", missing)
+    if raw_qty is missing:
+        if not allow_full_fallback:
+            return None, "missing_cumulative_filled"
+        cumulative = placed
+    else:
+        try:
+            cumulative = int(raw_qty)
+        except (TypeError, ValueError, OverflowError):
+            return None, "invalid_cumulative_filled"
+    if cumulative <= 0 or cumulative > placed:
+        return None, "cumulative_filled_out_of_bounds"
+    try:
+        vwap = float(order.get("filled_vwap") or order.get("vwap") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None, "invalid_filled_vwap"
+    if not math.isfinite(vwap) or vwap <= 0:
+        return None, "invalid_filled_vwap"
+    raw_fee = order.get("filled_commission")
+    fee = None
+    if raw_fee is not None:
+        try:
+            fee = float(raw_fee)
+        except (TypeError, ValueError, OverflowError):
+            return None, "invalid_filled_commission"
+        if not math.isfinite(fee) or fee < 0:
+            return None, "invalid_filled_commission"
+    return {"qty": cumulative, "price": vwap, "fee": fee}, ""
+
+
 def on_order_status(context, order):
     symbol = order["symbol"]
     status = order["status"]
@@ -1315,6 +1392,49 @@ def on_order_status(context, order):
     # 6=PendingCancel：撤单仍在途，不是拒单也不是终态；资金/委托均不得释放。
     if status == 6:
         print(f"[ORDER] {symbol} 待撤 status=6（不计拒单、不回滚、不清 pending）")
+        return
+
+    # 2=PartialFill：仅 LIVE OSC SELL 走累计量回填。部分成交不是通用“全成”事件，
+    # 因而绝不写 write_fill / executed_orders / _fills_done；10:00 现金接力只读 OSC 留痕。
+    if status == 2:
+        _HB_CACHE["ts"] = None
+        if side != 2 or getattr(context, "mode", None) != MODE_LIVE:
+            return
+        if not _strategy_ordered_today(code):
+            try:
+                write_risk(str(datetime.now()), "orphan_fill",
+                           f"非本策略部分成交 {code} SELL {volume}@{price} → OSC 不动",
+                           code=code)
+            except Exception:
+                _swallow("exec.gm_main.on_order_status.partial_orphan")
+            return
+        _partial, _partial_error = _osc_sell_cumulative_fill(
+            order, allow_full_fallback=False)
+        if _partial_error:
+            print(f"[FB] ⛔ OSC SELL status=2 字段非法 {_partial_error}: {order}")
+            try:
+                write_risk(str(datetime.now()), "osc_partial_fill_invalid",
+                           f"{code} SELL status=2 闭锁: {_partial_error}", code=code)
+            except Exception:
+                _swallow("exec.gm_main.on_order_status.partial_invalid")
+            return
+        try:
+            _partial_res = _osc_fillbackfill.apply_fill(
+                _OSC_BOOK_DIR,
+                {"time": str(getattr(context, "now", None) or datetime.now()),
+                 "code": code, "side": "SELL", "qty": _partial["qty"],
+                 "price": _partial["price"], "fill_vwap": _partial["price"],
+                 "order_id": _event_oid, "fee": _partial["fee"]}, log=print)
+            if _partial_res:
+                print(f"[FB] OSC SELL 部分成交累计={_partial['qty']}@{_partial['price']} → "
+                      f"{_partial_res.get('action')} {_partial_res.get('detail', '')}")
+        except Exception as _pfe:
+            print(f"[FB] ⚠️ OSC SELL status=2 回填异常（不阻断）: {_pfe}")
+            try:
+                write_risk(str(datetime.now()), "partial_fill_backfill_error",
+                           f"{code} SELL 累计回填异常: {str(_pfe)[:150]}", code=code)
+            except Exception:
+                _swallow("exec.gm_main.on_order_status.partial_backfill")
         return
 
     if status == 3:  # 全部成交
@@ -1421,24 +1541,41 @@ def on_order_status(context, order):
         # 迟确认兜底保留不删（双保险；两边都幂等——谁先回填，另一个看到账本已反映即 no-op）。
         try:
             if getattr(context, "mode", None) == MODE_LIVE:
+                _fb_qty = int(volume or 0)
+                _fb_price = float(price or 0)
+                _fb_vwap = order.get("filled_vwap") or order.get("vwap") or None
                 _fb_fee = None
-                try:
-                    _fb_fee = float(order.get("filled_commission")) \
-                        if order.get("filled_commission") is not None else None
-                except Exception:
-                    _fb_fee = None
-                _fb_res = _osc_fillbackfill.apply_fill(
-                    _OSC_BOOK_DIR,
-                    {"time": str(getattr(context, "now", None) or datetime.now()),
-                     "code": code, "side": _side,
-                     "qty": int(volume or 0), "price": float(price or 0),
-                     "order_id": str(order.get("id") or order.get("order_id") or ""),
-                     "fee": _fb_fee,
-                     "fill_vwap": order.get("filled_vwap") or order.get("vwap") or None},
-                    log=print)
-                if _fb_res:
-                    print(f"[FB] {code} {_side} {volume}@{price} → "
-                          f"{_fb_res.get('action')} {_fb_res.get('detail', '')}")
+                _fb_skip = ""
+                if side == 2:
+                    # 柜台 qty 是累计量：status=2 已记 400 时，status=3 的 1000 只补 600。
+                    _sell_fill, _fb_skip = _osc_sell_cumulative_fill(
+                        order, allow_full_fallback=True)
+                    if not _fb_skip:
+                        _fb_qty = _sell_fill["qty"]
+                        _fb_price = _sell_fill["price"]
+                        _fb_vwap = _sell_fill["price"]
+                        _fb_fee = _sell_fill["fee"]
+                else:
+                    try:
+                        _fb_fee = float(order.get("filled_commission")) \
+                            if order.get("filled_commission") is not None else None
+                    except Exception:
+                        _fb_fee = None
+                if _fb_skip:
+                    print(f"[FB] ⛔ OSC SELL status=3 字段非法 {_fb_skip}: {order}")
+                    write_risk(str(datetime.now()), "osc_fill_backfill_invalid",
+                               f"{code} SELL status=3 闭锁: {_fb_skip}", code=code)
+                else:
+                    _fb_res = _osc_fillbackfill.apply_fill(
+                        _OSC_BOOK_DIR,
+                        {"time": str(getattr(context, "now", None) or datetime.now()),
+                         "code": code, "side": _side,
+                         "qty": _fb_qty, "price": _fb_price,
+                         "order_id": _event_oid, "fee": _fb_fee,
+                         "fill_vwap": _fb_vwap}, log=print)
+                    if _fb_res:
+                        print(f"[FB] {code} {_side} 累计{_fb_qty}@{_fb_price} → "
+                              f"{_fb_res.get('action')} {_fb_res.get('detail', '')}")
         except Exception as _fbe:
             # 回填失败绝不阻断主链（账本失真由卖前 reconcile_book/迟确认兜底）
             print(f"[FB] ⚠️ fill 回填异常（不阻断）: {_fbe}")
@@ -1450,7 +1587,15 @@ def on_order_status(context, order):
                 _swallow("exec.gm_main.on_order_status")  # 原静默吞点：计数化（P1-6 三批），行为等价
     elif status in (4, 5, 8, 12):  # 4/8 拒单；5 已撤；12 过期。6 已在上方单独早退。
         _terminal_filled = int(order.get("filled_volume") or order.get("filled_qty") or 0)
-        # 同一柜台终态可能由回调与轮询重复送达；有真实 ID 时整条终态只应用一次。
+        _terminal_vwap = order.get("filled_vwap") or order.get("vwap") or None
+        _terminal_fee = None
+        try:
+            _terminal_fee = float(order.get("filled_commission")) \
+                if order.get("filled_commission") is not None else None
+        except Exception:
+            _terminal_fee = None
+        # 通用终态仍只应用一次；同量终态的累计 VWAP/fee 修正则只重放 OSC 对账。
+        _terminal_osc_only = False
         if _event_oid:
             _terminal_key = (symbol, _event_oid, int(status), int(volume or 0),
                              _terminal_filled)
@@ -1458,10 +1603,22 @@ def on_order_status(context, order):
             if _terminal_done is None:
                 context._terminal_done = set()
                 _terminal_done = context._terminal_done
+            _terminal_osc_done = getattr(context, "_terminal_osc_done", None)
+            if _terminal_osc_done is None:
+                context._terminal_osc_done = set()
+                _terminal_osc_done = context._terminal_osc_done
+            _terminal_osc_key = (_terminal_key, repr(_terminal_vwap), repr(_terminal_fee))
             if _terminal_key in _terminal_done:
-                print(f"[ORDER] 重复终态已跳过 {code} status={status} order_id={_event_oid}")
-                return
-            _terminal_done.add(_terminal_key)
+                if _terminal_osc_key in _terminal_osc_done:
+                    print(f"[ORDER] 重复终态已跳过 {code} status={status} order_id={_event_oid}")
+                    return
+                _terminal_osc_done.add(_terminal_osc_key)
+                _terminal_osc_only = True
+                print(f"[ORDER] 终态价费修正仅回填 OSC {code} status={status} "
+                      f"order_id={_event_oid}")
+            else:
+                _terminal_done.add(_terminal_key)
+                _terminal_osc_done.add(_terminal_osc_key)
         _rej_detail = ""
         try:
             _rej_detail = order.get("ord_rej_reason_detail", "") or ""
@@ -1472,48 +1629,43 @@ def on_order_status(context, order):
         _is_reject = status in (4, 8)
         _terminal = {4: "rejected", 8: "rejected",
                      5: "cancelled", 12: "expired"}[status]
-        if _is_reject:
-            context.rejected_order_count = getattr(context, 'rejected_order_count', 0) + 1
-        print(f"[ORDER] {symbol} {_terminal} status={status} {_rej_detail}".rstrip())
-        # 卖侧终态只回补未成交余量；raw4/5/8/12 的 volume 是委托量，不是成交量。
-        if side == 2 and symbol in context.manual_position:
-            mp = context.manual_position[symbol]
-            _unfilled = max(int(volume or 0) - _terminal_filled, 0)
-            mp["qty"] = mp.get("qty", 0) + _unfilled
-            mp["available"] = mp.get("available", 0) + _unfilled
-            mp["t_qty"] = mp.get("t_qty", 0) + _unfilled
-            _audit_write({"event": "sell_rollback", "code": code, "qty": _unfilled,
-                          "time": str(getattr(context, "now", None) or datetime.now())})
-        try:
-            _raw = {"status": status, "side": side, "volume": volume,
-                    "order_id": _event_oid, "rej_detail": _rej_detail}
+        if not _terminal_osc_only:
             if _is_reject:
-                _reason = f"status={status}" + (f" {_rej_detail}" if _rej_detail else "")
-                write_reject(str(datetime.now()), _r_code, _r_side, volume,
-                             reason=_reason, raw=_raw, order_id=_event_oid)
-                write_risk(str(datetime.now()), "order_rejected",
-                           f"{_r_side} {volume}股被拒 {_reason}", code=_r_code)
-            else:
-                write_order_terminal(str(datetime.now()), _r_code, _r_side, volume,
-                                     terminal=_terminal, raw_status=status,
-                                     order_id=_event_oid, detail=_rej_detail)
-        except Exception:
-            _swallow("exec.gm_main.on_order_status")  # 原静默吞点：计数化（P1-6 三批），行为等价
+                context.rejected_order_count = getattr(context, 'rejected_order_count', 0) + 1
+            print(f"[ORDER] {symbol} {_terminal} status={status} {_rej_detail}".rstrip())
+            # 卖侧终态只回补未成交余量；raw4/5/8/12 的 volume 是委托量，不是成交量。
+            if side == 2 and symbol in context.manual_position:
+                mp = context.manual_position[symbol]
+                _unfilled = max(int(volume or 0) - _terminal_filled, 0)
+                mp["qty"] = mp.get("qty", 0) + _unfilled
+                mp["available"] = mp.get("available", 0) + _unfilled
+                mp["t_qty"] = mp.get("t_qty", 0) + _unfilled
+                _audit_write({"event": "sell_rollback", "code": code, "qty": _unfilled,
+                              "time": str(getattr(context, "now", None) or datetime.now())})
+            try:
+                _raw = {"status": status, "side": side, "volume": volume,
+                        "order_id": _event_oid, "rej_detail": _rej_detail}
+                if _is_reject:
+                    _reason = f"status={status}" + (f" {_rej_detail}" if _rej_detail else "")
+                    write_reject(str(datetime.now()), _r_code, _r_side, volume,
+                                 reason=_reason, raw=_raw, order_id=_event_oid)
+                    write_risk(str(datetime.now()), "order_rejected",
+                               f"{_r_side} {volume}股被拒 {_reason}", code=_r_code)
+                else:
+                    write_order_terminal(str(datetime.now()), _r_code, _r_side, volume,
+                                         terminal=_terminal, raw_status=status,
+                                         order_id=_event_oid, detail=_rej_detail)
+            except Exception:
+                _swallow("exec.gm_main.on_order_status")  # 原静默吞点：计数化（P1-6 三批），行为等价
         # 买侧回滚虚挂份额；卖侧先按终态累计量补对真实成交，再写终态并清余量。
         try:
             if getattr(context, "mode", None) == MODE_LIVE:
-                _terminal_fee = None
-                try:
-                    _terminal_fee = float(order.get("filled_commission")) \
-                        if order.get("filled_commission") is not None else None
-                except Exception:
-                    _terminal_fee = None
                 _rj_res = _osc_fillbackfill.apply_reject(
                     _OSC_BOOK_DIR,
                     {"time": str(getattr(context, "now", None) or datetime.now()),
                      "code": _r_code, "side": _r_side, "qty": int(volume or 0),
                      "order_id": _event_oid, "filled_qty": _terminal_filled,
-                     "filled_vwap": order.get("filled_vwap") or order.get("vwap") or None,
+                     "filled_vwap": _terminal_vwap,
                      "fee": _terminal_fee,
                      "status": status, "rej_detail": _rej_detail}, log=print)
                 if _rj_res:
@@ -1530,6 +1682,7 @@ def on_order_status(context, order):
 
 
 def on_backtest_finished(context, indicator):
+    _audit_strategy_exit("on_backtest_finished", context)
     _audit_close()
     print("*" * 50)
     print("回测已完成")
@@ -1553,6 +1706,7 @@ if __name__ == "__main__":
     # F1(2026-09-09): run() 正常返回分支横幅（区分优雅结束 vs 硬 kill）
     print("===== strategy run 返回（正常结束）=====", flush=True)
     try:
+        _audit_strategy_exit("run_return")
         write_risk(datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                    "strategy_exit", "策略 run() 返回（优雅结束）")
     except Exception:

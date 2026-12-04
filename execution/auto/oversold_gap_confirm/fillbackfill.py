@@ -58,6 +58,7 @@ status=6 是待撤在途而非终态，直接跳过且不释放任何份额。
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime
 
@@ -160,6 +161,69 @@ def reconcile_day_state(book_dir: str, date: str, fills=None):
         state["pending"] = pending
         _atomic_dump(state, fp)
     return {"fills": fresh, "pending": pending, "day_state": state}
+
+
+def sync_morning_cash_state(book_dir: str, date: str):
+    """从卖单留痕重算已确认净回款，并幂等更新 day_state 的现金恢复目标。
+
+    目标仅在“卖前真实基线可读且确有带真实成交价的成交”时生成。部分成交只计已成交
+    数量；重复事件通过累计量重算而非增量累加。未成交、撤拒及无价确认均不编造目标。
+    """
+    fp = os.path.join(book_dir, "day_state_%s.json" % date)
+    state = _load_json(fp)
+    if not isinstance(state, dict):
+        return None
+    cash = state.get("morning_cash")
+    if not isinstance(cash, dict) or str(cash.get("date")) != str(date):
+        return None
+    fills = _load_json(os.path.join(book_dir, "sells_morning_%s.json" % date)) or {}
+    proceeds = 0.0
+    awaiting, terminals, unpriced = [], [], []
+    for rec in fills.get("sells") or []:
+        placed = max(0, int(rec.get("qty_placed") or 0))
+        filled = min(placed, max(0, int(rec.get("filled_qty") or 0)))
+        status = str(rec.get("status") or "")
+        code = str(rec.get("code") or "")
+        try:
+            price = float(rec.get("filled_price") or 0)
+        except (TypeError, ValueError):
+            price = 0.0
+        if filled > 0 and price > 0:
+            fee = rec.get("fee_actual")
+            if fee is None:
+                fee = rec.get("fee_est")
+            try:
+                proceeds += filled * price - float(fee or 0)
+            except (TypeError, ValueError):
+                # 费用异常时不放弃真实成交量；用零费用只会形成更高等待目标，预算仍受真实现金约束。
+                proceeds += filled * price
+        elif filled > 0:
+            unpriced.append(code)
+        if placed > 0 and status not in _BAD_STATUS and status != "error" and (
+                filled < placed or (filled > 0 and price <= 0)
+                or status in ("submitted", "partial")):
+            awaiting.append(code)
+        if status in _BAD_STATUS or status == "error":
+            terminals.append(code)
+    proceeds = max(0.0, proceeds) if math.isfinite(proceeds) else 0.0
+    target = None
+    baseline = cash.get("baseline_available")
+    try:
+        baseline = float(baseline)
+        if math.isfinite(baseline) and baseline >= 0 and proceeds > 0:
+            candidate = baseline + proceeds
+            if math.isfinite(candidate):
+                target = candidate
+    except (TypeError, ValueError, OverflowError):
+        target = None
+    cash.update(confirmed_net_proceeds=proceeds, target_available=target,
+                awaiting_codes=sorted(set(awaiting)),
+                terminal_codes=sorted(set(terminals)),
+                unpriced_fill_codes=sorted(set(unpriced)),
+                synced_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    state["morning_cash"] = cash
+    _atomic_dump(state, fp)
+    return dict(cash)
 
 
 # ════════════════════════ 留痕修正（fills_/sells_ json） ════════════════════════
@@ -317,6 +381,46 @@ def _find_sell_rec(book_dir: str, date: str, code: str, order_id=None):
     return None, None, None
 
 
+def _find_sell_rec_for_terminal(book_dir: str, date: str, code: str, order_id=None):
+    """终态专用认领：活动/终态都参与归属校验，但绝不放宽普通 fill 的过滤器。
+
+    返回 ``(fills, path, rec, error)``。真实 ID 无精确命中时只能认领唯一空 ID
+    留痕；空 ID 事件只能在全部候选唯一时认领。所有不唯一/错配都 fail-closed。
+    """
+    wanted = str(order_id or "")
+    candidates = []
+    for tag in ("morning", "close"):
+        fp = os.path.join(book_dir, "sells_%s_%s.json" % (tag, date))
+        fills = _load_json(fp)
+        if not isinstance(fills, dict):
+            continue
+        for rec in reversed(fills.get("sells") or []):
+            if str(rec.get("code")) != str(code):
+                continue
+            if int(rec.get("qty_placed") or 0) <= 0:
+                continue
+            candidates.append((fills, fp, rec))
+    if wanted:
+        exact = [item for item in candidates
+                 if str(item[2].get("order_id") or item[2].get("id") or "") == wanted]
+        if len(exact) == 1:
+            return (*exact[0], "")
+        if len(exact) > 1:
+            return None, None, None, "order_id_ambiguous"
+        blank = [item for item in candidates
+                 if not str(item[2].get("order_id") or item[2].get("id") or "")]
+        if len(blank) == 1:
+            return (*blank[0], "")
+        if len(blank) > 1:
+            return None, None, None, "blank_order_id_ambiguous"
+        return None, None, None, "order_id_mismatch"
+    if len(candidates) == 1:
+        return (*candidates[0], "")
+    if len(candidates) > 1:
+        return None, None, None, "order_id_required_ambiguous"
+    return None, None, None, "sell_order_not_found"
+
+
 def _refresh_sell_summary(fills, open_after=None):
     """成交/终态共用完整卖侧摘要，保留持有到期与柜台 expired 的独立口径。"""
     rows = fills.get("sells") or []
@@ -345,41 +449,90 @@ def _refresh_sell_summary(fills, open_after=None):
 
 
 def _fix_sell_fills_file(book_dir: str, date: str, code: str, qty: int,
-                         price: float, fee, log, order_id="") -> str:
-    """按累计成交修正卖单留痕；累计 VWAP/费用覆盖旧值，不做有损写回。"""
-    fills, fp, hit = _find_sell_rec(book_dir, date, code, order_id)
+                         price: float, fee, log, order_id="", matched=None,
+                         preserve_terminal=False, enrich=False) -> str:
+    """按累计成交修正卖单留痕；累计 VWAP/费用覆盖旧值，不做有损写回。
+
+    终态重放传入已精确认领的 ``matched``，避免重新走排除终态的普通过滤器。
+    ``preserve_terminal`` 只保护 cancelled/expired/rejected，不阻止活动单正常记成交。
+    """
+    fills, fp, hit = matched if matched is not None else _find_sell_rec(
+        book_dir, date, code, order_id)
     if hit is None:
         return ""
-    if int(hit.get("filled_qty") or 0) >= int(hit.get("qty_placed") or 0):
+    if not enrich and (int(hit.get("filled_qty") or 0) >= int(hit.get("qty_placed") or 0)
+                       and float(hit.get("filled_price") or 0) > 0):
         return str(hit.get("reason") or "")
+    # 全成数量先到、真实 VWAP 后到时仍须补价；_apply_sell 的 delta<=0 守卫
+    # 保证这里只修留痕/现金目标，不会再次扣减持仓。终态同量重放也允许修正累计价费。
     reason = str(hit.get("reason") or "")
-    hit["status"] = "filled_by_event"
+    old_terminal = str(hit.get("status") or "") in _BAD_STATUS
+    before = (hit.get("filled_qty"), hit.get("filled_price"), hit.get("fee_actual"),
+              str(hit.get("order_id") or ""))
+    if not (preserve_terminal and old_terminal):
+        hit["status"] = "filled_by_event"
     hit["filled_qty"] = max(int(hit.get("filled_qty") or 0), int(qty))
     hit["filled_price"] = float(price)
     if fee is not None:
         hit["fee_actual"] = float(fee)
     if order_id:
         hit["order_id"] = str(order_id)
-    hit["fill_confirmed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    after = (hit.get("filled_qty"), hit.get("filled_price"), hit.get("fee_actual"),
+             str(hit.get("order_id") or ""))
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if preserve_terminal and old_terminal:
+        if before != after:
+            hit["fill_enriched_at"] = now
+    else:
+        hit["fill_confirmed_at"] = now
     try:
         _refresh_sell_summary(fills)
         _atomic_dump(fills, fp)
     except Exception as e:
         log("[FB] ⚠️ sells 留痕修正落盘失败（账本已修）: %s" % e)
+    _sync_existing_intent(book_dir, date, hit, log)
     return reason
 
 
-def _fix_sell_open_after(book_dir: str, date: str, code: str, open_after: int, log,
-                         order_id="") -> None:
-    """卖出账本更新后补写终态持仓数；重读文件以保留成交确认字段。"""
-    fills, fp, hit = _find_sell_rec(book_dir, date, code, order_id)
+def _fix_sell_open_after(book_dir: str, date: str, code: str, open_after, log,
+                         order_id="", matched=None) -> None:
+    """补写本阶段已确认持仓数，绝不覆盖不可变的决策 ``open_after``。
+
+    新调用方传入当前 ``open_pos`` 字典；保留旧整数参数仅作签名兼容，此时从磁盘重读
+    当前账本。新产物的范围固定为「本轮 sells 代码 ∪ 决策时 book_open 快照」，后续无关
+    新买不会混入；缺 book_open 的旧文件才兼容并入当前账本代码，并保留其旧决策基数。
+    """
+    fills, fp, hit = matched if matched is not None else _find_sell_rec(
+        book_dir, date, code, order_id)
     if hit is None:
         return
     try:
-        _refresh_sell_summary(fills, open_after=open_after)
+        current_open = open_after if isinstance(open_after, dict) else dict(
+            (executor.load_book(book_dir).get("open") or {}))
+        scope = {str(r.get("code") or "") for r in (fills.get("sells") or [])
+                 if r.get("code")}
+        snapshot = fills.get("book_open")
+        if isinstance(snapshot, dict):
+            scope.update(str(c) for c in snapshot)
+        else:
+            # 旧文件没有决策持仓快照，无法无证据还原完整集合；仅作兼容，不回改历史文件。
+            scope.update(str(c) for c in current_open)
+        _refresh_sell_summary(fills)
+        summary = fills["summary"]
+        decision_after = summary.get("open_after_decision")
+        if decision_after is None:
+            decision_after = summary.get("open_after", len(snapshot or {}))
+        summary.setdefault("open_after", decision_after)
+        summary["open_after_decision"] = decision_after
+        summary["open_before"] = int(summary.get("open_before", len(scope)))
+        summary["open_after_scope"] = "stage_sells_union_book_open"
+        summary["open_confirmed"] = sum(1 for c in scope if c in current_open)
+        summary["open_confirmed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        summary["open_confirmed_scope"] = "stage_sells_union_book_open"
+        summary["book_open_current_total"] = len(current_open)
         _atomic_dump(fills, fp)
     except Exception as e:
-        log("[FB] ⚠️ sells open_after 落盘失败（账本已修）: %s" % e)
+        log("[FB] ⚠️ sells open_confirmed 落盘失败（账本已修）: %s" % e)
 
 
 # ════════════════════════ 主入口 ════════════════════════
@@ -429,13 +582,18 @@ def apply_fill(book_dir: str, event: dict, log=print) -> dict | None:
                   "code": code, "side": side, "qty": qty, "price": price}
     else:
         if side == "SELL":
-            _fix_sell_open_after(book_dir, date, code, len(open_pos), log,
+            _fix_sell_open_after(book_dir, date, code, open_pos, log,
                                  order_id=order_id)
         _atomic_dump(book, os.path.join(book_dir, executor.BOOK_FILE))
 
     result["key"] = key
     # fills 已落盘后立刻同步当日 pending：后续补单轮只以最新留痕判定是否仍需撤单。
     reconcile_day_state(book_dir, date)
+    if side == "SELL":
+        try:
+            sync_morning_cash_state(book_dir, date)
+        except Exception as exc:
+            log("[FB] ⚠️ 早盘现金目标同步失败（不虚构回款、不影响账本）: %s" % exc)
     _journal_append(book_dir, {**result, "event": {"time": ts, "code": code, "side": side,
                                                    "qty": qty, "price": price,
                                                    "order_id": order_id},
@@ -443,9 +601,11 @@ def apply_fill(book_dir: str, event: dict, log=print) -> dict | None:
     return result
 
 
-def _apply_sell(book, open_pos, book_dir, date, code, qty, price, fee, order_id, log):
-    """卖出回填：先精确认领委托，再按累计成交差额减量，防止同票多单串账。"""
-    _fills, _fp, rec = _find_sell_rec(book_dir, date, code, order_id)
+def _apply_sell(book, open_pos, book_dir, date, code, qty, price, fee, order_id, log,
+                matched=None, terminal=False):
+    """卖出回填：精确认领后只应用累计成交差额，防止同票多单串账/终态重扣。"""
+    _fills, _fp, rec = matched if matched is not None else _find_sell_rec(
+        book_dir, date, code, order_id)
     if rec is None:
         # 有活动卖单但无法唯一认领时，绝不能绕过留痕直接删持仓。
         for tag in ("morning", "close"):
@@ -458,12 +618,23 @@ def _apply_sell(book, open_pos, book_dir, date, code, qty, price, fee, order_id,
                     % (code, order_id))
                 return None
     prior = int(rec.get("filled_qty") or 0) if rec else 0
+    placed = int(rec.get("qty_placed") or 0) if rec else 0
     reason = str(rec.get("reason") or "") if rec else ""
+    if terminal and rec is not None and qty > placed:
+        log("[FB] ⛔ SELL %s 终态累计量 %d > 委托量 %d ⇒ 闭锁" % (code, qty, placed))
+        return {"action": "blocked", "reason": "cumulative_exceeds_placed",
+                "code": code, "qty": qty, "qty_placed": placed}
     delta = int(qty) - prior
+    if terminal and rec is not None and delta < 0:
+        log("[FB] ⛔ SELL %s 终态累计量倒退 %d < 已记录 %d ⇒ 闭锁"
+            % (code, qty, prior))
+        return {"action": "blocked", "reason": "cumulative_quantity_regression",
+                "code": code, "qty": qty, "recorded_qty": prior}
     if rec is not None and delta <= 0:
         # 数量已入账仍允许终态累计 VWAP/费用覆盖留痕，但账本绝不重复扣减。
         _fix_sell_fills_file(book_dir, date, code, qty, price, fee, log,
-                             order_id=order_id)
+                             order_id=order_id, matched=matched,
+                             preserve_terminal=terminal, enrich=terminal)
         log("[FB] SELL %s %d股@%.4f：executor 已扣账 %d 股（%s）⇒ 账本不动"
             % (code, qty, price, prior, rec.get("status")))
         return None
@@ -474,7 +645,8 @@ def _apply_sell(book, open_pos, book_dir, date, code, qty, price, fee, order_id,
             % (code, qty, price))
         return None
     _fix_sell_fills_file(book_dir, date, code, qty, price, fee, log,
-                         order_id=order_id)
+                         order_id=order_id, matched=matched,
+                         preserve_terminal=terminal, enrich=terminal)
     oq = int(entry.get("qty") or 0)
     nq = oq - delta
     if nq <= 0:
@@ -493,6 +665,8 @@ def _apply_sell(book, open_pos, book_dir, date, code, qty, price, fee, order_id,
     entry["qty"] = nq
     entry.setdefault("partial_exits", []).append(
         {"date": date, "qty": delta, "price": float(price),
+         # partial_exits 记录本次差额的对应费用不可由累计费可靠拆分；保留事件原值供审计，
+         # 现金与卖单真源始终按最新累计 fee 重算，绝不在此处累加净回款。
          "fee": (float(fee) if fee is not None else None),
          "reason": reason or "event_backfill"})
     log("[FB] SELL %s %d股@%.4f 部分回填（executor 已扣 %d）⇒ 账本 %d→%d"
@@ -686,18 +860,32 @@ def _reject_buy_fills_file(book_dir: str, date: str, code: str,
 
 
 def _reject_sell_fills_file(book_dir: str, date: str, code: str,
-                            status, rej_detail: str, order_id: str, log) -> bool:
-    """卖单部分成交后仍可进入终态：保留成交量、清余量、重算完整摘要。"""
+                            status, rej_detail: str, order_id: str, log,
+                            matched=None) -> bool:
+    """卖单部分成交后仍可进入终态：保留成交量、清余量、重算完整摘要。
+
+    已终态同类型重放只补价费/审计；不同终态冲突由 apply_reject 事先闭锁。
+    """
     sem = _terminal_semantics(status, rej_detail)
     if sem is None:
         return False
     terminal, message, confirmed_field = sem
-    fills, fp, hit = _find_sell_rec(book_dir, date, code, order_id)
+    fills, fp, hit = matched if matched is not None else _find_sell_rec(
+        book_dir, date, code, order_id)
     if hit is None:
         return False
     placed = int(hit.get("qty_placed") or 0)
     filled = int(hit.get("filled_qty") or 0)
-    if str(hit.get("status")) in _CONFIRMED_STATUS and placed > 0 and filled >= placed:
+    old_status = str(hit.get("status") or "")
+    if old_status in _BAD_STATUS:
+        if old_status != terminal:
+            log("[FB] ⛔ SELL %s 终态冲突 %s → %s ⇒ 保持原终态"
+                % (code, old_status, terminal))
+            return False
+        log("[FB] SELL %s 终态 %s 异时重放 ⇒ 保持终态，只累计对账/审计"
+            % (code, terminal))
+        return True
+    if old_status in _CONFIRMED_STATUS and placed > 0 and filled >= placed:
         log("[FB] SELL 终态 %s：留痕已全成 ⇒ 语义守卫跳过" % code)
         return False
     hit["status"] = terminal
@@ -757,38 +945,72 @@ def apply_reject(book_dir: str, event: dict, log=print) -> dict | None:
                 "code": code, "side": side}
 
     terminal_fill = None
-    if side == "SELL" and filled_qty > 0:
-        try:
-            filled_vwap = float(event.get("filled_vwap") or event.get("fill_vwap") or 0)
-        except (TypeError, ValueError):
-            filled_vwap = 0.0
-        if filled_vwap > 0:
-            fee = event.get("fee")
-            if fee is None:
-                fee = event.get("filled_commission")
-            terminal_fill = apply_fill(book_dir, {
-                "time": ts, "code": code, "side": side, "qty": filled_qty,
-                "fill_vwap": filled_vwap, "fee": fee, "order_id": order_id}, log=log)
-        else:
-            log("[FB] ⚠️ SELL %s 终态含累计成交 %d 股但缺真实 VWAP，不编造成交价"
-                % (code, filled_qty))
-
+    sell_match = (None, None, None)
+    sell_blocked = ""
+    sell_terminal_replay = False
     book = executor.load_book(book_dir)
     open_pos = book.setdefault("open", {})
     book_dirty = False
 
     if side == "SELL":
-        if _reject_sell_fills_file(book_dir, date, code, status, rej_detail, order_id, log):
-            fill_action = str((terminal_fill or {}).get("action") or "none")
+        # 终态必须认领活动或已终态留痕；普通 apply_fill 仍排除终态，绝不复活旧委托。
+        matched = _find_sell_rec_for_terminal(book_dir, date, code, order_id)
+        sell_match, sell_blocked = matched[:3], matched[3]
+        rec = sell_match[2]
+        if rec is not None:
+            prior = int(rec.get("filled_qty") or 0)
+            placed = int(rec.get("qty_placed") or 0)
+            old_status = str(rec.get("status") or "")
+            sell_terminal_replay = old_status in _BAD_STATUS
+            if sell_terminal_replay and old_status != terminal:
+                sell_blocked = "terminal_status_conflict"
+            elif filled_qty > placed:
+                sell_blocked = "cumulative_exceeds_placed"
+            elif filled_qty < prior:
+                sell_blocked = "cumulative_quantity_regression"
+        if not sell_blocked and filled_qty > 0:
+            try:
+                filled_vwap = float(event.get("filled_vwap") or event.get("fill_vwap") or 0)
+            except (TypeError, ValueError):
+                filled_vwap = 0.0
+            if filled_vwap > 0 and math.isfinite(filled_vwap):
+                fee = event.get("fee")
+                if fee is None:
+                    fee = event.get("filled_commission")
+                terminal_fill = _apply_sell(
+                    book, open_pos, book_dir, date, code, filled_qty, filled_vwap,
+                    fee, order_id, log, matched=sell_match, terminal=True)
+                if isinstance(terminal_fill, dict) \
+                        and terminal_fill.get("action") == "blocked":
+                    sell_blocked = str(terminal_fill.get("reason") or "terminal_fill_blocked")
+                if isinstance(terminal_fill, dict) \
+                        and terminal_fill.get("action") in ("sell_reduced", "sell_closed"):
+                    book_dirty = True
+            else:
+                log("[FB] ⚠️ SELL %s 终态含累计成交 %d 股但缺真实 VWAP，不编造成交价"
+                    % (code, filled_qty))
+        if sell_blocked:
+            log("[FB] ⛔ SELL %s 终态闭锁：%s（账本/原终态不动）" % (code, sell_blocked))
+            result = {"action": "skipped", "reason": sell_blocked,
+                      "code": code, "side": side, "qty": qty,
+                      "filled_qty": filled_qty, "order_id": order_id,
+                      "detail": "SELL 终态归属/累计量校验失败，账本与原终态不动"}
+        elif _reject_sell_fills_file(book_dir, date, code, status, rej_detail,
+                                     order_id, log, matched=sell_match):
+            _fix_sell_open_after(book_dir, date, code, open_pos, log,
+                                 order_id=order_id, matched=sell_match)
+            fill_action = str((terminal_fill or {}).get("action")
+                              or ("already_applied" if filled_qty > 0 else "none"))
             log("[FB] SELL 终态 %s %d股：累计成交对账=%s，留痕→%s"
                 % (code, qty, fill_action, terminal))
             result = {"action": "sell_" + terminal, "code": code, "qty": qty,
                       "filled_qty": filled_qty, "fill_action": fill_action,
+                      "terminal_replay": sell_terminal_replay,
                       "detail": "累计成交对账=%s；卖单留痕→%s" % (fill_action, terminal)}
         else:
             result = {"action": "skipped", "reason": "semantic_guard",
                       "code": code, "side": side, "qty": qty,
-                      "detail": "无匹配在途卖单留痕（孤儿/手工单或已终态）"}
+                      "detail": "卖单已全成或终态语义冲突，不改账本/留痕"}
     else:
         # 2026-11-23（P1-5 修复）：买侧终态把事件携带的累计成交量/VWAP/费用透传进留痕，
         # 让下游回滚按 booked−filled 只清未成交余量（此前 filled 恒 0，真实成交被整条误删）。
@@ -881,10 +1103,20 @@ def apply_reject(book_dir: str, event: dict, log=print) -> dict | None:
 
     result["key"] = key
     reconcile_day_state(book_dir, date)
+    if side == "SELL":
+        try:
+            sync_morning_cash_state(book_dir, date)
+        except Exception as exc:
+            log("[FB] ⚠️ 早盘现金终态同步失败（不虚构回款）: %s" % exc)
     _journal_append(book_dir, {**result,
                                "event": {"time": ts, "code": code, "side": side,
                                          "qty": qty, "status": status,
                                          "order_id": order_id,
+                                         "filled_qty": filled_qty,
+                                         "filled_vwap": (event.get("filled_vwap")
+                                                         or event.get("fill_vwap")),
+                                         "fee": (event.get("fee") if event.get("fee") is not None
+                                                 else event.get("filled_commission")),
                                          "rej_detail": rej_detail},
                                "applied_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
     return result

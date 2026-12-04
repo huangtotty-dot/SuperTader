@@ -13,6 +13,7 @@ import datetime as _dt
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import time as dtime
 from pathlib import Path
 
@@ -323,7 +324,12 @@ class TestHooksBackfillStateMachine(unittest.TestCase):
         n = osc_hooks.try_backfill(rt, None, _dt.datetime(2026, 10, 15, 10, 8),
                                    "2026-10-15", 0)
         self.assertEqual(n, 0)
-        self.assertEqual(rt.logs, [], "无挂单应完全静默（不刷屏）")
+        self.assertEqual(rt.logs, [], "无挂单仍不写日志刷屏，但必须有审计")
+        states = [a for a in rt.audits if a.get("event") == "osc_backfill_state"]
+        self.assertEqual([a.get("status") for a in states],
+                         ["triggered", "started", "noop"])
+        self.assertTrue(all(a.get("round") == 0 for a in states))
+        self.assertEqual(states[-1].get("reason"), "no_pending")
 
     def test_quotes_fetch_fail_abandons_round(self):
         rt = self._rt(quotes={})
@@ -354,6 +360,38 @@ class TestHooksBackfillStateMachine(unittest.TestCase):
         self.assertIn("600002", osc_hooks._STATE["done_codes"])
         self.assertEqual(osc_hooks._STATE["pending"], [],
                          "600001 撤单已确认 ⇒ 不再挂账")
+        states = [a for a in rt.audits if a.get("event") == "osc_backfill_state"]
+        self.assertEqual([a.get("status") for a in states],
+                         ["triggered", "started", "completed"])
+        self.assertEqual(states[-1].get("placed_count"), 1)
+        self.assertEqual(states[-1].get("released_count"), 1)
+        self.assertEqual(states[-1].get("pending_after"), 0)
+        self.assertIn("cash_release", next(
+            a for a in rt.audits if a.get("event") == "osc_backfill"))
+
+    def test_execution_exception_has_failed_state_and_no_new_buy(self):
+        rt = self._rt(quotes={"600001": {"price": 10.0, "cum_volume": 1000, "ask_v": 500},
+                              "600002": {"price": 10.0, "cum_volume": 1000, "ask_v": 500}})
+        osc_hooks._STATE.update({
+            "buy": True, "candidates": {"600001": {"prev_close": 9.0},
+                                        "600002": {"prev_close": 9.0}},
+            "fills": _fills_with_pending(), "pending": bf.pending_from_fills(_fills_with_pending()),
+            "spares": [_spare("600002", 0.08)], "done_codes": {"600001"}})
+        context = type("_Ctx", (), {
+            "last_index_regime": "range",
+            "board_regime": {"SHSE.000001": "range"},
+            "board_regime_ctx": {"SHSE.000001": valid_regime_ctx(
+                "2026-10-15", "SHSE.000001", "range")}})()
+        with mock.patch.object(osc_hooks.backfill, "run_backfill_exec",
+                               side_effect=RuntimeError("frozen execution fault")):
+            n = osc_hooks.try_backfill(rt, context, _dt.datetime(2026, 10, 15, 10, 8),
+                                       "2026-10-15", 0)
+        self.assertEqual(n, 0)
+        self.assertEqual(rt.gw.placed, [])
+        states = [a for a in rt.audits if a.get("event") == "osc_backfill_state"]
+        self.assertEqual([a.get("status") for a in states],
+                         ["triggered", "started", "failed"])
+        self.assertIn("frozen execution fault", states[-1].get("error"))
 
     def test_uni_down_default_gate_removed_round_proceeds(self):
         """候选㊸默认行为：uni_down 不再中止补单轮——照常撤单、复检、顺移候补。"""

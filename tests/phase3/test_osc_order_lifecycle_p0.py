@@ -22,6 +22,18 @@ from oversold_gap_confirm import backfill, executor, fillbackfill, hooks  # noqa
 from tests.phase3.regime_fixtures import valid_regime_ctx                 # noqa: E402
 
 DATE = "2026-10-30"
+_SENT_MA_READER = None
+
+
+def setUpModule():
+    """本模块全部使用临时账本，温度标签也不得读取生产 t_io。"""
+    global _SENT_MA_READER
+    _SENT_MA_READER = executor._latest_sent_ma
+    executor._latest_sent_ma = lambda: None
+
+
+def tearDownModule():
+    executor._latest_sent_ma = _SENT_MA_READER
 
 
 def _write_json(directory, name, payload):
@@ -160,9 +172,10 @@ class _FakeGateway:
         self.empty_new_id = empty_new_id
         self.cancelled = []
         self.placed = []
+        self.cash = 1_000_000.0
 
     def get_cash(self):
-        return 1_000_000.0
+        return self.cash
 
     def get_positions(self):
         return {}
@@ -178,6 +191,9 @@ class _FakeGateway:
         if self.mode == "race":
             return {"order_id": order_id, "status": "filled", "raw_status": 3,
                     "filled_qty": 100, "filled_price": 10.5}
+        # 100 股 × 10 元只在撤单终态确认后到账，撤单请求本身不释放现金。
+        if self.mode == "released":
+            self.cash = 1_001_000.0
         return {"order_id": order_id, "status": "cancelled", "raw_status": 5,
                 "filled_qty": 0, "filled_price": None}
 

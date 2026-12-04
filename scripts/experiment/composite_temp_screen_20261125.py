@@ -203,13 +203,11 @@ def main():
                            + _SENT_W_VOLUME * vol[j], 1)
                      if None not in (r["sent_ma"], t2[j], vol[j]) else None)
 
-    # 落盘综合温度序列（每日复盘可复用）
-    out_fp = BASE + r"\t_io\index_regime\composite_temp.json"
-    json.dump({r["date"]: {"sent_ma": r["sent_ma"], "t2_ma": r["t2_ma"],
-                           "up_ratio": r["up_ratio"], "vol_temp": r["vol_temp"],
-                           "comp": r["comp"]}
-               for r in rows if r.get("comp") is not None},
-              open(out_fp, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
+    # 统一写入口：保留 NA 行、原子落盘并生成同批版本元数据。
+    # 研究扫描仍使用本文件的触发/收益逻辑，不再绕过生产序列的版本链。
+    from scripts.ops.rebuild_composite_temp import persist_series
+    persisted = persist_series(rows, root=BASE, producer=os.path.abspath(__file__))
+    out_fp = persisted["series_path"]
 
     print("=== 近 10 个交易日：原温度 vs 综合温度 ===")
     print(f"{'日期':<12}{'sent_ma':>8}{'t2_ma':>7}{'comp':>7}{'up%':>7}")

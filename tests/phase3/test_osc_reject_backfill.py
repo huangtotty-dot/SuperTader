@@ -281,5 +281,172 @@ class TestOrphanAndGuards(_CaseBase):
                        "side": "BUY", "qty": 100, "status": 8}, log=self._log))
 
 
+class TestSellTerminalReplayOwnership(_CaseBase):
+    """候选㊾ REVISE：终态异时重放必须按委托累计量差分，而非重新扣账。"""
+
+    def _sell_rec(self, order_id="OID-S", status="submitted", filled=0,
+                  price=None, fee=None, placed=1000):
+        rec = {"code": "600001", "side": "SELL", "reason": "pop_sell",
+               "qty_placed": placed, "status": status, "filled_qty": filled,
+               "filled_price": price, "qty_remaining": placed - filled,
+               "order_id": order_id, "message": ""}
+        if fee is not None:
+            rec["fee_actual"] = fee
+        return rec
+
+    def _event(self, ts="2026-10-21 10:00:01", order_id="OID-S", filled=400,
+               price=100.0, fee=4.0, qty=1000, status=5):
+        return {"time": ts, "code": "600001", "side": "SELL", "qty": qty,
+                "filled_qty": filled, "filled_vwap": price, "fee": fee,
+                "order_id": order_id, "status": status, "rej_detail": "mock"}
+
+    def _start(self, records=None, book_qty=1000, with_cash=True):
+        self._set_book({"updated_at": "", "closed": {}, "open": {
+            "600001": {"entry_date": "2026-10-20", "entry_price": 90.0,
+                       "qty": book_qty}}})
+        self._set_sells("morning", list(records if records is not None
+                                       else [self._sell_rec()]))
+        if with_cash:
+            _write_json(os.path.join(self.dir, "day_state_%s.json" % _DATE), {
+                "date": _DATE, "pending": [], "morning_cash": {
+                    "date": _DATE, "baseline_available": 1000.0,
+                    "baseline_captured": True}})
+
+    def _sell(self):
+        return self._read_json(os.path.join(
+            self.dir, "sells_morning_%s.json" % _DATE))["sells"]
+
+    def _journal(self):
+        fp = os.path.join(self.dir, fillbackfill.JOURNAL_FILE)
+        if not os.path.exists(fp):
+            return []
+        with open(fp, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def test_terminal_and_cross_time_replay_apply_cumulative_only_once(self):
+        self._start()
+        first = fillbackfill.apply_reject(self.dir, self._event(), log=self._log)
+        self.assertEqual(first["action"], "sell_cancelled")
+        self.assertEqual(self._book()["open"]["600001"]["qty"], 600)
+        replay = fillbackfill.apply_reject(
+            self.dir, self._event(ts="2026-10-21 10:00:09"), log=self._log)
+        self.assertEqual(replay["action"], "sell_cancelled")
+        self.assertTrue(replay["terminal_replay"])
+        self.assertEqual(replay["fill_action"], "already_applied")
+        entry = self._book()["open"]["600001"]
+        self.assertEqual(entry["qty"], 600)
+        self.assertEqual(len(entry["partial_exits"]), 1)
+        rec = self._sell()[0]
+        self.assertEqual((rec["status"], rec["filled_qty"]), ("cancelled", 400))
+        state = self._read_json(os.path.join(self.dir, "day_state_%s.json" % _DATE))
+        self.assertEqual(state["morning_cash"]["confirmed_net_proceeds"], 39996.0)
+
+    def test_same_quantity_enriches_cumulative_vwap_fee_without_recounting(self):
+        self._start()
+        fillbackfill.apply_reject(self.dir, self._event(), log=self._log)
+        result = fillbackfill.apply_reject(self.dir, self._event(
+            ts="2026-10-21 10:00:12", price=101.0, fee=8.0), log=self._log)
+        self.assertTrue(result["terminal_replay"])
+        entry = self._book()["open"]["600001"]
+        self.assertEqual(entry["qty"], 600)
+        self.assertEqual(len(entry["partial_exits"]), 1)
+        rec = self._sell()[0]
+        self.assertEqual(rec["status"], "cancelled")
+        self.assertEqual(rec["filled_price"], 101.0)
+        self.assertEqual(rec["fee_actual"], 8.0)
+        state = self._read_json(os.path.join(self.dir, "day_state_%s.json" % _DATE))
+        # 最新累计值覆盖，绝不是 400×100−4 再叠加 400×101−8。
+        self.assertEqual(state["morning_cash"]["confirmed_net_proceeds"], 40392.0)
+        terminal_rows = [r for r in self._journal() if r.get("event", {}).get("status") == 5]
+        self.assertEqual(terminal_rows[-1]["event"]["filled_qty"], 400)
+        self.assertEqual(terminal_rows[-1]["event"]["filled_vwap"], 101.0)
+        self.assertEqual(terminal_rows[-1]["event"]["fee"], 8.0)
+
+    def test_submitted_zero_to_full_terminal_persists_closed_book(self):
+        """终态首次就携带全成：语义守卫不得让已更新的内存账本丢失。"""
+        self._start(records=[self._sell_rec(filled=0)], book_qty=1000)
+        fillbackfill.apply_reject(self.dir, self._event(
+            filled=1000, price=100.0, fee=10.0), log=self._log)
+        book = self._book()
+        self.assertNotIn("600001", book["open"])
+        self.assertEqual(book["closed"]["600001"]["exit_qty"], 1000)
+
+    def test_prior_partial_to_full_terminal_persists_only_remaining_delta(self):
+        """真实部分成交后终态补齐全成：磁盘只再扣剩余 600，并可靠全平。"""
+        self._start()
+        prior = fillbackfill.apply_fill(self.dir, {
+            "time": "2026-10-21 09:59:59", "code": "600001", "side": "SELL",
+            "qty": 400, "fill_vwap": 99.0, "fee": 4.0,
+            "order_id": "OID-S"}, log=self._log)
+        self.assertEqual(prior["action"], "sell_reduced")
+        self.assertEqual(self._book()["open"]["600001"]["qty"], 600)
+        fillbackfill.apply_reject(self.dir, self._event(
+            ts="2026-10-21 10:00:13", filled=1000, price=100.0, fee=10.0),
+            log=self._log)
+        book = self._book()
+        self.assertNotIn("600001", book["open"])
+        self.assertEqual(book["closed"]["600001"]["exit_qty"], 600)
+
+    def _assert_blocked(self, result, reason, qty=1000):
+        self.assertEqual(result["action"], "skipped")
+        self.assertEqual(result["reason"], reason)
+        self.assertEqual(self._book()["open"]["600001"]["qty"], qty)
+        self.assertTrue(any(r.get("reason") == reason for r in self._journal()))
+
+    def test_quantity_regression_and_over_placed_are_blocked_and_journaled(self):
+        self._start(records=[self._sell_rec(status="cancelled", filled=400,
+                                            price=100.0, fee=4.0)], book_qty=600)
+        before = self._sell()
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(ts="2026-10-21 10:01:00", filled=300),
+            log=self._log), "cumulative_quantity_regression", qty=600)
+        self.assertEqual(self._sell(), before)
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(ts="2026-10-21 10:01:01", filled=1100, qty=1200),
+            log=self._log), "cumulative_exceeds_placed", qty=600)
+        self.assertEqual(self._sell(), before)
+
+    def test_real_id_cannot_claim_other_nonempty_or_duplicate_exact_ids(self):
+        self._start(records=[self._sell_rec(order_id="OID-A")])
+        before = self._sell()
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(order_id="OID-B"), log=self._log),
+            "order_id_mismatch")
+        self.assertEqual(self._sell(), before)
+        self._start(records=[self._sell_rec(order_id="OID-A"),
+                             self._sell_rec(order_id="OID-A")])
+        before = self._sell()
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(order_id="OID-A",
+                                  ts="2026-10-21 10:02:00"), log=self._log),
+            "order_id_ambiguous")
+        self.assertEqual(self._sell(), before)
+
+    def test_blank_or_missing_id_with_multiple_candidates_is_blocked(self):
+        self._start(records=[self._sell_rec(order_id=""),
+                             self._sell_rec(order_id="")])
+        before = self._sell()
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(order_id="OID-NEW"), log=self._log),
+            "blank_order_id_ambiguous")
+        self.assertEqual(self._sell(), before)
+        self._start(records=[self._sell_rec(order_id="OID-A"),
+                             self._sell_rec(order_id="OID-B", status="cancelled")])
+        before = self._sell()
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(order_id="", ts="2026-10-21 10:03:00"),
+            log=self._log), "order_id_required_ambiguous")
+        self.assertEqual(self._sell(), before)
+
+    def test_conflicting_terminal_never_replaces_original(self):
+        self._start(records=[self._sell_rec(status="cancelled", filled=400,
+                                            price=100.0, fee=4.0)], book_qty=600)
+        before = self._sell()
+        self._assert_blocked(fillbackfill.apply_reject(
+            self.dir, self._event(status=12, ts="2026-10-21 10:04:00"),
+            log=self._log), "terminal_status_conflict", qty=600)
+        self.assertEqual(self._sell(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

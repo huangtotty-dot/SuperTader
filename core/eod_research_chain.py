@@ -1,0 +1,239 @@
+# -*- coding: utf-8 -*-
+"""EOD 研究数据链：已修复日线 → breadth → composite → 假说 → 可选板块入库。
+
+只由今日行修复成功后的 breadth 完成回调自动触发。freshness 闸失败时停止后续步骤；
+目标日分项缺失保留 NA，绝不拿上一日温度或旧假说结论补齐。板块简图是外部输入，
+未提供 ``recap_file`` 时明确记为 not_requested，不自动改 watchlist。
+
+所有报告写入 ``t_io/validation/eod_research_chain/``；本模块不发委托、不推飞书。
+"""
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT_REL = Path("t_io") / "validation" / "eod_research_chain"
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _read_json(fp: Path):
+    with fp.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def breadth_freshness(as_of: str, root=ROOT) -> dict:
+    """目标日必须与这次 EOD 构建完全对齐；旧序列/未来尾巴都不合格。"""
+    root = Path(root)
+    day = str(as_of or "")[:10]
+    fp = root / "t_io" / "cache" / "breadth_daily.json"
+    out = {"status": "stale", "data_status": "stale", "as_of": day,
+           "path": str(fp), "reasons": []}
+    reasons = out["reasons"]
+    if len(day) != 10:
+        reasons.append("invalid_as_of")
+        return out
+    try:
+        payload = _read_json(fp)
+    except (OSError, ValueError, TypeError) as e:
+        reasons.append(f"cache_unreadable:{type(e).__name__}")
+        return out
+    series = payload.get("series") if isinstance(payload, dict) else None
+    if not isinstance(series, dict):
+        reasons.append("series_missing")
+        return out
+    if int(payload.get("schema") or 0) != 1:
+        reasons.append("schema_mismatch")
+    if str(payload.get("as_of") or "")[:10] != day:
+        reasons.append("as_of_mismatch")
+    if payload.get("includes_as_of") is not True:
+        reasons.append("eod_include_flag_missing")
+    dates = sorted(str(d)[:10] for d in series)
+    end = dates[-1] if dates else None
+    if end != day:
+        reasons.append("series_end_mismatch")
+    row = series.get(day)
+    try:
+        coverage = int(row[3])
+        if coverage < 2000:
+            reasons.append("coverage_below_2000")
+    except (TypeError, ValueError, IndexError):
+        coverage = None
+        reasons.append("target_row_invalid")
+    out.update({"built_at": payload.get("built_at"), "series_end": end,
+                "coverage": coverage, "n_days": len(series)})
+    if not reasons:
+        out.update({"status": "ready", "data_status": "ready"})
+    return out
+
+
+def _composite(as_of: str, root: Path):
+    from scripts.ops import rebuild_composite_temp as rebuild
+    return rebuild.rebuild(as_of=as_of, root=root, backup=False)
+
+
+def _shadow(as_of: str, root: Path):
+    from core import h6_postpeak_shadow as shadow
+    return shadow.create_eod_plans(as_of, root=root)
+
+
+def _hypothesis(as_of: str, root: Path):
+    """先完成 composite，再运行原 MA5 假说臂；控制台证据和结构化结果同时落盘。"""
+    from scripts.experiment import h_hypothesis_daily as H
+    from scripts.ops.rebuild_composite_temp import atomic_json, file_version
+    out_dir = root / "t_io" / "validation" / "hypothesis_daily"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_fp = out_dir / f"h_hypothesis_{as_of}.log"
+    with log_fp.open("w", encoding="utf-8") as log, redirect_stdout(log):
+        result = H.run(as_of, root)
+    if not isinstance(result, dict):
+        raise RuntimeError("h_hypothesis_daily.run 未返回结构化结果")
+    result["generated_at"] = _now()
+    result["provenance"] = {
+        "code": file_version(Path(H.__file__).resolve(), root),
+        "inputs": {
+            "ths_limit": file_version(root / "t_io" / "index_regime" / "e5_ths_cache.json", root),
+            "local_limit": file_version(root / "t_io" / "cache" / "sentiment_local.json", root),
+            "composite_meta": file_version(root / "t_io" / "index_regime" / "composite_temp.meta.json", root),
+        },
+        "as_of_rule": "sent/K线/收益均硬截断到 as_of；forming 排除；缺数保持 NA",
+        "production_signal": False,
+    }
+    result_fp = out_dir / f"h_hypothesis_{as_of}.json"
+    atomic_json(result_fp, result)
+    return {"status": "ready", "as_of": as_of,
+            "target_status": (result.get("sentiment") or {}).get("target_status", "unknown"),
+            "series_end": (result.get("sentiment") or {}).get("series_end"),
+            "result_path": str(result_fp), "log_path": str(log_fp)}
+
+
+def _sector_ingest(as_of: str, root: Path, recap_file: str, apply_board: bool):
+    """显式提供当日简图时才执行既有入库器；默认不改股票标签。"""
+    source = Path(recap_file)
+    raw = _read_json(source)
+    source_date = str((raw or {}).get("date") or "")[:10]
+    if source_date != as_of:
+        raise RuntimeError(f"板块简图日期 {source_date or 'missing'} != {as_of}")
+    script = root / "scripts" / "daily_recap_ingest.py"
+    cmd = [sys.executable, str(script), "--file", str(source)]
+    if apply_board:
+        cmd.append("--apply")
+    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=300)
+    if proc.returncode != 0:
+        raise RuntimeError(f"daily_recap_ingest rc={proc.returncode}: {(proc.stderr or '')[-300:]}")
+    return {"status": "ingested", "date": source_date, "apply_board": bool(apply_board),
+            "source": str(source), "stdout_tail": (proc.stdout or "")[-500:]}
+
+
+def _persist_report(root: Path, report: dict) -> None:
+    from scripts.ops.rebuild_composite_temp import atomic_json
+    out_dir = root / OUT_REL
+    atomic_json(out_dir / f"chain_{report['as_of']}.json", report)
+    atomic_json(out_dir / "latest.json", report)
+
+
+def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
+                      composite_runner=None, hypothesis_runner=None,
+                      recap_file=None, apply_board=False, shadow_runner=None) -> dict:
+    """执行固定顺序链；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。"""
+    root = Path(root)
+    day = str(as_of or "")[:10]
+    report = {"schema": 1, "as_of": day, "started_at": _now(),
+              "status": "running", "steps": [],
+              "sequence": ["eod_cache", "breadth", "composite", "h6_shadow_plan",
+                           "hypothesis", "sector_ingest"]}
+    steps = report["steps"]
+
+    def finish(status):
+        report["status"] = status
+        report["finished_at"] = _now()
+        _persist_report(root, report)
+        return report
+
+    callback_status = str((breadth_result or {}).get("status") or "manual_cache_validation")
+    steps.append({"name": "eod_cache", "status": "succeeded", "at": _now(),
+                  "detail": "breadth 仅可由今日行修复成功钩子包含当日；随后再核验落盘内容"})
+    fresh = breadth_freshness(day, root)
+    steps.append({"name": "breadth", "status": fresh["status"], "at": _now(),
+                  "callback_status": callback_status, "detail": fresh})
+    if callback_status not in ("ready", "manual_cache_validation") or fresh["status"] != "ready":
+        report["error"] = "breadth_not_fresh"
+        return finish("blocked_stale")
+
+    try:
+        comp = (composite_runner or _composite)(day, root)
+        steps.append({"name": "composite", "status": comp.get("status", "ready"), "at": _now(),
+                      "detail": {k: comp.get(k) for k in
+                                 ("as_of", "target_status", "n_rows", "last", "series_sha256",
+                                  "series_path", "meta_path")}})
+    except Exception as e:
+        steps.append({"name": "composite", "status": "failed", "at": _now(),
+                      "error": f"{type(e).__name__}: {str(e)[:500]}"})
+        report["error"] = "composite_failed"
+        return finish("failed")
+
+    # 只读旁路：no_action/异常均不改 composite/hypothesis 的既有最终状态。
+    try:
+        shadow = (shadow_runner or _shadow)(day, root)
+        steps.append({"name": "h6_shadow_plan",
+                      "status": str((shadow or {}).get("status") or "no_action"),
+                      "at": _now(), "detail": shadow})
+    except Exception as e:
+        steps.append({"name": "h6_shadow_plan", "status": "failed", "at": _now(),
+                      "error": f"{type(e).__name__}: {str(e)[:500]}",
+                      "detail": "影子失败仅留痕，继续 hypothesis；不触交易/通知"})
+
+    try:
+        hyp = (hypothesis_runner or _hypothesis)(day, root)
+        steps.append({"name": "hypothesis", "status": hyp.get("status", "ready"), "at": _now(),
+                      "detail": hyp})
+    except Exception as e:
+        steps.append({"name": "hypothesis", "status": "failed", "at": _now(),
+                      "error": f"{type(e).__name__}: {str(e)[:500]}"})
+        report["error"] = "hypothesis_failed"
+        return finish("failed")
+
+    if recap_file:
+        try:
+            sector = _sector_ingest(day, root, recap_file, apply_board)
+            steps.append({"name": "sector_ingest", "status": sector["status"], "at": _now(),
+                          "detail": sector})
+        except Exception as e:
+            steps.append({"name": "sector_ingest", "status": "failed", "at": _now(),
+                          "error": f"{type(e).__name__}: {str(e)[:500]}"})
+            report["error"] = "sector_ingest_failed"
+            return finish("failed")
+    else:
+        steps.append({"name": "sector_ingest", "status": "not_requested", "at": _now(),
+                      "detail": "未提供当日简图；不虚构入库，不改 watchlist"})
+
+    target_states = [comp.get("target_status"), hyp.get("target_status")]
+    has_na = any(v not in ("ready", "not_requested") for v in target_states)
+    report["data_status"] = "partial_na" if has_na else "ready"
+    return finish("partial_na" if has_na else "succeeded")
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--recap-file", default=None, help="可选：当日板块简图 JSON，日期必须一致")
+    ap.add_argument("--apply-board", action="store_true", help="显式允许既有入库器追加板块标签")
+    args = ap.parse_args(argv)
+    report = run_after_breadth(args.date, root=ROOT, recap_file=args.recap_file,
+                               apply_board=args.apply_board)
+    print(json.dumps(report, ensure_ascii=False, indent=1))
+    return 0 if report["status"] in ("succeeded", "partial_na") else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

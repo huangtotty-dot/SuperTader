@@ -443,10 +443,11 @@ def cancel_and_confirm(gateway, pending, poll_rounds=3, poll_sleep=2.0, sleep_fn
 # ════════════════════════ 一轮补单的编排 ════════════════════════
 
 def _read_cash_snapshot(gateway) -> dict:
-    """读取真实可用现金；生产接口显式区分失败，旧测试桩保留 get_cash 兼容。"""
+    """读取真实可用现金；保留账户快照时刻，供逐次恢复检查审计。"""
     reader = getattr(gateway, "get_cash_snapshot", None)
     if not callable(reader):
         reader = getattr(gateway, "get_account_snapshot", None)
+    snapshot_at = None
     if callable(reader):
         raw = reader()
         if not isinstance(raw, dict) or not raw.get("ok"):
@@ -454,13 +455,15 @@ def _read_cash_snapshot(gateway) -> dict:
                 (raw or {}).get("error") if isinstance(raw, dict) else type(raw).__name__))
         value = float(raw.get("available"))
         source = raw.get("source") or "account_snapshot"
+        snapshot_at = raw.get("snapshot_at")
     else:
         # 仅兼容既有 FakeGateway；生产 GmGateway 必须走上面的显式快照路径。
         value = float(gateway.get_cash())
         source = "legacy_get_cash"
     if not math.isfinite(value) or value < 0:
         raise ValueError("invalid_cash_available:%s" % value)
-    return {"available": value, "source": source}
+    return {"available": value, "source": source, "snapshot_at": snapshot_at,
+            "observed_at": time.strftime("%Y-%m-%d %H:%M:%S")}
 
 
 def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
@@ -484,9 +487,9 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
            "cash_budget": 0.0, "placed": [], "skipped": [], "released": [], "note": "",
            "budget_bound_breaches": [],
            "cash_release": {"baseline": None, "expected": 0.0, "required": None,
-                            "orders": [], "poll_attempts": 0, "confirmed": False,
-                            "available": None, "source": None, "read_errors": [],
-                            "error": ""}}
+                            "orders": [], "poll_attempts": 0, "polls": [],
+                            "confirmed": False, "available": None, "source": None,
+                            "read_errors": [], "error": ""}}
 
     # 基线必须在任何撤单之前取得；否则后续高现金可能被误认作本次撤单解冻。
     try:
@@ -601,17 +604,28 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
     cash_free = 0.0
     for attempt in range(1, cash_poll_rounds + 1):
         out["cash_release"]["poll_attempts"] = attempt
+        poll = {"attempt": attempt, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "available": None, "snapshot_at": None, "source": None,
+                "required": required, "confirmed": False, "error": ""}
         try:
             current = _read_cash_snapshot(gateway)
             cash_free = current["available"]
+            poll.update(time=current.get("observed_at") or poll["time"],
+                        available=cash_free, snapshot_at=current.get("snapshot_at"),
+                        source=current.get("source"))
             out["cash_release"]["available"] = cash_free
             out["cash_release"]["source"] = current["source"]
-            if expected <= 0 or cash_free >= required - 0.01:
+            poll["confirmed"] = bool(expected <= 0 or cash_free >= required - 0.01)
+            if poll["confirmed"]:
                 out["cash_release"]["confirmed"] = True
-                break
         except Exception as exc:
+            poll["error"] = "%s:%s" % (type(exc).__name__, exc)
             out["cash_release"]["read_errors"].append(
                 "attempt=%s:%s:%s" % (attempt, type(exc).__name__, exc))
+        finally:
+            out["cash_release"]["polls"].append(poll)
+        if poll["confirmed"]:
+            break
         if attempt < cash_poll_rounds:
             sleep_fn(cash_poll_sleep)
     if not out["cash_release"]["confirmed"]:

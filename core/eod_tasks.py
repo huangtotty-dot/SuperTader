@@ -196,11 +196,30 @@ def _maybe_run_tdx_calibrate(now: datetime) -> None:
 
 
 def _refresh_breadth_after_repair(date_str: str) -> dict:
-    """今日行修复成功后的 breadth EOD 钩子；自身失败不改变修复成功状态。"""
+    """今日行修复成功后的 breadth EOD 钩子，并在真实写盘后串接研究数据链。
+
+    旧实现到“后台已启动”就结束，composite/假说可能整天不跑。完成回调收到失败或
+    陈旧结果时由统一编排器闭锁并落报告，绝不拿旧温度补当日结论。
+    """
     try:
         from core import breadth_daily as _bd
-        launched = _bd.refresh_eod(date_str)
-        return {"status": "queued" if launched else "already_running", "date": date_str}
+
+        def _after_breadth(result):
+            try:
+                from core.eod_research_chain import run_after_breadth
+                report = run_after_breadth(date_str, breadth_result=result)
+                _today_bar_repair_state["research_eod"] = {
+                    "status": report.get("status"), "data_status": report.get("data_status"),
+                    "as_of": date_str, "finished_at": report.get("finished_at")}
+                log.info("EOD 研究数据链完成：%s", _today_bar_repair_state["research_eod"])
+            except Exception as e:
+                _today_bar_repair_state["research_eod"] = {
+                    "status": "failed", "as_of": date_str, "error": str(e)[:300]}
+                log.warning("EOD 研究数据链失败：%s", e)
+
+        launched = _bd.refresh_eod(date_str, on_complete=_after_breadth)
+        return {"status": "queued" if launched else "queued_after_running", "date": date_str,
+                "research_chain": "callback_registered"}
     except Exception as e:
         return {"status": "failed", "date": date_str, "error": str(e)[:200]}
 

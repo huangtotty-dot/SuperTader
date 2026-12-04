@@ -309,6 +309,50 @@ class TestIdempotency(_CaseBase):
                        "side": "HOLD", "qty": 100, "price": 6.5}, log=self._log))
 
 
+class TestMorningOpenCount(_CaseBase):
+    def test_unrelated_buys_do_not_rewrite_decision_open_after(self):
+        """复刻 12-04 的 6/5：决策 5 永不变；两笔无关新买只进入全局当前数。"""
+        open_pos = {}
+        rows = []
+        for i in range(6):
+            code = "60000%d" % (i + 1)
+            rec = {"entry_date": "2026-10-16", "entry_price": 10.0, "qty": 100,
+                   "dev20": -0.05, "days_held": 0, "last_check_date": None}
+            if i > 0:  # 600001 已在决策收尾同步全成，故决策后仅剩 5 只。
+                open_pos[code] = dict(rec)
+            rows.append({"code": code, "side": "SELL", "reason": "pop_sell",
+                         "qty_placed": 100, "price": 10.2,
+                         "status": "filled" if i == 0 else "submitted",
+                         "filled_qty": 100 if i == 0 else 0,
+                         "filled_price": 10.2 if i == 0 else None})
+        result = executor._finish_sell(
+            _DATE, "live", "2026-10-19 10:00:00", rows, open_pos,
+            "sell_side_morning_pop", "morning", self.dir, executor.DEFAULTS)
+        before = result["summary"]
+        self.assertEqual(before["open_before"], 6)
+        self.assertEqual(before["open_after"], 5)
+        self.assertEqual(before["open_after_decision"], 5)
+        self.assertEqual(before["open_confirmed"], 5)
+
+        current = {code: dict(rec) for code, rec in open_pos.items()}
+        for code in ("600007", "600008"):
+            current[code] = {"entry_date": _DATE, "entry_price": 11.0, "qty": 100,
+                             "dev20": -0.04, "days_held": 0, "last_check_date": None}
+        self._set_book({"updated_at": "", "open": current})
+        applied = fillbackfill.apply_fill(
+            self.dir, self._ev("600002", "SELL", 100, 10.2,
+                               "2026-10-19 10:00:07.386568", fee=5.0), log=self._log)
+        self.assertEqual(applied["action"], "sell_closed")
+        after = self._read_json(os.path.join(
+            self.dir, "sells_morning_%s.json" % _DATE))["summary"]
+        self.assertEqual(after["open_after"], 5, "不得被后续全局持仓 6 覆盖")
+        self.assertEqual(after["open_after_decision"], 5)
+        self.assertEqual(after["open_confirmed"], 4, "只数本阶段仍持有的代码")
+        self.assertEqual(after["book_open_current_total"], 6)
+        self.assertEqual(after["open_confirmed_scope"], "stage_sells_union_book_open")
+        self.assertTrue(after["open_confirmed_at"])
+
+
 class TestAutoConfigShadow(_CaseBase):
     """auto 宿主的 config 不导出 log 时，三类回填仍只能使用临时账本。"""
 
@@ -354,7 +398,11 @@ class TestAutoConfigShadow(_CaseBase):
             self.dir, self._ev("600002", "SELL", 200, 19.9,
                                "2026-10-19 14:50:01.000"), log=self._log)
         sells_after = self._read_json(sells_fp)
-        self.assertEqual(sells_after["summary"]["open_after"], 2)
+        self.assertEqual(sells_after["summary"]["open_after"], 3,
+                         "旧文件的决策快照也不得被成交回写")
+        self.assertEqual(sells_after["summary"]["open_confirmed"], 2,
+                         "旧文件无 book_open 时按兼容范围确认当前持仓")
+        self.assertEqual(sells_after["summary"]["book_open_current_total"], 2)
         self.assertEqual(sells_after["summary"]["sells_filled"], 1)
         self.assertEqual(sells_after["sells"][0]["filled_qty"], 200)
 

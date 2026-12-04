@@ -127,6 +127,35 @@ class TestCashReleaseGate(unittest.TestCase):
         self.assertLess(res["cash_budget"], 3147.2036 + 2 * 234746.0)
         self.assertEqual(len(gw.placed), 1)
 
+    def test_poll_history_preserves_each_attempt_snapshot_and_error(self):
+        """逐次留痕：失败、未恢复与确认恢复不能只保留最后一个现金读数。"""
+        gw = StrictGateway([
+            {"ok": True, "available": 1000.0, "source": "mock_gm",
+             "snapshot_at": "2026-12-02 10:08:00"},
+            {"ok": False, "error": "injected_read_failure"},
+            {"ok": True, "available": 11000.0, "source": "mock_gm",
+             "snapshot_at": "2026-12-02 10:08:04"},
+        ])
+        res = run_round(gw)
+        polls = res["cash_release"]["polls"]
+        self.assertEqual(len(polls), 2)
+        self.assertEqual([p["attempt"] for p in polls], [1, 2])
+        self.assertFalse(polls[0]["confirmed"])
+        self.assertIsNone(polls[0]["available"])
+        self.assertIn("injected_read_failure", polls[0]["error"])
+        self.assertTrue(polls[1]["confirmed"])
+        self.assertEqual(polls[1]["available"], 11000.0)
+        self.assertEqual(polls[1]["snapshot_at"], "2026-12-02 10:08:04")
+        self.assertEqual(polls[1]["source"], "mock_gm")
+        for poll in polls:
+            self.assertTrue(poll["time"])
+            self.assertEqual(poll["required"], 11000.0)
+            self.assertEqual(set(poll), {
+                "attempt", "time", "available", "snapshot_at", "source",
+                "required", "confirmed", "error"})
+        self.assertTrue(res["cash_release"]["confirmed"])
+        self.assertEqual(len(res["cash_release"]["read_errors"]), 1)
+
     def test_baseline_failure_means_no_cancel_and_no_buy(self):
         gw = StrictGateway([{"ok": False, "error": "injected_baseline_failure"}])
         res = run_round(gw)

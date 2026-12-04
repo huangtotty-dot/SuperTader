@@ -174,6 +174,80 @@ class TestCache(_OfflineCase):
         self.assertEqual(kicked, [1])
 
 
+class TestBuildCallbacks(_OfflineCase):
+    def _prepare(self, build_result):
+        self.patch(BD, "_state", {"data": None, "ts": 0.0, "running": False})
+        self.patch(BD, "_CACHE_FP", str(self.tmp_path / "breadth_daily.json"))
+        threads = mock.Mock()
+        self.patch(BD, "_threading", threads)
+        builder = self.patch(BD, "build", mock.Mock(return_value=build_result))
+        return threads, builder
+
+    def test_写盘成功后才回调且回调可读新缓存(self):
+        day = "2026-12-04"
+        threads, _ = self._prepare({day: [1200, 1200, 100, 2500]})
+        seen = []
+
+        def done(result):
+            fp = Path(BD._CACHE_FP)
+            seen.append((result, json.loads(fp.read_text(encoding="utf-8"))))
+
+        BD._kick_build(day, include_as_of=True, eod_verified=True, on_complete=done)
+        threads.Thread.call_args.kwargs["target"]()
+        self.assertEqual(len(seen), 1)
+        result, persisted = seen[0]
+        self.assertEqual(result["status"], "ready")
+        self.assertTrue(result["includes_as_of"])
+        self.assertEqual(persisted["as_of"], day)
+        self.assertTrue(persisted["includes_as_of"])
+
+    def test_空序列显式失败且仍通知下游(self):
+        threads, _ = self._prepare({})
+        seen = []
+        BD._kick_build("2026-12-04", include_as_of=True,
+                       eod_verified=True, on_complete=seen.append)
+        threads.Thread.call_args.kwargs["target"]()
+        self.assertEqual(seen[0]["status"], "failed")
+        self.assertEqual(seen[0]["error"], "empty_series")
+        self.assertFalse(Path(BD._CACHE_FP).exists())
+
+    def test_写盘失败显式失败且仍通知下游(self):
+        day = "2026-12-04"
+        threads, _ = self._prepare({day: [1200, 1200, 100, 2500]})
+        self.patch(BD, "_write_disk", lambda d: False)
+        seen = []
+        BD._kick_build(day, include_as_of=True,
+                       eod_verified=True, on_complete=seen.append)
+        threads.Thread.call_args.kwargs["target"]()
+        self.assertEqual(seen[0]["status"], "failed")
+        self.assertEqual(seen[0]["error"], "cache_write_failed")
+
+    def test_普通构建在跑时EOD排队并最终包含当日(self):
+        today = BD.datetime.now().strftime("%Y-%m-%d")
+        threads, builder = self._prepare({})
+        builder.side_effect = lambda **kw: {
+            (today if kw["include_as_of"] else "2026-12-03"): [1200, 1200, 100, 2500]
+        }
+        BD._state["running"] = True       # 模拟 get_cached 已占位的普通 SWR 构建
+        BD._kick_build(today)
+        seen = []
+        self.assertFalse(BD.refresh_eod(today, on_complete=seen.append))
+        self.assertEqual(threads.Thread.call_count, 1)
+
+        threads.Thread.call_args_list[0].kwargs["target"]()
+        self.assertEqual(threads.Thread.call_count, 2)
+        self.assertEqual(seen, [])         # 普通构建完成不能冒充 EOD 回调
+        threads.Thread.call_args_list[1].kwargs["target"]()
+
+        self.assertEqual([c.kwargs["include_as_of"] for c in builder.call_args_list],
+                         [False, True])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["status"], "ready")
+        self.assertTrue(seen[0]["includes_as_of"])
+        self.assertEqual(seen[0]["series_end"], today)
+        self.assertFalse(BD._state["running"])
+
+
 class TestMerge(_OfflineCase):
     def test_合并进情绪行并传完成日锚点(self):
         seen = {}

@@ -7565,9 +7565,11 @@ class Api:
             snaps = None
             try:
                 from core.market_data.quote_bus import get_quotes as _bus_get_quotes
-                # 2026-11-24：8→15s。前端 `HUNTER_QUOTE_TTL_MS=15000` 才再来问一次，
-                # 8s 的 bus 年龄几乎每拍必 miss ⇒ 在本线程同步打网络（慢日志 0.6~2s）。
-                snaps = _bus_get_quotes(want, max_age_sec=15.0)
+                # 2026-12-04 CPU 复盘：15s 与前端 `HUNTER_QUOTE_TTL_MS=15000` **等长**，
+                # 下一拍 bus 年龄必然 ≥15s ⇒ 每拍都 miss、每拍同步打网络（py-spy 抓到
+                # `get_quotes` fetch 占 CPU 峰值）。20s 让隔拍命中，网络/解析减半，
+                # 行情最多陈旧 20s（前端仍 15s 刷新，视觉上只可能晚一拍）。
+                snaps = _bus_get_quotes(want, max_age_sec=20.0)
             except Exception:
                 snaps = None
             if snaps is None:

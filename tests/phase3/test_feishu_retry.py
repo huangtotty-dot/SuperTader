@@ -46,12 +46,28 @@ class TestFeishuRetry(unittest.TestCase):
     def setUp(self):
         # 保证 webhook 可解析（不触网，仅绕过空串短路）
         feishu._WEBHOOK_CACHE = "https://open.feishu.cn/open-apis/bot/v2/hook/test-token"
+        # 所有死信/回执/审计都隔离到临时目录，测试不得写生产留痕。
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dl_path = os.path.join(self._tmp.name, "feishu_deadletter.jsonl")
+        self._path_ps = [
+            mock.patch("feishu._deadletter_path", return_value=self.dl_path),
+            mock.patch("feishu._delivery_log_path",
+                       return_value=os.path.join(self._tmp.name, "delivered.jsonl")),
+            mock.patch("feishu._resend_audit_path",
+                       return_value=os.path.join(self._tmp.name, "resend_audit.jsonl")),
+        ]
+        for p in self._path_ps:
+            p.start()
         # 重试退避 time.sleep 打桩，测试不等真实秒数
         self._sleep_p = mock.patch("feishu.time.sleep")
         self._sleep = self._sleep_p.start()
 
     def tearDown(self):
         self._sleep_p.stop()
+        for p in self._path_ps:
+            p.stop()
+        self._tmp.cleanup()
         feishu._WEBHOOK_CACHE = None
 
     def test_首次成功_不重试(self):
@@ -75,13 +91,19 @@ class TestFeishuRetry(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertEqual(m.call_count, 2)
 
-    def test_持续异常_三次后判负并带出错误(self):
+    def test_持续异常_三次后判负带出错误并落死信(self):
         with mock.patch("feishu.urllib.request.urlopen",
                         side_effect=TimeoutError("timed out")) as m:
-            sent, err = feishu.send_feishu_payload_ex({"msg_type": "text"})
+            sent, err = feishu.send_feishu_payload_ex(
+                {"msg_type": "text"}, message_id="network-exhausted")
         self.assertFalse(sent)
         self.assertIn("TimeoutError", err)
         self.assertEqual(m.call_count, 3)
+        self.assertEqual([c.args[0] for c in self._sleep.call_args_list], [2, 4])
+        with open(self.dl_path, encoding="utf-8") as f:
+            rec = json.loads(f.read().strip())
+        self.assertEqual(rec["message_id"], "network-exhausted")
+        self.assertEqual(rec["attempts"], 3)
 
     def test_业务码非零_不重试(self):
         """飞书返回 code!=0（关键词/限流等确定性错误）重试无意义。"""

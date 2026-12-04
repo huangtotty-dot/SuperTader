@@ -10,6 +10,8 @@
     "intents_exactly_match_fills": true,
     "host_replay_fully_idempotent": true,
     "reject_replay_fully_idempotent": true,
+    "late_terminal_replay_never_double_counts": true,
+    "cross_time_vwap_fee_correction_only_replays_osc": true,
     "rollback_audit_uses_600": true
   },
   "cases": [
@@ -44,8 +46,8 @@
         "message": "委托已撤销 status=5",
         "intent_id": "intent-sell-partial-5-submitted_zero",
         "fee_actual": 7.891234567890123,
-        "fill_confirmed_at": "2026-12-02 16:36:38",
-        "cancel_confirmed_at": "2026-12-02 16:36:38"
+        "fill_confirmed_at": "2026-12-04 22:59:36",
+        "cancel_confirmed_at": "2026-12-04 22:59:36"
       },
       "intent": {
         "intent_id": "intent-sell-partial-5-submitted_zero",
@@ -63,16 +65,79 @@
         "filled_notional": null,
         "qty_remaining": 0,
         "raw_status": null,
-        "updated_at": "2026-12-02 16:36:38",
+        "updated_at": "2026-12-04 22:59:36",
         "message": "委托已撤销 status=5",
-        "created_at": "2026-12-02 16:36:38",
-        "reserved_at": "2026-12-02 16:36:38",
+        "created_at": "2026-12-04 22:59:36",
+        "reserved_at": "2026-12-04 22:59:36",
         "fee_actual": 7.891234567890123
       },
       "host_replay_idempotent": true,
       "reject_replay_action": "skipped",
       "reject_replay_reason": "duplicate_key",
-      "reject_replay_idempotent": true
+      "reject_replay_idempotent": true,
+      "late_reject_action": "sell_cancelled",
+      "late_reject_terminal_replay": true,
+      "late_replay_semantic_idempotent": true,
+      "late_partial_exits": [
+        {
+          "date": "2026-11-03",
+          "qty": 400,
+          "price": 10.123456789012344,
+          "fee": 7.891234567890123,
+          "reason": "pop_sell"
+        }
+      ],
+      "correction_position": {
+        "qty": 600,
+        "available": 600,
+        "t_qty": 600
+      },
+      "correction_osc_qty_after": 600,
+      "correction_sell": {
+        "code": "600001",
+        "symbol": "SHSE.600001",
+        "side": "SELL",
+        "order_id": "sell-partial-5-submitted_zero",
+        "reason": "pop_sell",
+        "price": 10.0,
+        "qty_placed": 1000,
+        "status": "cancelled",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "qty_remaining": 0,
+        "fee_est": 0.0,
+        "message": "委托已撤销 status=5",
+        "intent_id": "intent-sell-partial-5-submitted_zero",
+        "fee_actual": 8.891234567890123,
+        "fill_confirmed_at": "2026-12-04 22:59:36",
+        "cancel_confirmed_at": "2026-12-04 22:59:36",
+        "fill_enriched_at": "2026-12-04 22:59:36"
+      },
+      "correction_intent": {
+        "intent_id": "intent-sell-partial-5-submitted_zero",
+        "date": "2026-11-03",
+        "code": "600001",
+        "side": "SELL",
+        "qty": 1000,
+        "reference_price": 10.0,
+        "execution_limit_price": null,
+        "reserved_notional": null,
+        "status": "cancelled",
+        "order_id": "sell-partial-5-submitted_zero",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "filled_notional": null,
+        "qty_remaining": 0,
+        "raw_status": null,
+        "updated_at": "2026-12-04 22:59:36",
+        "message": "委托已撤销 status=5",
+        "created_at": "2026-12-04 22:59:36",
+        "reserved_at": "2026-12-04 22:59:36",
+        "fee_actual": 8.891234567890123
+      },
+      "correction_partial_exits_unchanged": true,
+      "correction_replay_idempotent": true,
+      "order_terminal_write_count": 1
     },
     {
       "raw_status": 5,
@@ -105,8 +170,8 @@
         "message": "委托已撤销 status=5",
         "intent_id": "intent-sell-partial-5-prior_fill_200",
         "fee_actual": 7.891234567890123,
-        "fill_confirmed_at": "2026-12-02 16:36:38",
-        "cancel_confirmed_at": "2026-12-02 16:36:38"
+        "fill_confirmed_at": "2026-12-04 22:59:36",
+        "cancel_confirmed_at": "2026-12-04 22:59:36"
       },
       "intent": {
         "intent_id": "intent-sell-partial-5-prior_fill_200",
@@ -124,16 +189,86 @@
         "filled_notional": null,
         "qty_remaining": 0,
         "raw_status": null,
-        "updated_at": "2026-12-02 16:36:38",
+        "updated_at": "2026-12-04 22:59:36",
         "message": "委托已撤销 status=5",
-        "created_at": "2026-12-02 16:36:38",
-        "reserved_at": "2026-12-02 16:36:38",
+        "created_at": "2026-12-04 22:59:36",
+        "reserved_at": "2026-12-04 22:59:36",
         "fee_actual": 7.891234567890123
       },
       "host_replay_idempotent": true,
       "reject_replay_action": "skipped",
       "reject_replay_reason": "duplicate_key",
-      "reject_replay_idempotent": true
+      "reject_replay_idempotent": true,
+      "late_reject_action": "sell_cancelled",
+      "late_reject_terminal_replay": true,
+      "late_replay_semantic_idempotent": true,
+      "late_partial_exits": [
+        {
+          "date": "2026-11-03",
+          "qty": 200,
+          "price": 9.987654321098764,
+          "fee": 1.234567890123456,
+          "reason": "pop_sell"
+        },
+        {
+          "date": "2026-11-03",
+          "qty": 200,
+          "price": 10.123456789012344,
+          "fee": 7.891234567890123,
+          "reason": "pop_sell"
+        }
+      ],
+      "correction_position": {
+        "qty": 600,
+        "available": 600,
+        "t_qty": 600
+      },
+      "correction_osc_qty_after": 600,
+      "correction_sell": {
+        "code": "600003",
+        "symbol": "SHSE.600003",
+        "side": "SELL",
+        "order_id": "sell-partial-5-prior_fill_200",
+        "reason": "pop_sell",
+        "price": 10.0,
+        "qty_placed": 1000,
+        "status": "cancelled",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "qty_remaining": 0,
+        "fee_est": 0.0,
+        "message": "委托已撤销 status=5",
+        "intent_id": "intent-sell-partial-5-prior_fill_200",
+        "fee_actual": 8.891234567890123,
+        "fill_confirmed_at": "2026-12-04 22:59:36",
+        "cancel_confirmed_at": "2026-12-04 22:59:36",
+        "fill_enriched_at": "2026-12-04 22:59:36"
+      },
+      "correction_intent": {
+        "intent_id": "intent-sell-partial-5-prior_fill_200",
+        "date": "2026-11-03",
+        "code": "600003",
+        "side": "SELL",
+        "qty": 1000,
+        "reference_price": 10.0,
+        "execution_limit_price": null,
+        "reserved_notional": null,
+        "status": "cancelled",
+        "order_id": "sell-partial-5-prior_fill_200",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "filled_notional": null,
+        "qty_remaining": 0,
+        "raw_status": null,
+        "updated_at": "2026-12-04 22:59:36",
+        "message": "委托已撤销 status=5",
+        "created_at": "2026-12-04 22:59:36",
+        "reserved_at": "2026-12-04 22:59:36",
+        "fee_actual": 8.891234567890123
+      },
+      "correction_partial_exits_unchanged": true,
+      "correction_replay_idempotent": true,
+      "order_terminal_write_count": 1
     },
     {
       "raw_status": 12,
@@ -166,8 +301,8 @@
         "message": "委托已过期 status=12",
         "intent_id": "intent-sell-partial-12-submitted_zero",
         "fee_actual": 7.891234567890123,
-        "fill_confirmed_at": "2026-12-02 16:36:38",
-        "expire_confirmed_at": "2026-12-02 16:36:38"
+        "fill_confirmed_at": "2026-12-04 22:59:37",
+        "expire_confirmed_at": "2026-12-04 22:59:37"
       },
       "intent": {
         "intent_id": "intent-sell-partial-12-submitted_zero",
@@ -185,16 +320,79 @@
         "filled_notional": null,
         "qty_remaining": 0,
         "raw_status": null,
-        "updated_at": "2026-12-02 16:36:38",
+        "updated_at": "2026-12-04 22:59:37",
         "message": "委托已过期 status=12",
-        "created_at": "2026-12-02 16:36:38",
-        "reserved_at": "2026-12-02 16:36:38",
+        "created_at": "2026-12-04 22:59:36",
+        "reserved_at": "2026-12-04 22:59:36",
         "fee_actual": 7.891234567890123
       },
       "host_replay_idempotent": true,
       "reject_replay_action": "skipped",
       "reject_replay_reason": "duplicate_key",
-      "reject_replay_idempotent": true
+      "reject_replay_idempotent": true,
+      "late_reject_action": "sell_expired",
+      "late_reject_terminal_replay": true,
+      "late_replay_semantic_idempotent": true,
+      "late_partial_exits": [
+        {
+          "date": "2026-11-03",
+          "qty": 400,
+          "price": 10.123456789012344,
+          "fee": 7.891234567890123,
+          "reason": "pop_sell"
+        }
+      ],
+      "correction_position": {
+        "qty": 600,
+        "available": 600,
+        "t_qty": 600
+      },
+      "correction_osc_qty_after": 600,
+      "correction_sell": {
+        "code": "600002",
+        "symbol": "SHSE.600002",
+        "side": "SELL",
+        "order_id": "sell-partial-12-submitted_zero",
+        "reason": "pop_sell",
+        "price": 10.0,
+        "qty_placed": 1000,
+        "status": "expired",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "qty_remaining": 0,
+        "fee_est": 0.0,
+        "message": "委托已过期 status=12",
+        "intent_id": "intent-sell-partial-12-submitted_zero",
+        "fee_actual": 8.891234567890123,
+        "fill_confirmed_at": "2026-12-04 22:59:37",
+        "expire_confirmed_at": "2026-12-04 22:59:37",
+        "fill_enriched_at": "2026-12-04 22:59:37"
+      },
+      "correction_intent": {
+        "intent_id": "intent-sell-partial-12-submitted_zero",
+        "date": "2026-11-03",
+        "code": "600002",
+        "side": "SELL",
+        "qty": 1000,
+        "reference_price": 10.0,
+        "execution_limit_price": null,
+        "reserved_notional": null,
+        "status": "expired",
+        "order_id": "sell-partial-12-submitted_zero",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "filled_notional": null,
+        "qty_remaining": 0,
+        "raw_status": null,
+        "updated_at": "2026-12-04 22:59:37",
+        "message": "委托已过期 status=12",
+        "created_at": "2026-12-04 22:59:36",
+        "reserved_at": "2026-12-04 22:59:36",
+        "fee_actual": 8.891234567890123
+      },
+      "correction_partial_exits_unchanged": true,
+      "correction_replay_idempotent": true,
+      "order_terminal_write_count": 1
     },
     {
       "raw_status": 12,
@@ -227,8 +425,8 @@
         "message": "委托已过期 status=12",
         "intent_id": "intent-sell-partial-12-prior_fill_200",
         "fee_actual": 7.891234567890123,
-        "fill_confirmed_at": "2026-12-02 16:36:38",
-        "expire_confirmed_at": "2026-12-02 16:36:38"
+        "fill_confirmed_at": "2026-12-04 22:59:37",
+        "expire_confirmed_at": "2026-12-04 22:59:37"
       },
       "intent": {
         "intent_id": "intent-sell-partial-12-prior_fill_200",
@@ -246,21 +444,93 @@
         "filled_notional": null,
         "qty_remaining": 0,
         "raw_status": null,
-        "updated_at": "2026-12-02 16:36:38",
+        "updated_at": "2026-12-04 22:59:37",
         "message": "委托已过期 status=12",
-        "created_at": "2026-12-02 16:36:38",
-        "reserved_at": "2026-12-02 16:36:38",
+        "created_at": "2026-12-04 22:59:37",
+        "reserved_at": "2026-12-04 22:59:37",
         "fee_actual": 7.891234567890123
       },
       "host_replay_idempotent": true,
       "reject_replay_action": "skipped",
       "reject_replay_reason": "duplicate_key",
-      "reject_replay_idempotent": true
+      "reject_replay_idempotent": true,
+      "late_reject_action": "sell_expired",
+      "late_reject_terminal_replay": true,
+      "late_replay_semantic_idempotent": true,
+      "late_partial_exits": [
+        {
+          "date": "2026-11-03",
+          "qty": 200,
+          "price": 9.987654321098764,
+          "fee": 1.234567890123456,
+          "reason": "pop_sell"
+        },
+        {
+          "date": "2026-11-03",
+          "qty": 200,
+          "price": 10.123456789012344,
+          "fee": 7.891234567890123,
+          "reason": "pop_sell"
+        }
+      ],
+      "correction_position": {
+        "qty": 600,
+        "available": 600,
+        "t_qty": 600
+      },
+      "correction_osc_qty_after": 600,
+      "correction_sell": {
+        "code": "600004",
+        "symbol": "SHSE.600004",
+        "side": "SELL",
+        "order_id": "sell-partial-12-prior_fill_200",
+        "reason": "pop_sell",
+        "price": 10.0,
+        "qty_placed": 1000,
+        "status": "expired",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "qty_remaining": 0,
+        "fee_est": 0.0,
+        "message": "委托已过期 status=12",
+        "intent_id": "intent-sell-partial-12-prior_fill_200",
+        "fee_actual": 8.891234567890123,
+        "fill_confirmed_at": "2026-12-04 22:59:37",
+        "expire_confirmed_at": "2026-12-04 22:59:37",
+        "fill_enriched_at": "2026-12-04 22:59:37"
+      },
+      "correction_intent": {
+        "intent_id": "intent-sell-partial-12-prior_fill_200",
+        "date": "2026-11-03",
+        "code": "600004",
+        "side": "SELL",
+        "qty": 1000,
+        "reference_price": 10.0,
+        "execution_limit_price": null,
+        "reserved_notional": null,
+        "status": "expired",
+        "order_id": "sell-partial-12-prior_fill_200",
+        "filled_qty": 400,
+        "filled_price": 11.123456789012344,
+        "filled_notional": null,
+        "qty_remaining": 0,
+        "raw_status": null,
+        "updated_at": "2026-12-04 22:59:37",
+        "message": "委托已过期 status=12",
+        "created_at": "2026-12-04 22:59:37",
+        "reserved_at": "2026-12-04 22:59:37",
+        "fee_actual": 8.891234567890123
+      },
+      "correction_partial_exits_unchanged": true,
+      "correction_replay_idempotent": true,
+      "order_terminal_write_count": 1
     }
   ],
   "expected": {
     "filled_vwap": 10.123456789012344,
-    "filled_commission": 7.891234567890123
+    "filled_commission": 7.891234567890123,
+    "corrected_filled_vwap": 11.123456789012344,
+    "corrected_filled_commission": 8.891234567890123
   },
   "rollback_audits": [
     {

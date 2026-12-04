@@ -66,6 +66,11 @@ GM.ops_guard = type("_OpsGuard", (), {"bootstrap_logging": lambda *a, **k: None,
 # 审计双写重定向到临时目录
 GM._AUDIT_LOG_PATH = os.path.join(TMP, "backtrace.jsonl")
 GM._AUDIT_MIRROR_PATH = os.path.join(TMP, "auto_backtrace.jsonl")
+# 现金接力会持久化 day_state；必须在首次 init/on_bar 前隔离 OSC 账本，
+# 否则第二次驱动会回读首轮 morning_done/buy_done，既污染生产目录又造成假回归。
+GM._OSC_BOOK_DIR = os.path.join(TMP, "osc_book")
+GM.OSC_RT.book_dir = GM._OSC_BOOK_DIR
+os.makedirs(GM._OSC_BOOK_DIR, exist_ok=True)
 # 别让进程退出时写 risk:strategy_exit
 import atexit                                                          # noqa: E402
 try:
@@ -327,6 +332,30 @@ except Exception as _e:
 # 2026-10-12 踩过：任何在 init 之前 import、且会 `sys.path.insert(0, ROOT)` 的模块都会把它顶掉。
 _mod = sys.modules.get("analysis.index_regime") or sys.modules.get("analysis")
 out["index_regime_from_gm"] = bool(_mod and "_gm" in (getattr(_mod, "__file__", "") or ""))
+
+# 生命周期审计：真实调用 init/on_backtest_finished/atexit 辅助函数；run() 主块本身不启动，
+# 直接调用其同一退出 helper 验证 run_return → atexit 的去重。所有文件仍在临时目录。
+GM._AUDIT_RUN_ID = "offline_callback_exit"
+GM._STRATEGY_EXIT_RUN_ID = ""
+GM.on_backtest_finished(late, {})
+GM._gm_atexit_banner()
+GM._AUDIT_RUN_ID = "offline_run_return"
+GM._STRATEGY_EXIT_RUN_ID = ""
+GM._audit_strategy_exit("run_return")
+GM._gm_atexit_banner()
+GM._audit_close()
+_lifecycle = []
+if os.path.exists(GM._AUDIT_LOG_PATH):
+    with open(GM._AUDIT_LOG_PATH, encoding="utf-8") as _f:
+        for _ln in _f:
+            try:
+                _event = json.loads(_ln)
+            except Exception:
+                continue
+            if _event.get("event") in ("strategy_start", "strategy_exit"):
+                _lifecycle.append(_event)
+out["strategy_start_audits"] = [e for e in _lifecycle if e.get("event") == "strategy_start"]
+out["strategy_exit_audits"] = [e for e in _lifecycle if e.get("event") == "strategy_exit"]
 
 print("RESULT " + json.dumps(out, ensure_ascii=False))
 

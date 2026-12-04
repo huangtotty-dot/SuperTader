@@ -79,6 +79,8 @@ DEFAULTS = {
     "order_poll_sleep_sec": 2.0,
     "cash_release_poll_rounds": 3,     # 撤单后真实可用现金恢复核验（安全时序，不改策略参数）
     "cash_release_poll_sleep_sec": 2.0,
+    "cash_recovery_poll_rounds": 3,    # 早盘卖出回款：只等真实 available，不抬预算
+    "cash_recovery_poll_sleep_sec": 2.0,
     "hold_days": 5,                 # 卖侧：持有满 N 交易日到期平仓（exp6/7 死拿5天 horizon）
     "stop_pct": 0.05,               # 卖侧：深超跌 close 止损线（−5%）
     "stop_deep_dev20": -0.07,       # 卖侧：dev20 < 此值才挂止损（SL5只深，owner 拍板）
@@ -106,7 +108,8 @@ def _latest_sent_ma():
         return _TEMP_CACHE["value"]
     val = None
     try:
-        raw = json.load(open(_TEMP_FP, encoding="utf-8"))
+        with open(_TEMP_FP, encoding="utf-8") as f:
+            raw = json.load(f)
         if raw:
             v = raw[sorted(raw.keys())[-1]].get("sent_ma")
             val = float(v) if v is not None else None
@@ -1027,6 +1030,14 @@ def _finish_sell(date, mode, started, sells_out, open_pos, note, tag, book_dir, 
                    for r in sells_out if r["qty_placed"] > 0)
     horizon_expired = sum(1 for r in sells_out
                           if r.get("reason") == "horizon_expired" and r["qty_placed"] > 0)
+    # open_after 是不可变的阶段决策快照。异步 fill 到达时只更新 open_confirmed，
+    # 不把之后新买/其它阶段的全局持仓数回写进本次 morning/close 决策。
+    # 阶段集合 = 本轮全部卖侧决策代码 ∪ 决策收尾时仍在账本中的代码；后者兼容 no_d1，
+    # 前者保留同步全成后已从 open_pos 删除的代码，因而 open_before 不会少算。
+    decision_codes = sorted({str(r.get("code") or "") for r in sells_out
+                             if r.get("code")} | {str(c) for c in (open_pos or {})})
+    open_after_decision = sum(1 for code in decision_codes if code in open_pos)
+    count_scope = "stage_sells_union_book_open"
     summary = {"sells_planned": len(sells_out),
                "sells_placed": sum(1 for r in sells_out if r["qty_placed"] > 0),
                "sells_filled": sum(1 for r in sells_out if r.get("filled_qty") and r["filled_qty"] > 0),
@@ -1036,7 +1047,14 @@ def _finish_sell(date, mode, started, sells_out, open_pos, note, tag, book_dir, 
                "expired_count": horizon_expired,
                "horizon_expired_count": horizon_expired,
                "pop_count": sum(1 for r in sells_out if r.get("reason") == "pop_sell" and r["qty_placed"] > 0),
-               "open_after": len(open_pos),
+               "open_before": len(decision_codes),
+               "open_after": open_after_decision,
+               "open_after_decision": open_after_decision,
+               "open_after_scope": count_scope,
+               "open_confirmed": open_after_decision,
+               "open_confirmed_at": finished,
+               "open_confirmed_scope": count_scope,
+               "book_open_current_total": len(open_pos),
                "notional_placed": round(notional, 2)}
     fills = {"date": str(date), "mode": mode, "started_at": started, "finished_at": finished,
              "strategy": "oversold_gap_confirm", "note": note,
@@ -1234,30 +1252,65 @@ def _log_decision(log, full: dict, names: dict | None = None,
             n.get('prev_close') or 0, n.get('low') or 0, n.get('close') or 0))
 
 
-def _apply_cash_floor(cash0, cash_floor, log, date):
-    """候选㊱（2026-11-20 施工）先卖后买的现金衔接。
+def _read_available_cash(gateway) -> dict:
+    """读取账户真实 available；失败与真实 0 严格区分，复用撤单链的显式快照契约。"""
+    from . import backfill as _bf
+    return _bf._read_cash_snapshot(gateway)
 
-    事故形态（2026-11-19）：早盘卖单 10:00:07 成交回款 18.4 万，买侧同一秒
-    `get_cash()` 读到的仍是卖前 5,456 元（GM 回款到账有一拍延迟）⇒ gap 第一候选
-    688630「不足一手」漏买、002119 欠配。
-    修法：调用方传入 `cash_floor = 卖前基线现金 + 当日早盘已成交卖出净回款`，
-    买侧取 `max(实时读数, 下限)`——实时读数已含回款时不受影响（防双计），
-    未含时用下限兜底（设计意图「卖钱养买」）。`cash_floor=None` ⇒ 与旧版逐位一致。
+
+def _wait_for_available_cash(gateway, cash_target, cfg, sleep_fn, log, date,
+                             require_target=False):
+    """有界等待真实 available 恢复；目标只作放行依据，绝不加入现金预算。
+
+    有已确认回款目标时必须读到 `available >= target - 0.01`；无目标的普通买侧只读一次。
+    任一读取失败、目标缺失/非法或超时均返回未确认，由调用方写零委托结果。
     """
-    if cash_floor is None:
-        return cash0, None
+    target = None
+    meta = {"cash_target": None, "cash_target_confirmed": False,
+            "cash_available": None, "cash_read_ok": False, "cash_source": None,
+            "cash_poll_attempts": 0, "cash_read_errors": [], "cash_wait_reason": ""}
+    if cash_target is not None:
+        try:
+            target = float(cash_target)
+            if not math.isfinite(target) or target < 0:
+                raise ValueError("invalid_cash_target")
+            meta["cash_target"] = target
+            # 兼容旧审计字段：其含义已改为“从未把下限虚增进预算”。
+            meta["cash_floor"] = target
+            meta["cash_floor_applied"] = False
+        except (TypeError, ValueError, OverflowError):
+            meta["cash_wait_reason"] = "cash_target_invalid"
+            return 0.0, False, meta
+    if require_target and target is None:
+        meta["cash_wait_reason"] = "cash_target_unavailable"
+        return 0.0, False, meta
     try:
-        fl = float(cash_floor)
-    except Exception:
-        _swallow("exec.oversold_gap_confirm.executor._apply_cash_floor")  # 原静默吞点：计数化（P1-6 三批），行为等价
-        return cash0, None
-    meta = {"cash_before_raw": round(cash0, 2), "cash_floor": round(fl, 2),
-            "cash_floor_applied": bool(fl > cash0)}
-    if fl > cash0:
-        log(f"[WS] {date} 买侧现金衔接：实时读数 {cash0:.0f} < 卖前基线+回款下限 {fl:.0f}"
-            f" ⇒ 按下限配额（候选㊱）")
-        return fl, meta
-    return cash0, meta
+        rounds = 1 if target is None else max(1, int(cfg.get("cash_recovery_poll_rounds", 3)))
+        pause = max(0.0, float(cfg.get("cash_recovery_poll_sleep_sec", 2.0)))
+    except (TypeError, ValueError, OverflowError):
+        rounds, pause = 3, 2.0
+    available = 0.0
+    for attempt in range(1, rounds + 1):
+        meta["cash_poll_attempts"] = attempt
+        try:
+            snap = _read_available_cash(gateway)
+            available = float(snap["available"])
+            meta.update(cash_available=available, cash_read_ok=True,
+                        cash_source=snap.get("source"))
+            if target is None or available >= target - 0.01:
+                meta["cash_target_confirmed"] = True
+                return available, True, meta
+        except Exception as exc:
+            meta["cash_read_ok"] = False
+            meta["cash_read_errors"].append(
+                "attempt=%s:%s:%s" % (attempt, type(exc).__name__, str(exc)[:160]))
+        if attempt < rounds:
+            sleep_fn(pause)
+    meta["cash_wait_reason"] = ("cash_read_failed" if meta["cash_read_errors"]
+                                and meta.get("cash_available") is None
+                                else "cash_recovery_timeout")
+    log(f"[WS] {date} ⛔ 真实可用现金恢复未确认，零 BUY: {meta}")
+    return available, False, meta
 
 
 def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
@@ -1266,10 +1319,13 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
                  dry_run: bool = False, sleep_fn=time.sleep, log=print,
                  exclude_codes=None, code_committed=None, names: dict | None = None,
                  prescreen_meta: dict | None = None,
-                 cash_floor: float | None = None) -> dict:
+                 cash_floor: float | None = None, cash_target: float | None = None,
+                 require_cash_target: bool = False, persist_decision: bool = True) -> dict:
     """超跌跳空确认 10:00 买侧执行主流程。返回 fills dict（同时落盘）。
 
     fail-closed：决策核因缺数据/min_pool 不足返回空 picks ⇒ 当日不下单（不抛异常）。
+    `cash_target` 仅是“卖前真实基线+已确认净回款”的恢复目标；预算始终使用等待后
+    重新读取的真实 available。旧 `cash_floor` 参数仅作同义兼容，绝不再抬高现金。
 
     `exclude_codes` / `code_committed`（2026-10-14 买不进替补用）：补单轮调用时，
     把"今日已碰过的票"排除、并按**已占用名义**扣单票额度（详见 `backfill.py`）。
@@ -1282,6 +1338,8 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
     daily_budget = float(cfg["daily_budget"])
     started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     mode = "dry" if dry_run else "live"
+    if cash_target is None and cash_floor is not None:
+        cash_target = cash_floor
 
     _full = evaluate_full(prev_close, ma20, bars, board=board,
                           allowed_boards=allowed_boards, top_n=top_n,
@@ -1297,27 +1355,30 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
     from . import backfill as _bf
     spares = _bf.build_spares(_full.get("signals"), [p["code"] for p in _picks_raw],
                               _excl, bars=bars)
-    # 10:00 判定全貌 + 逐只原因落盘（2026-10-17）。**必须在这里**：`picks` 已过 exclude
-    # 过滤、`spares` 已建好，且位于 no-picks 早返回**之前** ⇒ 两条分支都写。
-    # 纯展示留痕：内部全兜底，写失败绝不影响下单（fail-closed 语义不在这里）。
-    decision_fp = _write_decision(date, mode, started, _full, picks, spares,
-                                  prev_close=prev_close, ma20=ma20, board=board,
-                                  names=names, book_dir=book_dir,
-                                  prescreen_meta=prescreen_meta,
-                                  note=("no_picks" if not picks else ""), log=log)
+    # 接力只复用首次 10:00 决策快照，不改写 decision 的生成时间/市场证据。
+    if persist_decision:
+        _write_decision(date, mode, started, _full, picks, spares,
+                        prev_close=prev_close, ma20=ma20, board=board,
+                        names=names, book_dir=book_dir,
+                        prescreen_meta=prescreen_meta,
+                        note=("no_picks" if not picks else ""), log=log)
     if not picks:
         log(f"[WS] {date} 无超跌跳空确认候选（fail-closed，当日不下单） pool_n={len(prev_close)}")
-        # 2026-10-13 修复：无候选日 cash_before 原先写死 0.0，会被误读成「现金查询失败」
-        # （10-13 实际现金 24.3 万）。改为如实读取——纯报告字段，不影响 fail-closed 语义。
+        # 无 picks 仅如实留痕，不需要为回款目标等待，更不会把目标当现金。
         try:
-            cash0 = float(gateway.get_cash() or 0)
+            cash0 = float(_read_available_cash(gateway)["available"])
         except Exception:
             cash0 = 0.0
-        cash0, _cm = _apply_cash_floor(cash0, cash_floor, log, date)
         return _write_fills(date, mode, started, [], [], cash0, 0.0, cfg, book_dir,
-                            note="no_picks", spares=spares, cash_meta=_cm)
+                            note="no_picks", spares=spares)
 
-    cash0, _cm = _apply_cash_floor(float(gateway.get_cash() or 0), cash_floor, log, date)
+    cash0, _cash_ok, _cm = _wait_for_available_cash(
+        gateway, cash_target, cfg, sleep_fn, log, date,
+        require_target=require_cash_target)
+    if not _cash_ok:
+        _reason = _cm.get("cash_wait_reason") or "cash_recovery_unconfirmed"
+        return _write_fills(date, mode, started, [], picks, cash0, 0.0, cfg, book_dir,
+                            note=_reason, spares=spares, skip_reason=_reason, cash_meta=_cm)
     positions = {code_of(k) or str(k): {"qty": int((v or {}).get("qty") or 0),
                                         "available": int((v or {}).get("available") or 0),
                                         "cost": float((v or {}).get("cost") or 0)}
@@ -1561,7 +1622,7 @@ def _write_fills(date, mode, started, buys_out, picks, cash0, total_placed,
     summary = {**_buys_summary(buys_out),
                "candidates": len(picks), "cash_before": round(cash0, 2)}
     if cash_meta:
-        # 候选㊱：现金下限留痕（cash_before_raw / cash_floor / cash_floor_applied）
+        # 候选㊾：真实现金恢复目标留痕；旧 cash_floor 字段仅为审计兼容，绝不代表预算下限。
         summary.update(cash_meta)
     if skip_reason is not None:
         summary["skip_reason"] = skip_reason

@@ -21,6 +21,18 @@ from framework.services import GmServices  # noqa: E402
 from oversold_gap_confirm import backfill, executor, fillbackfill  # noqa: E402
 
 DATE = "2026-10-30"
+_SENT_MA_READER = None
+
+
+def setUpModule():
+    """本模块全部使用临时账本，温度标签也不得读取生产 t_io。"""
+    global _SENT_MA_READER
+    _SENT_MA_READER = executor._latest_sent_ma
+    executor._latest_sent_ma = lambda: None
+
+
+def tearDownModule():
+    executor._latest_sent_ma = _SENT_MA_READER
 
 
 def _write_json(directory, name, payload):
@@ -310,9 +322,10 @@ class _BudgetGateway:
     def __init__(self):
         self.placed = []
         self.cancelled = []
+        self.cash = 1_000_000.0
 
     def get_cash(self):
-        return 1_000_000.0
+        return self.cash
 
     def get_positions(self):
         return {}
@@ -329,6 +342,8 @@ class _BudgetGateway:
 
     def poll_order(self, order_id, code):
         if code == "600001":
+            # 仅 600001 的 10000 股 × 10 元在撤单终态确认后解冻。
+            self.cash = 1_100_000.0
             return {"order_id": order_id, "status": "cancelled", "raw_status": 5,
                     "filled_qty": 0, "filled_price": None}
         return {"order_id": order_id, "status": "pending_cancel", "raw_status": 6,

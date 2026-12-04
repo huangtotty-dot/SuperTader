@@ -25,14 +25,23 @@
 （内部以**子进程**跑 `gm_main_hook_driver.py`：gm_main 顶部 `from gm.api import *` 必须桩掉，
   桩不进同进程，避免污染其它测试。）
 """
+import datetime as dt
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.stdout.reconfigure(encoding="utf-8")
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_AUTO = os.path.join(_ROOT, "execution", "auto")
+if _AUTO not in sys.path:
+    sys.path.insert(0, _AUTO)
+from oversold_gap_confirm import hooks as OscHooks  # noqa: E402
+
 _DRIVER = os.path.join(_ROOT, "tests", "phase3", "gm_main_hook_driver.py")
 # 2026-10-12 策略归拢后：四个钩子在策略包 `oversold_gap_confirm.hooks` 内（宿主只调
 # `osc.on_bar`）；`_writeback_holdings` 仍是宿主件。
@@ -199,6 +208,36 @@ class TestGmMainOscHooks(unittest.TestCase):
                         "analysis.index_regime 被顶成了仓根副本 ⇒ 生产会 fail-loud 起不来")
 
 
+class TestGmMainStrategyLifecycle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _run_driver()
+
+    def test_init_writes_strategy_start_with_run_id(self):
+        rows = self.r.get("strategy_start_audits") or []
+        self.assertTrue(rows, "每次真实 init 后都应有 strategy_start")
+        for row in rows:
+            self.assertTrue(row.get("_run_id"))
+            self.assertTrue(row.get("time"))
+            self.assertIsInstance(row.get("pid"), int)
+            self.assertIn(row.get("mode"), (1, 2))
+
+    def test_exit_paths_are_explicit_and_deduplicated_per_run(self):
+        rows = self.r.get("strategy_exit_audits") or []
+        by_run = {}
+        for row in rows:
+            by_run.setdefault(row.get("_run_id"), []).append(row)
+        self.assertEqual(set(by_run), {"offline_callback_exit", "offline_run_return"})
+        self.assertEqual(len(by_run["offline_callback_exit"]), 1,
+                         "on_backtest_finished 后再 atexit 不得重复记退出")
+        self.assertEqual(by_run["offline_callback_exit"][0].get("exit_path"),
+                         "on_backtest_finished")
+        self.assertEqual(len(by_run["offline_run_return"]), 1,
+                         "run_return 后再 atexit 不得重复记退出")
+        self.assertEqual(by_run["offline_run_return"][0].get("exit_path"), "run_return")
+        self.assertTrue(all(row.get("time") and row.get("pid") for row in rows))
+
+
 class TestGatewayChainEndToEnd(unittest.TestCase):
     """网关整链（P0/P1，2026-10-12）：真 SERVICES 注入 + 一票一策略硬锁，端到端。"""
 
@@ -292,6 +331,152 @@ class TestSellTerminalPartialRollback(unittest.TestCase):
                 self.assertTrue(row["reject_replay_idempotent"])
                 self.assertEqual(row["reject_replay_action"], "skipped")
                 self.assertEqual(row["reject_replay_reason"], "duplicate_key")
+
+    def test_late_terminal_replay_preserves_600_and_original_terminal(self):
+        self.assertTrue(self.result["checks"]["late_terminal_replay_never_double_counts"])
+        for row in self.result["cases"]:
+            with self.subTest(code=row["code"]):
+                terminal = "cancelled" if row["raw_status"] == 5 else "expired"
+                self.assertEqual(row["osc_qty_after"], 600)
+                self.assertEqual(row["sell"]["status"], terminal)
+                self.assertEqual(row["late_reject_action"], "sell_" + terminal)
+                self.assertTrue(row["late_reject_terminal_replay"])
+                self.assertTrue(row["late_replay_semantic_idempotent"])
+                expected_exits = 2 if row["scenario"] == "prior_fill_200" else 1
+                self.assertEqual(len(row["late_partial_exits"]), expected_exits)
+                self.assertEqual(sum(int(exit["qty"]) for exit in row["late_partial_exits"]), 400)
+
+    def test_cross_time_vwap_fee_correction_replays_only_osc(self):
+        self.assertTrue(self.result["checks"]["cross_time_vwap_fee_correction_only_replays_osc"])
+        expected = self.result["expected"]
+        for row in self.result["cases"]:
+            with self.subTest(code=row["code"]):
+                terminal = "cancelled" if row["raw_status"] == 5 else "expired"
+                sell, intent = row["correction_sell"], row["correction_intent"]
+                self.assertEqual(row["correction_position"],
+                                 {"qty": 600, "available": 600, "t_qty": 600})
+                self.assertEqual(row["correction_osc_qty_after"], 600)
+                self.assertEqual((sell["status"], sell["filled_qty"], sell["qty_remaining"]),
+                                 (terminal, 400, 0))
+                self.assertEqual(sell["filled_price"], expected["corrected_filled_vwap"])
+                self.assertEqual(sell["fee_actual"], expected["corrected_filled_commission"])
+                self.assertEqual(intent["status"], terminal)
+                self.assertEqual(intent["filled_price"], sell["filled_price"])
+                self.assertEqual(intent["fee_actual"], sell["fee_actual"])
+                self.assertTrue(row["correction_partial_exits_unchanged"])
+                self.assertTrue(row["correction_replay_idempotent"])
+                self.assertEqual(row["order_terminal_write_count"], 1)
+                audits = [r for r in self.result["rollback_audits"]
+                          if r.get("code") == row["code"]]
+                self.assertEqual(len(audits), 2, "价费修正不得新增 sell_rollback")
+                self.assertTrue(all(int(r["qty"]) == 600 for r in audits))
+
+
+class _ShadowOrderRuntime:
+    """只供 on_bar 定序测试；无 GM、无网关、无真实通知。"""
+    def __init__(self, book_dir, live=True):
+        self.book_dir = str(book_dir)
+        self.live = live
+        self.logs = []
+        self.risks = []
+
+    def param(self, key, default=None):
+        values = {"osc_enabled": True, "osc_sell_enabled": True,
+                  "osc_preplace_probe_enabled": False}
+        return values.get(key, default)
+
+    def is_live(self, context):
+        return self.live
+
+    def log(self, message):
+        self.logs.append(str(message))
+
+    def risk(self, *args, **kwargs):
+        self.risks.append((args, kwargs))
+
+
+class TestH6ShadowHookOrder(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.book = Path(self.tmp.name) / "osc_book"
+        self.book.mkdir()
+        OscHooks.reset_day("2026-12-04")
+        OscHooks._STATE["prepare"] = True
+        self.now = dt.datetime(2026, 12, 4, 10, 0)
+
+    def tearDown(self):
+        OscHooks.reset_day("2026-12-04")
+        self.tmp.cleanup()
+
+    def test_morning_sell_then_shadow_then_buy_and_shadow_failure_isolated(self):
+        for shadow_fails in (False, True):
+            with self.subTest(shadow_fails=shadow_fails):
+                OscHooks.reset_day("2026-12-04")
+                OscHooks._STATE["prepare"] = True
+                case_book = self.book / ("failed" if shadow_fails else "normal")
+                case_book.mkdir()
+                rt = _ShadowOrderRuntime(case_book)
+                calls = []
+
+                def morning(*args):
+                    calls.append("morning")
+
+                def shadow(*args):
+                    calls.append("shadow")
+                    if shadow_fails:
+                        raise RuntimeError("shadow only failure")
+
+                def buy(*args):
+                    calls.append("buy")
+
+                with mock.patch.object(OscHooks, "try_morning_sell", side_effect=morning), \
+                        mock.patch.object(OscHooks, "run_h6_postpeak_shadow", side_effect=shadow), \
+                        mock.patch.object(OscHooks, "try_buy", side_effect=buy), \
+                        mock.patch.object(OscHooks, "try_cash_relay", return_value=None):
+                    OscHooks.on_bar(rt, object(), self.now, "2026-12-04", dt.time(10, 0))
+                self.assertEqual(calls, ["morning", "shadow", "buy"])
+                self.assertEqual(OscHooks._STATE["morning_cash"]["shadow_status"],
+                                 "completed")
+                if shadow_fails:
+                    self.assertTrue(any("H6影子失败" in line for line in rt.logs))
+                self.assertFalse((case_book / "positions.json").exists())
+
+    def test_backtest_and_morning_pending_never_read_shadow_market_data(self):
+        # 回测：整个 live 分发不进入。
+        rt = _ShadowOrderRuntime(self.book, live=False)
+        with mock.patch.object(OscHooks, "try_buy") as buy, \
+                mock.patch.object(OscHooks, "run_h6_postpeak_shadow") as shadow:
+            OscHooks.on_bar(rt, object(), self.now, "2026-12-04", dt.time(10, 0))
+        buy.assert_not_called()
+        shadow.assert_not_called()
+
+        # live 但早盘卖失败：影子先于买侧返回 morning_pending，不取持仓/行情，买侧不被阻断。
+        OscHooks.reset_day("2026-12-04")
+        OscHooks._STATE["prepare"] = True
+        rt = _ShadowOrderRuntime(self.book, live=True)
+        calls = []
+        with mock.patch.object(OscHooks, "try_morning_sell",
+                               side_effect=RuntimeError("morning failed")), \
+                mock.patch.object(OscHooks, "try_buy", side_effect=lambda *a: calls.append("buy")), \
+                mock.patch.object(OscHooks, "try_cash_relay", return_value=None), \
+                mock.patch("core.h6_postpeak_shadow.pending_action_codes") as pending:
+            OscHooks.on_bar(rt, object(), self.now, "2026-12-04", dt.time(10, 0))
+        self.assertEqual(calls, ["buy"])
+        self.assertEqual(OscHooks._h6_morning_shadow_status(), "pending")
+        pending.assert_not_called()
+        self.assertFalse((self.book / "_h6_shadow_root").exists())
+
+    def test_unknown_and_gaveup_status_are_explicitly_conservative(self):
+        OscHooks._STATE["morning"] = True
+        OscHooks._STATE["morning_cash"] = {"execution_started": True,
+                                           "executor_returned": False}
+        self.assertEqual(OscHooks._h6_morning_shadow_status(), "unknown")
+        OscHooks._STATE["morning_cash"] = {"execution_started": True,
+                                           "executor_returned": True}
+        self.assertEqual(OscHooks._h6_morning_shadow_status(), "unknown",
+                         "executor 已返回但待成交/现金同步缺失仍是 unknown")
+        OscHooks._STATE["morning_cash"] = {"shadow_status": "gaveup"}
+        self.assertEqual(OscHooks._h6_morning_shadow_status(), "gaveup")
 
 
 if __name__ == "__main__":

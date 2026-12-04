@@ -123,14 +123,20 @@ class _AutoBase(unittest.TestCase):
         feishu._WEBHOOK_CACHE = "https://open.feishu.cn/open-apis/bot/v2/hook/test-token"
         self._tmp = tempfile.TemporaryDirectory()
         self.dl_path = os.path.join(self._tmp.name, "logs", "feishu_deadletter.jsonl")
+        self.delivery_path = os.path.join(self._tmp.name, "logs", "feishu_delivered.jsonl")
+        self.audit_path = os.path.join(self._tmp.name, "logs", "feishu_resend_audit.jsonl")
         self._p_sleep = mock.patch("feishu.time.sleep")       # 退避打桩，不等真实秒数
         self.sleep = self._p_sleep.start()
         self._p_dl = mock.patch("feishu._deadletter_path", return_value=self.dl_path)
-        self._p_dl.start()
+        self._p_delivery = mock.patch("feishu._delivery_log_path", return_value=self.delivery_path)
+        self._p_audit = mock.patch("feishu._resend_audit_path", return_value=self.audit_path)
+        for p in (self._p_dl, self._p_delivery, self._p_audit):
+            p.start()
 
     def tearDown(self):
         self._p_sleep.stop()
-        self._p_dl.stop()
+        for p in (self._p_dl, self._p_delivery, self._p_audit):
+            p.stop()
         feishu._WEBHOOK_CACHE = None
         self._tmp.cleanup()
 
