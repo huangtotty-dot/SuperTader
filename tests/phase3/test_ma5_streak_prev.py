@@ -26,6 +26,8 @@ class TestMa5StreakPrev(unittest.TestCase):
         self.assertIn("function ma5PrevHtml", js)
         self.assertIn("ma5_streak_prev", js)
         self.assertIn("ma5PrevBreakHtml", js)
+        self.assertIn("ma5CurBreakHtml", js)
+        self.assertIn("ma5_streak_break", js)
         self.assertIn("ma5_streak_prev_break", js)
         self.assertIn("上一轮", js)
 

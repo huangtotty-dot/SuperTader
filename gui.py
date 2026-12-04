@@ -7610,7 +7610,8 @@ class Api:
         return {"quotes": out, "count": len(out),
                 "ma5_streak": {c: self._ma5_streak(c, date) for c in want},
                 "ma5_streak_prev": {c: self._ma5_streak_prev(c, date) for c in want},
-                "ma5_streak_prev_break": {c: self._ma5_streak_prev_break(c, date) for c in want}}
+                "ma5_streak_prev_break": {c: self._ma5_streak_prev_break(c, date) for c in want},
+                "ma5_streak_break": {c: self._ma5_streak_break(c, date) for c in want}}
 
     def load_order_flow(self, code, force=False, step=10):
         """5 / 10 分钟 K 线的「多单/空单」分布（2026-10-20 owner）。
@@ -8074,10 +8075,12 @@ class Api:
                 s["ma5_streak"] = self._ma5_streak(_base)
                 s["ma5_streak_prev"] = self._ma5_streak_prev(_base)
                 s["ma5_streak_prev_break"] = self._ma5_streak_prev_break(_base)
+                s["ma5_streak_break"] = self._ma5_streak_break(_base)
             except Exception:
                 s["ma5_streak"] = None
                 s["ma5_streak_prev"] = None
                 s["ma5_streak_prev_break"] = None
+                s["ma5_streak_break"] = None
             if isinstance(s.get("ma_reclaim"), dict) and s["ma_reclaim"].get("pending"):
                 out["ma_reclaim_pending"] = True
         if _struct_pending:
@@ -12619,6 +12622,7 @@ class Api:
                 "ma5_streak": self._ma5_streak(c, date),
                 "ma5_streak_prev": self._ma5_streak_prev(c, date),
                 "ma5_streak_prev_break": self._ma5_streak_prev_break(c, date),
+                "ma5_streak_break": self._ma5_streak_break(c, date),
                 # 2026-10-31 owner：「市场风向也要显示周线 MACD 是否翻红」——
                 # 后台 enrich 时顺带算好（零网络、按缓存 mtime 记忆），主线程只读。
                 "wm": _wm_state_of_code(c),
@@ -12891,10 +12895,12 @@ class Api:
                 r["ma5_streak"] = self._ma5_streak(r["code"], date)
                 r["ma5_streak_prev"] = self._ma5_streak_prev(r["code"], date)
                 r["ma5_streak_prev_break"] = self._ma5_streak_prev_break(r["code"], date)
+                r["ma5_streak_break"] = self._ma5_streak_break(r["code"], date)
             except Exception:
                 r["ma5_streak"] = None
                 r["ma5_streak_prev"] = None
                 r["ma5_streak_prev_break"] = None
+                r["ma5_streak_break"] = None
 
     def _pb_struct_hist(self, code, date, compute=False):
         """历史日「仓位结构」：**纯磁盘、零网络**、截到该日（`load_structure(allow_network=False)`）。
@@ -13810,6 +13816,7 @@ class Api:
                 out["ma5_streak"] = {str(c): self._ma5_streak(c, date) for c in codes}
                 out["ma5_streak_prev"] = {str(c): self._ma5_streak_prev(c, date) for c in codes}
                 out["ma5_streak_prev_break"] = {str(c): self._ma5_streak_prev_break(c, date) for c in codes}
+                out["ma5_streak_break"] = {str(c): self._ma5_streak_break(c, date) for c in codes}
             except Exception:
                 _swallow("gui._with_struct")  # 原裸 pass：计数化（P1-6），行为等价
             out["struct"] = {str(c): (_struct.get(str(c)) or {"pending": True}) for c in codes}
@@ -18651,10 +18658,16 @@ class Api:
         return None if info is None else info[1]
 
     @classmethod
-    def _ma5_streak_prev_break(cls, code, date=None):
-        """本轮站上 5 日线之前，**上一轮连续跌破** 5 日线的天数。"""
+    def _ma5_streak_break(cls, code, date=None):
+        """**当前**连续跌破 5 日线的天数（站上时为 0）。"""
         info = cls._ma5_streak_info(code, date)
         return None if info is None else info[2]
+
+    @classmethod
+    def _ma5_streak_prev_break(cls, code, date=None):
+        """**上一轮**连续跌破 5 日线的天数（当前上方轮次之前的破线）。"""
+        info = cls._ma5_streak_info(code, date)
+        return None if info is None else info[3]
 
     @classmethod
     def _ma5_streak_info(cls, code, date=None):
@@ -18709,40 +18722,35 @@ class Api:
             n = len(cl)
             if n < 5:
                 return None
-            streak, i = 0, n - 1
-            while i >= 4:
-                ma5 = sum(cl[i - 4:i + 1]) / 5.0
-                if cl[i] > ma5:
-                    streak += 1
-                    i -= 1
+            # 连续段（above=True/False）：一次切段，当前轮 / 上一轮 / 当前破线 / 上一轮破线
+            runs = []
+            for k in range(4, n):
+                ma5 = sum(cl[k - 4:k + 1]) / 5.0
+                ab = bool(cl[k] > ma5)
+                if runs and runs[-1][0] == ab:
+                    runs[-1][1] += 1
                 else:
-                    break
-            # 上一轮：跳过当前轮结束后的连续跌破日，再数最近一段连续站上日；
-            # 跳过的天数 = 本轮站上前「上一轮破 5 日线」持续天数
-            j = i
-            prev_break = 0
-            while j >= 4:
-                ma5 = sum(cl[j - 4:j + 1]) / 5.0
-                if cl[j] > ma5:
-                    break
-                prev_break += 1
-                j -= 1
-            prev = 0
-            while j >= 4:
-                ma5 = sum(cl[j - 4:j + 1]) / 5.0
-                if cl[j] > ma5:
-                    prev += 1
-                    j -= 1
-                else:
-                    break
+                    runs.append([ab, 1])
+            if not runs:
+                return None
+            streak = runs[-1][1] if runs[-1][0] else 0
+            cur_break = 0 if runs[-1][0] else runs[-1][1]
+            if runs[-1][0]:
+                # 当前站上：上一轮破线 = 最近一段下方；上一轮站上 = 再往前一段上方
+                prev_break = runs[-2][1] if len(runs) >= 2 and not runs[-2][0] else 0
+                prev = runs[-3][1] if len(runs) >= 3 and runs[-3][0] else 0
+            else:
+                # 当前破线：上一轮站上 = 刚结束的一段上方；上一轮破线 = 再往前一段下方
+                prev = runs[-2][1] if len(runs) >= 2 and runs[-2][0] else 0
+                prev_break = runs[-3][1] if len(runs) >= 3 and not runs[-3][0] else 0
             # 2026-12-04 owner：今天**第一天跌破** 5 日线时，上一轮站上天数口径不稳定
             # （刚结束的这轮是否算"上一轮"有歧义）⇒ 不展示，避免误读。
-            if streak == 0 and prev_break == 1:
+            if streak == 0 and cur_break == 1:
                 prev = None
             if len(cls._MA5_STREAK_CACHE) > 8000:
                 cls._MA5_STREAK_CACHE.clear()
-            cls._MA5_STREAK_CACHE[ck] = (streak, prev, prev_break)
-            return (streak, prev, prev_break)
+            cls._MA5_STREAK_CACHE[ck] = (streak, prev, cur_break, prev_break)
+            return (streak, prev, cur_break, prev_break)
         except Exception:
             return None
 
@@ -19051,6 +19059,7 @@ class Api:
                 r["ma5_streak"] = self._ma5_streak(r["code"], date)
                 r["ma5_streak_prev"] = self._ma5_streak_prev(r["code"], date)
                 r["ma5_streak_prev_break"] = self._ma5_streak_prev_break(r["code"], date)
+                r["ma5_streak_break"] = self._ma5_streak_break(r["code"], date)
                 if _v.get("level") == "pending":
                     _pb_m30_pending = True
             if _pb_m30_pending and _codes:
@@ -19065,6 +19074,7 @@ class Api:
                 r["ma5_streak"] = self._ma5_streak(r["code"], date)
                 r["ma5_streak_prev"] = self._ma5_streak_prev(r["code"], date)
                 r["ma5_streak_prev_break"] = self._ma5_streak_prev_break(r["code"], date)
+                r["ma5_streak_break"] = self._ma5_streak_break(r["code"], date)
 
         # 建仓表「仓位结构」列（2026-10-11）：30min/10min 结构参考（止损位/阻力/补仓档/阶段），
         # 供**仓位管理**用。与 30min 判定列同纪律：主线程只读缓存；未热 → 后台预热整池。

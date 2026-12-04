@@ -111,16 +111,19 @@ function ma5StreakHtml(n) {
   return `<span class="ma5-streak${cls}" title="${tip}">${risk ? "⚠" : ""}🔥<b>${d}</b><i>天</i></span>`;
 }
 /* 2026-12-04 owner：本轮站上第 1 天时，显示「上一轮破 5 日线持续了几天」。 */
-function ma5PrevBreakHtml(n, cur) {
+function ma5CurBreakHtml(n) {
   const d = Number(n);
   if (n === null || n === undefined || isNaN(d) || d <= 0) {
-    return '<span class="cell-dim" title="没有可用的连续破 5 日线记录（历史不足）">—</span>';
+    return '<span class="cell-dim" title="当前站在 5 日线上">—</span>';
   }
-  const above = Number(cur) > 0;
-  const tip = above
-    ? "本轮站上 5 日线之前，上一轮连续跌破 5 日线的天数"
-    : "当前已连续跌破 5 日线的天数";
-  return `<span class="ma5-break" title="${tip}">${d}<i>天</i></span>`;
+  return `<span class="ma5-break" title="当前已连续跌破 5 日线的天数">${d}<i>天</i></span>`;
+}
+function ma5PrevBreakHtml(n) {
+  const d = Number(n);
+  if (n === null || n === undefined || isNaN(d) || d <= 0) {
+    return '<span class="cell-dim" title="没有上一轮连续破 5 日线的记录（或历史不足）">—</span>';
+  }
+  return `<span class="ma5-break" title="上一轮连续跌破 5 日线的天数">${d}<i>天</i></span>`;
 }
 /* 2026-12-04 owner：另加「上一轮站上5日线的总天数」——
    当前这轮之前、最近一次连续站上 5 日线的天数；跌破后重新站上会更新。 */
@@ -975,7 +978,8 @@ function beaconRowHtml(s, labels) {
     ${condCellHtml(s.build_conds, labels, s.build_verdict === "insufficient_data", s.build_veto)}
     <td style="text-align:center">${ma5StreakHtml(s.ma5_streak)}</td>
     <td style="text-align:center">${ma5PrevHtml(s.ma5_streak_prev)}</td>
-    <td style="text-align:center">${ma5PrevBreakHtml(s.ma5_streak_prev_break, s.ma5_streak)}</td>
+    <td style="text-align:center">${ma5CurBreakHtml(s.ma5_streak_break)}</td>
+    <td style="text-align:center">${ma5PrevBreakHtml(s.ma5_streak_prev_break)}</td>
     ${structCellHtml(s.structure)}
     ${ma5CellHtml(s.structure)}
   </tr>`;
@@ -1071,7 +1075,8 @@ function renderMarketBeacon(d) {
     <th>股票</th><th class="num" title="总市值（亿元，腾讯实时快照，与「价」同一轮 10s 刷新；悬停看流通市值）。取不到显示 ⏳">市值<br><span style="font-size:9px;opacity:.6">亿</span></th>
     <th>梯队</th><th>判定</th><th class="num">得分</th><th class="num">通过</th>
     <th>日线阶段</th><th title="是否站上 20 日线（观察列，不驱动判定）。⚠️ 得分里的 −70 扣分走的是 5 日线口径，与本列无关 ⇒ 本列不显示 −70">20日线<br><span style="font-size:9px;opacity:.6">观察</span></th><th class="num">价<br><span style="font-size:9px;opacity:.6">涨幅</span></th>
-    <th>技术标签</th><th>时机条件</th><th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破即归零）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th><th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th><th title="站上 5 日线时=本轮站上前上一轮连续破线天数；未站上时=当前已连续破线天数">破线天数<br><span style="font-size:9px;opacity:.6">上轮/当前</span></th><th>仓位结构</th><th>30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
+    <th>技术标签</th><th>时机条件</th><th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破即归零）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th><th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th><th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
+      <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th><th>仓位结构</th><th>30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
   </tr></thead>`;
   // 板块名自带信息：龙头名字直接写在标题行 ⇒ **不展开也能一眼看到"谁在场"**
   // 2026-10-18 owner：「市场风向标使用方格显示」—— 每个板块一张**方格卡**（grid），
@@ -6282,7 +6287,8 @@ function renderAbnormalPool(d) {
       ${maReclaimCellHtml(r.ma_reclaim)}
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起；跌破即归零）。盘中当日那根用实时价">${ma5StreakHtml(r.ma5_streak)}</td>
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5prev" style="text-align:center" title="上一轮连续站上 5 日线的总天数">${ma5PrevHtml(r.ma5_streak_prev)}</td>
-      <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5break" style="text-align:center" title="站上时=上一轮破线天数；未站上时=当前连续破线天数">${ma5PrevBreakHtml(r.ma5_streak_prev_break, r.ma5_streak)}</td>
+      <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5break" style="text-align:center" title="当前已连续跌破 5 日线的天数">${ma5CurBreakHtml(r.ma5_streak_break)}</td>
+      <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5prevbreak" style="text-align:center" title="上一轮连续跌破 5 日线的天数">${ma5PrevBreakHtml(r.ma5_streak_prev_break)}</td>
       ${condCellHtml(r.conditions, labels, r._has_conf === false, null)}
       ${up30CellHtml(r.up30, r.up30_prev, r.build_reason || "")}
       ${bias5CellHtml(r.bias5, r.build_reason || "")}
@@ -6342,11 +6348,11 @@ function renderAbnormalPool(d) {
       const tl = _byTheme.get(t);
       // colspan=18 与 thead 固定 18 列一致；加一列需同步改这里
       return `<tr class="abn-theme-head" data-abndate="${esc(k)}">`
-        + `<td colspan="19"><span class="abn-theme-dot"></span>${esc(t)}<span class="abn-theme-count"> *${tl.length}</span></td></tr>`
+        + `<td colspan="20"><span class="abn-theme-dot"></span>${esc(t)}<span class="abn-theme-count"> *${tl.length}</span></td></tr>`
         + tl.map(r => rowHtml(r, k)).join("");
     }).join("");
     return `<tr class="abn-date-head" data-abndate="${esc(k)}" onclick="toggleAbnDate('${esc(k)}')">`
-      + `<td colspan="19"><span class="abn-caret">▸</span><span class="abn-date-bar"></span>`
+      + `<td colspan="20"><span class="abn-caret">▸</span><span class="abn-date-bar"></span>`
       + (k ? `📅 ${esc(k)}　涨停 ${list.length} 只` : `📅 无涨停日期　${list.length} 只`)
       + `</td></tr>` + _themeBody;
   }).join("");
@@ -6359,7 +6365,8 @@ function renderAbnormalPool(d) {
       <th title="**当日**刚站上 5/10/20/30/60 日线的**时刻**（与「建仓信号扫描」同源同渲染）">均线突破<br><span style="font-size:9px;opacity:.6">当日·时刻</span></th>
       <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破即归零）。🔥 颜色越深=连续越久。盘中当日那根用实时价代入（随 10s 行情刷新）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
-      <th title="站上 5 日线时=本轮站上前上一轮连续破线天数；未站上时=当前已连续破线天数">破线天数<br><span style="font-size:9px;opacity:.6">上轮/当前</span></th>
+      <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
+      <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th>时机条件</th>${UP30_TH}<th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
       <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。实测：正偏 ≥+60% 时 5 日内回撤>10% 的概率翻倍到 22.6%（基线 11.1%），>120% 到 38.2%；负偏只有 ≤−60% 有负收益证据（5日 −4.09%，t=−5.29）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
       <th title="上方 🕘 = **涨停时间**（通达信本地 1 分钟线里**首次触及涨停价**的分钟；封=收盘仍封板）。下方是**手动**记录的涨停原因（一句话，最多 120 字），只展示、不参与任何判定；回车或点别处即保存">涨停原因<br><span style="font-size:9px;opacity:.6">时间 · 手动</span></th>
@@ -6390,6 +6397,7 @@ async function _patchPoolQuotes(rows, sel) {
     const sm = (r && r.ma5_streak) || {};
     const smp = (r && r.ma5_streak_prev) || {};
     const smb = (r && r.ma5_streak_prev_break) || {};
+    const scb = (r && r.ma5_streak_break) || {};
     document.querySelectorAll(`${sel} td[data-abncode]`).forEach(td => {
       const c = td.getAttribute("data-abncode");
       const kind = td.getAttribute("data-kind");
@@ -6403,7 +6411,11 @@ async function _patchPoolQuotes(rows, sel) {
         return;
       }
       if (kind === "ma5break") {
-        if (Object.prototype.hasOwnProperty.call(smb, c)) td.innerHTML = ma5PrevBreakHtml(smb[c], sm[c]);
+        if (Object.prototype.hasOwnProperty.call(scb, c)) td.innerHTML = ma5CurBreakHtml(scb[c]);
+        return;
+      }
+      if (kind === "ma5prevbreak") {
+        if (Object.prototype.hasOwnProperty.call(smb, c)) td.innerHTML = ma5PrevBreakHtml(smb[c]);
         return;
       }
       const q = qm[c];
@@ -6806,7 +6818,8 @@ function renderShelterPool(d) {
       ${maReclaimCellHtml(r.ma_reclaim)}
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起；跌破即归零）。盘中当日那根用实时价">${ma5StreakHtml(r.ma5_streak)}</td>
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5prev" style="text-align:center" title="上一轮连续站上 5 日线的总天数">${ma5PrevHtml(r.ma5_streak_prev)}</td>
-      <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5break" style="text-align:center" title="站上时=上一轮破线天数；未站上时=当前连续破线天数">${ma5PrevBreakHtml(r.ma5_streak_prev_break, r.ma5_streak)}</td>
+      <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5break" style="text-align:center" title="当前已连续跌破 5 日线的天数">${ma5CurBreakHtml(r.ma5_streak_break)}</td>
+      <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5prevbreak" style="text-align:center" title="上一轮连续跌破 5 日线的天数">${ma5PrevBreakHtml(r.ma5_streak_prev_break)}</td>
       ${condCellHtml(r.conditions, labels, r._has_conf === false, null)}
       ${up30CellHtml(r.up30, r.up30_prev, r.build_reason || "")}
       ${bias5CellHtml(r.bias5, r.build_reason || "")}
@@ -6824,7 +6837,8 @@ function renderShelterPool(d) {
       <th title="**当日**刚站上 5/10/20/30/60 日线的**时刻**（与「建仓信号扫描」同源同渲染）">均线突破<br><span style="font-size:9px;opacity:.6">当日·时刻</span></th>
       <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破即归零）。🔥 颜色越深=连续越久。盘中当日那根用实时价代入（随 10s 行情刷新）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
-      <th title="站上 5 日线时=本轮站上前上一轮连续破线天数；未站上时=当前已连续破线天数">破线天数<br><span style="font-size:9px;opacity:.6">上轮/当前</span></th>
+      <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
+      <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th>时机条件</th>${UP30_TH}<th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
       <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。实测：正偏 ≥+60% 时 5 日内回撤>10% 的概率翻倍到 22.6%（基线 11.1%），>120% 到 38.2%；负偏只有 ≤−60% 有负收益证据（5日 −4.09%，t=−5.29）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
       <th></th>
@@ -7061,7 +7075,8 @@ function renderPB(pb) {
     // 后端 `r.ma5_streak` 从这一轮第一次站上 5 日线开始连续计数，跌破即归零。
     const mvCell = `<td style="text-align:center">${ma5StreakHtml(r.ma5_streak)}</td>`
       + `<td style="text-align:center">${ma5PrevHtml(r.ma5_streak_prev)}</td>`
-      + `<td style="text-align:center">${ma5PrevBreakHtml(r.ma5_streak_prev_break, r.ma5_streak)}</td>`;
+      + `<td style="text-align:center">${ma5CurBreakHtml(r.ma5_streak_break)}</td>`
+      + `<td style="text-align:center">${ma5PrevBreakHtml(r.ma5_streak_prev_break)}</td>`;
     // 仓位结构（2026-10-11）：读后端 `r.structure`（主线程零计算；未热=⏳，10s 轮询自动补）。
     // 渲染与持仓体检/猎手板块**共用** `structCellHtml`（同一真源、同一外观）。
     const stCell = structCellHtml(r.structure);
@@ -7124,7 +7139,8 @@ function renderPB(pb) {
           <th title="时机门控：市场有方向/多头结构/回撤到位（GO→signal，震荡→降频）">时机条件</th>
           <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破 5 日线即归零）。🔥 颜色越深=连续越久。数据=本地日线缓存 + 盘中当日那根用实时价（随 10s 行情刷新）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
           <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
-          <th title="站上 5 日线时=本轮站上前上一轮连续破线天数；未站上时=当前已连续破线天数">破线天数<br><span style="font-size:9px;opacity:.6">上轮/当前</span></th>
+          <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
+      <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
           <th title="仓位结构（30min/10min，供仓位管理参考）：止损=10min 最近已确认摆动低点；阶段=10min 四阶段(①蓄势/②抬升/③派发/④下跌)；30m=30min MA65 中期方向；折价=现价/止损-1（到-4.3%记满）。破位时给出三档下档支撑挂单价与5日成交率估计。⚠️ 是**结构参考、不是买卖信号**——机械按阶段加减仓经实测无正贡献(纯择时-1.4~+2.7pp不显著)，「破前低就清仓」-30pp强有害；唯一有证据的是破位后在下档支撑挂限价补仓(改善成本结构、不提高期望)。悬停看明细">仓位结构</th>
           <th title="30min MA5 状态（**纯展示**）：现价相对 5×30min 均线 站上/跌破，及距上次翻转几根。⚠️ 实测**无前瞻信息量**（状态/跃迁 × 站上/跌破 四口径，同日同bar-of-day对照 |diff|≤0.03pp、|t|≤2.4）⇒ 仅供参考，不参与任何判定。朴素对照的 −0.343pp(t=−25.5) 是日内时段伪影">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
           ${UP30_TH}
@@ -12371,6 +12387,7 @@ const hunterTagsCache = {};
 const hunterStreakCache = {};
 const hunterStreakPrevCache = {};
 const hunterStreakBreakCache = {};
+const hunterStreakCurBreakCache = {};
 
 const hunterTagsRetry = {};      // 空结果重试计数（防死循环）
 /* 猎手展开行的**实时**行情缓存（2026-10-12）。
@@ -12438,6 +12455,11 @@ async function loadSectorTags(category) {
     if (Object.keys(streakBreakMap).length) {
       hunterStreakBreakCache[category] = Object.assign(hunterStreakBreakCache[category] || {},
         streakBreakMap);
+    }
+    const streakCurBreakMap = (r && r.ma5_streak_break) || {};
+    if (Object.keys(streakCurBreakMap).length) {
+      hunterStreakCurBreakCache[category] = Object.assign(
+        hunterStreakCurBreakCache[category] || {}, streakCurBreakMap);
     }
     // 2026-10-23（owner：「技术标签更新实在太慢」）：后端改成了**增量交付**（算完一只给一只），
     // 所以这里要「**只要还有缺的码就继续问**」——原来只在"整张 map 为空"时重试 8 次，
@@ -12557,6 +12579,7 @@ let hunterQuoteRetry = 0;
 let hunterStreakLive = {};
 let hunterStreakPrevLive = {};
 let hunterStreakBreakLive = {};
+let hunterStreakCurBreakLive = {};
 async function loadHunterQuotes(force) {
   if (hunterQuoteInflight) return;                 // ② 全局单飞
   const now = Date.now();
@@ -12583,6 +12606,8 @@ async function loadHunterQuotes(force) {
       if (Object.keys(sp).length) hunterStreakPrevLive = sp;
       const sb = (r && r.ma5_streak_prev_break) || {};
       if (Object.keys(sb).length) hunterStreakBreakLive = sb;
+      const scb = (r && r.ma5_streak_break) || {};
+      if (Object.keys(scb).length) hunterStreakCurBreakLive = scb;
       hunterQuoteLast = Date.now();
       hunterQuoteRetry = 0;
     } else if (hunterQuoteRetry < 3) {
@@ -12646,9 +12671,14 @@ function _applyHunterQuotes() {
   });
   el.querySelectorAll(".h-expand-row td.h-ma5break[data-hcode]").forEach(td => {
     const c = td.getAttribute("data-hcode");
+    if (Object.prototype.hasOwnProperty.call(hunterStreakCurBreakLive, c)) {
+      n += _set(td, ma5CurBreakHtml(hunterStreakCurBreakLive[c]));
+    }
+  });
+  el.querySelectorAll(".h-expand-row td.h-ma5prevbreak[data-hcode]").forEach(td => {
+    const c = td.getAttribute("data-hcode");
     if (Object.prototype.hasOwnProperty.call(hunterStreakBreakLive, c)) {
-      const cur = hunterStreakLive[c];
-      n += _set(td, ma5PrevBreakHtml(hunterStreakBreakLive[c], cur));
+      n += _set(td, ma5PrevBreakHtml(hunterStreakBreakLive[c]));
     }
   });
   return n;   // 返回命中/变更格数 ⇒ 诊断能分辨"没拿到值"与"没命中 DOM"
@@ -12723,9 +12753,15 @@ function applySectorTags(tbody, category) {
     }
     const _mbTd = row.querySelector("td.h-ma5break");
     if (_mbTd) {
+      const _cm = hunterStreakCurBreakCache[category] || {};
+      if (code in hunterStreakCurBreakLive) _mbTd.innerHTML = ma5CurBreakHtml(hunterStreakCurBreakLive[code]);
+      else if (_cm[code] !== undefined) _mbTd.innerHTML = ma5CurBreakHtml(_cm[code]);
+    }
+    const _mpbTd = row.querySelector("td.h-ma5prevbreak");
+    if (_mpbTd) {
       const _bm = hunterStreakBreakCache[category] || {};
-      if (code in hunterStreakBreakLive) _mbTd.innerHTML = ma5PrevBreakHtml(hunterStreakBreakLive[code], streakMap[code]);
-      else if (_bm[code] !== undefined) _mbTd.innerHTML = ma5PrevBreakHtml(_bm[code], streakMap[code]);
+      if (code in hunterStreakBreakLive) _mpbTd.innerHTML = ma5PrevBreakHtml(hunterStreakBreakLive[code]);
+      else if (_bm[code] !== undefined) _mpbTd.innerHTML = ma5PrevBreakHtml(_bm[code]);
     }
   });
   // 板块阶段判定（用 trend）
@@ -14112,7 +14148,8 @@ function renderHunter(h) {
         <td class="h-tags">${tagsTxt}</td>
         <td class="num h-ma5streak" data-hcode="${esc(s.code)}" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起）。盘中当日那根用实时价（随 10s 行情刷新）">${ma5StreakHtml((s.code in hunterStreakLive) ? hunterStreakLive[s.code] : (hunterStreakCache[category] || {})[s.code])}</td>
         <td class="num h-ma5prev" data-hcode="${esc(s.code)}" style="text-align:center" title="上一轮连续站上 5 日线的总天数">${ma5PrevHtml((s.code in hunterStreakPrevLive) ? hunterStreakPrevLive[s.code] : ((hunterStreakPrevCache[category] || {})[s.code] ?? s.ma5_streak_prev))}</td>
-        <td class="num h-ma5break" data-hcode="${esc(s.code)}" style="text-align:center" title="站上时=上一轮破线天数；未站上时=当前连续破线天数">${ma5PrevBreakHtml((s.code in hunterStreakBreakLive) ? hunterStreakBreakLive[s.code] : ((hunterStreakBreakCache[category] || {})[s.code] ?? s.ma5_streak_prev_break), (s.code in hunterStreakLive) ? hunterStreakLive[s.code] : (hunterStreakCache[category] || {})[s.code])}</td>
+        <td class="num h-ma5break" data-hcode="${esc(s.code)}" style="text-align:center" title="当前已连续跌破 5 日线的天数">${ma5CurBreakHtml((s.code in hunterStreakCurBreakLive) ? hunterStreakCurBreakLive[s.code] : ((hunterStreakCurBreakCache[category] || {})[s.code] ?? s.ma5_streak_break))}</td>
+        <td class="num h-ma5prevbreak" data-hcode="${esc(s.code)}" style="text-align:center" title="上一轮连续跌破 5 日线的天数">${ma5PrevBreakHtml((s.code in hunterStreakBreakLive) ? hunterStreakBreakLive[s.code] : ((hunterStreakBreakCache[category] || {})[s.code] ?? s.ma5_streak_prev_break))}</td>
                 <td class="num h-up30" style="text-align:center"
             title="${esc(up30Tip((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30, (hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30_prev, s.build_reason || ""))}">${up30InnerHtml((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30, (hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30_prev)}</td>
         <td class="num h-bias5" style="text-align:center"
@@ -14204,13 +14241,13 @@ function renderHunter(h) {
       const _withWhy = _members.filter(m => m[1]).length;
       const _noteId = ("hnote-" + category + "-" + gk).replace(/[^\w一-龥-]/g, "_");
       const _gTip = [_gDesc ? `${gk}：${_gDesc}` : ""].filter(Boolean).join("");
-      const head = `<tr class="h-subgroup-head"><td colspan="17">
+      const head = `<tr class="h-subgroup-head"><td colspan="18">
         <span class="h-subgroup-name"${_gTip ? ` title="${esc(_gTip)}" style="cursor:help"` : ""}>📂 ${esc(gk)}</span>
         <span class="cell-dim" style="font-size:10px">${gs.length}只 · ${gScoreTxt}${gUp ? ` · 涨停${gUp}` : ""}</span>
         ${_gDesc ? `<span class="h-subgroup-desc" title="${esc(_gTip)}">${esc(_gDesc)}</span>` : ""}
         ${(_whyAll.length || _gDesc) ? `<button class="mini-btn h-note-btn" onclick="hunterToggleNote('${_noteId}', this)">▸ 说明 · 个股理由</button>` : ""}
       </td></tr>
-      ${(_whyAll.length || _gDesc) ? `<tr class="h-subgroup-note" id="${_noteId}" style="display:none"><td colspan="17">
+      ${(_whyAll.length || _gDesc) ? `<tr class="h-subgroup-note" id="${_noteId}" style="display:none"><td colspan="18">
         <div class="h-note-desc">${esc(_gDesc || "（该细分概念暂无解释）")}</div>
         <div class="h-note-hint cell-dim">本组 ${gs.length} 只，其中 ${_withWhy} 只有入选理由；再点一次按钮收起</div>
         <ul class="h-note-list">${_members.slice(0, 80).map(([n, r, v]) =>
@@ -14433,7 +14470,8 @@ function renderHunter(h) {
             <th>技术标签</th>
             <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破即归零）。🔥 颜色越深=连续越久。盘中当日那根用实时价代入（随 10s 行情刷新）">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
-      <th title="站上 5 日线时=本轮站上前上一轮连续破线天数；未站上时=当前已连续破线天数">破线天数<br><span style="font-size:9px;opacity:.6">上轮/当前</span></th>
+      <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
+      <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
                                     ${UP30_TH}
             <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
             <th title="(现价 − 365 日均线) / 365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。原来这列是「理由」，已挪到本格 tooltip">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
@@ -14681,9 +14719,6 @@ function renderOB(ob) {
       <td>${focusStarHtml(s.code)}${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span> ${vCell}</td>
       <td style="text-align:center">${poolBadge}</td>
       <td class="num" data-obmkt="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）"><span class="cell-dim">—</span></td>
-      <td class="num" title="综合得分（与建仓信号扫描同源：build_decision）">${_score == null
-        ? '<span class="cell-dim">—</span>' : `<b>${_score}</b>`}</td>
-      <td class="num ${metCls}"><b>${isNoData ? "—" : metCount + "/3"}</b></td>
       ${dayStageCellHtml(s.structure)}
       ${ma20FlagCellHtml(s.above_ma20,
         "日线不足 20 根或未预热 —— 显示 — 而不当作「未站上」",
@@ -14695,14 +14730,14 @@ function renderOB(ob) {
       ${condCellHtml(conds, _condLabels, isNoData, (sc.timing || {}).veto)}
       <td style="text-align:center">${ma5StreakHtml(s.ma5_streak)}</td>
       <td style="text-align:center">${ma5PrevHtml(s.ma5_streak_prev)}</td>
-      <td style="text-align:center">${ma5PrevBreakHtml(s.ma5_streak_prev_break, s.ma5_streak)}</td>
+      <td style="text-align:center">${ma5CurBreakHtml(s.ma5_streak_break)}</td>
+    <td style="text-align:center">${ma5PrevBreakHtml(s.ma5_streak_prev_break)}</td>
       ${structCellHtml(s.structure)}
       ${ma5CellHtml(s.structure)}
       ${up30CellHtml(s.up30, s.up30_prev, vd.reason || "")}
       ${chg5CellHtml(s.chg5, vd.reason || "")}
       ${bias5CellHtml(s.bias5, vd.reason || "")}
       ${dev365CellHtml(s.dev365, vd.reason || "")}
-      <td title="30min 三层状态机趋势${s.trend_src === 'daily' ? '（30min不可用，已回退日线）' : ''}">${trendTxt}${trendSrc}</td>
     </tr>`;
   }).join("");
   el.innerHTML = `
@@ -14718,8 +14753,6 @@ function renderOB(ob) {
         <th>股票</th>
         <th title="P3-2 池分管：人工=manual侧 / 自动=auto侧">池</th>
         <th class="num" title="总市值（亿元，腾讯实时快照；悬停看流通市值）。与「价」同一轮 10s 刷新；取不到显示 —">市值<br><span style="font-size:9px;opacity:.6">亿</span></th>
-        <th class="num" title="综合得分（与建仓信号扫描同源：build_decision）">得分</th>
-        <th class="num" title="通过 X/3（t_regime + t_trend + t_drawdown，与建仓信号扫描同口径）">通过</th>
         <th title="日线三态（描述状态，紧挨得分/通过便于对照）：多头=MA60 近20个交易日上涨>3%；空头=MA60 近20日下跌>3%；震荡=其余（60日线走平）。仅作状态描述，不是买卖信号">日线阶段</th>
         <th title="是否站上 20 日线（观察列，不驱动判定）。口径与「建仓信号扫描」/「选股猎手」同款：收盘价 > 20 日简单均线">20日线<br><span style="font-size:9px;opacity:.6">观察</span></th>
         <th class="num" title="实时价 + 实时涨幅（随行情每 10s 刷新）。取不到显示 — 而不是 0.00%">价<br><span style="font-size:9px;opacity:.6">涨幅</span></th>
@@ -14729,14 +14762,14 @@ function renderOB(ob) {
         <th title="时机门控（与建仓信号扫描同源）：市场有方向/多头结构/回撤到位">时机条件</th>
         <th title="连续站上 5 日线的天数（从第一次站上那天算起；跌破 5 日线即归零）。🔥 颜色越深=连续越久">站上5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
         <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
-      <th title="站上 5 日线时=本轮站上前上一轮连续破线天数；未站上时=当前已连续破线天数">破线天数<br><span style="font-size:9px;opacity:.6">上轮/当前</span></th>
+      <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
+      <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
         <th title="仓位结构（30min/10min，与建仓信号扫描**同一真源**，供仓位管理参考）">仓位结构</th>
         <th title="30min MA5 状态（**纯展示**）：站上/跌破 5×30min 均线，及距上次翻转几根。⚠️ 实测**无前瞻信息量** ⇒ 仅供参考，不参与任何判定">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
         ${UP30_TH}
         ${CHG5_TH}
         <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
         <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
-        <th title="30min 三层状态机趋势（持仓表特有列）">趋势(30m)</th>
       </tr></thead><tbody>${rows}</tbody></table>
       <div class="cell-dim" style="font-size:10px;margin-top:4px">口径(2026-10-09)：判定=30min顶部/底背离特征综合（依据 t_io/validation/m30_top 981只×540日离线验证）· 趋势=30min三层状态机 · <b>20日线</b>=收盘价 vs 20 日简单均线（2026-10-14 新增，与建仓表/猎手表同口径；**观察列，不驱动判定**）· 双击行看K线</div>
     </div>`;
