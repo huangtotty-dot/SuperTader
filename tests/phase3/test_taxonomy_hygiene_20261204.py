@@ -64,3 +64,28 @@ class TestTaxonomyHygiene(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestL3Subpage(unittest.TestCase):
+    def test_三级子页与三板块层级(self):
+        from pathlib import Path
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        for k in ("hunter-l3-section", "hunter-l3-title", "三级概念归拢"):
+            self.assertIn(k, js)
+        self.assertIn('<details class="hunter-l3-section" open>', js)
+        for b in ("大消费", "数据要素", "AI应用"):
+            self.assertIn(b, js)
+
+
+class TestHierEnrich(unittest.TestCase):
+    def test_旧猎手结果补三级概念(self):
+        res = {"sector_stocks": {"化工": [{"code": "600596", "name": "新安股份"}]}}
+        gui.Api()._attach_hier_concepts(res)
+        cs = res["sector_stocks"]["化工"][0]["concepts"]
+        self.assertIn("高分子材料", cs)
+        self.assertIn("高分子材料-有机硅", cs)
+
+    def test_前端化工层级(self):
+        from pathlib import Path
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('"化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"])', js)

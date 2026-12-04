@@ -12298,6 +12298,16 @@ function hunterToggleNote(id, btn) {
   el.style.display = show ? "" : "none";
   if (btn) btn.textContent = (show ? "▾" : "▸") + " 说明 · 个股理由";
 }
+function hunterSubTab(btn, sub) {
+  const root = btn.closest(".h-expand");
+  if (!root) return;
+  root.querySelectorAll(".hunter-subpage").forEach(p => {
+    p.style.display = (p.dataset.sub === sub) ? "" : "none";
+  });
+  root.querySelectorAll(".hunter-subtab").forEach(b => {
+    b.classList.toggle("active", b === btn);
+  });
+}
 function hunterPage(category, dir) {
   if (!window._hunterPage) window._hunterPage = {};
   window._hunterPage[category] = (window._hunterPage[category] || 0) + dir;
@@ -13830,6 +13840,12 @@ function renderHunter(h) {
       "机器人": new Set(["核心零部件-传动", "电机电控与感知", "本体与整机",
                        "智能装备与机床", "结构件与材料"]),
       "煤炭": new Set(["煤炭"]),
+      "化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"]),
+      "医药": new Set(["创新药与生物制药", "中药", "CXO与生命科学上游",
+                     "医疗器械与诊断", "医药商业与服务"]),
+      "大消费": new Set(["食品饮料", "家电", "商贸零售", "服装化妆品"]),
+      "数据要素": new Set(["数据基础设施", "行业数据", "数据运营与确权", "网络可视化监管"]),
+      "AI应用": new Set(["AI内容", "AI企业服务", "AI视觉"]),
     };
     const hierBoardOfCat = cat => {
       if (HIER_L2[cat]) return cat;
@@ -14119,6 +14135,57 @@ function renderHunter(h) {
          ${gStart + 1}-${Math.min(gStart + PAGE, gTotal)}/${gTotal} 子分组（${allStocks.length}只）
          <button class="mini-btn" onclick="hunterPage('${esc(category)}',1)" ${gStart + PAGE >= gTotal ? 'disabled' : ''}>→</button></div>` : "";
 
+    // 2026-12-04 owner：有三级概念就加一个「三级概念」子页（所有板块通用）。
+    const _hwCatX = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
+    const _hierBX = HIER_L2[category] ? category : hierBoardOfCat(category);
+    const _secondOf = c => {
+      if (category === "半导体") {
+        const s2 = semiSecond(c);
+        return (s2 && c !== s2 && c.includes("-")) ? s2 : "";
+      }
+      if (_hwCatX) {
+        const s2 = hwSecond(c);
+        return (s2 && c !== s2 && c.includes("-")) ? s2 : "";
+      }
+      if (_hierBX) {
+        const s2 = hierSecond(_hierBX, c);
+        return (s2 && c !== s2) ? s2 : "";
+      }
+      return "";
+    };
+    const _l3Map = {};
+    for (const s of allStocks) {
+      const seen = new Set();
+      for (const c of (s.concepts || [])) {
+        const l2 = _secondOf(c);
+        if (!l2) continue;
+        const k = l2 + "|" + c;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const e = _l3Map[k] || (_l3Map[k] = { l2, l3: c, codes: new Set(),
+          score: 0, n: 0, build: 0, bn: 0 });
+        e.codes.add(s.code);
+        e.score += Number(s.score || 0); e.n++;
+        if (typeof s.build_score === "number") { e.build += s.build_score; e.bn++; }
+      }
+    }
+    const _l3Rows = Object.values(_l3Map).map(e => ({
+      l2: e.l2, l3: e.l3, count: e.codes.size,
+      avg: e.n ? e.score / e.n : 0, bavg: e.bn ? e.build / e.bn : null,
+    })).sort((a, b) => (b.avg - a.avg) || a.l3.localeCompare(b.l3));
+    const _l3ByL2 = {};
+    for (const x of _l3Rows) (_l3ByL2[x.l2] = _l3ByL2[x.l2] || []).push(x);
+    const _isHier = category === "半导体" || _hwCatX || !!_hierBX;
+    const _l3Html = _l3Rows.length ? `<div class="h-l3-grid">${Object.keys(_l3ByL2).map(l2 => `
+      <div class="h-l3-group">
+        <div class="h-l3-head">${esc(l2)} <span class="cell-dim">${_l3ByL2[l2].length} 个三级</span></div>
+        ${_l3ByL2[l2].map(x => `<div class="h-l3-card" title="${esc(x.l3)}">
+          <b>${esc(x.l3.slice(l2.length + 1) || x.l3)}</b>
+          <span class="cell-dim">${x.count}只 · D均分 ${fmt(x.avg, 1)}`
+            + (x.bavg != null ? ` · 建仓均分 ${fmt(x.bavg, 1)}` : "") + `</span>
+        </div>`).join("")}
+      </div>`).join("")}</div>` : "";
+
     const rank = i + 1;
     const medal = rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : "";
     const scoreVal = r["平均分"] || 0;
@@ -14243,6 +14310,7 @@ function renderHunter(h) {
       </div>
       <div class="hunter-detail${_open ? " open" : ""}">
         <div class="h-expand">
+          <div class="hunter-subpage" data-sub="stocks">
           ${hunterCategoryGuideHtml((h.category_guides || {})[category])}
           <div class="h-legend" title="个股名字后面的小标 = 该股所挂标签与它主营的相关度（2026-10-24 起逐板块人工核）">
             <span class="h-legend-title">标签相关度</span>
@@ -14276,6 +14344,13 @@ function renderHunter(h) {
           ${pageInfo}
           <div class="cell-dim" style="font-size:10px;margin-top:3px">悬停技术标签看解释 · 点击方格收起
             ${hunterTagsCache[category] ? "" : ` · <b class="h-updating-foot warn">⏳ 技术标签更新中（本板块 ${(ss[category]||[]).length} 只，约 30~60 秒）</b>`}</div>
+          </div>
+          ${_isHier ? `<details class="hunter-l3-section" open>
+            <summary class="hunter-l3-title">🧩 三级概念归拢 <span class="cell-dim">${_l3Rows.length} 个</span>
+              <span class="cell-dim" style="font-size:10px;font-weight:400">（点击展开/收起）</span></summary>
+            <div class="cell-dim" style="font-size:11px;margin:2px 0 6px">按三级概念聚合（股票数、概念 D 均分、建仓均分）；同一票可属多个三级。</div>
+            ${_l3Html || '<div class="cell-dim" style="font-size:11px">未识别到三级概念（当前猎手快照可能是旧层级，请重跑一次猎手）</div>'}
+          </details>` : ""}
         </div>
       </div>
     </div>`;

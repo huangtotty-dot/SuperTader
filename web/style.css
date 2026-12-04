@@ -603,6 +603,23 @@ body.mw-winmode #multiWatchWin {
 
 /* 2026-11-29：半导体三级产品标签。放在个股名称下方，不增加表格列；
    低饱和度底色与既有概念说明区分，允许长标签列表自然换行。 */
+.hunter-subtabs { display:flex; gap:6px; margin:4px 0 6px; }
+.hunter-subtab { padding:2px 10px; border-radius:12px; border:1px solid #30363d;
+  background:transparent; color:#8b949e; font-size:11px; cursor:pointer; }
+.hunter-subtab.active { background:rgba(88,166,255,.14); border-color:rgba(88,166,255,.5);
+  color:#8ad4ff; font-weight:600; }
+.hunter-l3-section { margin:8px 0 4px; padding:8px 10px; border:1px solid rgba(88,166,255,.22);
+  border-radius:8px; background:rgba(88,166,255,.04); }
+.hunter-l3-title { font-size:12px; font-weight:600; color:#8ad4ff; margin-bottom:2px;
+  cursor:pointer; user-select:none; }
+.hunter-l3-title::marker { color:#8ad4ff; }
+.h-l3-grid { display:flex; flex-direction:column; gap:8px; }
+.h-l3-group { border:1px solid rgba(48,54,61,.8); border-radius:8px; padding:6px 8px; }
+.h-l3-head { font-size:11px; font-weight:600; color:#e6edf3; margin-bottom:4px; }
+.h-l3-card { display:inline-flex; flex-direction:column; gap:1px; padding:4px 8px; margin:2px;
+  border:1px solid rgba(210,153,34,.28); border-radius:8px; background:rgba(210,153,34,.06);
+  font-size:11px; color:#e6edf3; vertical-align:top; }
+.h-l3-card span { font-size:10px; }
 .hunter-subs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:4px 0 2px; }
 .hunter-sub-chip { display:inline-flex; align-items:center; gap:3px; padding:1px 6px;
   border:1px solid rgba(88,166,255,.28); border-radius:9px; font-size:10px;

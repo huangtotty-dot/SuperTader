@@ -226,6 +226,24 @@ def _daily_summary_rows():
     return val
 
 
+HIER_L2 = {
+    "PCB": {"高多层与服务器板", "HDI与任意层互连", "IC载板", "通用板与FPC",
+            "覆铜板与材料", "PCB设备与化学品", "PCB设计与SMT"},
+    "光通信": {"光模块与CPO", "光芯片与光器件", "光纤光缆", "光连接与配套", "设备与工程"},
+    "液冷": {"冷板式液冷", "浸没式液冷", "CDU与温控", "液冷服务器与整机",
+           "冷却介质与材料"},
+    "机器人": {"核心零部件-传动", "电机电控与感知", "本体与整机",
+            "智能装备与机床", "结构件与材料"},
+    "化工": {"能源化工", "精细化工", "高分子材料", "涂料与电子化学品"},
+    "煤炭": {"煤炭"},
+    "医药": {"创新药与生物制药", "中药", "CXO与生命科学上游",
+           "医疗器械与诊断", "医药商业与服务"},
+    "大消费": {"食品饮料", "家电", "商贸零售", "服装化妆品"},
+    "数据要素": {"数据基础设施", "行业数据", "数据运营与确权", "网络可视化监管"},
+    "AI应用": {"AI内容", "AI企业服务", "AI视觉"},
+}
+
+
 def _top_subs(board, subs):
     """当日该板块排名前三的**二级概念**（按平均分降序）。
 
@@ -239,6 +257,9 @@ def _top_subs(board, subs):
         items = [x for x in items if str(x.get("细分")) != "成分股"]
     if board == "华为产业链":
         items = [x for x in items if str(x.get("细分")) in HW_SECOND_LEVEL]
+    elif board in HIER_L2:
+        # 这些板块的 `细分明细` 同时含 L2/L3；「二级前三」只取 L2，细节留在展开表
+        items = [x for x in items if str(x.get("细分")) in HIER_L2[board]]
     elif board == "半导体":
         agg = {}
         for x in items:
@@ -11439,6 +11460,41 @@ class Api:
                 items[c] = {"pending": True}
         return _clean({"items": items})
 
+    def _attach_hier_concepts(self, result):
+        """2026-12-04：给 PCB/光通信/液冷/机器人/化工/煤炭 的猎手个股补当前 L2/L3 概念。
+
+        猎手结果是按钮跑完后冻结的快照；watchlist 改了层级标签后，旧结果只有旧概念 ⇒
+        三级 chip 不显示。这里在**读**路径按当前 watchlist 过滤该板块 taxonomy 后补一次
+        （每板块 ≤ 全池数量，零网络），不必为标签重跑全池。
+        """
+        try:
+            from core.concept_tags import concepts_of
+            sectors = (result or {}).get("sector_stocks") or {}
+            for cat, rows in sectors.items():
+                _board = cat
+                if _board not in HIER_L2:
+                    # 板块名本身可能就是某个 L2（如「能源化工」）
+                    for b, l2s in HIER_L2.items():
+                        if cat in l2s:
+                            _board = b
+                            break
+                l2s = HIER_L2.get(_board)
+                if not l2s:
+                    continue
+                for s in rows or []:
+                    if not isinstance(s, dict):
+                        continue
+                    cs = []
+                    for x in (concepts_of(s.get("code")) or []):
+                        x = str(x)
+                        if x in l2s or any(x.startswith(y + "-") for y in l2s):
+                            if x not in cs:
+                                cs.append(x)
+                    if cs:
+                        s["concepts"] = cs
+        except Exception:
+            _swallow("gui._attach_hier_concepts")
+
     def _attach_top_subs(self, result):
         """2026-12-03：给猎手汇总行补「当日前三二级概念」。
 
@@ -11499,6 +11555,7 @@ class Api:
         if HUNTER_RUN_STATE.get("date") == date and HUNTER_RUN_STATE.get("result"):
             _r = HUNTER_RUN_STATE["result"]
             self._attach_hw_chain_concepts(_r)
+            self._attach_hier_concepts(_r)
             self._attach_top_subs(_r)
             return _r
         return {"available": False, "running": False, "date": date}

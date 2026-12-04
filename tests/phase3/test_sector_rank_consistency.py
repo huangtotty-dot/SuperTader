@@ -37,8 +37,12 @@ class TestSectorRankConsistency(unittest.TestCase):
         if not fp.exists():
             self.skipTest("无 daily_summary")
         d = json.loads(fp.read_text(encoding="utf-8"))
-        day = sorted(d)[-1]
-        alias = {"超节点": "华为产业链", "冰雪经济": "大消费", "有机硅": "化工"}
+        # 与星轨同一“最后交易日”：daily_summary 可能有今日盘前快照（尚未进指数交易日历）
+        r0 = gui.Api().load_sector_constellation(1)
+        last = max(p["ymd"] for s in (r0.get("sectors") or []) for p in s["points"])
+        day = last
+        alias = {"超节点": "华为产业链", "冰雪经济": "大消费",
+                 "有机硅": "化工", "煤化工": "化工"}
         rows = [(alias.get(str(x.get("板块")), str(x.get("板块"))),
                  float(x.get("平均分") or 0)) for x in d[day] if x.get("板块")]
         # 归并旧名后按平均分排序（与星轨同一口径）
@@ -46,6 +50,6 @@ class TestSectorRankConsistency(unittest.TestCase):
         for n, a in rows:
             best[n] = max(best.get(n, -1e9), a)
         want = [n for n, _ in sorted(best.items(), key=lambda kv: (-kv[1], kv[0]))]
-        r = gui.Api().load_sector_constellation(1)
+        r = r0
         got = [s["name"] for s in sorted(r.get("sectors") or [], key=lambda s: s["last_rank"])]
         self.assertEqual(got, want)
