@@ -1,0 +1,66 @@
+# -*- coding: utf-8 -*-
+"""概念 taxonomy 卫生：泛标签/成分股/机构标签/文案（2026-12-04）。"""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import gui  # noqa: E402
+from stock_hunter.modules.data_loader import WatchlistLoader  # noqa: E402
+
+WL = json.loads((Path(_ROOT) / "stock_hunter" / "watchlist_concept.json")
+                .read_text(encoding="utf-8"))
+
+
+class TestTaxonomyHygiene(unittest.TestCase):
+    def test_成分股不进普通板块前三(self):
+        subs = [{"细分": "成分股", "平均分": 30, "股票数": 10, "涨停数": 2},
+                {"细分": "银行", "平均分": 20, "股票数": 5, "涨停数": 1}]
+        got = gui._top_subs("金融", subs)
+        self.assertEqual([x["name"] for x in got], ["银行"])
+
+    def test_机构标签不生成板块(self):
+        w = WatchlistLoader()
+        self.assertEqual(w._apply_merge("央企"), ("", "央企"))
+        self.assertEqual(w._apply_merge("北交所"), ("", "北交所"))
+
+    def test_机器人泛三级已清理(self):
+        bad = {"本体与整机-本体", "本体与整机-整机", "结构件与材料-结构件",
+               "结构件与材料-材料", "智能装备与机床-智能装备", "电机电控与感知-感知"}
+        for code, info in WL.items():
+            if not isinstance(info, dict):
+                continue
+            for k in range(1, 10):
+                if str(info.get(f"category{k}") or "") != "机器人":
+                    continue
+                for x in str(info.get(f"concept{k}") or "").split("|"):
+                    self.assertNotIn(x.strip(), bad, f"{code} 残留泛三级 {x}")
+
+    def test_明显误判改归主营(self):
+        self.assertEqual(WL["000026"]["category1"], "大消费")
+        self.assertEqual(WL["000700"]["category1"], "汽车")
+        self.assertEqual(WL["600173"]["category1"], "地产")
+
+    def test_新层级概念有文案(self):
+        missing = 0
+        for info in WL.values():
+            if not isinstance(info, dict):
+                continue
+            desc = info.get("concept_desc") or {}
+            for k in range(1, 10):
+                for x in str(info.get(f"concept{k}") or "").split("|"):
+                    x = x.strip()
+                    if not x or x in desc:
+                        continue
+                    if ("-" in x or x.endswith("）")):
+                        missing += 1
+        self.assertLess(missing, 20, f"仍缺概念文案 {missing} 处")
+
+
+if __name__ == "__main__":
+    unittest.main()

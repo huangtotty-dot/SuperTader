@@ -13820,19 +13820,47 @@ function renderHunter(h) {
       if (HW_SECOND_LEVEL.has(s)) return s;
       return HW_PREFIX[s.split("-")[0]] || "";
     };
+    // 2026-12-04：PCB / 光通信 / 液冷 / 机器人 也采用「二级环节-三级产品」taxonomy。
+    const HIER_L2 = {
+      "PCB": new Set(["高多层与服务器板", "HDI与任意层互连", "IC载板", "通用板与FPC",
+                      "覆铜板与材料", "PCB设备与化学品", "PCB设计与SMT"]),
+      "光通信": new Set(["光模块与CPO", "光芯片与光器件", "光纤光缆", "光连接与配套", "设备与工程"]),
+      "液冷": new Set(["冷板式液冷", "浸没式液冷", "CDU与温控", "液冷服务器与整机",
+                      "冷却介质与材料"]),
+      "机器人": new Set(["核心零部件-传动", "电机电控与感知", "本体与整机",
+                       "智能装备与机床", "结构件与材料"]),
+      "煤炭": new Set(["煤炭"]),
+    };
+    const hierBoardOfCat = cat => {
+      if (HIER_L2[cat]) return cat;
+      for (const b of Object.keys(HIER_L2)) if (HIER_L2[b].has(cat)) return b;
+      return "";
+    };
+    const hierSecond = (board, c) => {
+      const set = HIER_L2[board];
+      if (!set) return "";
+      if (set.has(c)) return c;
+      let best = "";
+      for (const l2 of set) if (c.startsWith(l2 + "-") && l2.length > best.length) best = l2;
+      return best;
+    };
     const gkDesc = gk => {
       const k = _keyIn(conceptDescs, gk);
       return k ? conceptDescs[k] : "";
     };
     // category 由 sumRows 的逐板块回调显式传入；此处处于回调外，不能读取其局部变量。
     const gkReasons = (gk, category) => {
+      const _hierB = hierBoardOfCat(category);
       if ((category === "半导体" && SEMI_SECOND_LEVEL.has(gk))
           || ((category === "华为产业链" || HW_SECOND_LEVEL.has(category))
-              && HW_SECOND_LEVEL.has(gk))) {
+              && HW_SECOND_LEVEL.has(gk))
+          || (_hierB && HIER_L2[_hierB].has(gk))) {
         // 二级组不能只取第一个三级概念的理由：聚合同组全部三级，并按行内容去重。
         const rows = [], seen = new Set();
         for (const [concept, items] of Object.entries(conceptReasons)) {
-          const _sec = category === "半导体" ? semiSecond(concept) : hwSecond(concept);
+          const _sec = category === "半导体" ? semiSecond(concept)
+            : (category === "华为产业链" || HW_SECOND_LEVEL.has(category)) ? hwSecond(concept)
+            : hierSecond(_hierB, concept);
           if (_sec !== gk) continue;
           for (const x of (items || [])) {
             if (!x || !x[0] || !x[1]) continue;
@@ -13879,12 +13907,16 @@ function renderHunter(h) {
     for (const s of stocks) {
       if (useIndustryGroups && s.industry_group) { _fl.add(s.industry_group); continue; }
       for (const c of ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"])) {
+        if (c === "成分股" && !useIndustryGroups) continue;
         // 个股 concepts 同时携带其他板块标签；半导体/华为页只认本板块 taxonomy，禁止外来行业组串入。
         if (category === "半导体" && !semiSecond(c)) continue;
         const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
         if (_hwCat && !hwSecond(c)) continue;
+        const _hierB = hierBoardOfCat(category);
+        if (_hierB && !hierSecond(_hierB, c)) continue;
         _fl.add(category === "半导体" ? semiSecond(c)
           : _hwCat ? (HW_SECOND_LEVEL.has(category) ? category : hwSecond(c))
+          : _hierB ? (HIER_L2[_hierB].has(category) ? category : hierSecond(_hierB, c))
           : c.split("-")[0]);
       }
     }
@@ -13927,12 +13959,16 @@ function renderHunter(h) {
         ? "" : ` MA60 20日变化 ${Number(s.build_stage_slope20) > 0 ? "+" : ""}${Number(s.build_stage_slope20).toFixed(2)}%。`;
       // 半导体：二级组头之下，在名称下方列出本组内的三级产品标签；不增加表格列。
       const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
+      const _hierB = hierBoardOfCat(category);
       const _thirdConcepts = category === "半导体"
         ? [...new Set((s.concepts || []).filter(c => semiSecond(c) === gk))]
         : _hwCat
           ? [...new Set((s.concepts || []).filter(c => c !== gk && c.includes("-")
               && hwSecond(c) === (HW_SECOND_LEVEL.has(category) ? category : gk)))]
-          : [];
+          : _hierB
+            ? [...new Set((s.concepts || []).filter(c => c !== gk && c.includes("-")
+                && hierSecond(_hierB, c) === gk))]
+            : [];
       const _thirdHtml = _thirdConcepts.length ? `<div class="h-third-concepts">${_thirdConcepts.map(c => {
         const third = c.split("-").slice(1).join("-");
         const desc = gkDesc(c);
@@ -14001,11 +14037,15 @@ function renderHunter(h) {
       const cons = useIndustry ? [s.industry_group]
         : ((s.concepts && s.concepts.length) ? s.concepts : ["未分类"]);
       for (const c of cons) {
+        if (c === "成分股" && !useIndustryGroups) continue;
         const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
         if (category === "半导体" && !semiSecond(c)) continue;
         if (_hwCat && !hwSecond(c)) continue;
+        const _hierB = hierBoardOfCat(category);
+        if (_hierB && !hierSecond(_hierB, c)) continue;
         const gk = category === "半导体" ? semiSecond(c)
           : _hwCat ? (HW_SECOND_LEVEL.has(category) ? category : hwSecond(c))
+          : _hierB ? (HIER_L2[_hierB].has(category) ? category : hierSecond(_hierB, c))
           : useIndustry ? c : normGk(c);
         (subSeen[gk] = subSeen[gk] || new Set());
         if (subSeen[gk].has(s.code)) continue;

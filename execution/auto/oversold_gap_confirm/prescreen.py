@@ -44,7 +44,7 @@ _WL_FP = os.path.join(_ROOT, "stock_hunter", "watchlist_concept.json")
 _INDUSTRY_MAP_FP = os.environ.get("OSC_INDUSTRY_MAP_FP") or os.path.join(
     _ROOT, "t_io", "rotation", "industry_map.csv")
 
-MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "冰雪经济": "大消费",
+MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费",
           # 2026-10-24 分类改名/合并的兼容别名
           "锂电池": "电池", "算力金属": "有色金属"}
 _BATCH = 800          # daily_many 分片（P1-11，2026-10-26：200→800。契约依据：

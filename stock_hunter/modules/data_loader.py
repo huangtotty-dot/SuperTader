@@ -25,7 +25,9 @@ DEFAULT_CATEGORY_MERGE = {"创新药": "医药", "中药": "医药",
                           "有机硅": "化工",
                           # 2026-12-03 owner：「冰雪产业合入大消费板块」——26 只，主营业
                           # 多为景区/酒店/零售/食品，归入大消费，原分类=冰雪经济作子概念。
-                          "冰雪经济": "大消费"}
+                          "冰雪经济": "大消费",
+                          # 2026-12-04：机构/市场标签不是题材板块 ⇒ 不生成板块行
+                          "北交所": "", "央企": ""}
 
 
 def category_concept_map(df) -> dict:
@@ -175,8 +177,9 @@ class WatchlistLoader(DataLoaderBase):
         原板块名留给下游当「子概念」；未命中 → (原名, "")。
         """
         c = str(cat).strip()
-        parent = self.merge.get(c)
-        return (parent, c) if parent else (c, "")
+        if c in self.merge:
+            return (self.merge[c], c)      # 允许映射到 ""（机构标签不生成板块）
+        return (c, "")
 
 
 def load_config() -> dict:

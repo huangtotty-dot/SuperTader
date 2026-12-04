@@ -61,6 +61,13 @@ class TestSectorCardTopSubs(unittest.TestCase):
         self.assertIn('"冰雪经济": "大消费"', dl)
 
 
+class TestHierBoards(unittest.TestCase):
+    def test_四板块层级渲染(self):
+        for k in ("HIER_L2", '"PCB"', '"光通信"', '"液冷"', '"机器人"', "hierSecond"):
+            self.assertIn(k, JS)
+        self.assertIn("h-third-chip", JS)
+
+
 class TestSingleAccountBars(unittest.TestCase):
     def test_单账户分组key用账户名(self):
         i = JS.index("const groups = acctsAll.length > 1")

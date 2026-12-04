@@ -131,6 +131,15 @@ def save_daily_summary(date_str: str, sectors: list) -> None:
     path = _history_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     before = load_history()
+    # 2026-12-04：写入前按平均分重排名次，避免 daily_summary 的 `排名` 是多写入方旧值
+    # （星轨读时已重算，但外部脚本直接读字段会错）。
+    try:
+        sectors = sorted([dict(x) for x in sectors],
+                         key=lambda r: -(float(r.get("平均分") or 0)))
+        for _i, _r in enumerate(sectors, 1):
+            _r["排名"] = _i
+    except Exception:
+        sectors = list(sectors or [])
     history = dict(before)
     history[date_str] = sectors
 

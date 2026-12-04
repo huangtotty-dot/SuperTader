@@ -22,7 +22,7 @@ BASE = Path(__file__).resolve().parents[1]
 _WL_FP = BASE / "stock_hunter" / "watchlist_concept.json"
 
 # 与 gui._concept_board() / prescreen.MERGES 同步（创新药/中药 归入 医药）
-MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "冰雪经济": "大消费"}
+MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
 # 机构/市场标签，不是题材板块
 NON_BOARD_LABELS = {"北交所", "央企"}
 

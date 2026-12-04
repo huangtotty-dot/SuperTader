@@ -234,6 +234,9 @@ def _top_subs(board, subs):
     · 其余板块：沿用原细分。
     """
     items = [x for x in (subs or []) if isinstance(x, dict) and x.get("细分")]
+    # 指数板块保留「成分股」；普通题材板块把它当噪声剔除
+    if board not in ("同花顺漂亮100", "同花顺中特估100"):
+        items = [x for x in items if str(x.get("细分")) != "成分股"]
     if board == "华为产业链":
         items = [x for x in items if str(x.get("细分")) in HW_SECOND_LEVEL]
     elif board == "半导体":
@@ -272,7 +275,7 @@ def _concept_board() -> dict:
             return _JY_BOARD_CACHE["map"]
     except OSError:
         return _JY_BOARD_CACHE["map"]
-    merges = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "冰雪经济": "大消费"}
+    merges = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
     out = {}
     try:
         d = json.loads(fp.read_text(encoding="utf-8"))
@@ -14545,7 +14548,7 @@ class Api:
             return {"available": False, "error": "该日期之前没有板块排名记录",
                     "dates": [], "sectors": [], "max_rank": 0, "note": ""}
         per = {}
-        _alias = {"超节点": "华为产业链", "冰雪经济": "大消费", "有机硅": "化工"}
+        _alias = {"超节点": "华为产业链", "冰雪经济": "大消费", "有机硅": "化工", "煤化工": "化工"}
         for k in keys:
             # 2026-12-03 owner：卡片排名与星轨不一致——daily_summary 的 `排名` 字段
             # 是多写入方留下的旧值（会出现 1,2,10,27… 的非连续排名），而卡片按
