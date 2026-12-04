@@ -380,3 +380,29 @@
 - [x] 最终自动校验通过：20 个必需章节、19 个证据路径、净值/现金/市值/日收益/α 与千分位文本一致；报告补记 W49 累计净值 +901.300666 元（+0.272940%）。
 - [x] 全程未改策略参数或生产代码、未发单、未真实推送飞书、未 add/commit/push；保留工作区其他并行改动。
 - [ ] owner 三问待回填：今日手动盘实际买卖；是否察觉国机精工未替补与安德利通知缺失；是否有其他 GUI/飞书异常。
+
+
+## Stage 21 — 2026-12-04 每日复盘
+
+### 范围与纪律
+
+- 沿用 Stage 20 纪律，以 `doc/review/复盘清单.md` V3.4 与当前 OSC 单策略为唯一口径；旧 `E:/06_T` 路径、已取消 manual 通道及退场策略不混入。
+- 先完成 A-0 盈亏归因，再验收六阶段、A/B/C、α/β、IC、H1~H7、S0/撤单/E1、OSC-EXIT-HIGH 与 W49 周复盘素材。
+- 今日只复盘，不改选股、预算、pop、止损等生产参数，不发单、不真实推送飞书、不 add/commit/push；保留工作区其他并行改动。
+
+### Stage 21.1 — 主代理采集与独立审计
+
+- 主代理读取今日 fills、sells、decision、prescreen、events、positions、heartbeat、backtrace、pushes、day_state 和指数缓存，先勾稽成交、费用、持仓和账户现金。
+- `OSC执行审计员_1204`（explore，只读）：独立核对四时点、订单—事件—账本一致、S0、撤单/资金恢复、NAV、飞书、KILL_SWITCH、启动/退出和昨日遗留项；未触发场景标 NA。
+- Stage Gate：审计与主代理数字不一致时回原始产物复核，闭环前不进入最终报告。
+
+### Stage 21.2 — 盘后采集
+
+- 顺序运行 `scripts/equity_daily.py --date 2026-12-04`、`t_io/validation/daily_review/daily_review.py --date 2026-12-04`、`t_io/validation/factor_mining/ic_monitor.py --date 2026-12-04`、`scripts/experiment/h_hypothesis_daily.py --date 2026-12-04`、`scripts/experiment/composite_temp_screen_20261125.py`。
+- 保留真实输出；若受控 EOD 缓存盘后补齐，则重跑净值、假说与综合温度，最终报告只采用同一最终时点，不混用首轮缺数结论。
+
+### Stage 21.3 — 归因、报告与校验
+
+- 严格区分日净值、持仓浮动、605198 等已实现完整往返、pop/SL5/到期分类及人工交易；实际卖出记录卖时、卖价、当时可得信息、全天高点、卖后高点和收盘，不以事后高点倒填信号。
+- 完成 H1~H7、IC、manual 简评、候选更新与 owner 三问；写入 `doc/review/dailyReview/20261204/2026-12-04_复盘.md` 前再检查目标路径，避免覆盖并行产物。
+- 自动校验报告日期、净值差、逐票合计、α/β、必需章节和证据路径，并在本计划补完成结果。
