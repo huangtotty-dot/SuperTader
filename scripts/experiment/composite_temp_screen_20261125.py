@@ -2,13 +2,14 @@
 """综合情绪温度 · H1/H2 口径回放（2026-11-25 owner 立项）
 
 背景：owner 指定 H1/H2 假说从「单看涨停/跌停/炸板」升级为「综合情绪温度」——
-    综合温度 = 0.5 × ①涨停/跌停温度(sent_ma) + 0.5 × ②涨跌家数温度(上涨占比5日均)
+    综合温度 = 0.37 × ①涨停/跌停温度 + 0.33 × ②涨跌家数温度 + 0.30 × ③量能温度
+（2026-12-04 起与面板 1:1；分项 3 日均值）
 （口径与 GUI「综合情绪温度」面板 1:1，web/app.js `_renderSentComposite`）。
 
 本脚本：
   1) 重建 sent_ma 序列（复刻 gui 口径，与 h_hypothesis_daily.sent_series 同式）；
-  2) 从 t_io/cache/breadth_daily.json 取涨跌家数 → 上涨占比 → MA5（窗口≥3 出数）；
-  3) 合成综合温度，落盘 t_io/index_regime/composite_temp.json（每日复盘可增量更新）；
+  2) 从 t_io/cache/breadth_daily.json 取涨跌家数 → 上涨占比 → MA3（窗口≥2 出数）；
+  3) 合成综合温度（含 5d/20d 量能），落盘 t_io/index_regime/composite_temp.json；
   4) 在综合温度上回放 H1/H2 全部六个口径（a/b/s × 综合版，记 H1-cX/H2-cX），
      并与原温度口径触发日对照；对每个触发日算沪深300 +5/+10 日前瞻收益作证据。
 """
@@ -54,10 +55,11 @@ def sent_series():
         return out
 
     def ma5(vals):
+        # 2026-12-04：与面板一致，平滑窗口 5→3 日（窗口内至少 2 个有效值）
         out = []
         for j in range(len(vals)):
-            seg = [v for v in vals[max(0, j - 4):j + 1] if v is not None]
-            out.append(round(sum(seg) / len(seg), 4) if len(seg) >= 3 else None)
+            seg = [v for v in vals[max(0, j - 2):j + 1] if v is not None]
+            out.append(round(sum(seg) / len(seg), 4) if len(seg) >= 2 else None)
         return out
 
     pt = roll_pct([r["touch"] for r in rows])
@@ -70,14 +72,14 @@ def sent_series():
     return rows
 
 
-def ma5_of(vals, min_n=3):
+def ma5_of(vals, min_n=2):
     """当日原始 breadth 缺失时，当日 MA/comp 必须为空，不得拿前几日凑合出完整值。"""
     out = []
     for j in range(len(vals)):
         if vals[j] is None:
             out.append(None)
             continue
-        seg = [v for v in vals[max(0, j - 4):j + 1] if v is not None]
+        seg = [v for v in vals[max(0, j - 2):j + 1] if v is not None]
         out.append(round(sum(seg) / len(seg), 1) if len(seg) >= min_n else None)
     return out
 
@@ -188,16 +190,24 @@ def main():
     rows = sent_series()
     dates = [r["date"] for r in rows]
     t2, ratio_raw = breadth_ratio_ma5(dates)
+    # 2026-12-04：与面板同一综合口径（0.37/0.33/0.30，含量能）
+    from gui import (_market_turnover_daily, _sent_volume_temp,
+                     _SENT_W_LIMIT, _SENT_W_BREADTH, _SENT_W_VOLUME)
+    vol = _sent_volume_temp(dates, _market_turnover_daily())
     for j, r in enumerate(rows):
         r["t2_ma"] = t2[j]
         r["up_ratio"] = round(ratio_raw[j], 1) if ratio_raw[j] is not None else None
-        r["comp"] = (round((r["sent_ma"] + t2[j]) / 2, 1)
-                     if r["sent_ma"] is not None and t2[j] is not None else None)
+        r["vol_temp"] = vol[j]
+        r["comp"] = (round(_SENT_W_LIMIT * r["sent_ma"]
+                           + _SENT_W_BREADTH * t2[j]
+                           + _SENT_W_VOLUME * vol[j], 1)
+                     if None not in (r["sent_ma"], t2[j], vol[j]) else None)
 
     # 落盘综合温度序列（每日复盘可复用）
     out_fp = BASE + r"\t_io\index_regime\composite_temp.json"
     json.dump({r["date"]: {"sent_ma": r["sent_ma"], "t2_ma": r["t2_ma"],
-                           "up_ratio": r["up_ratio"], "comp": r["comp"]}
+                           "up_ratio": r["up_ratio"], "vol_temp": r["vol_temp"],
+                           "comp": r["comp"]}
                for r in rows if r.get("comp") is not None},
               open(out_fp, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
 

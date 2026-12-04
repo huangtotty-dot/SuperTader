@@ -898,6 +898,7 @@ def _xgb_market_breadth():
 # 37% / 33% / 30%（合计 100%）。
 # ⚠️ 这只是"共识温度"的可读性权重，不是预测力权重：各分项与上证未来收益的 IC 很弱
 #    （涨跌停 ≈0、上涨家数 ≈0、量能 +0.07~0.16），面板仍只做温度计。
+_SENT_SMOOTH_N = 3          # 2026-12-04：分项平滑窗口 5→3 日（灵敏度研究见 scripts/experiment/sentiment_sensitivity_20261204.py）
 _SENT_W_LIMIT = 0.37
 _SENT_W_BREADTH = 0.33
 _SENT_W_VOLUME = 0.30
@@ -5663,20 +5664,22 @@ class Api:
         p_zb = _sent_roll_pct([r["zb_rate"] for r in rows])
         p_dt = _sent_roll_pct([r["dt"] for r in rows])
 
-        # 2026-11-13 owner：「指标通过算 5 日平均值进行平滑处理」。
-        # 先把三个分位各自取 5 日均值，再加权 —— 与"先合成再平均"数学上等价
-        # （合成是线性的），但这样 `sent_parts` 报的就是**撑起这个数的那三个值**。
-        # 窗口内至少 3 个有效样本才出数（否则开头几天噪声太大）。
-        def _ma5(vals):
+        # 2026-12-04 owner：「过度平滑导致情绪缺乏灵敏度」——分项平滑窗口 5→3 日。
+        # 研究（801 个交易日）：3 日均值相对 5 日，日变化幅度 +39%、同日指数相关
+        # 0.233→0.310、分区切换 50→68 次/年；whipsaw 85→149，仍在可读范围。
+        # 先把三个分位各自取 3 日均值，再加权 —— 线性等价于"先合成再平均"。
+        def _ma_sent(vals):
             out = []
             for j in range(len(vals)):
-                seg = [v for v in vals[max(0, j - 4):j + 1] if v is not None]
-                out.append(round(sum(seg) / len(seg), 4) if len(seg) >= 3 else None)
+                seg = [v for v in vals[max(0, j - (_SENT_SMOOTH_N - 1)):j + 1]
+                       if v is not None]
+                out.append(round(sum(seg) / len(seg), 4)
+                           if len(seg) >= max(2, _SENT_SMOOTH_N - 1) else None)
             return out
 
-        p_touch_ma, p_zb_ma, p_dt_ma = _ma5(p_touch), _ma5(p_zb), _ma5(p_dt)
+        p_touch_ma, p_zb_ma, p_dt_ma = _ma_sent(p_touch), _ma_sent(p_zb), _ma_sent(p_dt)
         for j, r in enumerate(rows):
-            # sent = 当日原始温度（tooltip 里给对照）；sent_ma = 5 日均值 = **面板展示/分区/跨越口径**
+            # sent = 当日原始温度（tooltip 里给对照）；sent_ma = 3 日均值 = **面板展示/分区/跨越口径**
             r["sent"] = (round(100.0 * (0.5 * p_touch[j]
                                         + 0.3 * (1.0 - p_zb[j])
                                         + 0.2 * (1.0 - p_dt[j])), 1)
@@ -5686,7 +5689,7 @@ class Api:
                                            + 0.2 * (1.0 - p_dt_ma[j])), 1)
                             if None not in (p_touch_ma[j], p_zb_ma[j], p_dt_ma[j]) else None)
         # 2026-12-02 owner：综合温度加入「量能」；三分项权重按 PCA 研究定为
-        # 涨跌停 0.37 / 上涨家数 0.32 / 量能 0.32（见 _SENT_W_* 注释）。
+        # 涨跌停 0.37 / 上涨家数 0.33 / 量能 0.30（见 _SENT_W_* 注释）。
         try:
             _ratio = []
             for r in rows:
@@ -5695,8 +5698,10 @@ class Api:
                               if (u is not None and n is not None and (u + n) > 0) else None)
             _bre = []
             for j in range(len(_ratio)):
-                seg = [v for v in _ratio[max(0, j - 4):j + 1] if v is not None]
-                _bre.append(round(sum(seg) / len(seg), 1) if len(seg) >= 3 else None)
+                seg = [v for v in _ratio[max(0, j - (_SENT_SMOOTH_N - 1)):j + 1]
+                       if v is not None]
+                _bre.append(round(sum(seg) / len(seg), 1)
+                            if len(seg) >= max(2, _SENT_SMOOTH_N - 1) else None)
             _turn = _market_turnover_daily()
             _vol = _sent_volume_temp([r["date"] for r in rows], _turn)
             _vrel = _sent_volume_rel_pct([r["date"] for r in rows], _turn)
@@ -5711,7 +5716,7 @@ class Api:
         except Exception:
             _swallow("gui.load_market_sentiment.composite")
         # ── 5 日斜率（2026-11-19 owner：「斜率陡 → 时间持续不长？」）───────────────
-        # 口径：slope5 = (sent_ma[t] − sent_ma[t−5]) / 5（点/日），与曲线同为 5 日均值口径。
+        # 口径：slope5 = (sent_ma[t] − sent_ma[t−5]) / 5（点/日），曲线为 3 日均值口径。
         # 研究（2023-07-26~2026-11-19，783 行，见 doc/solutions/2026-11-19_情绪温度斜率判词.md）：
         #   · 陡峭上行段（斜率 ≥ P80 ≈ +2.6/日）历史 54 段，**中位只持续 3 天**（最长 7）
         #     ⇒ owner 的"斜率陡，它时间不会长"在**温度自身寿命**上成立；
@@ -5763,7 +5768,7 @@ class Api:
 
         # ── 弱势区 → 强势区 的跨越（2026-11-13 owner：「跨越的时间标注出来」）。
         # 用**全量 rows** 算，不受前端区间切片影响（切到近 120 日也还是同一批跨越）。
-        # 口径跑在 **5 日均值**上（与曲线/分区一致），否则标记点和色带对不上。
+        # 口径跑在 **3 日均值**上（与曲线/分区一致），否则标记点和色带对不上。
         def _zone(v):
             if v is None:
                 return None
@@ -5791,7 +5796,7 @@ class Api:
         zb_all = [r["zb_rate"] for r in rows]
         last = series[-1]
         j_last = len(rows) - 1
-        # 当前区 + 已连续几天：从尾往前数，遇到换区就停（口径 = 5 日均值，与曲线一致）
+        # 当前区 + 已连续几天：从尾往前数，遇到换区就停（口径 = 3 日均值，与曲线一致）
         _zone_last = _zone(last.get("sent_ma"))
         _zone_days = 0
         if _zone_last is not None:
@@ -5804,7 +5809,7 @@ class Api:
             "zb_rate_p60": _pct_rank(zb_all, last["zb_rate"]),
             "zt_ma5": round(sum(zt_all[-5:]) / len(zt_all[-5:]), 1) if zt_all else None,
             "n_days": len(rows),
-            # 指数分项（解释"这个数是怎么来的"）：**5 日均值后的分位**，与展示的指数同口径
+            # 指数分项（解释"这个数是怎么来的"）：**3 日均值后的分位**，与展示的指数同口径
             "sent_parts": {"touch": p_touch_ma[j_last], "zb": p_zb_ma[j_last],
                            "dt": p_dt_ma[j_last]},
             "sent_p60": _pct_rank([r["sent_ma"] for r in rows], last.get("sent_ma")),
@@ -5840,11 +5845,11 @@ class Api:
     # `load_market_sentiment` 只读 14:30 尾盘快照 ⇒ 盘中（约 09:25~14:30）面板数字是昨天的。
     # 这里补一条**独立**盘中读数：同花顺涨停池 limit=1 计数（与日频同源、零缓存写入），
     # 只在交易时段发起、~60s 内存缓存；前端标「今日盘中（实时，未定型）」。
-    # **不写进日频 series** —— 60 日分位 / 5 日均值不能被一根未定型的盘中数污染。
+    # **不写进日频 series** —— 60 日分位 / 3 日均值不能被一根未定型的盘中数污染。
     # ── 板块「箱体震荡」扫描（2026-11-28 owner：「板块扫描增加一个扫描：处在箱体内震荡」）──
     # 口径：板块**等权指数**（成分股日收益均值 → 累计）最近 40 个交易日：
     #   · 箱体振幅 (hi−lo)/lo ≤ 15%
-    #   · 趋势斜率（首末 5 日均值差 / 均值 / 天数）|≤| 0.15%/日
+    #   · 趋势斜率（首末 5 个 3 日均值差 / 均值 / 天数）|≤| 0.15%/日
     #   · 现价在箱体内部（距上下沿都 ≥2%，即 pos∈[5%,95%] 且最近 5 日未创新高/新低）
     # 结果日频缓存，后台单飞计算（全池日线一遍 ~10s）；星轨接口只做合并。
     _SECTOR_BOX_TTL = 86400.0
@@ -6259,7 +6264,7 @@ class Api:
                 "rows": out}
 
     # ── 板块 × 情绪周期（顺/逆）表（2026-11-28 owner）────────────────────────
-    # 研究口径：综合温度 = 0.5×涨停/跌停温度 + 0.5×涨跌家数温度（上涨占比5日均值）。
+    # 研究口径：综合温度 = 0.5×涨停/跌停温度 + 0.5×涨跌家数温度（上涨占比3日均值）。
     # 板块收益 = 成分股等权日收益；市场基准 = 全池等权日收益。
     # 关键指标 = **超额收益对温度变化的相关**（把市场 beta 扣掉后，才看得出"跟不跟情绪周期"）：
     #   · 超额相关 ≥ +0.20 ⇒ 顺情绪（情绪回暖时跑赢、退潮时跑输）
@@ -6341,14 +6346,14 @@ class Api:
             u, n = r.get("up"), r.get("dn")
             ratio.append((u / (u + n) * 100) if (u is not None and n is not None and (u + n) > 0) else None)
 
-        def _ma5(x):
+        def _ma_sent(x):
             out = []
             for i in range(len(x)):
-                w = [v for v in x[max(0, i - 4):i + 1] if v is not None]
-                out.append(sum(w) / len(w) if len(w) >= 3 else None)
+                w = [v for v in x[max(0, i - (_SENT_SMOOTH_N - 1)):i + 1] if v is not None]
+                out.append(sum(w) / len(w) if len(w) >= max(2, _SENT_SMOOTH_N - 1) else None)
             return out
 
-        bre = _ma5(ratio)
+        bre = _ma_sent(ratio)
         comp = [(0.5 * sent[i] + 0.5 * bre[i])
                 if (sent[i] is not None and bre[i] is not None) else None
                 for i in range(len(rows))]
@@ -6454,7 +6459,7 @@ class Api:
 
         `sent` / `sent_ma` = 用**同一套权重**把今日盘中计数折算成情绪温度：
           · `sent`    = 当日原始温度（今日分位 vs 历史最近 60 行，**不含今日自身**）；
-          · `sent_ma` = 5 日均值（前 4 个已定型交易日各自的原始分位 + 今日）；
+          · `sent_ma` = 3 日均值（前 2 个已定型交易日各自的原始分位 + 今日）；
         只是把已有的日频读数往今天延一格，**不落盘**、不参与跨越统计。
         """
         now = datetime.now()
@@ -6532,7 +6537,7 @@ class Api:
         历史行取 `load_market_sentiment(1200)`（300s 内存缓存、零网络），算法与日频
         **逐项同口径**（`_sent_roll_pct` 同一实现）：
           · 今日分位：与历史**最后 60 行**比，且**不含今日自身**（未定型值不给自己打分）；
-          · 5 日均值：前 4 个已定型交易日的分位 + 今日分位（不足 3 个 → None）。
+          · 3 日均值：前 2 个已定型交易日的分位 + 今日分位（不足 2 个 → None）。
         任何一步缺数据 → 对应字段给 None，前端退回"只有计数"的盘中条。
 
         ⚠️ **今日已在日频序列里**（14:30 尾盘快照落盘之后）⇒ 直接回定型值，不再自己折算：
@@ -6570,16 +6575,17 @@ class Api:
         p_z = _sent_pct_of(z_v[-60:], val.get("zb_rate"))
         p_d = _sent_pct_of(d_v[-60:], val.get("dt"))
 
-        def _ma5(last4, today):
+        def _ma_sent(last_n, today):
             # 今日分位拿不到 ⇒ 整格不给（否则会出一条"没有今日"却顶在今日头上的均值）
             if today is None:
                 return None
-            seg = [x for x in (list(last4 or [])[-4:] + [today]) if x is not None]
-            return round(sum(seg) / len(seg), 4) if len(seg) >= 3 else None
+            seg = [x for x in (list(last_n or [])[-(_SENT_SMOOTH_N - 1):] + [today])
+                   if x is not None]
+            return round(sum(seg) / len(seg), 4) if len(seg) >= max(2, _SENT_SMOOTH_N - 1) else None
 
-        mt = _ma5(_sent_roll_pct(t_v), p_t)
-        mz = _ma5(_sent_roll_pct(z_v), p_z)
-        md = _ma5(_sent_roll_pct(d_v), p_d)
+        mt = _ma_sent(_sent_roll_pct(t_v), p_t)
+        mz = _ma_sent(_sent_roll_pct(z_v), p_z)
+        md = _ma_sent(_sent_roll_pct(d_v), p_d)
 
         out = dict(empty)
         out["parts"] = {"touch": mt, "zb": mz, "dt": md}

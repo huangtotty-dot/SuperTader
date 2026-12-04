@@ -70,7 +70,7 @@ class TestL3Subpage(unittest.TestCase):
     def test_三级子页与三板块层级(self):
         from pathlib import Path
         js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
-        for k in ("hunter-l3-section", "hunter-l3-title", "三级概念归拢"):
+        for k in ("hunter-l3-section", "hunter-l3-title", "三级概念子页"):
             self.assertIn(k, js)
         self.assertIn('<details class="hunter-l3-section" open>', js)
         for b in ("大消费", "数据要素", "AI应用"):

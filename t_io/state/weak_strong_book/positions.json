@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-03 14:50:02",
+  "updated_at": "2026-12-04 14:50:02",
   "open": {
     "603633": {
       "entry_date": "2026-12-02",
@@ -9,12 +9,12 @@
       "gap": 0.07017543859649122,
       "board": "机器人",
       "temp": 71.3,
-      "days_held": 1,
-      "last_check_date": "2026-12-03",
+      "days_held": 2,
+      "last_check_date": "2026-12-04",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-03"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-04"
       }
     },
     "600071": {
@@ -25,12 +25,12 @@
       "gap": 0.03748231966053739,
       "board": "机器人",
       "temp": 71.3,
-      "days_held": 1,
-      "last_check_date": "2026-12-03",
+      "days_held": 2,
+      "last_check_date": "2026-12-04",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-03"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-04"
       }
     },
     "300892": {
@@ -41,19 +41,13 @@
       "gap": 0.09429020429544277,
       "board": "大消费",
       "temp": 70.1,
-      "days_held": 0,
-      "last_check_date": null
-    },
-    "605198": {
-      "entry_date": "2026-12-03",
-      "entry_price": 47.14,
-      "qty": 700,
-      "dev20": -0.059448,
-      "gap": 0.081105780214759,
-      "board": "大消费",
-      "temp": 70.1,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-04",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-04"
+      }
     },
     "002633": {
       "entry_date": "2026-12-03",
@@ -63,6 +57,33 @@
       "gap": 0.056650246305418595,
       "board": "机器人",
       "temp": 70.1,
+      "days_held": 1,
+      "last_check_date": "2026-12-04",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-04"
+      }
+    },
+    "000681": {
+      "entry_date": "2026-12-04",
+      "entry_price": 14.9108,
+      "qty": 6300,
+      "dev20": -0.032291,
+      "gap": 0.04771929824561405,
+      "board": "华为产业链",
+      "temp": 78.4,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "301117": {
+      "entry_date": "2026-12-04",
+      "entry_price": 10.71,
+      "qty": 400,
+      "dev20": -0.048312,
+      "gap": 0.02581261950286806,
+      "board": "网络安全",
+      "temp": 78.4,
       "days_held": 0,
       "last_check_date": null
     }
@@ -81,18 +102,21 @@
       "exit_note_2026_10_16": "2026-10-16 14:50:01 SELL 300股@99.85 成交（sl5_deep，events_20261016.jsonl pos_after=0，费36.25）。executor 轮询漏单（order_id 空）致 filled_qty=0 未自动回填，2026-10-16 15:1x 手工按成交回报回填剔除。"
     },
     "605198": {
-      "entry_date": "2026-10-12",
-      "entry_price": 62.043,
-      "qty": 1800,
-      "dev20": null,
-      "gap": null,
-      "board": "",
-      "days_held": 5,
-      "last_check_date": "2026-10-16",
-      "backfill_note": "owner 2026-10-13 决策：S1 遗留持仓 override 认领 osc 并补入卖侧账本。真实成交 2026-10-12 09:31 买入 1800 股 @62.043（费 23.45，费用不计入 entry_price）。dev20 无法离线回填 → null（非深超跌，不挂 -5% 止损，仅早盘冲高卖 + 到期平仓）。",
-      "days_held_backfill_2026_10_15": "2026-10-15 13:00 策略进程管道堵塞挂死，14:50 卖侧缺席 ⇒ days_held 手工补记 1→2（与正常轨迹一致：10-16→3、10-19→4、10-20→5 到期）。详见 RECONCILE_2026-10-15.md 附录B。",
-      "forced_exit_2026_10_16": "owner 2026-10-16 决策：S1 遗留仓位**无止损保护**（dev20 无法离线回填 ⇒ 非深超跌 ⇒ executor.build_sell_plan 永不判 sl5_deep，只能等满 5 日到期），而策略对其「持有 5 日」的假设本就不成立（非 OSC 选票）⇒ 今天按到期口径清掉。days_held 由 2 手工置 5，触发 14:50 的 horizon_expired 平仓（走策略自己的卖侧通道，优于终端手工单——后者会变成 orphan_fill 污染心跳 cash）。⚠️ 本字段是**唯一**能让它今天被卖出的杠杆；若撤回，把它删掉即可。",
-      "exit_note_2026_10_16": "2026-10-16 14:50:01 SELL 1800股@58.089 成交（horizon_expired，pos_after=0，费126.52）。executor 轮询漏单（order_id 空）致 filled_qty=0 未自动回填，2026-10-16 15:1x 手工按成交回报回填剔除。"
+      "entry_date": "2026-12-03",
+      "entry_price": 47.14,
+      "qty": 700,
+      "dev20": -0.059448,
+      "gap": 0.081105780214759,
+      "board": "大消费",
+      "temp": 70.1,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-04",
+      "exit_price": 48.41999816894531,
+      "exit_qty": 700,
+      "exit_reason": "pop_sell",
+      "exit_fee": 41.01173901602646,
+      "closed_by": "fill_event"
     },
     "688003": {
       "entry_date": "2026-10-12",

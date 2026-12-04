@@ -4400,7 +4400,7 @@ function _sentSeriesWithLive(base) {
        并把 `breadth_live` 标出来（temp 图的 📡 语义不受影响）。 */
     const merged = base.slice();
     // 2026-12-02：综合温度新增量能分项后，盘中今天这一行必须能算出三分项：
-    //   ① sent_ma 用盘中实时折算值；② breadth_temp 置空 ⇒ 前端按实时 up/dn 重算 5 日均值；
+    //   ① sent_ma 用盘中实时折算值；② breadth_temp 置空 ⇒ 前端按实时 up/dn 重算 3 日均值；
     //   ③ 量能盘中只有部分成交额（直接用会把"今天"永远算成缩量）⇒ **沿用上一完成日**。
     const _prevVol = (last.vol_temp != null) ? last.vol_temp
       : (base.length > 1 ? (base[base.length - 2] || {}).vol_temp : null);
@@ -4481,9 +4481,9 @@ function _sentMetaHtml(d) {
   return `<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px">
       <span style="font-size:26px;font-weight:700;line-height:1;color:${b.color}">${big}</span>
       <span style="font-size:13px;font-weight:600;color:${b.color}">${b.name}</span>
-      <span class="cell-dim" style="font-size:11px">情绪温度 <b>5日均值</b>（&lt;40 弱势 / 40~60 平稳 / ≥60 强势）·
+      <span class="cell-dim" style="font-size:11px">情绪温度 <b>3日均值</b>（&lt;40 弱势 / 40~60 平稳 / ≥60 强势）·
         当日原始值 <b>${(liveRaw != null ? liveRaw : l.sent) ?? "—"}</b> ·
-        分项(5日均)：触板分位 <b>${_pct(partsLive.touch)}</b> · 封板质量 <b>${_pct(partsLive.zb === null || partsLive.zb === undefined ? null : 1 - partsLive.zb)}</b> · 跌停分位 <b>${_pct(partsLive.dt)}</b>
+        分项(3日均)：触板分位 <b>${_pct(partsLive.touch)}</b> · 封板质量 <b>${_pct(partsLive.zb === null || partsLive.zb === undefined ? null : 1 - partsLive.zb)}</b> · 跌停分位 <b>${_pct(partsLive.dt)}</b>
         ${liveMa != null ? `<span style="color:#d29922;font-weight:600">· 含今日盘中（${esc(lv.date)}，未定型）</span>` : ""}
       </span>
     </div>
@@ -4536,7 +4536,7 @@ function renderMarketSentiment(d) {
   const dates = series.map(x => String(x.date).slice(5));
   const zt = series.map(x => x.zt);
   const dt = series.map(x => x.dt);
-  // 曲线/分区/跨越一律用 5 日均值；当日原始值只在 tooltip 里给对照
+  // 曲线/分区/跨越一律用 3 日均值；当日原始值只在 tooltip 里给对照
   const sent = series.map(x => (x.sent_ma === null || x.sent_ma === undefined) ? null : x.sent_ma);
   const ma5 = zt.map((v, i) => {
     const w = zt.slice(Math.max(0, i - 4), i + 1).filter(x => x != null);
@@ -4720,8 +4720,8 @@ function renderMarketSentiment(d) {
   sentInst.resize();
 }
 
-/* 上涨占比与其 5 日均值（涨跌家数图 / 综合温度图共用）：
-   占比 = 上涨 /(上涨+下跌) ×100；MA5 窗口内至少 3 个有效值才出数。 */
+/* 上涨占比与其 3 日均值（涨跌家数图 / 综合温度图共用）：
+   占比 = 上涨 /(上涨+下跌) ×100；MA3 窗口内至少 2 个有效值才出数。 */
 function _sentBreadthRatio(series) {
   return series.map(x => {
     const u = x.up, n = x.dn;
@@ -4730,17 +4730,17 @@ function _sentBreadthRatio(series) {
   });
 }
 
-function _sentBreadthRatioMa5(series) {
+function _sentBreadthRatioMa3(series) {
   const ratio = _sentBreadthRatio(series);
   return ratio.map((v, i) => {
-    const w = ratio.slice(Math.max(0, i - 4), i + 1).filter(y => y != null);
-    return w.length >= 3 ? +(w.reduce((a, b) => a + b, 0) / w.length).toFixed(1) : null;
+    const w = ratio.slice(Math.max(0, i - 2), i + 1).filter(y => y != null);
+    return w.length >= 2 ? +(w.reduce((a, b) => a + b, 0) / w.length).toFixed(1) : null;
   });
 }
 
 /* ── 每日涨跌家数（2026-11-25 owner）────────────────────────────────────────
    柱 = 当日上涨/下跌家数（后端 core.breadth_daily 全池自算，来源与涨跌停家数独立）；
-   右轴线 = **上涨占比的 5 日均值**（上涨家数 /(上涨+下跌) ×100，窗口 ≥3 个有效值才出数）；
+   右轴线 = **上涨占比的 3 日均值**（上涨家数 /(上涨+下跌) ×100，窗口 ≥2 个有效值才出数）；
    三区 = 与情绪温度同一套阈值 0~40 / 40~60 / 60~100（markArea 垫在柱子后面）。
    ⚠️ 只做宽度温度计：它回答"今天赚钱面有多大"，不是买卖信号。 */
 function _renderSentBreadth(series, d) {
@@ -4749,9 +4749,9 @@ function _renderSentBreadth(series, d) {
   const dates = series.map(x => String(x.date).slice(5));
   const up = series.map(x => (x.up == null ? null : x.up));
   const dn = series.map(x => (x.dn == null ? null : x.dn));
-  // 上涨占比（%）→ 5 日均值（平滑；窗口内至少 3 个有效值）
+  // 上涨占比（%）→ 3 日均值（平滑；窗口内至少 2 个有效值）
   const ratio = _sentBreadthRatio(series);      // 当日上涨占比（%）
-  const ratioMa5 = _sentBreadthRatioMa5(series);
+  const ratioMa5 = _sentBreadthRatioMa3(series);
   const lastRow = series[series.length - 1] || {};
   const _tailIdx = lastRow.breadth_live ? series.length - 1 : -1;
   const sig = `B|${series.length}|${series[0] && series[0].date}|${d && d.end}`
@@ -4849,7 +4849,7 @@ function _renderSentBreadth(series, d) {
                                      borderRadius: [2, 2, 0, 0] } }
           : v),
         itemStyle: { color: "rgba(46,160,67,.65)", borderRadius: [2, 2, 0, 0] } },
-      { name: "上涨占比(5日均)", type: "line", data: ratioMa5, yAxisIndex: 1,
+      { name: "上涨占比(3日均)", type: "line", data: ratioMa5, yAxisIndex: 1,
         symbol: "none", connectNulls: false, z: 5,
         lineStyle: { width: 2.2, color: "#58a6ff" },
         // 三区垫在柱子/线**下面**（z:1）：0~40 弱势（蓝）·40~60 平稳（灰）·60~100 强势（红）
@@ -4872,7 +4872,7 @@ function _renderSentBreadth(series, d) {
 
 /* ── 综合情绪温度（2026-11-25 owner：两张图的温度 1:1 合成）──────────────────
      · 温度①（涨停/跌停）= 上方大数字那条 `sent_ma`（触板/封板/跌停三因子加权后的 5 日均）；
-     · 温度②（涨跌家数）= 上涨占比的 5 日均值（涨跌家数图右轴那条蓝线）；
+     · 温度②（涨跌家数）= 上涨占比的 3 日均值（涨跌家数图右轴那条蓝线）；
      · 综合 = (温度① + 温度②) / 2（**权重 1:1**，owner 指定）。
    任一成分缺失 ⇒ 当日综合为 None（不拿半条线冒充）。
    三区仍是 0~40 弱势 / 40~60 平稳 / 60~100 强势。 */
@@ -4881,7 +4881,7 @@ function _renderSentComposite(series, d) {
   if (!el) return;
   const dates = series.map(x => String(x.date).slice(5));
   const t1 = series.map(x => (x.sent_ma == null ? null : x.sent_ma));
-  const _bdFallback = _sentBreadthRatioMa5(series);
+  const _bdFallback = _sentBreadthRatioMa3(series);
   const t2 = series.map((x, i) => (x.breadth_temp == null ? _bdFallback[i] : x.breadth_temp));
   const t3 = series.map(x => (x.vol_temp == null ? null : x.vol_temp));
   /* 2026-12-02 owner：综合温度加入量能；权重 = PCA 研究结论 0.37/0.32/0.32。
@@ -4944,7 +4944,7 @@ function _renderSentComposite(series, d) {
           + ` · ② 涨跌家数温度 <b>${t2[i] == null ? "—" : t2[i].toFixed(1)}</b>`
           + ` · ③ 量能温度 <b>${t3[i] == null ? "—" : t3[i].toFixed(1)}</b>`
           + (_vr == null ? "" : `（较前20日均量 ${_vr >= 0 ? "+" : ""}${_vr.toFixed(1)}%）`)
-          + `<br><span style="color:#8b949e">综合 = 0.37×① + 0.33×② + 0.30×③（分项均为 5 日均值；权重按 PCA 共识），只做温度计</span>`;
+          + `<br><span style="color:#8b949e">综合 = 0.37×① + 0.33×② + 0.30×③（分项均为 3 日均值；权重按 PCA 共识），只做温度计</span>`;
       },
     },
     xAxis: {
@@ -14324,6 +14324,12 @@ function renderHunter(h) {
             `<div class="h-updating-strip cell-dim" style="font-size:11px;padding:4px 8px;background:rgba(210,153,34,.10);border-left:3px solid #d29922">
                ⏳ 正在更新：${(!_buildReady) ? "建仓符合度（判定/通过/日线阶段）" : ""}${(!_buildReady && !hunterTagsCache[category]) ? " 与 " : ""}${hunterTagsCache[category] ? "" : "技术标签"} —— 后台算完自动填上，无需操作
              </div>`}
+          ${_isHier ? `<details class="hunter-l3-section" open>
+            <summary class="hunter-l3-title">🧩 三级概念子页 <span class="cell-dim">${_l3Rows.length} 个三级</span>
+              <span class="cell-dim" style="font-size:10px;font-weight:400">（点击展开/收起）</span></summary>
+            <div class="cell-dim" style="font-size:11px;margin:2px 0 6px">按三级概念聚合（股票数、概念 D 均分、建仓均分）；同一票可属多个三级。</div>
+            ${_l3Html || '<div class="cell-dim" style="font-size:11px">未识别到三级概念（当前猎手快照可能是旧层级，请重跑一次猎手）</div>'}
+          </details>` : ""}
           <table><thead><tr>
             <th>代码</th><th>名称</th>
             <th class="num" title="总市值（亿元，腾讯实时快照；悬停看流通市值）。与「价」同一轮 10s 刷新；取不到显示 ⏳。⚠️ 历史 market_{date}.csv 里没有换手率可反推，只能走实时快照">市值<br><span style="font-size:9px;opacity:.6">亿</span></th>
@@ -14345,12 +14351,6 @@ function renderHunter(h) {
           <div class="cell-dim" style="font-size:10px;margin-top:3px">悬停技术标签看解释 · 点击方格收起
             ${hunterTagsCache[category] ? "" : ` · <b class="h-updating-foot warn">⏳ 技术标签更新中（本板块 ${(ss[category]||[]).length} 只，约 30~60 秒）</b>`}</div>
           </div>
-          ${_isHier ? `<details class="hunter-l3-section" open>
-            <summary class="hunter-l3-title">🧩 三级概念归拢 <span class="cell-dim">${_l3Rows.length} 个</span>
-              <span class="cell-dim" style="font-size:10px;font-weight:400">（点击展开/收起）</span></summary>
-            <div class="cell-dim" style="font-size:11px;margin:2px 0 6px">按三级概念聚合（股票数、概念 D 均分、建仓均分）；同一票可属多个三级。</div>
-            ${_l3Html || '<div class="cell-dim" style="font-size:11px">未识别到三级概念（当前猎手快照可能是旧层级，请重跑一次猎手）</div>'}
-          </details>` : ""}
         </div>
       </div>
     </div>`;
