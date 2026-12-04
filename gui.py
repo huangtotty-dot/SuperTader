@@ -18735,6 +18735,10 @@ class Api:
                     j -= 1
                 else:
                     break
+            # 2026-12-04 owner：今天**第一天跌破** 5 日线时，上一轮站上天数口径不稳定
+            # （刚结束的这轮是否算"上一轮"有歧义）⇒ 不展示，避免误读。
+            if streak == 0 and prev_break == 1:
+                prev = None
             if len(cls._MA5_STREAK_CACHE) > 8000:
                 cls._MA5_STREAK_CACHE.clear()
             cls._MA5_STREAK_CACHE[ck] = (streak, prev, prev_break)

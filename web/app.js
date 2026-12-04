@@ -127,7 +127,7 @@ function ma5PrevBreakHtml(n, cur) {
 function ma5PrevHtml(n) {
   const d = Number(n);
   if (n === null || n === undefined || isNaN(d) || d <= 0) {
-    return '<span class="cell-dim" title="上一轮没有站上 5 日线（或历史不足）">—</span>';
+    return '<span class="cell-dim" title="今天第一天跌破 5 日线时不显示上一轮天数；或历史不足">—</span>';
   }
   return `<span class="ma5-prev" title="上一轮连续站上 5 日线的总天数（当前这轮之前最近一次）">${d}<i>天</i></span>`;
 }
