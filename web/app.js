@@ -1271,10 +1271,11 @@ function _idxLeaderGridHtml() {
     const many = n > 12;
     // 2026-12-05 owner：中证1000 = 市值前20 / 中段20 / 末端20（后端行带 seg）。
     const hasSeg = rows.some(r => r && r.seg);
+    const _all = name === "沪深300";      // 2026-12-06：沪深300 = 全部成分
     const rowHtml = r => {
       const code = String(r.code || "").split("_")[0];
       const q = _idxQ.cache[code];
-      const tag = r.seg ? `${esc(r.seg)}` : `市值前${n}`;
+      const tag = r.seg ? `${esc(r.seg)}` : (_all ? "沪深300 成分" : `市值前${n}`);
       return `<div class="il-row" title="${esc(r.name || code)} · ${esc(name)} · ${tag}（双击看K线）"
                    ondblclick="openStockChart('${esc(code)}','${esc(r.name || "")}')">
         <span class="il-nm">${esc(r.name || code)}</span>`
@@ -1297,8 +1298,11 @@ function _idxLeaderGridHtml() {
     } else {
       body = rows.map(rowHtml).join("");
     }
-    const sub = hasSeg ? "市值前20 / 中段20 / 末端20" : `市值前${n}`;
-    return `<div class="il-tile${many ? " many" : ""}"><div class="il-head">${esc(name)}`
+    // 2026-12-06：沪深300 = 全部成分（300 只），限高滚动；其余仍是"市值前 N"
+    const big = n > 60;
+    const sub = hasSeg ? "市值前20 / 中段20 / 末端20"
+      : (_all ? `全部成分 ${n} 只` : `市值前${n}`);
+    return `<div class="il-tile${many ? " many" : ""}${big ? " big" : ""}"><div class="il-head">${esc(name)}`
       + `<span class="il-sub">${sub}</span></div>`
       + `<div class="il-body${many ? " many" : ""}">${body}</div></div>`;
   }).join("");
@@ -17130,7 +17134,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205z10", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205z11", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

@@ -710,6 +710,11 @@ body.mw-winmode #multiWatchWin {
 .idx-leader-grid .il-body { display: flex; flex-direction: column; gap: 1px; }
 /* 50 只档：双列瀑布（50 行 → 每列 25 行） */
 .idx-leader-grid .il-body.many { display: block; column-count: 2; column-gap: 14px; }
+/* 2026-12-06：沪深300 全成分（300 只）—— 超过 60 行的格子限高滚动，双列，
+   否则一张格子把下面所有板块卡推到屏幕外 */
+.idx-leader-grid .il-tile.big { grid-column: span 2; }
+.idx-leader-grid .il-tile.big .il-body { max-height: 620px; overflow-y: auto;
+  column-count: 3; column-gap: 12px; padding-right: 4px; }
 /* 2026-12-05：中证1000 三段分组头（前20/中段20/末端20）—— 跨两列显示 */
 .idx-leader-grid .il-seg { column-span: all; display: flex; align-items: baseline;
   justify-content: space-between; margin: 3px 0 1px; padding-bottom: 1px;

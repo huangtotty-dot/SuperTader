@@ -52,7 +52,7 @@ _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0
 _N = 10                       # 每个指数默认取市值最大的 N 只
 # 2026-12-01 owner：「科创50 拓展到 50 支股票」「增加上证50/创业板50 的 50 支」
 # —— 这三个指数本身就是 50 只成分，直接按市值排前 50（GM 成分表下即全部成分）。
-_IDX_COUNTS = {"上证50": 50, "创业板50": 50, "科创50": 50}
+_IDX_COUNTS = {"上证50": 50, "创业板50": 50, "科创50": 50, "沪深300": 300}
 _POLITE_SEC = 0.25            # 请求间隔（新浪分页多，别把对方打急）
 
 
@@ -64,6 +64,7 @@ def _n_for(name: str) -> int:
 _GM_INDICES = (
     ("上证指数", "SHSE.000001"),
     ("上证50", "SHSE.000016"),
+    ("沪深300", "SHSE.000300"),
     ("深证成指", "SZSE.399001"),
     ("创业板指", "SZSE.399006"),
     ("创业板50", "SZSE.399673"),
@@ -210,7 +211,9 @@ def _csi_top(idx_code: str, n: int = _N):
     members = _sina_members(idx_code)
     if not members:
         return []
-    caps = _em_caps(members.keys())
+    caps = _quotes_caps(members.keys()) or {}
+    if not caps:                        # 腾讯也挂了再试东财 ulist（历史上可用）
+        caps = _em_caps(members.keys())
     rows = []
     for code, (nm, cap) in caps.items():
         nm = nm or members.get(code) or code
@@ -331,6 +334,78 @@ def _build_csi1000():
     return _seg_slices(rows)
 
 
+def _quotes_caps(codes):
+    """QuoteBus 批量快照 → {code: (name, 总市值元)}（腾讯口径，永不抛）。
+
+    2026-12-06：东财 `push2` ulist 在本机被风控（RemoteDisconnected）、GM 终端不可用 ⇒
+    `_em_caps` 拿不到市值。腾讯快照一直可用（f45=总市值，亿元），作为主兜底源。
+    """
+    out = {}
+    codes = [str(c) for c in (codes or []) if c]
+    if not codes:
+        return out
+    try:
+        from core.market_data import quote_bus as _qb
+        qs = _qb.get_quotes(codes, 3600.0) or {}
+    except Exception:
+        qs = {}
+    for c in codes:
+        q = qs.get(c) or {}
+        try:
+            cap_yi = float(q.get("mktcap") or 0.0)
+        except Exception:
+            cap_yi = 0.0
+        out[c] = (str(q.get("name") or c), cap_yi * 1e8)
+    return out
+
+
+def _membership_rows(index_name, n):
+    """指数名 → 成分 + 市值（`core.index_membership` 完整档 + QuoteBus 市值），按市值降序取前 n。
+
+    GM/东财 clist 都不可用时的主兜底（2026-12-06）；n=None ⇒ 全部。
+    """
+    try:
+        from core.index_membership import members_of
+        codes = members_of(index_name)
+    except Exception:
+        return []
+    if not codes:
+        return []
+    caps = _quotes_caps(codes)
+    rows = []
+    for c in codes:
+        nm, cap = caps.get(c) or (c, 0.0)
+        rows.append({"code": c, "name": nm, "mktcap": cap})
+    rows.sort(key=lambda r: -(r.get("mktcap") or 0.0))
+    return rows if n is None else rows[:int(n)]
+
+
+def _build_hs300():
+    """沪深300 **全部成分**（2026-12-06 owner：「市场风向标中补充沪深300全部成分股」）。
+
+    成员 = `core.index_membership`（东财数据中心完整档，正好 300 只、随调样更新）；
+    名称/总市值 = QuoteBus 共享快照（东财 push2/GM 在本机都不可用）。
+    快照取不到的票**仍列出**（市值列前端显示 ⏳/—），至少名单是完整的。
+    """
+    try:
+        from core.index_membership import members_of
+        codes = members_of("沪深300")
+    except Exception:
+        codes = []
+    if not codes:                       # 兜底：老路径（GM 成分 / 东财 clist）
+        try:
+            return _gm_top("SHSE.000300", 300)
+        except Exception:
+            return []
+    caps = _quotes_caps(codes)
+    rows = []
+    for c in codes:
+        nm, cap = caps.get(c) or (c, 0.0)
+        rows.append({"code": c, "name": nm, "mktcap": cap})
+    rows.sort(key=lambda r: -(r.get("mktcap") or 0.0))
+    return rows
+
+
 def _em_top_multi(fss, n: int = _N):
     """多个 fs 分片分别取 top，合并后按市值取前 n（某一片失败不影响其它片）。"""
     rows = []
@@ -397,12 +472,19 @@ def _build() -> dict:
         rows = []
         if name == "中证1000":              # 2026-12-05：前20 / 中段20 / 末端20 三段
             rows = _build_csi1000()
+        elif name == "沪深300":             # 2026-12-06 owner：全部成分（300 只）
+            rows = _build_hs300()
         else:
             try:
                 rows = _gm_top(gsym, n)
             except Exception:
                 rows = []
-            if not rows:                   # GM 不可用 ⇒ 兜底（宽基东财 / 中证新浪）
+            if not rows:                   # GM 不可用 ⇒ 成分档 + QuoteBus 市值（2026-12-06）
+                try:
+                    rows = _membership_rows(name, n)
+                except Exception:
+                    rows = []
+            if not rows:                   # 再兜底（宽基东财 clist / 中证新浪）
                 try:
                     if name in _EM_FS:
                         rows = _em_top_multi(_EM_FS[name], n)
@@ -447,7 +529,7 @@ def _write_disk(d: dict) -> None:
 
 # 4=2026-12-01 加 5 日涨幅基准（c0/c5）+ 新增上证50/创业板50 且科创50 扩到 50 只
 #   （旧档没有 c5 / 只有 10 行 ⇒ 判废重建）
-_SCHEMA = 5          # 5=2026-12-05 中证1000 改「前20/中段20/末端20」三段（旧档 10 行判废）
+_SCHEMA = 6          # 5=2026-12-05 中证1000 三段；6=2026-12-06 新增沪深300 全成分（旧档判废）
 
 
 def _today() -> str:
