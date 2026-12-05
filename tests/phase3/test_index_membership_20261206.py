@@ -63,6 +63,70 @@ class TestIndexMembership(unittest.TestCase):
         self.assertEqual(im.indexes_of("600519"), ["沪深300"])
 
 
+class TestEmSource(unittest.TestCase):
+    """东财数据中心解析（2026-12-06：新浪分页给不全，改东财主源）。"""
+
+    def test_分页与过滤(self):
+        pages = {1: {"result": {"pages": 2, "data": [{"SECURITY_CODE": "600519"},
+                                                    {"SECURITY_CODE": "000858"}]}},
+                 2: {"result": {"pages": 2, "data": [{"SECURITY_CODE": "300750"},
+                                                    {"SECURITY_CODE": "BAD"}]}}}
+        seen = []
+
+        def fake_get(host, path, timeout=12.0, encoding="utf-8"):
+            self.assertIn("datacenter-web.eastmoney.com", host)
+            seen.append(path)
+            page = int(path.split("pageNumber=")[1].split("&")[0])
+            return json.dumps(pages[page])
+
+        with mock.patch.object(im, "_get", fake_get):
+            got = im._em_members("000300")
+        self.assertEqual(got, {"600519", "000858", "300750"})
+        self.assertEqual(len(seen), 2, "必须翻到 pages 为止")
+
+    def test_东财空则回退新浪(self):
+        with mock.patch.object(im, "_em_members", return_value=set()), \
+                mock.patch.object(im, "_sina_members_soft",
+                                  side_effect=lambda idx: {"920725"} if idx == "899050" else set()):
+            d = im._build_members()
+        self.assertEqual(d["members"].get("920725"), ["北证50"])
+
+
+class Test指数成分反查(unittest.TestCase):
+    def test_members_of(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        fp = os.path.join(self._tmp.name, "m.json")
+        with open(fp, "w", encoding="utf-8") as f:
+            json.dump({"members": {"600519": ["沪深300", "上证50"],
+                                   "000858": ["沪深300"],
+                                   "920725": ["北证50"]}}, f)
+        with mock.patch.object(im, "_FP", fp), \
+                mock.patch.object(im, "_mem", {"mtime": None, "members": {}}):
+            self.assertEqual(im.members_of("沪深300"), ["000858", "600519"])
+            self.assertEqual(im.members_of("北证50"), ["920725"])
+            self.assertEqual(im.members_of("中证500"), [])
+
+
+class Test风向标沪深300卡(unittest.TestCase):
+    """2026-12-06 owner：「市场风向标中补充沪深300中的全部成分股」——单独一张指数卡，
+    行不按龙头/中军过滤（全部列出），不带排名。"""
+
+    def test_骨架追加指数卡(self):
+        src = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
+        i = src.index("def _beacon_skeleton")
+        body = src[i:i + 20000]
+        self.assertIn('_idx_members("沪深300")', body)
+        self.assertIn('"kind": "index"', body)
+        # 指数卡必须是 sectors.append 的最后一步（排在最后，不挤乱前10/变化告警）
+        self.assertLess(body.index('"kind": "index"'),
+                        body.index("return _day, sectors, all_codes"))
+
+    def test_前端指数卡不排名(self):
+        app = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('sec.kind === "index"', app)
+
+
 class TestLinkedPannelWiring(unittest.TestCase):
     def test_联动接口带指数且零网络(self):
         src = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")

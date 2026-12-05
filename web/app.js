@@ -1107,6 +1107,8 @@ function renderMarketBeacon(d) {
     <div class="beacon-grid">` + secs.map((sec, i) => {
     const leads = (sec.rows || []).filter(r => r.tier === "龙头").map(r => r.name);
     const mids = (sec.rows || []).filter(r => r.tier === "中军").length;
+    // 2026-12-06 owner：「风向标补充沪深300全部成分股」——指数卡：无排名（📊）、列出全部成分
+    const _isIdx = sec.kind === "index";
     // 展开状态按**板块名**记（不是下标）：猎手重跑后排名会变，按下标记会让"展开的板块"跳到别人身上。
     const _open = _beaconOpen.has(sec.name);
     // 2026-10-18 owner：前 10 名红色、其余绿色（列表是后端按板块均分降序 ⇒ i<10 即前10名）
@@ -1115,12 +1117,14 @@ function renderMarketBeacon(d) {
       <div class="beacon-tile-head" onclick="beaconToggle(${i})" title="点击展开/收起该板块明细">
         <div class="beacon-line1">
           <span class="bk-arrow" id="beaconArrow_${i}">${_open ? "▾" : "▸"}</span>
-          <span class="beacon-rank" title="板块排名（与选股猎手同一天、同一均分口径）">${i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}</span>
+          <span class="beacon-rank" title="${_isIdx ? "指数成分卡（不参与板块排名）" : "板块排名（与选股猎手同一天、同一均分口径）"}">${_isIdx ? "📊" : (i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1)}</span>
           <b class="beacon-name">${esc(sec.name)}</b>
-          <span class="beacon-score" title="板块均分（与选股猎手同口径）">${fmt(sec.avg, 2)}</span>
+          <span class="beacon-score" title="${_isIdx ? "成分股当日平均涨幅（%）" : "板块均分（与选股猎手同口径）"}">${fmt(sec.avg, 2)}</span>
         </div>
         <div class="beacon-meta">
-          涨停 <b>${fmt(sec.limitup, 0)}</b> · 成分 ${fmt(sec.members, 0)} · 代表 ${sec.rows.length}${mids ? ` · 中军 ${mids}` : ""}
+          ${_isIdx
+            ? `指数成分 <b>${fmt(sec.members, 0)}</b> · 当日涨停 <b>${fmt(sec.limitup, 0)}</b> · 全部列出`
+            : `涨停 <b>${fmt(sec.limitup, 0)}</b> · 成分 ${fmt(sec.members, 0)} · 代表 ${sec.rows.length}${mids ? ` · 中军 ${mids}` : ""}`}
         </div>
         <div class="beacon-leads">
           ${leads.length ? `龙头 <b>${esc(leads.join("/"))}</b>` : '<span title="该板块当日无最强一档（不硬凑）">无龙头</span>'}
@@ -17114,7 +17118,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205z8", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205z9", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

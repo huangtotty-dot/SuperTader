@@ -61,7 +61,7 @@ class TestLinkageRanking(unittest.TestCase):
         app = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("r.corr_resid", app)
         idx = (Path(_ROOT) / "web" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261205z8", idx)
+        self.assertIn("app.js?v=20261205z9", idx)
 
 
 if __name__ == "__main__":

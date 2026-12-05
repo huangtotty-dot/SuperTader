@@ -12947,6 +12947,32 @@ class Api:
             sectors.append({"name": name, "avg": x.get("平均分"), "limitup": x.get("涨停数"),
                             "members": len(members.get(name, [])), "rows": reps})
             all_codes += [m["code"] for m in reps]
+        # ── 2026-12-06 owner：「市场风向标中补充沪深300中的全部成分股」──
+        # 单独一张卡，**排在最后**：不参与前 10 名配色、也不会挤乱「前3名易主」的变化告警。
+        # 行**不按龙头/中军过滤**（owner 要全部成分），tier 仍算出来只用于配色。
+        try:
+            from core.index_membership import members_of as _idx_members
+            _hs = _idx_members("沪深300")
+        except Exception:
+            _hs = []
+        if _hs:
+            ms = []
+            for c in _hs:
+                pct, amt = _daily_stats(c)
+                if pct is None:
+                    continue
+                ms.append({"code": c, "name": names.get(c, c),
+                           "change_pct": pct, "amount": amt})
+            if ms:
+                _tier_sector_stocks(ms)
+                # 指数卡按**当日涨幅降序**（风向标要看"谁在涨"；概念卡的龙头/中军序不动）
+                ms.sort(key=lambda m: -(m.get("change_pct") if m.get("change_pct") is not None
+                                        else -99))
+                _lu = sum(1 for m in ms if (m.get("change_pct") or 0) >= 9.5)
+                _avg = round(sum(m["change_pct"] for m in ms) / len(ms), 2)
+                sectors.append({"name": "沪深300", "avg": _avg, "limitup": _lu,
+                                "members": len(ms), "rows": ms, "kind": "index"})
+                all_codes += [m["code"] for m in ms]
         return _day, sectors, all_codes
     def _beacon_enrich(self, codes, date):
         """后台补「重列」：建仓判定/得分/通过/阶段/时机 + 技术标签。**只许后台线程调。**"""
