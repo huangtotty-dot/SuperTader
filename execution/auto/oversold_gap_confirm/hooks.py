@@ -77,6 +77,8 @@ _STATE = {"date": None, "prepare": False, "buy": False, "sell": False,
           "prepare_skip_logged": False,  # 09:31 钩子「跳过」日志只打一行（不刷屏）
           # 预挂目标限价 S0 影子探测（2026-10-19，只记录不下单）
           "probe_plan": False, "probe_final": False,
+          # 卖侧 A/B/C 影子日检（§10.6，2026-12-05）：14:59 每日一次
+          "exit_shadow": False,
           # W49：卖前真实基线、已确认净回款、固定 10:00 快照与跨 bar 接力。
           "morning_cash": {}, "cash_relay": {},
           }
@@ -97,7 +99,7 @@ def reset_day(today, preserve_prescreen: bool = False) -> None:
                   board_gate_unproved=False, board_gate_persist_failed=False,
                   prepare_via=None, prepare_skip_logged=False,
                   sell_retries=0, morning_retries=0,
-                  probe_plan=False, probe_final=False,
+                  probe_plan=False, probe_final=False, exit_shadow=False,
                   morning_sell_proceeds=0.0, cash_before_morning_sell=None,
                   morning_cash={}, cash_relay={})
     if _keep is not None:
@@ -2275,6 +2277,22 @@ def on_bar(rt, context, now, today, t) -> None:
                 _STATE["sell_retries"] = _sr + 1
                 rt.log(f"[OSC] 14:50 卖侧失败（第 {_sr + 1} 次，下一根 bar 重试，"
                        f"不阻断主循环）: {_e}")
+
+    # ── 14:59 卖侧 A/B/C 影子日检（§10.6，2026-12-05）────────────────────────
+    # owner 点「运行策略」后自动累计，不再依赖手工跑脚本。取 14:59 是因为：
+    # 14:50 卖侧与 14:58 重试时限已过，且 on_bar 在 15:00 后 return——这是最后一个可用节拍。
+    # 只读账本/行情、只写 t_io/validation/osc_exit_high/shadow/；不调 gateway、不下单。
+    # 失败只记日志，绝不阻断主循环（研究留痕不应影响交易）。
+    if live and t >= dtime(14, 59) and not _STATE.get("exit_shadow"):
+        _STATE["exit_shadow"] = True
+        if str(today) >= "2026-12-07":          # 预注册窗口前不产生任何留痕
+            try:
+                from core.osc_exit_shadow import refresh_window as _shadow_refresh
+                _sr = _shadow_refresh(str(today))
+                rt.log(f"[OSC] 卖侧影子日检已刷新：{_sr.get('dates', 0)} 个日期 / "
+                       f"{_sr.get('positions', 0)} 笔持仓（只读，不影响交易）")
+            except Exception as _e:
+                rt.log(f"[OSC] 卖侧影子日检失败（不影响交易）: {_e}")
 
     # ── 周期心跳（每 30 分钟一格）────────────────────────────────────────────
     # 为什么要有：四个钩子都是"每日一次"，盘前 09:31 到 10:00、10:00 到 14:50 之间**一行日志都没有**

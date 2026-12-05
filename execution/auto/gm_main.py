@@ -765,6 +765,19 @@ def init(context):
             osc.prescreen_init(OSC_RT)
     except Exception as _pse:
         print(f"[init] ⚠️ P0-3 init 预筛异常（不阻止启动，09:31 钩子兜底）: {_pse}")
+    # 卖侧影子日检（§10.6，2026-12-05）：点「运行策略」即自动累计，不再依赖手工跑脚本。
+    # 启动时幂等补算一次（覆盖收盘后才启动、14:59 钩子当天不会再触发的情况）；
+    # 只读账本/行情、只写 t_io/validation/osc_exit_high/shadow/，不调 gateway、不下单。
+    if context.mode == MODE_LIVE:
+        _shadow_today = datetime.now().strftime("%Y-%m-%d")
+        if _shadow_today >= "2026-12-07":       # 预注册窗口前不产生任何留痕
+            try:
+                from core.osc_exit_shadow import refresh_window as _shadow_refresh
+                _sr = _shadow_refresh(_shadow_today)
+                print(f"[init] OSC 卖侧影子日检：{_sr.get('dates', 0)} 个日期 / "
+                      f"{_sr.get('positions', 0)} 笔持仓（只读）")
+            except Exception as _sre:
+                print(f"[init] OSC 卖侧影子日检跳过（不影响启动）: {_sre}")
     context.executed_orders = {}
     context.last_index_regime = "range"
     context.last_index_score = 0.0
