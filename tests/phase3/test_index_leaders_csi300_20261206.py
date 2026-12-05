@@ -55,8 +55,12 @@ class TestIndexLeadersCsi300(unittest.TestCase):
         self.assertIn("n > 60", APP_JS)
         self.assertIn(".il-tile.big", CSS)
         self.assertIn("grid-column: 1 / -1", CSS, "大格子必须整行铺满，否则名称列会被压成 0 宽")
-        self.assertIn("max-height: 620px", CSS)
-        self.assertIn("display: grid", CSS, "多列 + 限高会横向溢出，必须用 grid 纵向滚动")
+        self.assertIn("display: grid", CSS, "多列写法会横向溢出，必须用 grid")
+        # 2026-12-06 owner：不要格内滚动，300 行一次性铺开（页面自身滚动）
+        i = CSS.index(".il-tile.big .il-body")
+        block = CSS[i:i + 400]
+        self.assertNotIn("overflow-y", block, "大格子不许再有格内滚动条")
+        self.assertNotIn("max-height", block, "大格子不许限高（限高=逼用户滚轮）")
 
     def test_行情上限覆盖三百只(self):
         m = re.search(r"_QUOTES_FOR_MAX\s*=\s*(\d+)", GUI_SRC)
