@@ -25,7 +25,7 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
 
     def test_01_taxonomy_descriptions_and_reasons_complete(self):
-        self.assertEqual(270, len(self.semi))
+        self.assertEqual(271, len(self.semi))  # 2026-12-05 新增 688709 成都华微（FPGA与特种集成电路）
         used_second = set()
         used_third = set()
         for code, rec in self.semi.items():
@@ -107,8 +107,8 @@ class SemiconductorHierarchyTest(unittest.TestCase):
     def test_07_official_loader_contract(self):
         df = WatchlistLoader().load(str(self.path))
         semi = df[df["概念分类"] == "半导体"]
-        self.assertEqual(270, semi["代码"].nunique())
-        self.assertEqual(270, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertEqual(271, semi["代码"].nunique())
+        self.assertEqual(271, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
         self.assertFalse((semi["概念板块"].str.strip() == "").any())
 
     def test_08_gui_group_chips_and_reason_aggregation(self):

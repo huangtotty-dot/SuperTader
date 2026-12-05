@@ -614,22 +614,24 @@ body.mw-winmode #multiWatchWin {
   color:#8ad4ff; font-weight:600; }
 .hunter-l3-section { margin:8px 0 4px; padding:8px 10px; border:1px solid rgba(88,166,255,.22);
   border-radius:8px; background:rgba(88,166,255,.04); }
-.hunter-l3-title { font-size:12px; font-weight:600; color:#8ad4ff; margin-bottom:2px;
+/* 2026-12-05 owner「字体颜色看不清楚」：原来写死暗色主题的 #8ad4ff/#e6edf3，
+   白底上几乎不可见。改为亮色主题变量 + 深蓝强调色。 */
+.hunter-l3-title { font-size:12px; font-weight:600; color:#0969da; margin-bottom:2px;
   cursor:pointer; user-select:none; }
-.hunter-l3-title::marker { color:#8ad4ff; }
+.hunter-l3-title::marker { color:#0969da; }
 .h-l3-grid { display:flex; flex-direction:column; gap:8px; }
-.h-l3-group { border:1px solid rgba(48,54,61,.8); border-radius:8px; padding:6px 8px; }
-.h-l3-head { font-size:11px; font-weight:600; color:#e6edf3; margin-bottom:4px; }
+.h-l3-group { border:1px solid var(--border-soft); border-radius:8px; padding:6px 8px; }
+.h-l3-head { font-size:11px; font-weight:600; color:var(--text); margin-bottom:4px; }
 .h-l3-card { display:inline-flex; flex-direction:column; gap:1px; padding:4px 8px; margin:2px;
-  border:1px solid rgba(210,153,34,.28); border-radius:8px; background:rgba(210,153,34,.06);
-  font-size:11px; color:#e6edf3; vertical-align:top; }
-.h-l3-card span { font-size:10px; }
+  border:1px solid rgba(201,126,0,.30); border-radius:8px; background:rgba(201,126,0,.07);
+  font-size:11px; color:var(--text); vertical-align:top; }
+.h-l3-card span { font-size:10px; color:#4b5563; }
 .hunter-subs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:4px 0 2px; }
 .hunter-sub-chip { display:inline-flex; align-items:center; gap:3px; padding:1px 6px;
-  border:1px solid rgba(88,166,255,.28); border-radius:9px; font-size:10px;
-  color:#8ad4ff; background:rgba(88,166,255,.08); }
-.hunter-sub-chip i { font-style:normal; color:#8b949e; font-size:9px; }
-.hunter-sub-chip b { color:#e6edf3; font-weight:600; }
+  border:1px solid rgba(88,166,255,.35); border-radius:9px; font-size:10px;
+  color:#0969da; background:rgba(88,166,255,.08); }
+.hunter-sub-chip i { font-style:normal; color:#6b7280; font-size:9px; }
+.hunter-sub-chip b { color:var(--text); font-weight:600; }
 .h-third-concepts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; max-width: 360px; }
 .h-third-chip { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 9px;
   background: rgba(210, 153, 34, .08); border: 1px solid rgba(210, 153, 34, .20);

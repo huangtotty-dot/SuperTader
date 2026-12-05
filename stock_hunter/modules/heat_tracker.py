@@ -310,6 +310,12 @@ def compute_heat_scores(
 
     # 合并到 summary_df
     merged = summary_df.merge(heat_df, on="板块", how="left")
+    # pandas(1.5) merge 会丢掉 DataFrame.attrs；`细分明细`（星轨贡献度）挂在 attrs["sub_details"]，
+    # 这里显式带过去，避免 daily_summary 的细分字段时有时无（2026-12-05 修复）。
+    try:
+        merged.attrs = dict(getattr(summary_df, "attrs", {}) or {})
+    except Exception:
+        pass
 
     # 重组列顺序
     preferred_cols = ["排名", "板块", "热度分", "趋势", "细分数量", "股票数量",

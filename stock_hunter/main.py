@@ -350,7 +350,9 @@ def main():
     fb_df = pd.DataFrame(front_back_rows)
     # 合并到 summary
     if not fb_df.empty and not data.get("summary", pd.DataFrame()).empty:
+        _sum_attrs = dict(getattr(data["summary"], "attrs", {}) or {})
         data["summary"] = data["summary"].merge(fb_df, on="板块", how="left")
+        data["summary"].attrs.update(_sum_attrs)  # merge 丢 attrs，细分靠它
 
     # === 板块热度分计算 ===
     print(f"\n[热度] 计算板块热度分...")
