@@ -43,7 +43,7 @@ class TestMarketTrendRemoved(unittest.TestCase):
 
 class TestHuaweiTaxonomy(unittest.TestCase):
     def test_二级三级渲染与半导体同款(self):
-        for k in ("HW_SECOND_LEVEL", "hwSecond", "华为产业链", "h-third-chip"):
+        for k in ("HW_SECOND_LEVEL", "hwSecond", "华为产业链", "h-other-concepts"):
             self.assertIn(k, JS)
         self.assertIn('HW_SECOND_LEVEL.has(category)', JS)
         self.assertIn('_hwCat && !hwSecond(c)', JS)
@@ -65,7 +65,7 @@ class TestHierBoards(unittest.TestCase):
     def test_四板块层级渲染(self):
         for k in ("HIER_L2", '"PCB"', '"光通信"', '"液冷"', '"机器人"', "hierSecond"):
             self.assertIn(k, JS)
-        self.assertIn("h-third-chip", JS)
+        self.assertIn("h-other-concepts", JS)
 
 
 class TestSingleAccountBars(unittest.TestCase):

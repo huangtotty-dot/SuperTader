@@ -2545,8 +2545,11 @@ def _norm_min_bars(df):
 # K 线图显示的均线周期（2026-11-20 owner：「均线用斐波那契数列 5 13 21 34 55 …」）：
 # 全部为斐波那契；**233 替代原 365 作「年线」**（前端青色虚线），再补一条 **610** 长线
 # （2026-11-20 owner：「365 换 233，另加 610」）。610 需要 ≥610 根日线才出数。
+# 2026-12-05 owner：「K线图要显示144日均线」⇒ 在 89 与 233 之间插入 **144**（第 7 条）。
 # ⚠️ 这是**图表展示口径**；仓位结构/量比/MA20占比/站上365日线占比等业务口径不变，别混。
-_CHART_MA_PERIODS = (5, 13, 21, 34, 55, 89, 233, 610)
+# ⚠️ 顺序即前端 MA_PERIODS 的下标；改这里必须同步 web/app.js 并 bump 图表 payload schema
+#    （core.chart_cache.schema 5→6），否则旧档只有 8 条 ma，144 会缺位。
+_CHART_MA_PERIODS = (5, 13, 21, 34, 55, 89, 144, 233, 610)
 
 
 def _calc_ma_and_indicators(d):
@@ -10830,7 +10833,8 @@ class Api:
             #     （MIN_BARS_CHART 3200/1600），旧档切到 5/10 分 Tab 时按需重建一次。
             #   · <5（2026-11-20）：均线改斐波那契 5/13/21/34/55/89/233/610 ⇒ 旧档 ma 是
             #     7 条旧周期，回放会让图上均线整套错位。
-            if int(hit.get("schema") or 0) < 5:
+            #   · <6（2026-12-05）：均线插入 144（第 7 条）⇒ 旧档 8 条从 233 起错位。
+            if int(hit.get("schema") or 0) < 6:
                 return None
             # 2026-10-21：payload 里若含**盘中半成品根**（相邻日跳空超过涨跌停上限）⇒ 不可回放。
             # 现场：002929 的 payload 存着 10-20 收 46.10（真实是涨停 51.04），而日线缓存已修好；
@@ -11604,6 +11608,11 @@ class Api:
         猎手结果是按钮跑完后冻结的快照；watchlist 改了层级标签后，旧结果只有旧概念 ⇒
         三级 chip 不显示。这里在**读**路径按当前 watchlist 过滤该板块 taxonomy 后补一次
         （每板块 ≤ 全池数量，零网络），不必为标签重跑全池。
+
+        2026-12-05 owner：「量子科技里出现福晶科技，但它还有光通信-激光器芯片没显示
+        ——这个问题应该很普遍」⇒ 除本板块过滤后的 `concepts`（分组用）外，再给
+        **全部板块**的每只票补 `concepts_all`（跨板块全量概念，≤16 条；前端据此把
+        「其它概念」用红字标出）。老结果的 `concepts` 被过滤成单板块，缺了这层信息。
         """
         try:
             from core.concept_tags import concepts_of
@@ -11617,17 +11626,20 @@ class Api:
                             _board = b
                             break
                 l2s = HIER_L2.get(_board)
-                if not l2s:
-                    continue
                 for s in rows or []:
                     if not isinstance(s, dict):
                         continue
-                    cs = []
+                    cs_all = []
                     for x in (concepts_of(s.get("code")) or []):
                         x = str(x)
-                        if x in l2s or any(x.startswith(y + "-") for y in l2s):
-                            if x not in cs:
-                                cs.append(x)
+                        if x and x not in cs_all:
+                            cs_all.append(x)
+                    if cs_all:
+                        s["concepts_all"] = cs_all[:16]
+                    if not l2s:
+                        continue
+                    cs = [x for x in cs_all
+                          if x in l2s or any(x.startswith(y + "-") for y in l2s)]
                     if cs:
                         s["concepts"] = cs
         except Exception:
@@ -14917,6 +14929,9 @@ class Api:
             out["cond_labels"] = COND_LABELS
             out["is_history"] = True
             out["refreshed_at"] = date
+            # 2026-12-05：历史视图同样补 `concepts`（本板块过滤）/`concepts_all`（跨板块），
+            # 与今日数据同口径 ⇒ 行内「其它概念」红字在两处一致。
+            self._attach_hier_concepts(out)
             return _clean(out)
         except Exception as e:
             out["error"] = f"读取历史失败: {e}"

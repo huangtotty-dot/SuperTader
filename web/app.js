@@ -8076,8 +8076,11 @@ const MA_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#9085
 /* K 线显示的均线周期（2026-11-20 owner：「均线用斐波那契数列 5 13 21 34 55 …」）。
    顺序 = 后端 `_CHART_MA_PERIODS`（gui.py）与 `_to_series()["ma"]` 的数组顺序。
    233 = 「年线」（青色虚线，替代原 365）；610 = 长线（金色点线，需 ≥610 根日线才出数）。
-   改这里要同步 gui.py 的常量。 */
-const MA_PERIODS = [5, 13, 21, 34, 55, 89, 233, 610];
+   改这里要同步 gui.py 的常量（并 bump `core.chart_cache` 的 payload schema）。 */
+// 2026-12-05 owner：「K线图要显示144日均线」⇒ 在 89 与 233 之间插入 144（第 7 条）。
+const MA_PERIODS = [5, 13, 21, 34, 55, 89, 144, 233, 610];
+const MA144_COLOR = "#0b8f8f";     // 144 日线：深青实线——不与 233 的亮青虚线、610 的金点线混，
+                                   // 也不撞涨跌红绿（#e66767 红正是当年 MA365 被换掉的原因）
 const MA_LONG_COLOR = "#ffcc66";   // 610 长线（金色点线）：与涨跌语义无关，且和 233 青色区分
 // 2026-10-25 owner：「365 均线换一个颜色和其他均线区分开」。
 // 原 MA365 用的是 #e66767（红），与 A 股「涨=红」和蜡烛涨色 #f85149 撞车，看着像另一根上涨信号。
@@ -10531,6 +10534,89 @@ function _msrZoomIdx(n) {
   return { si, ei };
 }
 
+/* ---- y 轴自适应可见窗口（2026-12-05 owner：「K线图往前面移动，比例没有自适应放大
+   调整，这个需要和同花顺上对齐」）----
+   ECharts 的 y 轴默认按**全量**（800 根日线）的极值定刻度：缩放/平移到历史某段后，
+   那段行情只在刻度里占一小条，蜡烛又扁又小。同花顺的做法是**按可见窗口重定 y 轴**。
+   这里在每次视窗变化（用户缩放/平移、切周期、点区间、开图）后，按可见区间重算：
+     · 主图：可见 K 线 low/high（+ 已勾选的均线与 BOLL，避免线被裁掉）±4% 余量；
+     · 成交额/成交量副图：0 起、窗口最大值 ×1.1；
+     · MACD 副图：窗口内 dif/dea/hist 极值（必含 0 轴）×1.08；
+     · RSI 固定 0~100，不动。
+   触发点会连续（拖动时每帧一次）⇒ rAF 合并，同一帧只 setOption 一次。 */
+let _yFitReq = null;      // 最近一次要拟合的视窗百分比 {start, end}
+let _yFitRaf = 0;
+
+function _fitYAxisToWindow(start, end) {
+  _yFitReq = { start: (typeof start === "number") ? start : 0,
+               end: (typeof end === "number") ? end : 100 };
+  if (_yFitRaf) return;
+  _yFitRaf = requestAnimationFrame(() => { _yFitRaf = 0; _applyYFit(); });
+}
+
+function _applyYFit() {
+  const req = _yFitReq;
+  const inst = stockChartInst;
+  if (!req || !inst) return;
+  const base = (stockChartData && stockChartData.period_data
+    && stockChartData.period_data[stockChartPeriod]) || null;
+  if (!base) return;
+  const period = (typeof _replaySlice === "function")
+    ? (_replaySlice(base, _replayCursor) || base) : base;
+  const n = (period.dates || []).length;
+  if (n < 2) return;
+  const si = Math.max(0, Math.floor(req.start / 100 * (n - 1)));
+  const ei = Math.min(n - 1, Math.ceil(req.end / 100 * (n - 1)));
+  if (!(ei > si)) return;
+  const _on = (id) => { const el = document.getElementById(id); return !!(el && el.checked); };
+  let lo = Infinity, hi = -Infinity;
+  for (let i = si; i <= ei; i++) {
+    const b = period.ohlc && period.ohlc[i];
+    if (!b) continue;
+    const l = Number(b[2]), h = Number(b[3]);
+    if (isFinite(l) && l > 0 && l < lo) lo = l;
+    if (isFinite(h) && h > 0 && h > hi) hi = h;
+  }
+  const scan = (arr) => {
+    if (!Array.isArray(arr)) return;
+    for (let i = si; i <= ei; i++) {
+      const v = Number(arr[i]);
+      if (isFinite(v) && v > 0) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    }
+  };
+  if (_on("tgMA") && Array.isArray(period.ma)) period.ma.forEach(scan);
+  if (period.boll) { scan(period.boll.up); scan(period.boll.dn); }
+  if (!isFinite(lo) || !isFinite(hi) || !(hi > lo)) return;
+  const pad = (hi - lo) * 0.04;
+  const yMain = { min: +(lo - pad).toFixed(3), max: +(hi + pad).toFixed(3) };
+  // 量能副图：有成交额用成交额（与 y 轴 formatter 的「亿」口径一致），否则用成交量
+  const volArr = (Array.isArray(period.amount) && period.amount.length)
+    ? period.amount : period.volume;
+  let vmax = 0;
+  if (Array.isArray(volArr)) {
+    for (let i = si; i <= ei; i++) { const v = Number(volArr[i]); if (isFinite(v) && v > vmax) vmax = v; }
+  }
+  // MACD 副图：极值必含 0 轴
+  let mlo = 0, mhi = 0;
+  if (period.macd) {
+    ["dif", "dea", "hist"].forEach(k => {
+      const arr = period.macd[k];
+      if (!Array.isArray(arr)) return;
+      for (let i = si; i <= ei; i++) {
+        const v = Number(arr[i]);
+        if (isFinite(v)) { if (v < mlo) mlo = v; if (v > mhi) mhi = v; }
+      }
+    });
+  }
+  const yOpt = [yMain];
+  if (vmax > 0) yOpt[1] = { min: 0, max: vmax * 1.1 };
+  if (mhi > mlo) yOpt[2] = { min: +(mlo * 1.08).toFixed(3), max: +(mhi * 1.08).toFixed(3) };
+  try { inst.setOption({ yAxis: yOpt }, { lazyUpdate: true }); } catch (e) { return; }
+  // y 刻度变了 ⇒ 现价胶囊与 Shift 测量框的像素投影要跟着重算
+  if (_nowTagState.price != null) _scheduleNowTag(inst, _nowTagState.price, _nowTagState.color);
+  setTimeout(_msrRepaint, 0);
+}
+
 function _msrDataToPix(i, price) {
   const out = { x: NaN, y: NaN };
   if (!stockChartInst) return out;
@@ -11466,7 +11552,9 @@ function renderStockChart(applyZoom = true) {
   const maSeries = period.ma.map((maArr, i) => {
     const _isYear = MA_PERIODS[i] === 233;         // 233 = 年线（2026-11-20 起替代 365）
     const _isLong = MA_PERIODS[i] === 610;         // 610 = 长线（金色点线）
-    const _color = _isYear ? MA365_COLOR : (_isLong ? MA_LONG_COLOR : MA_COLORS[i]);
+    const _color = _isYear ? MA365_COLOR
+      : (_isLong ? MA_LONG_COLOR
+        : (MA_PERIODS[i] === 144 ? MA144_COLOR : MA_COLORS[i]));
     return {
       name: `MA${MA_PERIODS[i]}` + (_isYear ? "（年线）" : ""),
       type: "line", data: maArr, symbol: "none",
@@ -11714,7 +11802,7 @@ function renderStockChart(applyZoom = true) {
         // 会把 58.10 打成 58.1、几行数字对不齐；ETF/低价标的（<5 元）用三位小数，别把 0.612 压成 0.61。
         const _px = (v) => (v == null || v === "" || isNaN(Number(v))) ? "—"
           : Number(v).toFixed(Math.abs(Number(v)) < 5 ? 3 : 2);
-        // 标签跟随后端数组顺序（斐波那契 5/13/21/34/55/89 + 年线 365）
+        // 标签跟随后端数组顺序（斐波那契 5/13/21/34/55/89/144 + 年线 233 + 长线 610）
         const _maLab = MA_PERIODS.map(n => `MA${n}`);
         const _maCells = (period.ma || []).map((arr, j) =>
           arr[i] != null ? `${_maLab[j]} <b>${_px(arr[i])}</b>` : null).filter(Boolean);
@@ -12127,6 +12215,10 @@ function renderStockChart(applyZoom = true) {
     ? { lazyUpdate: true }
     : { replaceMerge: ["series", "title"], lazyUpdate: true });
 
+  /* 2026-12-05：y 轴按**当前可见窗口**定刻度（开图/切周期/点区间/实时补数后都要重拟合）。
+     不传当前窗口就会沿用上一次的刻度，切到历史段时会看到"行情挤成一小条"。 */
+  _fitYAxisToWindow(zStart, zEnd);
+
   // 现价胶囊：**等一帧**再定位 —— 主 setOption 是 lazyUpdate，同一 tick 里 convertToPixel
   // 拿到的还是上一帧的 y 轴刻度，直接定位会看到胶囊先跳一下再归位。
   /* 2026-10-26：记录「光标所在的交易日」—— ECharts 自己的轴指针事件，**不碰像素换算**。
@@ -12206,6 +12298,8 @@ function renderStockChart(applyZoom = true) {
         }
         stockChartZoom = { start: z.start, end: z.end };
         _chartLog("dz_accept", JSON.stringify(stockChartZoom));
+        // 2026-12-05 owner：平移到历史某段后 y 轴要按**可见窗口**重新定刻度（对齐同花顺）
+        _fitYAxisToWindow(z.start, z.end);
         stockChartInteractingUntil = Date.now() + 1500;   // 交互期间暂停实时重绘
         // 缩放改了 y 轴范围 ⇒ 现价胶囊的**像素**位置也得跟着重算（价格本身没变）
         if (_nowTagState.price != null) {
@@ -14209,23 +14303,34 @@ function renderHunter(h) {
       const _stageTxt = dayStageBadgeHtml(s.build_stage) || '<span class="cell-dim">—</span>';
       const _stageSlope = (s.build_stage_slope20 == null || isNaN(Number(s.build_stage_slope20)))
         ? "" : ` MA60 20日变化 ${Number(s.build_stage_slope20) > 0 ? "+" : ""}${Number(s.build_stage_slope20).toFixed(2)}%。`;
-      // 半导体：二级组头之下，在名称下方列出本组内的三级产品标签；不增加表格列。
+      /* 2026-12-05 owner：「现在有了三级分类，红色框里的标签去掉；换成如果一只股票有多个
+         概念，把**其它概念**用红字标出来」——
+         · 行内不再重复当前三级名（分组头已经写了）；
+         · 只列本板块 taxonomy 里**除当前所属三级/二级之外**的概念（一票多概念的票才出现），
+           红色小字，多概念一眼可辨；与「其它概念」无关的板块（无多概念）不显示任何东西。 */
       const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
       const _hierB = hierBoardOfCat(category);
-      const _thirdConcepts = category === "半导体"
-        ? [...new Set((s.concepts || []).filter(c => semiSecond(c) === gk))]
+      const _conceptsLocal = [...new Set((s.concepts || []).filter(c => c && c !== gk))];
+      // 本行当前归属的那条三级（用于从"其它概念"里剔除自己）
+      const _curL3 = category === "半导体"
+        ? (_conceptsLocal.find(c => semiSecond(c) === gk) || "")
         : _hwCat
-          ? [...new Set((s.concepts || []).filter(c => c !== gk && c.includes("-")
-              && hwSecond(c) === (HW_SECOND_LEVEL.has(category) ? category : gk)))]
+          ? (_conceptsLocal.find(c => c.includes("-")
+              && hwSecond(c) === (HW_SECOND_LEVEL.has(category) ? category : gk)) || "")
           : _hierB
-            ? [...new Set((s.concepts || []).filter(c => c !== gk && c.includes("-")
-                && hierSecond(_hierB, c) === gk))]
-            : [];
-      const _thirdHtml = _thirdConcepts.length ? `<div class="h-third-concepts">${_thirdConcepts.map(c => {
-        const third = c.split("-").slice(1).join("-");
+            ? (_conceptsLocal.find(c => c.includes("-") && hierSecond(_hierB, c) === gk) || "")
+            : "";
+      /* 2026-12-05 owner：「量子科技里出现福晶科技，但它还有光通信-激光器芯片没显示——
+         这个问题应该很普遍」⇒ 用后端下发的**跨板块全量** `concepts_all`（老结果没有时
+         退回本板块 `concepts`），剔除当前组/当前三级、去掉被子概念覆盖的父级名，红字列出。 */
+      const _allConcepts = [...new Set([...(s.concepts_all || []), ..._conceptsLocal])];
+      const _rawOthers = _allConcepts.filter(c => c && c !== gk && c !== _curL3);
+      const _otherConcepts = _rawOthers.filter(c => !_rawOthers.some(d => d !== c && d.startsWith(c + "-")));
+      const _shownOthers = _otherConcepts.slice(0, 6);
+      const _otherHtml = _otherConcepts.length ? `<div class="h-other-concepts" title="${esc("其它概念：" + _otherConcepts.join("、"))}">其它概念：${_shownOthers.map(c => {
         const desc = gkDesc(c);
-        return `<span class="h-third-chip" title="${esc(c + (desc ? "：" + desc : ""))}">${esc(third)}</span>`;
-      }).join("")}</div>` : "";
+        return `<span title="${esc(c + (desc ? "：" + desc : ""))}">${esc(c)}</span>`;
+      }).join("、")}${_otherConcepts.length > _shownOthers.length ? ` +${_otherConcepts.length - _shownOthers.length}` : ""}</div>` : "";
       return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" data-l3g="${esc(s._l3g || "")}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
         <td class="mono cell-dim" title="双击看技术分析">${esc(s.code)}</td>
         <td title="双击看技术分析">${focusStarHtml(s.code)}<span class="stock-name">${esc(s.name)}</span>${(() => {
@@ -14235,7 +14340,7 @@ function renderHunter(h) {
           return `<span class="h-verdict v-${esc(tv[0])}" title="${esc(tip)}">${esc(tv[0])}</span>`;
         })()}${s.core_asset ? `<span class="h-core-asset" title="核心资产：同时入选「同花顺漂亮100」（中特估100 ∩ 漂亮100 交集标的，后端按 watchlist 的 category/sector 实时判定）">💎核心资产</span>` : ""} <button class="mini-btn" style="font-size:10px;padding:0 5px"
           onclick="event.stopPropagation();addToWatchlist('${esc(s.code)}','${esc(s.name)}',this)"
-          title="加入建仓股池监控买点">+股池</button>${redMarkHtml(s.code)}${powerTypeBadge(s.power_type)}${_thirdHtml}</td>
+          title="加入建仓股池监控买点">+股池</button>${redMarkHtml(s.code)}${powerTypeBadge(s.power_type)}${_otherHtml}</td>
         <!-- 2026-10-22 owner：市值挪到名称右边（放在「价」旁边太靠右，注意不到） -->
         <td class="num h-mktcap" data-hcode="${esc(s.code)}" title="总市值（亿元，腾讯实时快照；悬停看流通市值）。随行情 10s 刷新">${hunterMktcapHtml(null)}</td>
         <td style="text-align:center;white-space:nowrap">${tierBadge(s.tier, s.tier_static, s.tier_reason)}</td>
@@ -16906,7 +17011,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205t", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205x", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

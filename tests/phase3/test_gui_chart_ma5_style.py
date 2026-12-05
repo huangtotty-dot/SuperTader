@@ -24,8 +24,9 @@ class TestChartDailyFullRange(unittest.TestCase):
     120 == 后端黄金分割回看期（`gui._FIB_LOOKBACK["daily"]`），锚点必然在视窗内。
     """
 
-    def test_default_daily_is_six_months(self):
-        self.assertIn("const DEFAULT_BARS = { daily: 120,", _JS)
+    def test_default_daily_is_one_year(self):
+        # 2026-12-05 owner：日线默认视窗改近 1 年（250 根）
+        self.assertIn("const DEFAULT_BARS = { daily: 250,", _JS)
         # 「全部」仍必须可显式选择（null 与"未设"要能区分）
         self.assertIn('{ label: "全部", bars: null }', _JS)
         # 那条把用户存的 120 删掉的迁移已作废，别再回来
@@ -114,7 +115,8 @@ class TestChartMA5Style(unittest.TestCase):
         # 2026-11-20：233=年线（青色虚线）、610=长线（金色点线），其余走 MA_COLORS 的 1px 细线
         self.assertIn("const _isYear = MA_PERIODS[i] === 233;", _JS)
         self.assertIn("const _isLong = MA_PERIODS[i] === 610;", _JS)
-        self.assertIn("const _color = _isYear ? MA365_COLOR : (_isLong ? MA_LONG_COLOR : MA_COLORS[i]);", _JS)
+        # 2026-12-05：144 日线单独配色（深青实线），其余仍走 MA_COLORS 的 1px 细线
+        self.assertIn("MA_PERIODS[i] === 144 ? MA144_COLOR : MA_COLORS[i]", _JS)
         self.assertIn("{ width: 1, color: _color }", _JS)
 
     def test_legend_color_matches_line(self):

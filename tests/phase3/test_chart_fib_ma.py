@@ -2,10 +2,11 @@
 """K 线均线改斐波那契（2026-11-20 owner：5 13 21 34 55 …，单图与多窗口一致）。
 
 契约：
-  A. 后端 `gui._CHART_MA_PERIODS = (5,13,21,34,55,89,233,610)`，`_to_series()["ma"]` 按此顺序给 8 条；
-     233 = 「年线」（青色虚线，2026-11-20 起替代 365），610 = 长线（金色点线）。
+  A. 后端 `gui._CHART_MA_PERIODS = (5,13,21,34,55,89,144,233,610)`，`_to_series()["ma"]` 按此顺序给 9 条；
+     144（2026-12-05 owner：K线图要显示144日均线，深青实线）；233 = 「年线」（青色虚线，2026-11-20 起替代 365），
+     610 = 长线（金色点线）。
   B. 支撑/压力 `_calc_support_resistance` 的口径不变（MA20/60/180），且**不要求**输入 df
-     带这些列（图表均线改期后 df 只有 ma5/13/21/34/55/89/233/610 ⇒ 曾 KeyError: 'ma20'）。
+     带这些列（图表均线改期后 df 只有 ma5/13/21/34/55/89/144/233/610 ⇒ 曾 KeyError: 'ma20'）。
   C. 多窗口日线均线包 `_daily_ma_bundle` 键 = ma5/ma13/ma21/ma34/ma55。
 
 运行：python -m pytest tests/phase3/test_chart_fib_ma.py -q
@@ -36,13 +37,13 @@ def _df(n=700):
 
 
 def test_chart_ma_periods_are_fibonacci():
-    assert gui._CHART_MA_PERIODS == (5, 13, 21, 34, 55, 89, 233, 610)
+    assert gui._CHART_MA_PERIODS == (5, 13, 21, 34, 55, 89, 144, 233, 610)
 
 
 def test_to_series_ma_order_and_values():
     d = gui._calc_ma_and_indicators(_df())
     s = gui._to_series(d)
-    assert len(s["ma"]) == len(gui._CHART_MA_PERIODS) == 8
+    assert len(s["ma"]) == len(gui._CHART_MA_PERIODS) == 9
     # 末值 = 对应窗口的均值（同一份自增序列，窗口越长均值越低）
     closes = _df()["close"].values
     for i, n in enumerate(gui._CHART_MA_PERIODS):
@@ -65,6 +66,7 @@ def test_daily_ma_bundle_fib_keys(monkeypatch):
     df = pd.DataFrame({"date": dates, "close": [10.0 + i * 0.01 for i in range(100)]})
     monkeypatch.setattr(cc, "load_daily_display", lambda c: df)
     d = api._daily_ma_bundle("600000", 11.0)
-    assert set(d) == {"ma5", "ma13", "ma21", "ma34", "ma55"}
+    # 2026-11-29 起 bundle 含 ma89/ma144（5/10 分格子要画上方日线）；100 根只够到 ma89
+    assert set(d) == {"ma5", "ma13", "ma21", "ma34", "ma55", "ma89"}
     basis = [10.0 + i * 0.01 for i in range(100)]
     assert abs(d["ma34"] - round((sum(basis[-33:]) + 11.0) / 34, 3)) < 1e-9
