@@ -1067,8 +1067,8 @@ function renderMarketBeacon(d) {
     el.innerHTML = `<div class="empty">${esc((d && d.error) || "无数据")}</div>`;
     return;
   }
-  if (d.pending) {                     // 骨架还没算完（后台，实测 ~6s）
-    el.innerHTML = '<div class="empty">板块骨架计算中…（全部板块要读全池日线缓存，约 6 秒；算完自动填）</div>';
+  if (d.pending) {                     // 骨架/组包在后台（2026-12-06 起组包也走后台 SWR）
+    el.innerHTML = '<div class="empty">风向标计算中…（骨架与组包都在后台，约几秒；算完自动填）</div>';
     return;
   }
   const secs = d.sectors || [];
@@ -1091,6 +1091,8 @@ function renderMarketBeacon(d) {
     <div style="display:flex;align-items:center;gap:8px;margin:2px 0 8px;flex-wrap:wrap">
       <button class="mini-btn" onclick="beaconToggleAll(true)">全部展开</button>
       <button class="mini-btn" onclick="beaconToggleAll(false)">全部收起</button>
+      <!-- 2026-12-06：沪深300 卡排在最后（33 张卡的最底下），加个直达按钮免得找不到 -->
+      <button class="mini-btn" onclick="beaconJumpIndex()" title="跳到「沪深300 全部成分股」卡并展开">📊 沪深300</button>
       <span class="cell-dim">数据日 <b>${esc(_dayTxt)}</b>（与选股猎手同口径）</span>
       <span class="cell-dim">刷新 <b>${esc(_nowTxt)}</b></span>
       ${_change ? `<span class="cell-dim" style="color:#f0b90b" title="最近一次有实质变化（前3名/前10/龙头/均分）">变化：${esc(_change)}</span>` : ""}
@@ -1152,6 +1154,16 @@ function beaconToggle(i, force) {
   // 展开状态按**板块名**记（排名变化后不会串到别的板块）
   const name = card ? card.getAttribute("data-name") : null;
   if (name) { if (show) _beaconOpen.add(name); else _beaconOpen.delete(name); }
+}
+
+/* 直达沪深300 指数卡：滚动到卡片并展开（卡排在最后，不点很难发现） */
+function beaconJumpIndex() {
+  const tiles = Array.from(document.querySelectorAll("#beaconBody .beacon-tile"));
+  const t = tiles.find(x => (x.getAttribute("data-name") || "") === "沪深300");
+  if (!t) { toast("风向标里没有沪深300卡（可能还在计算中）", "beacon-no-idx"); return; }
+  const i = String(t.id || "").replace("beaconCard_", "");
+  beaconToggle(i, true);
+  t.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function beaconToggleAll(open) {
@@ -17118,7 +17130,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205z9", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205z10", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

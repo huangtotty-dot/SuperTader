@@ -12816,20 +12816,47 @@ class Api:
             if client_ver and str(client_ver) == ver:
                 return _clean({"unchanged": True, "ver": ver})
             return _pkg_pay          # ⚠️ 下游（pywebview 串行化）只读不改，无需深拷贝
-        # ── 组包节流（2026-11-23 P0-4）──
-        # 指纹变了（预热期缓存规模每拍都在变）但距上次组包 <10s：回**同 key 的上一版产物**。
-        # 描述性面板 10s 滞后无感；却能把开盘高峰的重组风暴（1.2~8.5s/拍 × 3s 轮询）压掉 ~70%+。
-        # key 必须一致才节流：防 top_n 切换时把 A 口径的产物回给 B 口径的请求（串味）。
+        # ── 指纹变了 ⇒ **后台组包（SWR）**（2026-12-06 提速②）──
+        # 加「沪深300 全成分卡」后行数 330→1075：组包里的 tags/站上5日线批算是逐只的
+        # （实测 8.96s，冷启动更久），叠加骨架 22s，把 js_api 打穿 20s（前端报
+        # 「投递层积压，该次结果已丢弃」）。改成后台单飞组包，接口退化为 O(1)：
+        # 有上一版就先回上一版，没有就回 pending，前端轮询自然补齐。
         with _BEACON_PKG_LOCK:
+            _pk_running = bool(_BEACON_PKG.get("running"))
             _last_key = _BEACON_PKG.get("key")
             _last_pay = _BEACON_PKG.get("payload")
             _last_ver = _BEACON_PKG.get("ver")
-            _last_ts = float(_BEACON_PKG.get("ts") or 0.0)
-        if (_last_pay is not None and _last_key == key
-                and (_time_mod.time() - _last_ts) < self._BEACON_REPACK_MIN_INTERVAL):
+        if not _pk_running:
+            with _BEACON_PKG_LOCK:
+                _BEACON_PKG["running"] = True
+
+            def _bg_pack(_k=key, _v=ver, _secs=sectors, _codes=list(all_codes),
+                         _day=_day, _date=str(date or _day), _rows=rows, _tn=top_n):
+                try:
+                    _pay = self._beacon_pack(_secs, _codes, _day, _date, _tn, _rows, _v)
+                    with _BEACON_PKG_LOCK:
+                        _BEACON_PKG.update({"ver": _v, "payload": _pay, "key": _k,
+                                            "ts": _time_mod.time()})
+                except Exception:
+                    _swallow("gui._beacon_bg_pack")
+                finally:
+                    with _BEACON_PKG_LOCK:
+                        _BEACON_PKG["running"] = False
+            threading.Thread(target=_bg_pack, name="beacon-pack", daemon=True).start()
+        if _last_pay is not None and _last_key == key:
             if client_ver and str(client_ver) == str(_last_ver):
                 return _clean({"unchanged": True, "ver": _last_ver})
             return _last_pay
+        # 首次（或切了 date/top_n）且还没组过包：回 pending，前端显示"计算中"
+        return _clean({"available": True, "pending": True, "sectors": [], "date": "",
+                       "n_codes": len(all_codes), "enrich_pending": True})
+
+    def _beacon_pack(self, sectors, all_codes, _day, date, top_n, rows, ver):
+        """（**只许后台线程调**）骨架 + 重列 → 可下发 payload。
+
+        2026-12-06：从 `load_market_beacon` 里挪出来后台跑 —— 逐只批算（tags / 站上5日线）
+        在 1075 行时要 ~9s，冷启动更久，放在 js_api 线程上会打穿前端 20s 超时。
+        """
         try:
             # 2026-10-18：**offline=True**（批量视图铁律）。288 只代表股若走在线路径，每只都会
             # `_append_today_forming_bar` → 单只快照（2s 超时）⇒ 恢复/盘后高峰把 6 个工作线程
@@ -12842,23 +12869,15 @@ class Api:
                 m.update((rows or {}).get(m["code"]) or {})
                 m["structure"] = self._pb_struct_get(m["code"])
                 m["m30_verdict"] = self._m30_verdict_pb(m["code"])
-                # ma5_streak 由后台 `_beacon_enrich` 一并算好（288 只，别在主线程读 288 个日线文件）
+                # ma5_streak 由后台 `_beacon_enrich` 一并算好（别在调用线程读日线文件）
                 m["tags"] = (_tags_map.get(m["code"]) or {}).get("tags") or []
-        payload = _clean({"available": True, "date": _day, "trade_date": str(date or ""),
-                          "pending": False, "top_n": int(top_n or 0), "sectors": sectors,
-                          "n_codes": len(all_codes), "enrich_pending": rows is None,
-                          # 2026-10-16：时机条件列的**标签真源**（同猎手表 payload）。本表列沿用
-                          # 「建仓信号扫描」那套，该列也必须同源，否则同一只票三张表三种圆点数。
-                          "cond_labels": COND_LABELS,
-                          "ver": ver})
-        with _BEACON_PKG_LOCK:
-            _BEACON_PKG["ver"] = ver
-            _BEACON_PKG["payload"] = payload
-            _BEACON_PKG["key"] = key
-            _BEACON_PKG["ts"] = _time_mod.time()
-        if client_ver and str(client_ver) == ver:
-            return _clean({"unchanged": True, "ver": ver})
-        return payload
+        return _clean({"available": True, "date": _day, "trade_date": str(date or ""),
+                       "pending": False, "top_n": int(top_n or 0), "sectors": sectors,
+                       "n_codes": len(all_codes), "enrich_pending": rows is None,
+                       # 2026-10-16：时机条件列的**标签真源**（同猎手表 payload）。本表列沿用
+                       # 「建仓信号扫描」那套，该列也必须同源，否则同一只票三张表三种圆点数。
+                       "cond_labels": COND_LABELS,
+                       "ver": ver})
 
     def _beacon_skeleton(self, date, top_n):
         """（**只许后台线程调**）人气板块 + 成分 + 分档 → `(day, sectors, all_codes)`。
@@ -12891,12 +12910,39 @@ class Api:
                 members[b].append(c)
         names = _concept_names()
 
+        # 2026-12-06 提速①：当日全市场行情直接读 `market_{day}.csv`（猎手日频落盘，一次读
+        # 5000+ 只的 涨跌幅/成交额），比逐只解析日线缓存 JSON（~1600 次 × 12ms ≈ 20s）
+        # 快两个数量级；也让冷启动的长脚本不再长时间占 GIL（js_api 超时的真因）。
+        # 口径更准：原来取的是"日线缓存最新一天"，现在取**汇总日当天**。
+        _day_stats = {}
+        try:
+            import csv as _csv
+            _fp = BASE / "stock_hunter" / "data" / f"market_{_day}.csv"
+            with open(_fp, encoding="utf-8-sig", newline="") as _f:
+                for _row in _csv.DictReader(_f):
+                    _c = str(_row.get("代码") or "").strip()
+                    if len(_c) != 6 or not _c.isdigit():
+                        continue
+                    try:
+                        _p = float(_row.get("涨跌幅") or "nan")
+                        _a = float(_row.get("成交额") or 0.0)
+                    except Exception:
+                        continue
+                    if _p != _p:      # NaN
+                        continue
+                    _day_stats[_c] = (round(_p, 2), _a)
+        except Exception:
+            _day_stats = {}
+
         def _daily_stats(code):
             """→ (change_pct 百分数, amount)。读不到 → (None, None)（`_tier_sector_stocks` 会跳过）。
 
             ⚠️ 必须按 **文件 mtime** 缓存：逐只读 JSON ≈ 12ms、全池 ≈6s。mtime 既判新旧
             （盘中日线缓存会被回写），又避免同一轮里重复解析。
             """
+            _hit_day = _day_stats.get(code)
+            if _hit_day is not None:
+                return _hit_day
             fp = _DAILY_KLINE_DIR / f"{code}.json"
             try:
                 mt = fp.stat().st_mtime
