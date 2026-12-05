@@ -5,7 +5,8 @@ owner 口径：每个指数取总市值最大的 N 只，方格显示涨幅；�
 上证50 / 创业板50 / 科创50 各取前 50（2026-12-01 owner：「科创50 拓展到 50 支股票」
 「增加上证50的50支股票」「增加创业50支股票」）。
   · 宽基（上证/深证/创业板/科创50…）= 对应板块 clist 按 f20 降序前 N；
-  · 中证500/1000 = 先取新浪成分表再按总市值排前 10；
+  · 中证500 = 先取新浪成分表再按总市值排前 10；
+  · 中证1000 = 全量成分按总市值降序取 **前20 / 中段20 / 末端20**（2026-12-05 owner）；
   · 磁盘按自然日缓存，跨日后台单飞重建；js_api 线程只读缓存。
 
 铁律：全部离线（网络函数一律 monkeypatch），不读真实 t_io 缓存。
@@ -74,8 +75,9 @@ class TestBuild:
         for name in ("科创50", "上证50", "创业板50"):
             assert IL._n_for(name) == 50, name
             assert name in IL._ORDER, f"{name} 没进方格顺序"
-        for name in ("上证指数", "深证成指", "创业板指", "中证500", "中证1000"):
+        for name in ("上证指数", "深证成指", "创业板指", "中证500"):
             assert IL._n_for(name) == IL._N, name
+        assert IL._CSI1000_SEG == 20, "中证1000 三段各 20 只"
         syms = dict(IL._GM_INDICES)
         assert syms["上证50"] == "SHSE.000016"
         assert syms["创业板50"] == "SZSE.399673"
@@ -90,6 +92,15 @@ class TestBuild:
         items = IL._build()
         for name in IL._ORDER:
             assert name in items, f"缺 {name}"
+            if name == "中证1000":            # 2026-12-05：前20/中段20/末端20 三段
+                rows = items[name]
+                segs = [r.get("seg") for r in rows]
+                for seg in ("前20", "中段20", "末端20"):
+                    assert segs.count(seg) == 20, (seg, segs.count(seg))
+                    caps = [r["mktcap"] for r in rows if r["seg"] == seg]
+                    assert caps == sorted(caps, reverse=True), f"{seg} 必须按市值降序"
+                assert rows[0]["code"] == "600059", "市值最大的应排第一"
+                continue
             assert len(items[name]) == IL._n_for(name), name
             caps = [r["mktcap"] for r in items[name]]
             assert caps == sorted(caps, reverse=True), "必须按市值降序"

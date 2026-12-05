@@ -1189,7 +1189,7 @@ function _applyBeaconQuotes() {
 /* ── 风向标「指数市值前 N」方格（2026-11-24 owner：每个指数取市值最大的 N 只，方格显示涨幅）
    2026-12-01 owner：科创50 扩到 50 只、新增上证50 / 创业板50 各 50 只（其余仍前 10）。
    名单来自 `load_index_leaders`（后端 core.index_leaders，**日频**缓存，宽基=对应板块
-   市值前 N、中证500/1000=成分表筛选后取前 10）；涨幅走 `load_quotes_for`（与建仓表/
+   市值前 N、中证500=成分表筛选后取前 10、中证1000=前20/中段20/末端20 三段）；涨幅走 `load_quotes_for`（与建仓表/
    猎手同一条 QuoteBus 行情，15s 一拍）。
    为什么名单与行情分开：名单一天一变（重建要 40~80s），行情 15s 一变 —— 混在一个
    端点里会让"名单刷新"变成高频重活。
@@ -1250,17 +1250,37 @@ function _idxLeaderGridHtml() {
     const n = rows.length;
     // 2026-12-01：50 只的格子双列排（否则一格 50 行把下面的板块卡全推到屏幕外）
     const many = n > 12;
-    const body = rows.map(r => {
+    // 2026-12-05 owner：中证1000 = 市值前20 / 中段20 / 末端20（后端行带 seg）。
+    const hasSeg = rows.some(r => r && r.seg);
+    const rowHtml = r => {
       const code = String(r.code || "").split("_")[0];
       const q = _idxQ.cache[code];
-      return `<div class="il-row" title="${esc(r.name || code)} · ${esc(name)} · 市值前${n}（双击看K线）"
+      const tag = r.seg ? `${esc(r.seg)}` : `市值前${n}`;
+      return `<div class="il-row" title="${esc(r.name || code)} · ${esc(name)} · ${tag}（双击看K线）"
                    ondblclick="openStockChart('${esc(code)}','${esc(r.name || "")}')">
         <span class="il-nm">${esc(r.name || code)}</span>`
         + `<span class="il-mc">${_ilMcHtml(q, r)}</span>`
         + `${_ilChg5(q, r)}${_ilPct(q)}</div>`;
-    }).join("");
+    };
+    let body;
+    if (hasSeg) {
+      const groups = [];
+      rows.forEach(r => {
+        const seg = String((r && r.seg) || "");
+        let g = groups[groups.length - 1];
+        if (!g || g.seg !== seg) { g = { seg, rows: [] }; groups.push(g); }
+        g.rows.push(r);
+      });
+      body = groups.map(g =>
+        `<div class="il-seg">${esc(g.seg)}<span class="il-seg-n">${g.rows.length} 只</span></div>`
+        + g.rows.map(rowHtml).join("")
+      ).join("");
+    } else {
+      body = rows.map(rowHtml).join("");
+    }
+    const sub = hasSeg ? "市值前20 / 中段20 / 末端20" : `市值前${n}`;
     return `<div class="il-tile${many ? " many" : ""}"><div class="il-head">${esc(name)}`
-      + `<span class="il-sub">市值前${n}</span></div>`
+      + `<span class="il-sub">${sub}</span></div>`
       + `<div class="il-body${many ? " many" : ""}">${body}</div></div>`;
   }).join("");
 }
@@ -16784,7 +16804,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

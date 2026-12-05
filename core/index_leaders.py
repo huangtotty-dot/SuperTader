@@ -11,6 +11,8 @@
   · 创业板50  = 创业板前 50（成分近似，同上）
   · 科创50    = 科创板前 50（= 科创板本身最大的 50 只）
   · 中证500 / 中证1000 = **先取成分表**（新浪"最新成分"分页）再按总市值取前 10
+    （2026-12-05 owner：中证1000 改为 **市值前20 / 中段20 / 末端20** 三段展示，
+     行带 `seg` 字段；中段 = 排名居中的 20 只）
     ——这两个指数横跨全市场，没法用某一个板块近似。
 
 为什么宽基用"板块前 N"而不是逐只成分：上证综指 = 全部沪市股票，深证成指 = 深市
@@ -279,6 +281,56 @@ def _gm_top(index_symbol: str, n: int = _N):
     return _norm(rows, n)
 
 
+# 2026-12-05 owner：「中证1000 选择市值前20 中段20 末端20 进行显示」。
+# 中证1000 有 1000 只成分，单看头部看不出中段/尾部的市值分布；三段各 20 只：
+#   前20 = 市值第 1~20；中段20 = 第 (L/2−10+1)~第 (L/2+10)（L=1000 ⇒ 491~510）；
+#   末端20 = 市值最小 20 只。`seg` 字段随行下发，前端按组展示。
+_CSI1000_SEG = 20
+
+
+def _seg_slices(rows, k: int = _CSI1000_SEG):
+    """按市值降序的全量成分 → 前 k / 中段 k / 末端 k（带 `seg` 标签）。"""
+    rows = [r for r in (rows or []) if isinstance(r, dict) and r.get("code")]
+    rows.sort(key=lambda r: -(r.get("mktcap") or 0.0))
+    L = len(rows)
+    picks = [("前20", rows[:k])]
+    if L >= 3 * k:                                  # 中段 = 排名居中的那 k 只
+        mid0 = L // 2 - k // 2
+        picks.append(("中段20", rows[mid0:mid0 + k]))
+    picks.append(("末端20", rows[-k:]))
+    out, seen = [], set()
+    for seg, part in picks:
+        for r in part:
+            key = (r.get("code"), seg)
+            if key in seen:
+                continue
+            seen.add(key)
+            rr = dict(r)
+            rr["seg"] = seg
+            out.append(rr)
+    return out
+
+
+def _build_csi1000():
+    """中证1000 全量成分 → 三段各 20 只。
+
+    复用既有两源（测试可 monkeypatch 同一入口）：
+      · 主源 `_gm_top("SHSE.000852", 1000)`：GM 官方成分 + 总市值；
+      · 兜底 `_csi_top("000852", 1000)`：新浪成分表 + 东财批量市值。
+    """
+    rows = []
+    try:
+        rows = _gm_top("SHSE.000852", 1000)
+    except Exception:
+        rows = []
+    if not rows:
+        try:
+            rows = _csi_top("000852", 1000)
+        except Exception:
+            rows = []
+    return _seg_slices(rows)
+
+
 def _em_top_multi(fss, n: int = _N):
     """多个 fs 分片分别取 top，合并后按市值取前 n（某一片失败不影响其它片）。"""
     rows = []
@@ -343,18 +395,21 @@ def _build() -> dict:
     for name, gsym in _GM_INDICES:
         n = _n_for(name)
         rows = []
-        try:
-            rows = _gm_top(gsym, n)
-        except Exception:
-            rows = []
-        if not rows:                       # GM 不可用 ⇒ 兜底（宽基东财 / 中证新浪）
+        if name == "中证1000":              # 2026-12-05：前20 / 中段20 / 末端20 三段
+            rows = _build_csi1000()
+        else:
             try:
-                if name in _EM_FS:
-                    rows = _em_top_multi(_EM_FS[name], n)
-                elif name in _CSI_IDX:
-                    rows = _norm(_csi_top(_CSI_IDX[name], n), n)
+                rows = _gm_top(gsym, n)
             except Exception:
                 rows = []
+            if not rows:                   # GM 不可用 ⇒ 兜底（宽基东财 / 中证新浪）
+                try:
+                    if name in _EM_FS:
+                        rows = _em_top_multi(_EM_FS[name], n)
+                    elif name in _CSI_IDX:
+                        rows = _norm(_csi_top(_CSI_IDX[name], n), n)
+                except Exception:
+                    rows = []
         if rows:
             # 5 日涨幅的基准收盘（c0/c5）：本地日线缓存，只读、带进程内记忆化；
             # 全部指数合计 ~200 只，首次冷解析 ~1 秒，之后跨指数重复的票直接命中缓存。
@@ -392,7 +447,7 @@ def _write_disk(d: dict) -> None:
 
 # 4=2026-12-01 加 5 日涨幅基准（c0/c5）+ 新增上证50/创业板50 且科创50 扩到 50 只
 #   （旧档没有 c5 / 只有 10 行 ⇒ 判废重建）
-_SCHEMA = 4          # 2=显式编码修正后的名单（旧的 gbk 误读档不可信，直接判废）
+_SCHEMA = 5          # 5=2026-12-05 中证1000 改「前20/中段20/末端20」三段（旧档 10 行判废）
 
 
 def _today() -> str:

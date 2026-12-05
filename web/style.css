@@ -700,8 +700,14 @@ body.mw-winmode #multiWatchWin {
 .idx-leader-grid .il-body { display: flex; flex-direction: column; gap: 1px; }
 /* 50 只档：双列瀑布（50 行 → 每列 25 行） */
 .idx-leader-grid .il-body.many { display: block; column-count: 2; column-gap: 14px; }
+/* 2026-12-05：中证1000 三段分组头（前20/中段20/末端20）—— 跨两列显示 */
+.idx-leader-grid .il-seg { column-span: all; display: flex; align-items: baseline;
+  justify-content: space-between; margin: 3px 0 1px; padding-bottom: 1px;
+  font-size: 10px; font-weight: 600; color: var(--text-dim);
+  border-bottom: 1px dashed var(--border-soft); break-after: avoid; }
+.idx-leader-grid .il-seg-n { font-weight: 400; color: var(--text-faint); }
 .idx-leader-grid .il-row { display: flex; align-items: baseline; justify-content: space-between;
-  gap: 6px; font-size: 11px; line-height: 17px; cursor: pointer; }
+  gap: 6px; font-size: 11px; line-height: 17px; cursor: pointer; break-inside: avoid; }
 .idx-leader-grid .il-row:hover { background: rgba(139, 148, 158, .10); }
 .idx-leader-grid .il-nm { color: var(--text-dim); overflow: hidden; flex: 1 1 auto;
   text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
