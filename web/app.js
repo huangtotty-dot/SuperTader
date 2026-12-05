@@ -8094,16 +8094,16 @@ const VOL_MA_BASE = 60;
 /* 默认可见根数。取值贴着后端黄金分割回看期（gui._FIB_LOOKBACK）——daily 120 与回看期
    相等，锚点必然落在默认视窗内；weekly/monthly 因 bar 更少而略小，万一锚点更早由下面的
    放宽分支兜底。核心目的：后端 800 根日线全画出来蜡烛只有 ~3px，形态根本看不清。 */
-// 2026-10-20 owner：日线默认 **近 6 个月**（120 根）。
-//   · 曾经是"全部"（约 800 根）—— 那是为了回「日线只能显示一部分」做的过度修正，
-//     800 根蜡烛只有 ~3px、形态根本看不清，owner 现在改口要 6 个月；
-//   · 120 同时等于后端黄金分割的回看期（`gui._FIB_LOOKBACK["daily"]=120`），
-//     锚点必然落在默认视窗内，不会出现"标了锚点却看不见"；
-//   · 想更长/更短仍可点「近3月 / 近1年 / 全部」。
+// 2026-12-05 owner：日线默认 **近 1 年**（250 根）。
+//   · 历史：曾经是"全部"（约 800 根，蜡烛 ~3px 看不清）→ 2026-10-20 改 6 个月
+//     （120 根）→ 本次 owner 再要一年；
+//   · 250 ≥ 黄金分割回看期（`gui._FIB_LOOKBACK["daily"]=120`），锚点仍在默认视窗内；
+//   · 想更长/更短仍可点「近3月 / 近6月 / 全部」。
+//   · 九宫格多窗口（`_mw_frame`）不跟这条，仍按后端 120 根轻量帧（格子太小）。
 // K 线弹窗的分钟档（2026-10-20 加 5 分）——**与后端 gui._MIN_PERIODS 同一份清单**，
 // 加档位时两边都要动；漏改的症状是"某个 Tab 永远空白"。
 const MIN_PERIODS = ["min5", "min10", "min30", "min60", "min120"];
-const DEFAULT_BARS = { daily: 120, weekly: 104, monthly: 60,
+const DEFAULT_BARS = { daily: 250, weekly: 104, monthly: 60,
                        min5: 160, min10: 160, min30: 160, min60: 160, min120: 160 };
 // 快捷区间：按周期给不同标签；bars=null 表示全部。每个周期的默认项都在表内（高亮用）。
 // 分钟档后端保留根数（2026-10-30 起 5/10 分加深，见 gui.MIN_BARS_CHART）：
@@ -8136,9 +8136,8 @@ try {
   const _savedRange = JSON.parse(localStorage.getItem("stockChartRange") || "null");
   if (_savedRange && typeof _savedRange === "object") {
     stockChartRange = _savedRange;
-    // 2026-10-20：默认已回到「近6月=120」（见 DEFAULT_BARS 上方注释）⇒ 原先那条
-    // 「把存着的 120 删掉」的迁移已经多余，去掉：显式选过 120 的用户保持 120 即可。
-    // 显式选过「全部」的存的是 null，仍然照旧保留（null 与"未设"必须可区分）。
+    // 默认根数见 DEFAULT_BARS 上方注释（2026-12-05 起日线 250 根）。显式选过区间的
+    // 用户保持所选；显式选过「全部」的存的是 null，仍然照旧保留（null 与"未设"必须可区分）。
   }
 } catch (e) { /* 坏数据忽略，用默认 */ }
 
@@ -8732,6 +8731,9 @@ async function openStockChart(code, name) {
   const modal = document.getElementById("stockModal");
   if (!modal) return;
   modal.style.display = "flex";
+  // 2026-12-05 owner：K 线默认最大化打开（用户上次用 ⛶ 切回普通大小，下次打开仍最大化）
+  const _mBox = modal.querySelector(".modal");
+  if (_mBox && !_mBox.classList.contains("modal-max")) _mBox.classList.add("modal-max");
   chartModalOpen = true;
   _msrClear();                 // 换票：上一只的测量框作废
   stockChartCode = code;
@@ -11394,7 +11396,7 @@ function renderStockChart(applyZoom = true) {
   /* 缺口（2026-10-17 owner：「用颜色将区域显示出来」）—— 逻辑已抽到 `buildGapAreas`，
      六宫格复用同一套口径（2026-10-21 owner：多窗口里也要看到缺口）。 */
   // 2026-10-26 owner：「在日线级别要把缺口显示出来」——窗口从 15 天放宽到 250 天
-  // （默认视窗是近 6 月 ≈120 根，15 天只看得到最近两周的缺口，大半屏都没有）。
+  // （默认视窗是近 1 年 ≈250 根，15 天只看得到最近两周的缺口，大半屏都没有）。
   // 缺口：先清空点击命中表，再按「本票本周期隐藏了哪些」打标/过滤（点一下隐藏、再点恢复）
   _gapRects = [];
   const gapAreas = showGaps
@@ -16904,7 +16906,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205r", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205t", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
