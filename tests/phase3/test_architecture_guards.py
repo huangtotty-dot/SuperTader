@@ -139,6 +139,11 @@ _TTL_REGISTRY = [
          ttl_re=r"_TURNOVER_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"TURNOVER_WIN_PERIOD_MS\s*=\s*(\d+)",
          exempt=None),                       # 60s > 30s（P1-9 窗口轮询 10s→30s）
+    dict(endpoint="stock_boards（K线速查「所属板块概念」）", ttl_name="_STOCK_BOARDS_TTL",
+         ttl_re=r"_STOCK_BOARDS_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"_STOCK_BOARDS_TTL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 900s > 600s：纯本地概念表（按 mtime 失效），
+                                             # 调用线程零网络零重算，前端同码重开只读内存
 ]
 
 

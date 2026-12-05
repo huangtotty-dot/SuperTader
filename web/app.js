@@ -6794,6 +6794,13 @@ function renderLinkage(d) {
   const t = d.target || {};
   if (meta) {
     const bits = [`<b style="font-size:13px">${esc(d.name || "")}</b> <span class="mono cell-dim">${esc(d.code || "")}</span>`];
+    // 2026-12-06：一级板块也标出来（12-05 分类后每票最多 9 个槽位）
+    // 2026-12-06 owner：「所属的指数，多个都列出来」（本地成分档，缺档时整条不出现）
+    if ((t.indexes || []).length) {
+      bits.push(`指数：${t.indexes.map(x =>
+        `<span class="badge" style="border-color:rgba(88,166,255,.5)" title="指数成分（新浪最新成分，7 天缓存）">${esc(x)}</span>`).join(" ")}`);
+    }
+    if ((t.boards || []).length) bits.push(`板块：${t.boards.map(_conceptChip).join(" ")}`);
     if ((t.concepts || []).length) bits.push(`概念：${t.concepts.map(_conceptChip).join(" ")}`);
     if (t.sector) bits.push(`行业：${esc(t.sector)}`);
     if (t.last_pct != null) bits.push(`上日 <b class="${t.last_pct >= 0 ? "up" : "down"}">${t.last_pct >= 0 ? "+" : ""}${t.last_pct.toFixed(2)}%</b>`);
@@ -6807,7 +6814,10 @@ function renderLinkage(d) {
     return;
   }
   const body = rows.map((r, i) => {
-    const tags = (r.concepts_same || []).map(_conceptChip).join(" ")
+    const _sameBits = (r.boards_same || []).map(b =>
+        `<span class="badge" style="border-color:rgba(210,153,34,.5)" title="与目标同属一级板块">${esc(b)}</span>`)
+      .concat((r.concepts_same || []).map(_conceptChip));
+    const tags = _sameBits.join(" ")
       || '<span class="cell-dim" style="font-size:10px">—</span>';
     const sd = (r.same_day == null) ? "—" : `${Math.round(r.same_day * 100)}%`;
     return `<tr data-code="${esc(r.code)}" data-name="${esc(r.name || "")}"
@@ -6815,6 +6825,7 @@ function renderLinkage(d) {
       <td><span class="cell-dim" style="margin-right:6px">${i + 1}</span>${esc(r.name || r.code)}
         <span class="mono cell-dim">${esc(r.code)}</span>${r.sector_same ? ' <span class="badge" title="与目标同一个 legacy 行业（sector 首段）">同行业</span>' : ""}</td>
       <td class="num" style="white-space:nowrap">${_linkCorrBar(r.corr)}</td>
+      <td class="num" style="white-space:nowrap">${r.corr_resid == null ? "—" : _linkCorrBar(r.corr_resid)}</td>
       <td class="num">${sd}</td>
       <td style="max-width:260px;line-height:1.7">${tags}</td>
       <td class="num ${r.last_pct == null ? "" : (r.last_pct >= 0 ? "up" : "down")}">${r.last_pct == null ? "—" : (r.last_pct >= 0 ? "+" : "") + r.last_pct.toFixed(2) + "%"}</td>
@@ -6826,6 +6837,7 @@ function renderLinkage(d) {
   }).join("");
   el.innerHTML = `<div class="card" style="overflow-x:auto"><table><thead><tr>
       <th>联动股</th><th class="num" title="过去 120 个交易日日收益的皮尔逊相关（0~1）">相关性</th>
+      <th class="num" title="剥离当日全市场等权收益后的残差相关：衡量「这一对的专属联动」，扣掉大盘 beta 的水分。排序分 = 两者各半（2026-12-06）">专属联动</th>
       <th class="num" title="同向涨跌的天数占比">同涨同跌</th>
       <th title="与目标共享的概念板块标签（只作解释，不参与筛选）">共同概念</th>
       <th class="num">上日涨幅</th><th></th>
@@ -8765,6 +8777,9 @@ async function openStockChart(code, name) {
   if (_flowEl) { _flowEl.style.display = "none"; document.getElementById("stockFlowBody").innerHTML = ""; }
   _flowCache = { code: null, step: 0, data: null, ts: 0 };
   document.getElementById("stockModalTitle").textContent = `${name} (${code}) 技术分析`;
+  // 2026-12-06 owner：「输入某支股票要显示所有所属的板块概念」⇒ 开图即拉本地概念表
+  // （一次性、零网络；换票期间返回的旧结果由 _stockBoardsCode 拦掉）
+  try { loadStockBoards(code); } catch (e) { /* 忽略 */ }
   // 必须先 dispose 再清 innerHTML：实例复用后它绑在旧 DOM 上，节点被换掉会让 setOption 报错
   if (stockChartInst) { stockChartInst.dispose(); stockChartInst = null; }
   stockChartVersion = null;
@@ -8834,12 +8849,69 @@ function renderKlineSearch(r) {
   }
   out.innerHTML = rows.map(x => {
     const title = x.note ? `${x.note} · ${x.code} · ${x.type}` : `${x.code} · ${x.type}`;
+    // 2026-12-06 owner：搜索结果直接带所属板块/概念（本地概念表口径，后端已附）
+    const tags = [];
+    if (x.boards && x.boards.length) tags.push(x.boards.join("·"));
+    if (x.concepts && x.concepts.length) tags.push(x.concepts.join("·"));
+    const tagHtml = tags.length
+      ? `<span class="cell-dim" style="font-size:10px;margin-left:4px">${esc(tags.join(" | "))}</span>`
+      : "";
     return `<button class="mini-btn kl-item" data-code="${esc(x.code)}" data-name="${esc(x.name)}"`
       + ` title="${esc(title)}" onclick="openStockChart(this.dataset.code,this.dataset.name)">`
       + `${esc(x.name)} <span class="mono cell-dim" style="font-size:10px">${esc(x.code)}</span>`
-      + ` <span class="kl-type">${esc(x.type)}</span></button>`;
+      + ` <span class="kl-type">${esc(x.type)}</span>${tagHtml}</button>`;
   }).join("");
   if (hint) hint.textContent = note;
+}
+
+/* ---- 所属板块概念条（2026-12-06 owner）----
+   开 K 线即显示该股**全部**所属板块（一级板块 + 二级/三级概念），悬停看口径注释。
+   口径 = watchlist 概念表（本地、零网络）；ETF/指数不在池里 ⇒ 整条隐藏。 */
+let _stockBoardsCode = null;
+// 同码 10 分钟内重开不再过桥（后端 `_STOCK_BOARDS_TTL`=900s > 600s，隔拍命中）
+const _STOCK_BOARDS_TTL_MS = 600000;
+const _stockBoardsCache = new Map();   // code -> {ts, data}
+async function loadStockBoards(code) {
+  const bar = document.getElementById("stockBoardsBar");
+  if (!bar) return;
+  _stockBoardsCode = code;
+  bar.style.display = "none";
+  bar.innerHTML = "";
+  const hit = _stockBoardsCache.get(code);
+  if (hit && (Date.now() - hit.ts) < _STOCK_BOARDS_TTL_MS) {
+    renderStockBoards(hit.data);
+    return;
+  }
+  let d;
+  try { d = await apiCall("stock_boards", code); } catch (e) { return; }
+  if (_stockBoardsCode !== code) return;      // 期间换票，旧结果丢弃
+  if (d && d.ok) _stockBoardsCache.set(code, { ts: Date.now(), data: d });
+  renderStockBoards(d);
+}
+
+function renderStockBoards(d) {
+  const bar = document.getElementById("stockBoardsBar");
+  if (!bar) return;
+  const slots = (d && d.slots) || [];
+  if (!slots.length) { bar.style.display = "none"; bar.innerHTML = ""; return; }
+  const chip = (txt, tip) => `<span class="prof-chip"${tip
+    ? ` title="${esc(tip)}" style="cursor:help;border-bottom:1px dotted"` : ""}>${esc(txt)}</span>`;
+  const bits = [];
+  slots.forEach(s => {
+    const descs = s.descs || {};
+    const inner = [];
+    if (s.board) {
+      const bt = descs[s.board] ? ` title="${esc(descs[s.board])}"` : "";
+      inner.push(`<b style="color:var(--red);margin-right:2px;${bt ? "cursor:help" : ""}"`
+        + `${bt}>${esc(s.board)}</b>`);
+    }
+    (s.concepts || []).forEach(c => inner.push(chip(c, descs[c] || "")));
+    if (inner.length) bits.push(inner.join(" "));
+  });
+  if (!bits.length) { bar.style.display = "none"; return; }
+  bar.innerHTML = `<span class="cell-dim">所属板块</span> ` + bits.join(
+    '<span class="cell-dim" style="margin:0 6px">│</span>');
+  bar.style.display = "block";
 }
 
 function toggleChartHelp() {
@@ -17042,7 +17114,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205z5", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205z8", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

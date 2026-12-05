@@ -651,6 +651,11 @@
       </div>
     </div>
     <div id="stockSummary" class="stock-summary"></div>
+    <!-- 2026-12-06 owner：开图即显示该股**全部所属板块概念**（一级板块 + 二级/三级概念，
+         悬停看口径注释）。本地概念表口径，零网络；ETF/指数不入池则显示提示。 -->
+    <div id="stockBoardsBar" class="stock-boards"
+         style="display:none;padding:4px 16px 6px;font-size:11px;line-height:1.9;
+                border-bottom:1px solid var(--border-soft)"></div>
     <div class="stock-toolbar">
       <div class="stock-tabs">
         <button class="stock-tab active" data-period="daily" onclick="switchStockPeriod('daily')">日K</button>
@@ -959,6 +964,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261205z5"></script>
+<script src="app.js?v=20261205z8"></script>
 </body>
 </html>

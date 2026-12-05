@@ -361,6 +361,98 @@ def _concept_board() -> dict:
 _JY_BOARD_CACHE = {"mtime": None, "map": {}}
 
 
+def _board_index() -> dict:
+    """概念 watchlist → {6位码: {"name", "slots": [{"board", "concepts": [...]}]}}（2026-12-06）。
+
+    `slots` = 编号槽位 `category{i}` / `concept{i}` 一一配对；concept 串按 `|` 拆成
+    `[二级, 二级-三级]`（与 watchlist 现行格式一致，见 2026-12-05 分类工程）。
+    没有编号槽位的老记录退回 `category`/`concept` 单串。
+
+    用途：「K线速查」「K线弹窗」列出该股**全部**所属板块概念（owner 2026-12-06）。
+    纯本地读、按 mtime 缓存 —— js_api 线程上零网络、毫秒级，符合 AGENTS.md 铁律 2。
+    """
+    fp = BASE / "stock_hunter" / "watchlist_concept.json"
+    try:
+        _mt = fp.stat().st_mtime
+    except OSError:
+        return _BOARD_INDEX_CACHE["map"]
+    if _BOARD_INDEX_CACHE["mtime"] == _mt and _BOARD_INDEX_CACHE["map"]:
+        return _BOARD_INDEX_CACHE["map"]
+
+    def _split(v):
+        if isinstance(v, (list, tuple)):
+            raw = [str(x) for x in v]
+        else:
+            raw = [str(v or "")]
+        out = []
+        for r in raw:
+            for x in r.split("|"):
+                x = x.strip()
+                if x and x not in out:
+                    out.append(x)
+        return out
+
+    out = {}
+    try:
+        d = json.loads(fp.read_text(encoding="utf-8"))
+        for code, info in d.items():
+            if not isinstance(info, dict):
+                continue
+            c6 = str(code).split("_")[0]
+            if not c6.isdigit():
+                continue
+            slots = []
+            for i in range(1, 10):
+                cat = str(info.get(f"category{i}", "") or "").strip()
+                cs = _split(info.get(f"concept{i}"))
+                if cat or cs:
+                    slots.append({"board": cat, "concepts": cs})
+            if not slots:
+                cat = str(info.get("category", "") or "").strip()
+                cs = _split(info.get("concept"))
+                if cat or cs:
+                    # 旧字段是 `a|b` 混合串：首段板块、其余按概念拆
+                    parts = [x.strip() for x in cat.split("|") if x.strip()]
+                    slots.append({"board": parts[0] if parts else "",
+                                  "concepts": (parts[1:] if len(parts) > 1 else []) + cs})
+            if slots:
+                out[c6] = {"name": str(info.get("name") or ""), "slots": slots}
+        _BOARD_INDEX_CACHE.update({"mtime": _mt, "map": out})
+    except Exception:
+        _swallow("gui._board_index")
+    return _BOARD_INDEX_CACHE["map"]
+
+
+_BOARD_INDEX_CACHE = {"mtime": None, "map": {}}
+
+def _linked_indexes(code):
+    """个股 → 所属指数名（沪深300/上证50/中证500/中证1000/科创50/创业板指/创业板50/
+    深证成指/北证50）。纯本地档 `core/index_membership.py`（7 天 TTL，缺档后台单飞重建），
+    js_api 线程零网络；任何异常返回 []（联动面板少一行，不影响主表）。"""
+    try:
+        from core.index_membership import indexes_of
+        return list(indexes_of(code) or [])
+    except Exception:
+        _swallow("gui._linked_indexes")
+        return []
+
+
+#: `stock_boards` 逐码结果的内存缓存（秒）。前端 `_STOCK_BOARDS_TTL_MS` = 600s（同码重开
+#: 不再过桥），后端 900s > 前端 600s ⇒ 隔拍命中（AGENTS.md 铁律①）；概念表一变立即失效。
+_STOCK_BOARDS_TTL = 900.0
+_BOARDS_MEMO = {}
+
+
+def _memo_boards(key, res):
+    """`stock_boards` 结果进内存（容量上限 500，防全池无界增长）。"""
+    try:
+        if len(_BOARDS_MEMO) > 500:
+            _BOARDS_MEMO.clear()
+        _BOARDS_MEMO[key] = (_time_mod.time(), res)
+    except Exception:
+        _swallow("gui._memo_boards")
+
+
 def _concept_names() -> dict:
     """概念 watchlist → {6位码: 名称}。首次/文件变更时解析一次，之后走缓存；失败返回上次结果。"""
     fp = BASE / "stock_hunter" / "watchlist_concept.json"
@@ -1732,13 +1824,27 @@ def _concept_concept_descs(info, concepts=None):
     return {str(k): str(v) for k, v in d.items() if k in keep and v}
 
 
+_CONCEPT_DESCS_CACHE = {"key": None, "data": {}}
+
+
 def _concept_all_concept_descs():
     """全表合并的概念板块注释 {概念: 解释}（前端分组头/概念列 tooltip 用）。
 
     2026-12-05 owner：「三级概念需要更详细的解释，尤其是出现英文缩写，请给出全称」⇒
     `config/concept_desc.json` 作为**总表**优先（532 条，含中英文全称），watchlist 里
     逐条记录的 `concept_desc` 只作兜底。改措辞只动这一个文件，不必逐条改 watchlist。
-    读失败返回 {}（非致命）。"""
+    读失败返回 {}（非致命）。
+
+    2026-12-06：加 **(概念表 mtime, 总表 mtime) 键缓存** —— 原实现每次全表扫 5.6MB
+    watchlist（秒级），`stock_boards` 在 js_api 线程上逐次调用会违反 AGENTS.md 铁律②。"""
+    try:
+        _key = ((HUNTER_DIR / "watchlist_concept.json").stat().st_mtime,
+                (BASE / "config" / "concept_desc.json").stat().st_mtime)
+    except OSError:
+        _key = None
+    if _key is not None and _CONCEPT_DESCS_CACHE["key"] == _key \
+            and _CONCEPT_DESCS_CACHE["data"]:
+        return _CONCEPT_DESCS_CACHE["data"]
     out = {}
     try:
         _global = _load_json(BASE / "config" / "concept_desc.json", {})
@@ -1761,6 +1867,8 @@ def _concept_all_concept_descs():
                     out[str(k)] = str(v)
     except Exception:
         _swallow("gui._concept_all_concept_descs")  # 原裸 pass：计数化（P1-6），行为等价
+    if _key is not None and out:
+        _CONCEPT_DESCS_CACHE.update({"key": _key, "data": out})
     return out
 
 
@@ -10405,6 +10513,75 @@ class Api:
             return "场内基金"
         return "A股"
 
+    def stock_boards(self, code):
+        """该股**全部所属板块概念**（2026-12-06 owner：「K线速查要能看到所属板块概念」）。
+
+        数据源 = `stock_hunter/watchlist_concept.json`（本地、零网络、按 mtime 缓存）。
+        返回::
+
+            {code, name, ok, slots: [{board, concepts: [...], descs: {概念: 解释}}],
+             boards: ["一级板块", ...], note, error}
+
+        `descs` 取 `config/concept_desc.json` 总表（悬停显示全称/口径），没有就空。
+        ETF/指数/港美股不在概念表里 ⇒ `ok=True, slots=[]`，`note` 说明（不做网络兜底：
+        东财「所属板块」是另一套口径且受风控，K线速查要的是秒回，走「📋 公司资料」看东财）。
+        永不抛。
+        """
+        import re as _re
+        _raw = str(code or "").strip()
+        out = {"code": _raw, "name": "", "ok": False,
+               "slots": [], "boards": [], "note": "", "error": ""}
+        # ⚠️ 不能直接 re.sub(r"\D")：指数 `sh000001` 去掉前缀 = 000001（平安银行），会串号。
+        _m = _re.match(r"^(\d{6})(?:[_.].*)?$", _raw)
+        if not _m:
+            # 指数 / ETF（sh000001、510300）不在 watchlist 概念表里；直接给空槽位提示
+            out["ok"] = True
+            out["note"] = "指数/场内基金不在概念表里（无板块概念）"
+            return _clean(out)
+        c6 = _m.group(1)
+        _key = (c6, _BOARD_INDEX_CACHE.get("mtime"))
+        _hit = _BOARDS_MEMO.get(_key)
+        if _hit and (_time_mod.time() - _hit[0]) < _STOCK_BOARDS_TTL:
+            return _hit[1]
+        try:
+            rec = _board_index().get(c6)
+        except Exception as e:
+            out["error"] = f"读概念表失败: {e}"
+            return _clean(out)
+        out["ok"] = True
+        if not rec:
+            out["note"] = "概念表里没有这只（ETF/指数/港美股或未入池）"
+            res = _clean(out)
+            _memo_boards(_key, res)
+            return res
+        descs_all = {}
+        try:
+            descs_all = _concept_all_concept_descs()
+        except Exception:
+            _swallow("gui.stock_boards.descs")  # 注释缺失不影响列表
+        out["name"] = rec.get("name") or ""
+        boards = []
+        for s in rec.get("slots") or []:
+            cs = list(s.get("concepts") or [])
+            # concept 串形如 `二级|二级-三级`：三级条目同时带上二级注释的兜底
+            d = {}
+            for k in cs + [s.get("board") or ""]:
+                v = descs_all.get(k)
+                if v:
+                    d[k] = v
+                elif "-" in k:
+                    v2 = descs_all.get(k.split("-")[0])
+                    if v2:
+                        d[k] = v2
+            out["slots"].append({"board": s.get("board") or "", "concepts": cs, "descs": d})
+            b = s.get("board") or ""
+            if b and b not in boards:
+                boards.append(b)
+        out["boards"] = boards
+        res = _clean(out)
+        _memo_boards(_key, res)
+        return res
+
     def search_instrument(self, query, limit=12):
         """手动盘「K线速查」：名称/拼音/代码 → 可画 K 线的标的列表。
 
@@ -10554,6 +10731,30 @@ class Api:
                 out["note"] = "原词没搜到，以下是名称最接近的（请确认是不是这只）"
 
         results = [by_code[c] for c in order][:max(int(limit), 1)]
+        # 2026-12-06 owner：「K线速查要能看到所属板块概念」⇒ A股结果直接带本地概念表标签
+        # （零网络；指数/ETF 不在概念表里，不查 —— "sh000001" 去前缀后是平安银行，会串号）。
+        try:
+            _bidx = _board_index()
+        except Exception:
+            _bidx = {}
+        for _x in results:
+            _c = str(_x.get("code") or "")
+            if _x.get("type") not in ("A股", "北交所") or not _c.isdigit():
+                continue
+            _rec = _bidx.get(_c)
+            if not _rec:
+                continue
+            _bs, _cs = [], []
+            for _s in _rec.get("slots") or []:
+                _b = _s.get("board") or ""
+                if _b and _b not in _bs:
+                    _bs.append(_b)
+                for _v in _s.get("concepts") or []:
+                    _l2 = _v.split("-")[0]
+                    if _l2 and _l2 not in _cs:
+                        _cs.append(_l2)
+            _x["boards"] = _bs[:3]
+            _x["concepts"] = _cs[:6]
         out["results"] = results
         if out["excluded"]:
             out["note"] = f"另有 {out['excluded']} 条场外基金/港美股结果（暂无 K 线）"
@@ -17707,6 +17908,14 @@ class Api:
     #   同样 10 只，改成"同概念的随机 10 只"只有 0.46、"同 sector" 0.40
     #   ⇒ **相关性比概念更强**，而且概念只覆盖 36% 的票 ⇒ 用相关性排序，概念只做**解释**
     #     （列表里标出"共同概念"，但不用它筛候选，否则会漏掉跨概念的统计联动）。
+    # 2026-12-06 排序升级（`scripts/experiment/linkage_refine_20261206.py` /
+    #   `linkage_refine2_20261206.py`，矩阵 249 日 × 5498 只、11 时点 × 120 目标）：
+    #   排序分 = 0.5·z(秩相关 120d) + 0.5·z(残差秩相关 120d)。配对检验（分块 bootstrap）：
+    #     未来 20 日残差相关 +0.029 [+0.026,+0.032]（0.376→0.405，K=25）
+    #     未来 20 日原始相关 +0.009 [+0.006,+0.012]（0.533→0.542）
+    #     共同概念/行业命中 20.0% → 21.6%
+    #   纯残差（F）残差相关更高（+0.037）但原始相关不升 ⇒ 取两者各半；"整体节奏"与
+    #   "专属联动"都不牺牲。近 60 日权重（M40）与强门槛（N）无额外增益。
     # 性能：全池 5300 只逐只取日线冷解析要 32.5s ⇒ 改成扁平矩阵档
     #   （`scripts/ops/build_linkage_matrix.py` → 250 日 × 5487 只 float32，4.4MB），
     #   加载 ~30ms、相关是一次向量化 ~1ms。
@@ -17780,13 +17989,33 @@ class Api:
                 c = str(k).split("_")[0]
                 if len(c) != 6 or not c.isdigit():
                     continue
-                tags = []
-                for f in ("concept1", "concept2", "concept3"):
-                    t = v.get(f)
+                # 2026-12-06：原来只读 concept1..3 —— 12-05 分类后每票最多 9 个槽位，
+                # 「共同概念」列会漏掉大半共享关系。现在读全套（编号槽位优先，旧字段兜底），
+                # 另带一级板块（category{i}），用于「同板块」解释。
+                tags, boards = [], []
+                for i in range(1, 10):
+                    t = v.get(f"concept{i}")
                     if isinstance(t, str) and t.strip():
-                        tags.append(t.strip())
+                        for x in t.split("|"):
+                            x = x.strip()
+                            if x and x not in tags:
+                                tags.append(x)
+                    b = str(v.get(f"category{i}", "") or "").strip()
+                    if b and b not in boards:
+                        boards.append(b)
+                if not tags:
+                    t = v.get("concept")
+                    if isinstance(t, str):
+                        for x in t.split("|"):
+                            x = x.strip()
+                            if x and x not in tags:
+                                tags.append(x)
+                if not boards:
+                    b = str(v.get("category", "") or "").split("|")[0].strip()
+                    if b:
+                        boards.append(b)
                 sec = str(v.get("sector") or "").split("/")[0].strip()
-                out[c] = {"concepts": tags, "sector": sec}
+                out[c] = {"concepts": tags, "boards": boards, "sector": sec}
         except Exception:
             return cache.get("map") or {}
         cache.update({"mtime": mt, "map": out})
@@ -17840,13 +18069,61 @@ class Api:
         Z = np.nan_to_num(Z, nan=0.0, posinf=0.0, neginf=0.0)
         zx = Z[:, j]
         corr = (Z.T @ zx) / float(n)
+        # 2026-12-06 口径升级（研究：scripts/experiment/linkage_refine2_20261206.py）：
+        #   排序分 = 0.5·z(120 日**秩**相关) + 0.5·z(剥离全市场等权收益后的**残差秩**相关)。
+        #   K=25 配对检验（11 个时点、1320 样本、按时点分块 bootstrap）：
+        #     未来 20 日残差相关 +0.029 [+0.026,+0.032]、原始相关 +0.009 [+0.006,+0.012]、
+        #     共同概念/行业命中 20.0% → 21.6% —— 两项都不牺牲，秩化还挡涨停/异常收益。
+        #   残差项专治"只靠同涨同跌（beta）凑出来的假联动"；纯残差(F)更极端但原始相关不升，
+        #   故取两者各半。
+        Wres = W - np.nanmean(W, axis=1, keepdims=True)   # 剥离当日全市场等权收益
+
+        def _rank_z(X):
+            """逐列秩变换再 z 化（NaN 列全 0）；秩化的 Pearson = Spearman。
+
+            向量化两次 argsort（曾经的逐列 Python 循环在这台机器上要 1.9s，踩铁律②）。
+            """
+            okcol = np.isfinite(X)
+            R = np.argsort(np.argsort(np.where(okcol, X, np.inf), axis=0), axis=0)
+            R = R.astype(np.float32)
+            R[~okcol] = np.nan
+            with _warn.catch_warnings():
+                _warn.simplefilter("ignore", RuntimeWarning)
+                _m2 = np.nanmean(R, axis=0)
+                _s2 = np.nanstd(R, axis=0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                R = (R - _m2) / (_s2 + 1e-12)
+            return np.nan_to_num(R, nan=0.0, posinf=0.0, neginf=0.0)
+
+        Rw = _rank_z(W)
+        Rr = _rank_z(Wres)
+        rank_corr = (Rw.T @ Rw[:, j]) / float(n)
+        resid_rank_corr = (Rr.T @ Rr[:, j]) / float(n)
+        # 展示用：残差**皮尔逊**相关（用户看得懂 0~1；排序仍用上面的秩版本）
+        with _warn.catch_warnings():
+            _warn.simplefilter("ignore", RuntimeWarning)
+            _mr = np.nanmean(Wres, axis=0)
+            _sr = np.nanstd(Wres, axis=0)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            _Zr = (Wres - _mr) / _sr
+        _Zr = np.nan_to_num(_Zr, nan=0.0, posinf=0.0, neginf=0.0)
+        resid_corr = (_Zr.T @ _Zr[:, j]) / float(n)
+
+        def _z(v):
+            with _warn.catch_warnings():
+                _warn.simplefilter("ignore", RuntimeWarning)
+                _mu2, _sd2 = np.nanmean(v), np.nanstd(v)
+            return np.nan_to_num((v - _mu2) / (_sd2 + 1e-12), nan=0.0,
+                                 posinf=0.0, neginf=0.0)
+
+        score = 0.5 * _z(rank_corr) + 0.5 * _z(resid_rank_corr)
         # 同涨同跌率（只数两边都有值的日子）
         valid = np.isfinite(W) & np.isfinite(x)[:, None]
         same = ((np.sign(W) == np.sign(x)[:, None]) & valid).sum(axis=0)
         cnt = valid.sum(axis=0)
         same_day = np.where(cnt > 0, same / np.maximum(cnt, 1), np.nan)
-        # 只留正相关、非自身、有足够样本
-        order = np.argsort(-corr)
+        # 只留正相关（原始）、非自身、有足够样本；按合成分排序
+        order = np.argsort(-score)
         names = _concept_names()
         meta = self._link_meta()
         tgt = meta.get(base) or {}
@@ -17859,11 +18136,16 @@ class Api:
             c = codes[k]
             m = meta.get(c) or {}
             shared = [t for t in m.get("concepts", []) if t in (tgt.get("concepts") or [])]
+            shared_b = [b for b in (m.get("boards") or []) if b in (tgt.get("boards") or [])]
             rows.append({
                 "code": c, "name": names.get(c) or c,
                 "corr": round(float(corr[k]), 3),
+                "corr_resid": (round(float(resid_corr[k]), 3)
+                               if np.isfinite(resid_corr[k]) else None),
+                "score": round(float(score[k]), 3),
                 "same_day": (round(float(same_day[k]), 3) if np.isfinite(same_day[k]) else None),
-                "concepts_same": shared,
+                "concepts_same": shared[:6],
+                "boards_same": shared_b[:3],
                 "sector_same": bool(m.get("sector") and m.get("sector") == tgt.get("sector")),
                 "last_pct": (round(float(R[-1, k]) * 100, 2) if np.isfinite(R[-1, k]) else None),
             })
@@ -17872,7 +18154,12 @@ class Api:
         return _clean({
             "available": True, "code": base, "name": names.get(base) or base,
             "days": n, "window": [dates[-n], dates[-1]],
-            "target": {"concepts": tgt.get("concepts") or [], "sector": tgt.get("sector") or "",
+            "target": {"concepts": tgt.get("concepts") or [],
+                       "boards": tgt.get("boards") or [], "sector": tgt.get("sector") or "",
+                       # 2026-12-06 owner：「联动界面里继续显示所属的指数，多个就都列出来」。
+                       # 本地成分档（`core/index_membership.py`，7 天 TTL、后台单飞重建），
+                       # js_api 线程零网络；档还没生成 ⇒ []（下次自动出现）。
+                       "indexes": _linked_indexes(base),
                        "last_pct": (round(float(R[-1, j]) * 100, 2)
                                     if np.isfinite(R[-1, j]) else None)},
             "rows": rows, "matrix_date": dates[-1], "universe": len(codes),
