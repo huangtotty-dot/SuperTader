@@ -87,7 +87,7 @@ class TestUnclassifiedFill(unittest.TestCase):
         self.assertEqual(len(all_l2), len(set(all_l2)), "二级名必须全局唯一")
         # 前端版本串必须已 bump（WebView2 缓存）
         idx = Path(_ROOT, "web", "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261205z4", idx)
+        self.assertIn("app.js?v=20261205z5", idx)
 
     def test_03_待定批次不许被偷偷塞进板块(self):
         """两轮之后只剩 3 只实在查不到主营的（盛龙/展芯/天宸）——它们必须保持无槽位。"""

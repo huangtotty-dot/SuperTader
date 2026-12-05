@@ -227,7 +227,10 @@ const _API_TIMEOUT_MS = 20000;
 // ma5_streak 9s + 建仓符合度 7.6s），45s 正好卡在临界上 ⇒ 重启 GUI 后第一次进「手动盘」
 // 必报「load_abnormal_pool 超时 45000ms」。放宽到 120s：重启后首次久一点，但不会白算一次。
 const _API_TIMEOUT_OVERRIDE = { recompute_pb: 300000, load_stock_chart: 45000,
-  load_abnormal_pool: 120000, load_shelter_pool: 120000 };
+  load_abnormal_pool: 120000, load_shelter_pool: 120000,
+  // 2026-12-05：池子 3820→5937 后整包 5.9MB，桥接 + 首帧解析在 CPU 被猎手/重算占满时
+  // 会卡过 20s ⇒ 报「超时、该次结果已丢弃」，表永远空着。猎手是整表接口，放宽到 60s。
+  load_hunter: 60000 };
 const _API_MAX_INFLIGHT = 6;
 let _apiInflight = 0;
 let _apiTimeoutCnt = 0;
@@ -17039,7 +17042,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205z4", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205z5", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

@@ -233,15 +233,35 @@ class MarketDataFetcher:
                     # 池子的标的（如「大消费/黄金/数据要素」194 只）不在里面 ⇒ 原来直接 return，
                     # 这些票行情全 NaN ⇒ 打分 0 ⇒ 新板块的"平均分"被系统性拉低。
                     # 只补缺的那部分（有上限，防止整池重拉）。
+                    # 2026-12-05 修：上限原为 600，而本轮池子 3820→5937（未分类 2000 只归位），
+                    # 缺 2900+ 只 > 600 ⇒ **整批不补** ⇒ 新板块行情全 0（成交额 0、平均涨幅
+                    # None、热度 0、星轨排名被顶到前列）。改为**分批循环补齐**，单次上限
+                    # 仍是 600（保持单批成本不变），总量上限放到池子规模。
                     try:
                         _have = set(df["代码"].astype(str))
                         _miss = [c for c in _want if c not in _have]
-                        if 0 < len(_miss) <= 600:
-                            print(f"  [CACHE+] {date_str} 缓存缺 {len(_miss)} 只 → 只补这些")
-                            _add, _ = self._fetch_historical_tencent(_miss, date_str)
-                            if _add is not None and not _add.empty:
-                                df = pd.concat([df, _add], ignore_index=True)
-                                print(f"  [CACHE+] 补齐 {len(_add)} 只（合计 {len(df)} 只）")
+                        if _miss:
+                            print(f"  [CACHE+] {date_str} 缓存缺 {len(_miss)} 只 → 分批补")
+                            _total_add = 0
+                            for _i in range(0, len(_miss), 600):
+                                _chunk = _miss[_i:_i + 600]
+                                try:
+                                    _add, _ = self._fetch_historical_tencent(_chunk, date_str)
+                                except Exception as _e:      # noqa: BLE001
+                                    print(f"  [WARN] 补拉第 {_i // 600 + 1} 批失败"
+                                          f"({type(_e).__name__}: {str(_e)[:60]})")
+                                    continue
+                                if _add is not None and not _add.empty:
+                                    df = pd.concat([df, _add], ignore_index=True)
+                                    _total_add += len(_add)
+                            print(f"  [CACHE+] 补齐 {_total_add} 只（合计 {len(df)} 只）")
+                            if _total_add:
+                                # 补齐结果回写缓存档：否则下一次运行还要重复补（本地日线缓存
+                                # 里读是零网络，但 2900 只 × 7 天仍是可观的重复开销）。
+                                try:
+                                    df.to_csv(cache_path, index=False, encoding="utf-8-sig")
+                                except Exception:
+                                    pass
                     except Exception as _e:
                         print(f"  [WARN] 补拉缺失标的失败({type(_e).__name__}: {str(_e)[:60]})，按无数据处理")
                     print(f"  [CACHE] 复用 {date_str} 历史行情缓存 ({len(df)} 只，省去全量拉取)")
