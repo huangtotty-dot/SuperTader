@@ -54,7 +54,9 @@ class TestIndexLeadersCsi300(unittest.TestCase):
         self.assertIn("全部成分 ${n} 只", APP_JS)
         self.assertIn("n > 60", APP_JS)
         self.assertIn(".il-tile.big", CSS)
+        self.assertIn("grid-column: 1 / -1", CSS, "大格子必须整行铺满，否则名称列会被压成 0 宽")
         self.assertIn("max-height: 620px", CSS)
+        self.assertIn("display: grid", CSS, "多列 + 限高会横向溢出，必须用 grid 纵向滚动")
 
     def test_行情上限覆盖三百只(self):
         m = re.search(r"_QUOTES_FOR_MAX\s*=\s*(\d+)", GUI_SRC)

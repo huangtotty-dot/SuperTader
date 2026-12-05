@@ -712,9 +712,15 @@ body.mw-winmode #multiWatchWin {
 .idx-leader-grid .il-body.many { display: block; column-count: 2; column-gap: 14px; }
 /* 2026-12-06：沪深300 全成分（300 只）—— 超过 60 行的格子限高滚动，双列，
    否则一张格子把下面所有板块卡推到屏幕外 */
-.idx-leader-grid .il-tile.big { grid-column: span 2; }
-.idx-leader-grid .il-tile.big .il-body { max-height: 620px; overflow-y: auto;
-  column-count: 3; column-gap: 12px; padding-right: 4px; }
+/* ⚠️ 必须**整行铺满**（1 / -1）：上一版只 span 2（≈450px）还开了 3 栏多列，
+   每栏只有 150px ⇒ 名称列被压成 0 宽、整列横向溢出被裁掉（2026-12-06 owner 截图：
+   只剩「3.27万 5日 +0.64%」这种半截数字）。铺满后按 4 栏排，每栏 ~380px 才放得下。 */
+.idx-leader-grid .il-tile.big { grid-column: 1 / -1; }
+/* 用 grid 而不是多列（column-count）：多列 + max-height 会把 300 行**横向溢出**并被裁掉；
+   grid auto-fill 是行优先、纵向滚动，行宽有保底 260px，名称不会被压没。 */
+.idx-leader-grid .il-tile.big .il-body { display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0 18px; max-height: 620px; overflow-y: auto; padding-right: 6px; }
 /* 2026-12-05：中证1000 三段分组头（前20/中段20/末端20）—— 跨两列显示 */
 .idx-leader-grid .il-seg { column-span: all; display: flex; align-items: baseline;
   justify-content: space-between; margin: 3px 0 1px; padding-bottom: 1px;
