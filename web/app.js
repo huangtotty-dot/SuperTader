@@ -12428,6 +12428,14 @@ function hunterToggleNote(id, btn) {
   el.style.display = show ? "" : "none";
   if (btn) btn.textContent = (show ? "▾" : "▸") + " 说明 · 个股理由";
 }
+// 2026-12-05 owner：「二级 ▸ 三级子页 ▸ 个股」逐层展开，三级默认也是打开的。
+function hunterToggleL3(id, btn) {
+  const rows = document.querySelectorAll('tr[data-l3g="' + id + '"]');
+  if (!rows.length) return;
+  const show = rows[0].style.display === "none";
+  rows.forEach(r => { r.style.display = show ? "" : "none"; });
+  if (btn) btn.textContent = show ? "▾" : "▸";
+}
 function hunterSubTab(btn, sub) {
   const root = btn.closest(".h-expand");
   if (!root) return;
@@ -14033,6 +14041,39 @@ function renderHunter(h) {
       "机器人": new Set(["核心零部件-传动", "电机电控与感知", "本体与整机",
                        "智能装备与机床", "结构件与材料"]),
       "煤炭": new Set(["煤炭"]),
+      "电力": new Set(["发电运营", "风电设备", "电网设备", "电力电子与电源", "发电设备与工程"]),
+      "电池": new Set(["电池制造", "正极材料", "负极材料", "电解液与添加剂", "隔膜与涂覆",
+                     "辅材与结构件", "锂资源", "锂电设备"]),
+      "大农业": new Set(["种业", "种植与加工", "养殖", "饲料与动保", "农资与农药", "农机与农服"]),
+      "光伏": new Set(["硅料与硅片", "电池与组件", "辅材与结构", "设备", "电站与应用"]),
+      "金融": new Set(["券商与期货", "银行", "保险", "金融科技", "多元金融"]),
+      "军工": new Set(["航空装备", "材料与零部件", "军工电子与元器件", "军工信息化与感知",
+                     "地面装备与无人系统", "舰船与海洋防务", "航天与导弹"]),
+      "商业航天": new Set(["卫星通信与运营", "卫星制造与载荷", "航天材料与配套",
+                       "火箭与发射", "地面与数据应用"]),
+      "消费电子": new Set(["消费电子终端", "消费电子制造", "光学与显示", "LED与照明",
+                       "被动元件与精密件"]),
+      "有色金属": new Set(["贵金属", "工业金属", "稀有金属", "其他材料与配套"]),
+      "汽车": new Set(["整车与摩托", "底盘与传动", "发动机与热管理", "车身与内外饰",
+                     "汽车电子与安全", "车轮轮胎与压铸", "制造装备"]),
+      "低空经济": new Set(["整机与飞行器", "动力与电驱", "材料与结构", "空管与通信导航",
+                       "基础设施与保障", "低空装备", "应用与运营", "规划设计与配套"]),
+      "地产": new Set(["住宅开发", "商业地产与物业", "基建施工", "专业工程",
+                     "工程设计与园林", "建材与装饰"]),
+      "云计算": new Set(["云基础设施", "IaaS与边缘计算", "PaaS平台", "企业SaaS",
+                      "行业SaaS", "云通信与运营商"]),
+      "石油": new Set(["油气开采", "油服工程", "油气装备", "炼化与贸易"]),
+      "算力租赁": new Set(["算力运营", "算力设备与工程", "广电与边缘算力", "跨界转型算力"]),
+      "可控核聚变": new Set(["磁体与超导", "第一壁与材料", "真空低温与电源",
+                       "阀门密封与电缆", "工程与业主"]),
+      // 多值分组板块：标签即二级，只成组、不再下钻三级。
+      "物理AI": new Set(["物理AI_具身本体", "物理AI_智能控制", "物理AI_传感器",
+                      "物理AI_机器视觉", "物理AI_数据采集", "物理AI_智能终端",
+                      "物理AI_通信模组", "物理AI_仿真训练", "物理AI_动作捕捉"]),
+      "网络安全": new Set(["边界与云安全", "安全运营与服务", "数据安全", "内容与AI安全",
+                       "终端与移动安全", "密码与身份认证", "网络可视化与流量安全"]),
+      "量子科技": new Set(["量子通信与量子网络", "抗量子密码", "量子材料与光器件",
+                       "量子精密测量", "量子计算"]),
       "化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"]),
       "医药": new Set(["创新药与生物制药", "中药", "CXO与生命科学上游",
                      "医疗器械与诊断", "医药商业与服务"]),
@@ -14183,7 +14224,7 @@ function renderHunter(h) {
         const desc = gkDesc(c);
         return `<span class="h-third-chip" title="${esc(c + (desc ? "：" + desc : ""))}">${esc(third)}</span>`;
       }).join("")}</div>` : "";
-      return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
+      return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" data-l3g="${esc(s._l3g || "")}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
         <td class="mono cell-dim" title="双击看技术分析">${esc(s.code)}</td>
         <td title="双击看技术分析">${focusStarHtml(s.code)}<span class="stock-name">${esc(s.name)}</span>${(() => {
           const tv = tagVerdicts[s.code];
@@ -14275,6 +14316,27 @@ function renderHunter(h) {
       .sort((a, b) => (subGroups[b].length - subGroups[a].length) || a.localeCompare(b));
     const gStart = pageIdx * PAGE;
     const gPaged = groupKeys.slice(gStart, gStart + PAGE);
+    // 2026-12-05 owner：「二级概念里面打开显示三级概念子页，打开三级概念后然后是三级概念的个股，
+    //   默认都是打开的状态」——二级组头之下逐三级分组（默认展开），三级下面是它的个股。
+    //   所有带三级 taxonomy 的板块通用（半导体 / 华为产业链 / HIER_L2 各板块）。
+    const _hwCatN = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
+    const _hierBN = HIER_L2[category] ? category : hierBoardOfCat(category);
+    const _secondOfN = c => {
+      if (category === "半导体") {
+        const s2 = semiSecond(c);
+        return (s2 && c !== s2 && c.includes("-")) ? s2 : "";
+      }
+      if (_hwCatN) {
+        const s2 = hwSecond(c);
+        return (s2 && c !== s2 && c.includes("-")) ? s2 : "";
+      }
+      if (_hierBN) {
+        const s2 = hierSecond(_hierBN, c);
+        return (s2 && c !== s2) ? s2 : "";
+      }
+      return "";
+    };
+    const _hasL3N = category === "半导体" || _hwCatN || !!_hierBN;
     const stockRows = gPaged.map(gk => {
       const gs = subGroups[gk];
       // 2026-10-12 owner：「二级板块没有显示得分情况」。根因=原来的 **`gAvg` 取的是 `s.score`**，
@@ -14323,6 +14385,44 @@ function renderHunter(h) {
           `<li><b>${esc(n)}</b>${v ? `<span class="h-verdict v-${esc(v)}">${esc(v)}</span>` : ""} — ${r ? esc(r) : '<span class="cell-dim">—</span>'}</li>`
         ).join("")}</ul>
       </td></tr>` : ""}`;
+      // 三级分桶：组内一只票通常只挂一个三级（多个时取首个，与 chip 展示一致）
+      let _l3Buckets = null, _l3Loose = [];
+      if (_hasL3N) {
+        _l3Buckets = new Map();
+        for (const s of gs) {
+          const _c3 = [...new Set((s.concepts || []).filter(c => _secondOfN(c) === gk))];
+          if (!_c3.length) { s._l3g = ""; _l3Loose.push(s); continue; }
+          const k = _c3[0];
+          if (!_l3Buckets.has(k)) _l3Buckets.set(k, []);
+          _l3Buckets.get(k).push(s);
+        }
+      }
+      if (_l3Buckets && _l3Buckets.size) {
+        const _l3Block = ([l3, arr]) => {
+          const _id = ("hl3-" + category + "-" + l3).replace(/[^\w一-龥-]/g, "_").slice(0, 60);
+          const _d3 = gkDesc(l3);
+          const _sc3 = arr.filter(s => typeof s.build_score === "number");
+          const _av3 = _sc3.length
+            ? Math.round(_sc3.reduce((a, s) => a + s.build_score, 0) / _sc3.length) : null;
+          const _lu3 = arr.filter(s => s.limit_up).length;
+          return `<tr class="h-subgroup-head h-l3-sub"><td colspan="18">
+        <span class="h-l3-sub-toggle" onclick="hunterToggleL3('${_id}', this)" title="点击展开/收起该三级概念的个股">▾</span>
+        <span class="h-subgroup-name">📄 ${esc(l3.slice(gk.length + 1) || l3)}</span>
+        <span class="cell-dim" style="font-size:10px">${arr.length}只${_av3 != null ? ` · 均分 <b>${_av3}</b>` : ""}${_lu3 ? ` · 涨停${_lu3}` : ""}</span>
+        ${_d3 ? `<span class="h-subgroup-desc" title="${esc(l3 + "：" + _d3)}">${esc(_d3)}</span>` : ""}
+      </td></tr>` + arr.map(s => { s._l3g = _id; return hunterRow(s, gk); }).join("");
+        };
+        const _sortedL3 = [..._l3Buckets.entries()]
+          .sort((a, b) => (b[1].length - a[1].length) || a[0].localeCompare(b[0]));
+        return head + _sortedL3.map(_l3Block).join("")
+          + (_l3Loose.length
+              ? `<tr class="h-subgroup-head h-l3-sub"><td colspan="18">
+        <span class="h-subgroup-name">📄 未分到三级</span>
+        <span class="cell-dim" style="font-size:10px">${_l3Loose.length}只</span></td></tr>`
+                + _l3Loose.map(s => hunterRow(s, gk)).join("")
+              : "");
+      }
+      gs.forEach(s => { s._l3g = ""; });
       return head + gs.map(s => hunterRow(s, gk)).join("");
     }).join("");
     const gTotal = groupKeys.length;
@@ -16804,7 +16904,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205r", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

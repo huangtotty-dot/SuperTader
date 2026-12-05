@@ -584,6 +584,13 @@ body.mw-winmode #multiWatchWin {
 
 .h-subgroup-head:first-child td { border-top: none; }
 .h-subgroup-name { font-weight: 700; margin-right: 8px; color: var(--accent); }
+/* 2026-12-05 owner：「二级 ▸ 三级子页 ▸ 个股」逐层展开（默认全开）。
+   三级行比二级行缩进一级、底色更浅，点击 ▾/▸ 收起该三级概念的个股。 */
+.h-subgroup-head.h-l3-sub td { background: rgba(139,148,158,.045); padding-left: 26px; }
+.h-subgroup-head.h-l3-sub .h-subgroup-name { font-weight: 600; font-size: 11.5px; }
+.h-l3-sub-toggle { display: inline-block; width: 14px; cursor: pointer; color: var(--text-dim);
+  user-select: none; font-size: 10px; }
+.h-l3-sub-toggle:hover { color: var(--accent); }
 /* 2026-10-24 owner：分组头右侧直接显示该二级板块的解释（原来只在标题悬停里）。
    过长用省略号，悬停看全文；无注释的板块不渲染这个 span。 */
 .h-subgroup-desc { display: inline-block; margin-left: 10px; font-size: 11px; font-weight: 400;
