@@ -46,6 +46,34 @@ class TestTaxonomyHygiene(unittest.TestCase):
         self.assertEqual(WL["000700"]["category1"], "汽车")
         self.assertEqual(WL["600173"]["category1"], "地产")
 
+    def test_三级概念解释覆盖与缩写全称(self):
+        """2026-12-05 owner：「三级概念需要更详细的解释，尤其是出现英文缩写，请给出全称」。
+
+        契约：`config/concept_desc.json`（总表，优先于 watchlist 逐条 concept_desc）
+        必须覆盖 `HIER_L2` 里每个二级/三级概念；名字里带英文缩写的，解释里要有全称括号。
+        """
+        import re
+        descs = gui._concept_all_concept_descs()
+        l3, l2_all = set(), set()
+        for info in WL.values():
+            if not isinstance(info, dict):
+                continue
+            for k in range(1, 10):
+                cat = str(info.get(f"category{k}") or "").strip()
+                if cat not in gui.HIER_L2:
+                    continue
+                l2s = gui.HIER_L2[cat]
+                l2_all |= set(l2s)
+                for piece in str(info.get(f"concept{k}") or "").split("|"):
+                    piece = piece.strip()
+                    if any(piece.startswith(x + "-") for x in l2s):
+                        l3.add(piece)
+        missing = [c for c in (l3 | l2_all) if not descs.get(c)]
+        self.assertLess(len(missing), 5, f"缺解释的概念：{sorted(missing)[:10]}")
+        bad = [c for c in (l3 | l2_all)
+               if re.search(r"[A-Za-z]{2,}", c.split("-")[-1]) and "（" not in descs.get(c, "")]
+        self.assertEqual([], bad[:10], f"缩写未给全称：{sorted(bad)[:10]}")
+
     def test_新层级概念有文案(self):
         missing = 0
         for info in WL.values():

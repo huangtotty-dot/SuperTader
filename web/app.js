@@ -14138,6 +14138,8 @@ function renderHunter(h) {
                        "智能装备与机床", "结构件与材料"]),
       "煤炭": new Set(["煤炭"]),
       "电力": new Set(["发电运营", "风电设备", "电网设备", "电力电子与电源", "发电设备与工程"]),
+      "环保与公用": new Set(["环保与水务", "燃气与供热"]),
+      "交运物流": new Set(["交运物流"]),
       "电池": new Set(["电池制造", "正极材料", "负极材料", "电解液与添加剂", "隔膜与涂覆",
                      "辅材与结构件", "锂资源", "锂电设备"]),
       "大农业": new Set(["种业", "种植与加工", "养殖", "饲料与动保", "农资与农药", "农机与农服"]),
@@ -14173,9 +14175,12 @@ function renderHunter(h) {
       "化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"]),
       "医药": new Set(["创新药与生物制药", "中药", "CXO与生命科学上游",
                      "医疗器械与诊断", "医药商业与服务"]),
-      "大消费": new Set(["食品饮料", "家电", "商贸零售", "服装化妆品"]),
+      "大消费": new Set(["食品饮料", "家电", "商贸零售", "服装化妆品", "教育传媒"]),
+      "轻工制造": new Set(["造纸包装", "家居家具"]),
       "数据要素": new Set(["数据基础设施", "行业数据", "数据运营与确权", "网络可视化监管"]),
       "AI应用": new Set(["AI内容", "AI企业服务", "AI视觉"]),
+      "通用机械": new Set(["重型与搬运装备", "泵阀与流体", "压缩与通风", "电梯与楼宇", "基础件与工具"]),
+      "专业服务": new Set(["检测与认证", "计量与技术服务", "人力与商务"]),
     };
     const hierBoardOfCat = cat => {
       if (HIER_L2[cat]) return cat;
@@ -14306,8 +14311,9 @@ function renderHunter(h) {
       /* 2026-12-05 owner：「现在有了三级分类，红色框里的标签去掉；换成如果一只股票有多个
          概念，把**其它概念**用红字标出来」——
          · 行内不再重复当前三级名（分组头已经写了）；
-         · 只列本板块 taxonomy 里**除当前所属三级/二级之外**的概念（一票多概念的票才出现），
-           红色小字，多概念一眼可辨；与「其它概念」无关的板块（无多概念）不显示任何东西。 */
+         · 一票多概念的票才出现，红色小字，多概念一眼可辨；
+         · 每条按「一级·二级·三级」紧凑展示（重复层级自动省略，如 L2=L3 或 一级=L2），
+           悬停仍是完整概念名 + 释义；无多概念的票不显示任何东西。 */
       const _hwCat = category === "华为产业链" || HW_SECOND_LEVEL.has(category);
       const _hierB = hierBoardOfCat(category);
       const _conceptsLocal = [...new Set((s.concepts || []).filter(c => c && c !== gk))];
@@ -14326,10 +14332,32 @@ function renderHunter(h) {
       const _allConcepts = [...new Set([...(s.concepts_all || []), ..._conceptsLocal])];
       const _rawOthers = _allConcepts.filter(c => c && c !== gk && c !== _curL3);
       const _otherConcepts = _rawOthers.filter(c => !_rawOthers.some(d => d !== c && d.startsWith(c + "-")));
+      /* 概念 → 一级板块（2026-12-05 owner：「显示标签的时候没有显示一级概念」）。
+         层级反查复用现有三张表：华为/半导体特判 + `HIER_L2` 的 L2→板块；
+         都没命中的（如指数板块的「成分股」）就不加板块前缀，保持原样。 */
+      const _boardOfConcept = (c) => {
+        if (hwSecond(c)) return "华为产业链";
+        if (semiSecond(c)) return "半导体";
+        const l2 = c.includes("-") ? c.slice(0, c.indexOf("-")) : c;
+        return hierBoardOfCat(l2) || "";
+      };
+      // 「一级·二级·三级」紧凑串：重复层级自动省略（板块=L2、或 L2=L3 时只出现一次）。
+      const _layersTxt = (c) => {
+        const i = c.indexOf("-");
+        const l2 = i > 0 ? c.slice(0, i) : "";
+        const l3 = i > 0 ? c.slice(i + 1) : c;
+        const b = _boardOfConcept(c);
+        const seq = [];
+        // 当前页正是这个板块时不重复一级名（页头/分组已经写了）
+        if (b && b !== l2 && b !== category) seq.push(b);
+        if (l2 && l2 !== l3) seq.push(l2);
+        seq.push(l3 || l2);
+        return seq.join("·");
+      };
       const _shownOthers = _otherConcepts.slice(0, 6);
-      const _otherHtml = _otherConcepts.length ? `<div class="h-other-concepts" title="${esc("其它概念：" + _otherConcepts.join("、"))}">其它概念：${_shownOthers.map(c => {
+      const _otherHtml = _otherConcepts.length ? `<div class="h-other-concepts" title="${esc("其它概念：" + _otherConcepts.map(c => `${_layersTxt(c)}（${c}）`).join("、"))}">其它概念：${_shownOthers.map(c => {
         const desc = gkDesc(c);
-        return `<span title="${esc(c + (desc ? "：" + desc : ""))}">${esc(c)}</span>`;
+        return `<span title="${esc(_layersTxt(c) + " ｜ " + c + (desc ? "：" + desc : ""))}">${esc(_layersTxt(c))}</span>`;
       }).join("、")}${_otherConcepts.length > _shownOthers.length ? ` +${_otherConcepts.length - _shownOthers.length}` : ""}</div>` : "";
       return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" data-l3g="${esc(s._l3g || "")}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
         <td class="mono cell-dim" title="双击看技术分析">${esc(s.code)}</td>
@@ -17011,7 +17039,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205x", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205z4", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
