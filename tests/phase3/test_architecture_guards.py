@@ -295,6 +295,11 @@ _TENCENT_EXEMPT_OUTER = {
         "人工工具：GM/腾讯数据源一致性对照脚本，两 provider 并排实例化即其本职，"
         "非行情消费链（P1-4 裁决登记豁免）",
         1),
+    ("scripts/ops/clean_daily_20261205.py", "p = TencentProvider()"): (
+        "registered",
+        "一次性数据清洗运维脚本（离线）：批量快照仅用于筛出 12-04 有成交的活跃股，"
+        "个股日线重取走 daily_kline_raw（历史日线），非实时行情消费链（2026-12-05 登记豁免）",
+        1),
 }
 
 
