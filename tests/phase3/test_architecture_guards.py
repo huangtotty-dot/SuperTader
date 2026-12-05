@@ -123,6 +123,12 @@ _TTL_REGISTRY = [
          poll_re=r"_IDX_LEADERS_TTL_MS\s*=\s*(\d+)",
          exempt=None),                       # 86400s > 60s：名单日频（市值前10），
                                              # 重建在 core.index_leaders 后台单飞，前端只读缓存
+    dict(endpoint="load_board_mktcap", ttl_name="_BOARD_MKTCAP_TTL",
+         ttl_re=r"_BOARD_MKTCAP_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"setInterval\(boardMktcapTick,\s*(\d+)\)",
+         exempt=None),                       # 300s > 60s：板块总市值快照求和，
+                                             # 实算（概念表+3200只快照）在后台单飞；
+                                             # 概念表 mtime 变化额外立即失效
     dict(endpoint="load_auto_pnl", ttl_name="_AUTO_PNL_TTL",
          ttl_re=r"_AUTO_PNL_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r'_startStaggered\("auto"[\s\S]{0,500}?,\s*(\d+)\s*,\s*\d+\s*\)',

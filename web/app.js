@@ -2981,6 +2981,55 @@ async function loadSectorStars(force) {
   }
 }
 
+/* 板块总市值排名（2026-12-05 owner：「选股猎手增加一个表格，列出各个板块的市值，
+   从高到低排名；板块个股有变化可以动态刷新」）。
+   数据 = 后端 `load_board_mktcap`（SWR：300s 服务周期；概念表 mtime 一变立即视为过期、
+   后台单飞重算 ⇒ 板块成分增减无需重启 GUI，下一拍自动反映）。
+   口径：总市值 = 板块成分股腾讯快照 f[45] 求和（亿元，代码去重）；指数/机构板块不参与。 */
+let _bmInflight = false;
+let _bmRetry = null;
+function _fmtCap(v) {
+  const x = Number(v) || 0;
+  return x >= 10000 ? (x / 10000).toFixed(2) + " 万亿" : Math.round(x).toLocaleString("zh-CN") + " 亿";
+}
+async function boardMktcapTick(force) {
+  const el = document.getElementById("boardMktcapBody");
+  if (!el || _bmInflight) return;
+  if (!force && document.hidden) return;
+  _bmInflight = true;
+  try {
+    const d = await apiCall("load_board_mktcap");
+    renderBoardMktcap(d);
+    if (d && d.pending && !_bmRetry) {          // 首次计算未就绪：5s 后补一拍
+      _bmRetry = setTimeout(() => { _bmRetry = null; boardMktcapTick(true); }, 5000);
+    }
+  } catch (e) { /* 保留旧表，下一拍再试 */ }
+  finally { _bmInflight = false; }
+}
+function renderBoardMktcap(d) {
+  const el = document.getElementById("boardMktcapBody");
+  if (!el) return;
+  const rows = (d && d.rows) || [];
+  if (!rows.length) {
+    el.innerHTML = (d && d.pending)
+      ? '<div class="empty">首次计算中…（读概念表 + 3200 只快照，约几秒）</div>'
+      : '<div class="empty">暂无数据</div>';
+    return;
+  }
+  const tot = rows.reduce((s, r) => s + (Number(r.mktcap) || 0), 0) || 1;
+  el.innerHTML = `<table>
+    <thead><tr><th>#</th><th>板块</th><th class="num">成分</th><th class="num">总市值</th>
+      <th class="num" title="该板块市值 / 全部板块市值之和（板块可重叠，仅供参考）">市值占比</th>
+      <th class="num" title="流通市值 = 成分股流通市值之和">流通市值</th></tr></thead><tbody>` +
+    rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.board)}</td><td class="num">${r.n}</td>
+      <td class="num" title="总市值 ${Math.round(Number(r.mktcap) || 0).toLocaleString("zh-CN")} 亿元">${_fmtCap(r.mktcap)}</td>
+      <td class="num cell-dim">${((Number(r.mktcap) || 0) / tot * 100).toFixed(1)}%</td>
+      <td class="num cell-dim">${_fmtCap(r.float_mktcap)}</td></tr>`).join("") +
+    `</tbody></table><div class="cell-dim" style="font-size:11px;margin-top:4px">` +
+    `按总市值降序 · 快照 ${esc((d && d.ts) || "")} · 板块成分随概念表更新自动重算（改动后下一拍生效）</div>`;
+}
+setInterval(boardMktcapTick, 60000);
+
 function renderSectorStars(d) {
   const noteEl = document.getElementById("sectorStarsNote");
   const tblEl = document.getElementById("sectorStarsTable");
@@ -16735,7 +16784,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261130d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261205a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -16760,6 +16809,8 @@ async function init() {
       switchTab(si.dataset.tab);
       // 图表 tab：切过去时初始化未渲染的 ECharts（首次 lazy init）
       if (si.dataset.tab === "charts") setTimeout(resizeAllEch, 120);
+      // 选股猎手 tab：首屏补拉板块市值排名（后端 SWR，已有旧值会立返）
+      if (si.dataset.tab === "hunter") boardMktcapTick(true);
     });
   });
   dateSelect.addEventListener("change", () => {

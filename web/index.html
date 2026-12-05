@@ -432,6 +432,18 @@
         <div class="empty">点击"运行今日数据"获取最新概念评分</div>
       </div>
     </div>
+    <div class="section" id="boardMktcapSection">
+      <h2>💰 板块总市值排名
+        <span class="cell-dim" style="font-size:12px;font-weight:normal">
+          总市值＝板块成分股总市值之和（腾讯快照）· 成分随概念表更新自动重算
+        </span>
+        <button class="mini-btn" style="margin-left:8px" onclick="boardMktcapTick(true)"
+                title="立即重取（后端仍按 300s 服务周期；概念表刚改过会自动失效重算）">↻ 刷新</button>
+      </h2>
+      <div id="boardMktcapBody" style="max-height:380px;overflow:auto">
+        <div class="empty">加载中…</div>
+      </div>
+    </div>
     <div class="section">
       <h2>板块星轨图 · 近十日
         <span class="cell-dim" style="font-size:12px;font-weight:normal">
@@ -946,6 +958,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261204r"></script>
+<script src="app.js?v=20261205a"></script>
 </body>
 </html>

@@ -4858,6 +4858,94 @@ class Api:
             _swallow("gui.load_index_leaders")
             return _clean({"date": None, "items": {}, "pending": True})
 
+    # 各板块总市值排名（2026-12-05 owner：「选股猎手增加一个表格，列出各个板块的市值，
+    # 从高到低排名；板块个股有变化可以动态刷新」）。
+    # 口径：板块成分 = watchlist_concept.json 的 category→code（与猎手板块同一 loader，
+    # 含「中药/创新药→医药」合并）；总市值 = 成分股腾讯快照 f[45] 求和（亿元，按代码去重）。
+    # 服务周期 300s；**概念表 mtime 变化（板块个股增减）视为立即过期** ⇒ 下一拍自动重算，
+    # 无需重启 GUI。实算（读 5.6MB 概念表 + 3241 只快照）全在后台单飞线程，js_api 零网络。
+    _BOARD_MKTCAP_TTL = 300.0
+    _BOARD_MKTCAP_MEM = {"ts": 0.0, "val": None, "wl_mtime": 0.0}
+    _BOARD_MKTCAP_LOCK = threading.Lock()
+    _BOARD_MKTCAP_RUN = {"running": False}
+    # 指数/机构口径的「板块」不是行业板块，不参与市值排名（与猎手卡片一致）
+    _BOARD_MKTCAP_EXCLUDE = {"同花顺漂亮100", "同花顺中特估100"}
+
+    def load_board_mktcap(self):
+        """各板块总市值排名（SWR）：旧值立返；过期或概念表变动 → 后台单飞重算。
+
+        返回 `{available, rows:[{board,n,covered,mktcap,float_mktcap}], ts, pending}`；
+        `mktcap`/`float_mktcap` 单位亿元，按 `mktcap` 降序。首次未就绪 ⇒ pending=True。
+        """
+        try:
+            _mt = os.path.getmtime(str(HUNTER_DIR / "watchlist_concept.json"))
+        except Exception:
+            _mt = 0.0
+        now = _time_mod.time()
+        mem = Api._BOARD_MKTCAP_MEM
+        val = mem.get("val")
+        age = now - float(mem.get("ts") or 0.0)
+        changed = abs(float(mem.get("wl_mtime") or 0.0) - _mt) > 0.5
+        if val is None or changed or age >= self._BOARD_MKTCAP_TTL:
+            with Api._BOARD_MKTCAP_LOCK:
+                if not Api._BOARD_MKTCAP_RUN["running"]:
+                    Api._BOARD_MKTCAP_RUN["running"] = True
+                    threading.Thread(target=self._refresh_board_mktcap, daemon=True,
+                                     name="board-mktcap").start()
+        if val is None:
+            return _clean({"available": False, "pending": True, "rows": []})
+        return val
+
+    def _refresh_board_mktcap(self):
+        """后台单飞重算（只写内存；失败保留旧值，下一拍重试）。"""
+        try:
+            from modules.data_loader import WatchlistLoader as _WL, category_concept_map as _ccm
+            from core.market_data.quote_bus import get_quotes as _gq
+            fp = HUNTER_DIR / "watchlist_concept.json"
+            _mt = os.path.getmtime(str(fp))
+            cfg = _load_json(HUNTER_DIR / "config.json", {}) or {}
+            df = _WL(category_merge=cfg.get("category_merge")).load(str(fp))
+            board_codes = {}
+            for cat, code_map in (_ccm(df) or {}).items():
+                if not cat or cat in Api._BOARD_MKTCAP_EXCLUDE:
+                    continue
+                codes = sorted(str(c) for c in (code_map or {}).keys())
+                if codes:
+                    board_codes[cat] = codes
+            union = sorted({c for cs in board_codes.values() for c in cs})
+            qs = _gq(union, max_age_sec=240) or {}
+            rows = []
+            for cat, cs in board_codes.items():
+                total = flt = 0.0
+                covered = 0
+                for c in cs:
+                    q = qs.get(c) or {}
+                    try:
+                        mv = float(q.get("mktcap") or 0.0)
+                    except Exception:
+                        mv = 0.0
+                    try:
+                        fv = float(q.get("float_mktcap") or 0.0)
+                    except Exception:
+                        fv = 0.0
+                    if mv > 0:
+                        covered += 1
+                        total += mv
+                        flt += fv
+                rows.append({"board": cat, "n": len(cs), "covered": covered,
+                             "mktcap": round(total, 1), "float_mktcap": round(flt, 1)})
+            rows.sort(key=lambda r: -r["mktcap"])
+            out = {"available": True, "pending": False, "rows": rows,
+                   "ts": datetime.now().strftime("%H:%M:%S")}
+            with Api._BOARD_MKTCAP_LOCK:
+                Api._BOARD_MKTCAP_MEM.update({"ts": _time_mod.time(),
+                                              "val": _clean(out), "wl_mtime": _mt})
+        except Exception:
+            _swallow("gui._refresh_board_mktcap")
+        finally:
+            with Api._BOARD_MKTCAP_LOCK:
+                Api._BOARD_MKTCAP_RUN["running"] = False
+
     def _market_turnover_impl(self):
         now = _time_mod.time()
         hit = Api._turnover_cache.get("payload")
