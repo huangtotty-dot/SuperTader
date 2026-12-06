@@ -25,7 +25,7 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
 
     def test_01_taxonomy_descriptions_and_reasons_complete(self):
-        self.assertEqual(297, len(self.semi))  # 2026-12-06：318 归位后半导体 297 只（12-05 271 + 后续板块整合新增）
+        self.assertEqual(304, len(self.semi))  # 2026-12-06：EDA 两只 + 封装材料/分销五只 → 304
         used_second = set()
         used_third = set()
         for code, rec in self.semi.items():
@@ -164,8 +164,8 @@ class SemiconductorHierarchyTest(unittest.TestCase):
     def test_07_official_loader_contract(self):
         df = WatchlistLoader().load(str(self.path))
         semi = df[df["概念分类"] == "半导体"]
-        self.assertEqual(297, semi["代码"].nunique())
-        self.assertEqual(297, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertEqual(304, semi["代码"].nunique())
+        self.assertEqual(304, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
         self.assertFalse((semi["概念板块"].str.strip() == "").any())
 
     def test_08_gui_group_chips_and_reason_aggregation(self):
@@ -270,7 +270,7 @@ process.stdout.write(JSON.stringify({semi, other}));
             # 已被 owner 的全板块整合合法性替换：电解液→辅材与结构件-其他辅材 等）
             "300475": (None, "半导体分销与供应链"),
             "002388": ("辅材与结构件-其他辅材", "半导体材料"),
-            "002453": ("精细化工-基础与中间体", "半导体材料"),
+            "002453": ("精细化工-塑料助剂与表面活性剂", "半导体材料"),
             "601133": ("专业工程", "洁净室与厂务工程"),
             "300567": (None, "半导体设备"),
             "688630": ("PCB设备与化学品-曝光与成像", "半导体设备"),
