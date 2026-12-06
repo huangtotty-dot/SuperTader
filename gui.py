@@ -5019,6 +5019,87 @@ class Api:
             _swallow("gui.load_index_leaders")
             return _clean({"date": None, "items": {}, "pending": True})
 
+    # ── 指数全成分（2026-12-06 owner：「盘中实时增加中证1000和中证A500；增加一个按钮，
+    #    点击后查看所有成分股的涨幅和市值」）────────────────────────────────────────
+    # 名单 = core.index_membership 的本地档（东财完整档，读文件毫秒级）；
+    # 行情 = QuoteBus 共享快照（跨进程热档；取数/落盘都发生在后台线程）。
+    # 服务周期 15s：前端弹窗打开期间 10s 轮询（INDEX_MEMBERS_POLL_MS）⇒ TTL > 周期，隔拍命中。
+    # 铁律②：实算（成分表读 + QuoteBus 补齐）全在后台单飞线程，js_api 线程零网络。
+    _IDX_MEMBERS_TTL = 15.0
+    _IDX_MEMBERS_MEM = {}          # name -> {"ts": epoch, "val": payload}
+    _IDX_MEMBERS_LOCK = threading.Lock()
+    _IDX_MEMBERS_RUN = set()       # 在飞指数名（单飞）
+    # 只开放宽基/板块指数（上证综合类 2000+ 只没意义，不进按钮）
+    _IDX_MEMBER_NAMES = ("中证A500", "中证1000", "中证500", "沪深300", "上证50",
+                         "科创50", "创业板指", "创业板50", "深证成指", "北证50")
+
+    def _idx_members_bg(self, name):
+        """后台算一只指数的全成分行情（quote_bus 共享档）→ 写 _IDX_MEMBERS_MEM。永不抛。"""
+        try:
+            from core.index_membership import members_of
+            codes = [str(c) for c in (members_of(name) or [])]
+            rows = []
+            if codes:
+                try:
+                    from core.market_data.quote_bus import get_quotes
+                    qs = get_quotes(codes, max_age_sec=8.0) or {}
+                except Exception:
+                    qs = {}
+                for c in codes:
+                    q = qs.get(c) or {}
+
+                    def _num(k):
+                        try:
+                            v = float(q.get(k))
+                            return None if v != v else v
+                        except Exception:
+                            return None
+
+                    rows.append({"code": c,
+                                 "name": str(q.get("name") or c),
+                                 "price": _num("price"),
+                                 "change_pct": _num("pct"),
+                                 "mktcap": _num("mktcap")})
+            val = {"available": bool(rows), "name": name, "count": len(rows),
+                   "rows": rows,
+                   "ts": _time_mod.strftime("%H:%M:%S") if rows else None,
+                   "date": _time_mod.strftime("%Y-%m-%d")}
+            with self._IDX_MEMBERS_LOCK:
+                self._IDX_MEMBERS_MEM[name] = {"ts": _time_mod.time(), "val": val}
+        except Exception:
+            _swallow("gui._idx_members_bg")
+        finally:
+            with self._IDX_MEMBERS_LOCK:
+                self._IDX_MEMBERS_RUN.discard(name)
+
+    def load_index_members(self, name):
+        """指数**全部成分** + 实时涨幅/总市值 → {available, name, count, rows:[{code,name,price,change_pct,mktcap}], ts, stale|pending}。
+
+        SWR：有旧值立即返（过期标 stale 并后台单飞刷新）；无值回 pending，前端 10s 轮询补齐。
+        mktcap 单位 = 亿元（腾讯快照 f45 口径）；change_pct 单位 = %。
+        """
+        name = str(name or "").strip()
+        if name not in self._IDX_MEMBER_NAMES:
+            return _clean({"available": False, "name": name, "rows": [],
+                           "error": "该指数没有全成分档（支持：" + "/".join(self._IDX_MEMBER_NAMES) + "）"})
+        now = _time_mod.time()
+        kick = False
+        with self._IDX_MEMBERS_LOCK:
+            rec = self._IDX_MEMBERS_MEM.get(name)
+            age = (now - rec["ts"]) if rec else 1e9
+            if age >= self._IDX_MEMBERS_TTL and name not in self._IDX_MEMBERS_RUN:
+                self._IDX_MEMBERS_RUN.add(name)
+                kick = True
+        if kick:
+            threading.Thread(target=self._idx_members_bg, args=(name,), daemon=True,
+                             name="idx-members").start()
+        if rec and rec.get("val"):
+            out = dict(rec["val"])
+            out["stale"] = age >= self._IDX_MEMBERS_TTL
+            return _clean(out)
+        return _clean({"available": False, "pending": True, "name": name, "rows": [],
+                       "error": "成分行情取数中…"})
+
     # 各板块总市值排名（2026-12-05 owner：「选股猎手增加一个表格，列出各个板块的市值，
     # 从高到低排名；板块个股有变化可以动态刷新」）。
     # 口径：板块成分 = watchlist_concept.json 的 category→code（与猎手板块同一 loader，

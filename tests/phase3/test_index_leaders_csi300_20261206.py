@@ -62,6 +62,17 @@ class TestIndexLeadersCsi300(unittest.TestCase):
         self.assertNotIn("overflow-y", block, "大格子不许再有格内滚动条")
         self.assertNotIn("max-height", block, "大格子不许限高（限高=逼用户滚轮）")
 
+    def test_科创板创业板配色加粗(self):
+        """owner 2026-12-06：风向标里科创板/创业板要不同颜色 + 加粗。"""
+        self.assertIn("function mktBoardCls", APP_JS)
+        self.assertIn('return "mkt-star"', APP_JS)
+        self.assertIn('return "mkt-gem"', APP_JS)
+        self.assertIn(".mkt-star { color:", CSS)
+        self.assertIn("font-weight: 700", CSS)
+        # 板块卡与指数方格两处都要用上
+        self.assertIn("mktNameHtml(s.name, s.code)", APP_JS)
+        self.assertIn("mktNameHtml(r.name || code, code)", APP_JS)
+
     def test_行情上限覆盖三百只(self):
         m = re.search(r"_QUOTES_FOR_MAX\s*=\s*(\d+)", GUI_SRC)
         self.assertTrue(m)

@@ -68,12 +68,13 @@ class TestIndexGmSymbol(unittest.TestCase):
 
 
 class TestGuiBoard(unittest.TestCase):
-    def test_all_seven(self):
-        self.assertEqual(len(gui_board()), 7)
+    def test_all_eight(self):
+        # 2026-12-06：补中证A500 ⇒ 8 项（原 7 项）
+        self.assertEqual(len(gui_board()), 8)
 
     def test_filter_gm(self):
         gms = gui_board("gm")
-        self.assertEqual(len(gms), 6)
+        self.assertEqual(len(gms), 7)
         self.assertTrue(all(i["source"] == "gm" for i in gms))
 
     def test_filter_em(self):

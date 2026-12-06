@@ -75,6 +75,8 @@ GUI_INDEX_BOARD = [
     {"name": "科创50",   "symbol": "sh000688",     "gm": "SHSE.000688", "ts_code": "000688.SH", "source": "gm"},
     {"name": "中证500",  "symbol": "sh000905",     "gm": "SHSE.000905", "ts_code": "000905.SH", "source": "gm"},
     {"name": "中证1000", "symbol": "sh000852",     "gm": "SHSE.000852", "ts_code": "000852.SH", "source": "gm"},
+    # 2026-12-06 owner：「盘中实时增加中证1000和中证A500」——中证1000 原就在，这里补 A500
+    {"name": "中证A500", "symbol": "sh000510",     "gm": "SHSE.000510", "ts_code": "000510.SH", "source": "gm"},
     # 2026-10-26 owner：「平均股价请使用通达信进行读取修复」——东财 push2delay 常被风控，
     # 卡片长期显示「—」。通达信本地 `vipdoc/sh/lday/sh880003.day` 就有这条（880003 = 平均股价），
     # 由通达信客户端自己更新 ⇒ 优先读它，读不到才退回东财。`tdx` 字段就是映射。

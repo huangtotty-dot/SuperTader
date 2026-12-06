@@ -931,6 +931,20 @@ async function loadMarketBeacon(force, dateOverride) {
   }
 }
 
+/* 板块配色（2026-12-06 owner：「市场风向中科创板/创业板用不同颜色显示，字体加粗」）：
+   科创板 688/689 → 紫色加粗；创业板 300/301 → 橙色加粗。其余保持默认。 */
+function mktBoardCls(code) {
+  const c = String(code || "").split("_")[0];
+  if (/^(688|689)/.test(c)) return "mkt-star";
+  if (/^(300|301)/.test(c)) return "mkt-gem";
+  return "";
+}
+function mktNameHtml(name, code) {
+  const cls = mktBoardCls(code);
+  const txt = esc(name);
+  return cls ? `<span class="${cls}">${txt}</span>` : txt;
+}
+
 function beaconRowHtml(s, labels) {
   const _sc = (s.build_score != null) ? s.build_score : null;
   const _ceil = (s.build_ceiling != null) ? s.build_ceiling : 100;
@@ -968,7 +982,7 @@ function beaconRowHtml(s, labels) {
     }
   }
   return `<tr class="h-expand-row" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
-    <td>${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span>${wmTxt}</td>
+    <td>${mktNameHtml(s.name, s.code)} <span class="mono cell-dim">${esc(s.code)}</span>${wmTxt}</td>
     <td class="num h-mktcap" data-hcode="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）">${hunterMktcapHtml(null)}</td>
     <td style="text-align:center">${tierBadge(s.tier, s.tier_static, s.tier_reason)}</td>
     <td>${verdictBadge(s.build_verdict)}</td>
@@ -1100,6 +1114,8 @@ function renderMarketBeacon(d) {
       <span class="cell-dim" style="font-size:11px">
         <span style="color:#f85149">■</span> 前 10 名
         <span style="color:#2ea043;margin-left:6px">■</span> 其余
+        <span class="mkt-star" style="margin-left:8px">■ 科创板</span>
+        <span class="mkt-gem" style="margin-left:6px">■ 创业板</span>
       </span>
     </div>
     <div class="cell-dim" style="font-size:10px;margin:0 0 4px">
@@ -1278,7 +1294,7 @@ function _idxLeaderGridHtml() {
       const tag = r.seg ? `${esc(r.seg)}` : (_all ? "沪深300 成分" : `市值前${n}`);
       return `<div class="il-row" title="${esc(r.name || code)} · ${esc(name)} · ${tag}（双击看K线）"
                    ondblclick="openStockChart('${esc(code)}','${esc(r.name || "")}')">
-        <span class="il-nm">${esc(r.name || code)}</span>`
+        <span class="il-nm">${mktNameHtml(r.name || code, code)}</span>`
         + `<span class="il-mc">${_ilMcHtml(q, r)}</span>`
         + `${_ilChg5(q, r)}${_ilPct(q)}</div>`;
     };
@@ -8104,24 +8120,23 @@ let stockChartZoomGuardUntil = 0;
 function _chartLog(event, detail) {
   try { window.pywebview.api.report_chart_event(event, String(detail || "")); } catch (e) { /* 静默 */ }
 }
-// MA 线配色（2026-10-17）：K线图改深底后，原浅底那组（#e6c07b 等）亮度过高、
-// 在深底上发白刺眼。换成按深底重新选的一组（dataviz 校验器 dark 全项通过：
-// 亮度带 / 彩度 / CVD ΔE≥8.4 / 对比度≥3:1）。
-const MA_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#9085e9", "#e66767"];
+/* MA 线配色（2026-12-06 owner：「K线图颜色要无限度逼近同花顺」）。
+   取自同花顺截图逐像素取样（古井贡酒 000596 日线，均线图例 MA5~MA233）：
+     MA5 白 #ffffff / MA13 黄 #ffd000 / MA21 品红 #ef39b2 / MA34 绿 #16c060 /
+     MA55 蓝 #2b8ed6 / MA89 紫 #8f6fda / MA144 淡紫 #a8b4e6 / MA233 橙红 #ff5c3c
+   全部实线 1px（同花顺没有虚线均线；靠颜色区分，不靠线型）。 */
+const MA_COLORS = ["#ffffff", "#ffd000", "#ef39b2", "#16c060", "#2b8ed6", "#8f6fda", "#a8b4e6"];
 /* K 线显示的均线周期（2026-11-20 owner：「均线用斐波那契数列 5 13 21 34 55 …」）。
    顺序 = 后端 `_CHART_MA_PERIODS`（gui.py）与 `_to_series()["ma"]` 的数组顺序。
    233 = 「年线」（青色虚线，替代原 365）；610 = 长线（金色点线，需 ≥610 根日线才出数）。
    改这里要同步 gui.py 的常量（并 bump `core.chart_cache` 的 payload schema）。 */
 // 2026-12-05 owner：「K线图要显示144日均线」⇒ 在 89 与 233 之间插入 144（第 7 条）。
 const MA_PERIODS = [5, 13, 21, 34, 55, 89, 144, 233, 610];
-const MA144_COLOR = "#0b8f8f";     // 144 日线：深青实线——不与 233 的亮青虚线、610 的金点线混，
-                                   // 也不撞涨跌红绿（#e66767 红正是当年 MA365 被换掉的原因）
-const MA_LONG_COLOR = "#ffcc66";   // 610 长线（金色点线）：与涨跌语义无关，且和 233 青色区分
-// 2026-10-25 owner：「365 均线换一个颜色和其他均线区分开」。
-// 原 MA365 用的是 #e66767（红），与 A 股「涨=红」和蜡烛涨色 #f85149 撞车，看着像另一根上涨信号。
-// 改成**青色 + 虚线 + 2px**：与涨跌语义无关，且虚线在深底上不会被当成普通均线。
+const MA144_COLOR = "#a8b4e6";     // 144 日线：淡紫（同花顺图例取样）
+const MA_LONG_COLOR = "#ffcc66";   // 610 长线（同花顺没有这一条，沿用金色区分）
 // 2026-11-20：这条线的周期换成 233（斐波那契），常量名保留 MA365_COLOR 以免牵动其他引用。
-const MA365_COLOR = "#22d3ee";
+// 2026-12-06：改成同花顺的橙红 #ff5c3c 实线（之前是青色虚线 2px）。
+const MA365_COLOR = "#ff5c3c";
 
 /* 量能基准窗口（2026-10-25 owner：「成交量部分画一条平均成交量，用来测主力行为」）。
    定 60 的依据见 doc/research/2026-10-25_成交量均线窗口实验.md —— 量比(当日/前N日均量)
@@ -8380,28 +8395,62 @@ function _dayModalError(msg) {
 (function _installChartDblClick() {
   if (window.__chartDblClickInstalled) return;
   window.__chartDblClickInstalled = true;
+  /* 2026-12-06 owner：「老是会自动弹窗 5 分钟线」——双击监听是 document 级的，
+     原来只要双击点落在 `#stockChart` 容器里就弹：**图例、dataZoom 滑块、左右坐标轴留白、
+     空白处**全算命中，双击图例/滑块这类常规操作就会"自动"弹窗。
+     现在收紧成「**双击必须落在某根日 K 上**」：
+       ① 点必须在主图 grid 内（图例/滑块/轴留白 → 否）；
+       ② 点的 y 必须落在那根 K 线的 [最低,最高] 像素带内（±6px 容差）；
+     不满足就**静默**返回 —— 不再像以前那样弹错误框（错误框本身也是"自动弹窗"）。
+     周期的提示同理：非日K 静默忽略，不再弹「只有日K能看日内」。 */
   document.addEventListener("dblclick", (ev) => {
     try {
       const el = document.getElementById("stockChart");
       if (!el || !stockChartCode) return;
       if (!(el === ev.target || el.contains(ev.target))) return;
-      if (stockChartPeriod !== "daily") {
-        _dayModalError(`当前是「${stockChartPeriod}」周期，只有日K能按"某一天"看日内。`);
-        return;
-      }
+      if (stockChartPeriod !== "daily") return;
+      const r = el.getBoundingClientRect();
+      if (!_dblHitsCandle(ev.clientX - r.left, ev.clientY - r.top)) return;
       const day = _chartDayFromEvent(ev);
-      if (!day) {
-        const g = _chartIdxDebug(ev);
-        _dayModalError(`换算不出交易日。诊断：x=${g.x} y=${g.y} v=${JSON.stringify(g.v)} `
-          + `日线根数=${g.n} 悬停日=${g.hover || "无"} ${g.err}`);
-        return;
-      }
+      if (!day) return;
       openDayIntraday(stockChartCode, (stockChartData || {}).name, day);
-    } catch (e) {
-      _dayModalError("双击处理出错：" + ((e && (e.message || e)) || "未知"));
-    }
+    } catch (e) { /* 静默：双击只是辅助手势，出错不该再弹框打扰 */ }
   }, true);
 })();
+
+/* 双击点 (x, y) 是否落在某根日 K 上（见上面安装器的注释）。
+   取不到 grid/坐标时不拦（fail-open，保持旧行为），避免 ECharts 版本差异把功能整死。 */
+function _dblHitsCandle(x, y) {
+  try {
+    const inst = stockChartInst;
+    if (!inst) return true;
+    const pd = (stockChartData && stockChartData.period_data || {}).daily || {};
+    const bars = pd.ohlc || [];
+    if (!bars.length) return false;
+    // ① 主图 grid 矩形（图例/滑块/轴留白都在外面）
+    const cs = inst.getModel().getComponent("grid", 0).coordinateSystem;
+    if (cs && typeof cs.getRect === "function") {
+      const g = cs.getRect();
+      if (x < g.x - 1 || x > g.x + g.width + 1 || y < g.y - 1 || y > g.y + g.height + 1) return false;
+    }
+    // ② 该列对应的 K 线纵向像素带
+    let v = inst.convertFromPixel({ xAxisIndex: 0 }, [x, y]);
+    if (Array.isArray(v)) v = v[0];
+    let idx = typeof v === "number" ? Math.round(v) : -1;
+    if (idx < 0 || idx >= bars.length) return false;
+    const bar = bars[idx];
+    if (!bar || bar[2] == null || bar[3] == null) return false;
+    let hi = inst.convertToPixel({ yAxisIndex: 0 }, bar[3]);
+    let lo = inst.convertToPixel({ yAxisIndex: 0 }, bar[2]);
+    if (Array.isArray(hi)) hi = hi[1];
+    if (Array.isArray(lo)) lo = lo[1];
+    if (!isFinite(hi) || !isFinite(lo)) return true;   // 换算失败：旧行为口径
+    const top = Math.min(hi, lo), bot = Math.max(hi, lo);
+    return y >= top - 6 && y <= bot + 6;
+  } catch (e) {
+    return true;
+  }
+}
 
 /* 跟踪鼠标所在的交易日 —— 给工具栏「日内」按钮用（不依赖任何双击判定）。 */
 let _chartHoverDay = null;
@@ -8427,7 +8476,7 @@ function _ensureDayModal() {
       <div class="modal-title"><span id="dayModalTitle">日内 5 分钟</span>
         <div style="display:flex;gap:6px"><button class="mini-btn" onclick="closeDayIntraday()">×</button></div></div>
       <div id="dayModalInfo" class="cell-dim" style="font-size:11px;padding:2px 10px;line-height:1.6"></div>
-      <div id="dayModalChart" style="flex:1;min-height:0;background:#000020"></div>
+      <div id="dayModalChart" style="flex:1;min-height:0;background:#1c1d21"></div>
     </div>`;
   document.body.appendChild(m);
   return m;
@@ -8453,8 +8502,9 @@ async function openDayIntraday(code, name, date) {
   try {
   const MA = d.ma || {};
   const _maKeys = ["5", "10", "20", "30", "60", "180", "365"];
-  const _maColors = { "5": "#e3b341", "10": "#d95926", "20": "#199e70", "30": "#c98500",
-                      "60": "#d55181", "180": "#9085e9", "365": "#22d3ee" };
+  // 2026-12-06：同花顺均线配色（白/黄/品红/绿/蓝/紫/橙红）
+  const _maColors = { "5": "#ffffff", "10": "#ffd000", "20": "#ef39b2", "30": "#16c060",
+                      "60": "#2b8ed6", "180": "#8f6fda", "365": "#ff5c3c" };
   /* 均线**画几条**取舍（2026-10-26 实测 300821 10-23）：
      7 条全画时 MA365(12.81) 把 y 轴从 15~16.3 拉到 12.7~17.5，蜡烛只剩 30% 高度看不清；
      而 MA20/30/60/180/昨收 又都挤在 0.4 元内、标签糊成一团。
@@ -8555,7 +8605,10 @@ async function openDayIntraday(code, name, date) {
     const o = d.ohlc[i] || [];
     const prev = i > 0 ? d.ohlc[i - 1][1] : d.prev_close;
     const up = prev == null ? true : o[1] >= prev;
-    return { value: v, itemStyle: { color: up ? "rgba(248,81,73,.82)" : "rgba(63,185,80,.82)" } };
+    // 同花顺：涨=红实心、跌=白空心（与蜡烛同一套）
+    return { value: v, itemStyle: up
+      ? { color: "#ff3d3d", borderColor: "#ff3d3d", borderWidth: 1 }
+      : { color: "#1c1d21", borderColor: "#ffffff", borderWidth: 1 } };
   });
   /* MACD（12,26,9；HIST=(DIF-DEA)×2）—— 顺序与配色与主图一致。
      后端用「截至该日」的整段 5 分钟算（EMA 预热），单日取数时 macd_warm=false 会在信息栏提示。 */
@@ -8563,25 +8616,26 @@ async function openDayIntraday(code, name, date) {
   if (d.macd && Array.isArray(d.macd.dif) && d.macd.dif.length === d.dates.length) {
     _macdSeries.push({ name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
       data: d.macd.hist, z: 1,
-      itemStyle: { color: (p) => (p.value >= 0 ? "rgba(248,81,73,.9)" : "rgba(63,185,80,.9)"),
+      // 同花顺：MACD 柱 红(正)/白(负)、DIF 白、DEA 黄
+      itemStyle: { color: (p) => (p.value >= 0 ? "#ff3d3d" : "#ffffff"),
                    borderRadius: [1, 1, 0, 0] },
       // 零轴提亮（原来 rgba(139,148,158,.45) 被柱子压住看不见）
       markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, label: { show: false },
         lineStyle: { color: "rgba(230,237,243,.65)", type: "dashed", width: 1.2 } }] } });
     _macdSeries.push({ name: "MACD-DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2,
       data: d.macd.dif, symbol: "none", z: 3,
-      lineStyle: { color: "#3987e5", width: 1.2 }, itemStyle: { color: "#3987e5" } });
+      lineStyle: { color: "#ffffff", width: 1.2 }, itemStyle: { color: "#ffffff" } });
     _macdSeries.push({ name: "MACD-DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2,
       data: d.macd.dea, symbol: "none", z: 3,
-      lineStyle: { color: "#d55181", width: 1.2 }, itemStyle: { color: "#d55181" } });
+      lineStyle: { color: "#ffd000", width: 1.2 }, itemStyle: { color: "#ffd000" } });
   }
 
   try { await _ensureEcharts(); }   // P2-5：按需加载
   catch (e) { if (info) info.innerHTML = '<span style="color:#f85149">ECharts 加载失败</span>'; return; }
   dayInst = echarts.init(box);
   dayInst.setOption({
-    backgroundColor: "#000020", animation: false,
-    legend: { top: 4, left: 8, textStyle: { color: "#8b949e", fontSize: 10 } },
+    backgroundColor: "#1c1d21", animation: false,
+    legend: { top: 4, left: 8, textStyle: { color: "#b4b6b8", fontSize: 10 } },
     tooltip: { trigger: "axis", axisPointer: { type: "cross" },
       backgroundColor: "rgba(22,27,34,.96)", borderColor: "#30363d", borderWidth: 1,
       borderRadius: 8, textStyle: { color: "#e6edf3", fontSize: 11 } },
@@ -8590,25 +8644,26 @@ async function openDayIntraday(code, name, date) {
            { left: 58, right: 76, top: "68%", height: "10%" },
            { left: 58, right: 76, top: "81%", height: "15%" }],
     xAxis: [
-      { type: "category", data: d.dates, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#2b333d" } } },
+      { type: "category", data: d.dates, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#3c3d42" } } },
       { type: "category", data: d.dates, gridIndex: 1, axisLabel: { show: false },
-        axisLine: { lineStyle: { color: "#2b333d" } } },
-      { type: "category", data: d.dates, gridIndex: 2, axisLabel: { color: "#8b949e", fontSize: 9 },
-        axisLine: { lineStyle: { color: "#2b333d" } } },
+        axisLine: { lineStyle: { color: "#3c3d42" } } },
+      { type: "category", data: d.dates, gridIndex: 2, axisLabel: { color: "#8b8b8b", fontSize: 9 },
+        axisLine: { lineStyle: { color: "#3c3d42" } } },
     ],
     yAxis: [
       { min: +(_lo - _pad).toFixed(3), max: +(_hi + _pad).toFixed(3),
         // 指数三四千点、个股十几块，统一 3 位小数会让 y 轴标签变成「3,999.338」
-        axisLabel: { color: "#8b949e", fontSize: 9,
+        axisLabel: { color: "#b4b6b8", fontSize: 9,
                      formatter: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)) },
-        splitLine: { lineStyle: { color: "rgba(139,148,158,.14)" } } },
+        splitLine: { lineStyle: { color: "#323337" } } },
       { scale: true, gridIndex: 1, axisLabel: { show: false }, splitLine: { show: false } },
       { scale: true, gridIndex: 2, axisLabel: { show: false }, splitLine: { show: false } },
     ],
     series: [
       { name: "K线", type: "candlestick", data: d.ohlc, barMaxWidth: 14, barCategoryGap: "8%",
-        itemStyle: { color: "#ef3b3a", color0: "#168d4f",
-                     borderColor: "#ff6b62", borderColor0: "#3fbf72", borderWidth: 1 },
+        // 同花顺：阳线红实心、阴线白空心（fill=底色）
+        itemStyle: { color: "#ff3d3d", color0: "#1c1d21",
+                     borderColor: "#ff3d3d", borderColor0: "#ffffff", borderWidth: 1 },
         // 缺口色块（zn 放在 K 线之下，别盖住蜡烛）
         markArea: _gapArea ? { silent: true, z: -1, data: _gapArea } : undefined,
         markLine: { symbol: "none", silent: true,
@@ -9199,7 +9254,7 @@ function renderStockSummary(d) {
   // 同日晚上 owner 去掉 MA5 的特殊金线后，那个「把 MA5 说成金线」的前缀已失效 ⇒ 只说两条虚线。
   const _pcnHint = ({ min5: "5分", min10: "10分", min30: "30分", min60: "60分", min120: "120分" })[stockChartPeriod];
   const _ma5Hint = _pcnHint
-    ? `<span class="ss-item cell-dim" style="font-size:10px">MA5(${_pcnHint})=5 根该周期K · 蓝虚线=日线MA5 · 紫虚线=日线MA13</span>`
+    ? `<span class="ss-item cell-dim" style="font-size:10px">MA5(${_pcnHint})=5 根该周期K · 白虚线=日线MA5 · 黄虚线=日线MA13</span>`
     : "";
   // 2026-10-20：把「当前周期实际有多少根数据」写出来，避免"看起来只有一部分"时
   // 无法区分是数据缺失还是缩放窗口。
@@ -11355,9 +11410,11 @@ function renderStockChart(applyZoom = true) {
   const showMA = (document.getElementById("tgMA") || {}).checked !== false;
   const showFib = (document.getElementById("tgFib") || {}).checked !== false;
   // 2026-11-11 owner：「K线图中的买卖点以及缺口的显示需要按钮控制」⇒ 工具栏恢复
-  // 「缺口」「买卖点」两个开关（默认开）。元素不存在时 `|| {}` 使 `checked !== false` 恒真。
+  // 「缺口」「买卖点」两个开关。
+  // 2026-12-06 owner：「K线图默认不显示买卖点」⇒ 买卖点默认**关**（勾选框要用户手动点开；
+  // 元素不存在时也按关处理 —— 原来 `!== false` 会让缺元素=开）。缺口仍默认开。
   const showGaps = (document.getElementById("tgGaps") || {}).checked !== false;
-  const showTrades = (document.getElementById("tgTrades") || {}).checked !== false;
+  const showTrades = (document.getElementById("tgTrades") || {}).checked === true;
   // 背离标注（2026-10-19 owner）：后端按周期算好顶/底背离事件，前端直接画在对应 K 线上。
   const showDiv = (document.getElementById("tgDiv") || {}).checked !== false;
   /* 日线均线参考线开关（2026-10-22 owner）：非日线周期上叠的 日线 MA5/10/20/30/60 五条
@@ -11411,12 +11468,13 @@ function renderStockChart(applyZoom = true) {
     const a = _dailyMa[i];
     return (a && a.length) ? a[a.length - 1] : null;
   };
+  // 2026-12-06：与新的同花顺均线色一致（白/黄/品红/绿/蓝），靠虚线线型区分"日线参考"
   const _DMA_DEFS = [
-    { i: 0, p: 5, color: "#58a6ff", pos: "insideStartTop", dist: 0 },
-    { i: 1, p: 13, color: "#bc8cff", pos: "insideStartBottom", dist: 0 },
-    { i: 2, p: 21, color: "#2dd4bf", pos: "insideStartBottom", dist: 17 },
-    { i: 3, p: 34, color: "#f0883e", pos: "insideStartTop", dist: 17 },
-    { i: 4, p: 55, color: "#a371f7", pos: "insideStartBottom", dist: 34 },
+    { i: 0, p: 5, color: "#ffffff", pos: "insideStartTop", dist: 0 },
+    { i: 1, p: 13, color: "#ffd000", pos: "insideStartBottom", dist: 0 },
+    { i: 2, p: 21, color: "#ef39b2", pos: "insideStartBottom", dist: 17 },
+    { i: 3, p: 34, color: "#16c060", pos: "insideStartTop", dist: 17 },
+    { i: 4, p: 55, color: "#2b8ed6", pos: "insideStartBottom", dist: 34 },
   ];
   const _dmaVals = _DMA_DEFS.map(o => _lastMa(o.i));
   const _dma5 = _dmaVals[0], _dma13 = _dmaVals[1];
@@ -11646,7 +11704,7 @@ function renderStockChart(applyZoom = true) {
 
   const maSeries = period.ma.map((maArr, i) => {
     const _isYear = MA_PERIODS[i] === 233;         // 233 = 年线（2026-11-20 起替代 365）
-    const _isLong = MA_PERIODS[i] === 610;         // 610 = 长线（金色点线）
+    const _isLong = MA_PERIODS[i] === 610;         // 610 = 长线（金色；同花顺没有这一条）
     const _color = _isYear ? MA365_COLOR
       : (_isLong ? MA_LONG_COLOR
         : (MA_PERIODS[i] === 144 ? MA144_COLOR : MA_COLORS[i]));
@@ -11654,9 +11712,8 @@ function renderStockChart(applyZoom = true) {
       name: `MA${MA_PERIODS[i]}` + (_isYear ? "（年线）" : ""),
       type: "line", data: maArr, symbol: "none",
       z: 2,
-      lineStyle: _isYear ? { width: 2, color: _color, type: "dashed" }
-                         : _isLong ? { width: 2, color: _color, type: "dotted" }
-                                   : { width: 1, color: _color },
+      // 2026-12-06：全部实线 1px（同花顺没有虚线/点线均线，靠颜色区分）
+      lineStyle: { width: _isLong ? 1.5 : 1, color: _color },
       // ⚠️ **必须同时给 itemStyle.color**（2026-10-16 owner 报"图例颜色和线不一样"）：
       //    ECharts 的**图例图标**取 `itemStyle.color`，只给 `lineStyle.color` 时图例回落到
       //    默认调色板 ⇒ 图例是 A 色、线是 B 色。凡是想让图例跟着线走的 series 都要两处同色。
@@ -11842,7 +11899,8 @@ function renderStockChart(applyZoom = true) {
   }));
   const _opt = {
     // 2026-10-17 owner：K线图用**深色画布**（独立的深色主题，不是把浅色反相）。
-    backgroundColor: "#000020",
+    // 2026-12-06 owner：「颜色无限度逼近同花顺」⇒ 画布 #1c1d21（同花顺截图取样）。
+    backgroundColor: "#1c1d21",
     // 2026-10-17：首帧播一次入场动画（只有初次 init 时），后续 10s 重绘保持静态，避免闪。
     animation: _firstInit, animationDuration: 340, animationEasing: "cubicOut",
     // 2026-10-16 owner：「打开K线图只默认开启 5日/10日/20日均线」。
@@ -11856,7 +11914,7 @@ function renderStockChart(applyZoom = true) {
       // 2026-10-17：原 top:0 且无 left/right —— 和左上角的「通道/黄金分割」标题**叠在一起**，
       // 一长串图例挤成一坨（用户截图里的"显示不够好"有一半是这个）。挪到标题下方并限宽。
       top: 20, left: 8, right: 8, itemGap: 9, itemWidth: 14, itemHeight: 8,
-      textStyle: { color: "#8b949e", fontSize: 10 }, type: "scroll",
+      textStyle: { color: "#b4b6b8", fontSize: 10 }, type: "scroll",
       ...(_firstInit ? {
         // 2026-10-22 owner：「均线显示不正常 / 线没画出来」——根因是这里**默认把
         // MA30/MA60/MA180/MA365 设成 hidden**（2026-10-17 为少点杂乱），可图例上仍列着、
@@ -11914,7 +11972,7 @@ function renderStockChart(applyZoom = true) {
         const _dayTxt = _dayOf(period.dates[i]);
         const _lastDaily = (((data.period_data || {}).daily || {}).dates || []).slice(-1)[0];
         const _dailyRef = (_dma5 != null && _lastDaily && _dayTxt === _dayOf(_lastDaily))
-          ? `<div style="color:#8b949e;font-size:10px;margin-top:3px">日线参考（图上蓝/紫/青/橙/紫红虚线，取最新收盘）：`
+          ? `<div style="color:#8b949e;font-size:10px;margin-top:3px">日线参考（图上白/黄/品红/绿/蓝虚线，取最新收盘）：`
             + `MA5 <b>${_px(_dma5)}</b>`
             + (_dma13 != null ? ` · MA13 <b>${_px(_dma13)}</b>` : "")
             + (_dmaVals[2] != null ? ` · MA21 <b>${_px(_dmaVals[2])}</b>` : "") + `</div>`
@@ -12068,11 +12126,11 @@ function renderStockChart(applyZoom = true) {
       { left: 60, right: _vpRight, top: "82%", height: "10%" }, // RSI
     ],
     xAxis: [
-      { type: "category", data: period.dates, gridIndex: 0, axisLine: { lineStyle: { color: "#2b333d" } },
+      { type: "category", data: period.dates, gridIndex: 0, axisLine: { lineStyle: { color: "#3c3d42" } },
         axisLabel: { show: false } },
-      { type: "category", data: period.dates, gridIndex: 1, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#2b333d" } } },
-      { type: "category", data: period.dates, gridIndex: 2, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#2b333d" } } },
-      { type: "category", data: period.dates, gridIndex: 3, axisLabel: { color: "#8b949e", fontSize: 9 }, axisLine: { lineStyle: { color: "#2b333d" } } },
+      { type: "category", data: period.dates, gridIndex: 1, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#3c3d42" } } },
+      { type: "category", data: period.dates, gridIndex: 2, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#3c3d42" } } },
+      { type: "category", data: period.dates, gridIndex: 3, axisLabel: { color: "#8b8b8b", fontSize: 9 }, axisLine: { lineStyle: { color: "#3c3d42" } } },
       // 密集区直方图专用的隐藏 x 轴：**故意不列进 dataZoom 的 xAxisIndex**，
       // 否则缩放时 filter 模式会把它当普通序列过滤掉，直方图整条消失。
       { type: "category", data: period.dates, gridIndex: 0, show: false,
@@ -12080,17 +12138,17 @@ function renderStockChart(applyZoom = true) {
         splitLine: { show: false } },
     ],
     yAxis: [
-      { scale: true, gridIndex: 0, axisLabel: { color: "#8b949e", fontSize: 9 },
-        splitLine: { lineStyle: { color: "rgba(139,148,158,.14)" } } },
+      { scale: true, gridIndex: 0, axisLabel: { color: "#b4b6b8", fontSize: 9 },
+        splitLine: { lineStyle: { color: "#323337" } } },
       // 成交额窗口的 y 轴：有成交额时显示「亿」刻度（否则保持不显示，避免把手当亿）
       { scale: true, gridIndex: 1,
         axisLabel: (Array.isArray(period.amount) && period.amount.length)
-          ? { color: "#8b949e", fontSize: 9,
+          ? { color: "#b4b6b8", fontSize: 9,
               formatter: v => (Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(1)) + "亿" }
           : { show: false },
         splitLine: { show: false } },
       { scale: true, gridIndex: 2, axisLabel: { show: false }, splitLine: { show: false } },
-      { min: 0, max: 100, gridIndex: 3, axisLabel: { color: "#6e7681", fontSize: 9 }, splitLine: { show: false } },
+      { min: 0, max: 100, gridIndex: 3, axisLabel: { color: "#8b8b8b", fontSize: 9 }, splitLine: { show: false } },
     ],
     ...(_applyZoom ? { dataZoom: [
       { type: "inside", xAxisIndex: [0, 1, 2, 3], start: zStart, end: zEnd,
@@ -12107,9 +12165,10 @@ function renderStockChart(applyZoom = true) {
     series: [
       { name: "K线", type: "candlestick", data: period.ohlc, xAxisIndex: 0, yAxisIndex: 0,
         barMaxWidth: 18, barCategoryGap: "8%",   // 2026-11-14 owner：更粗；根数很少时别拉成巨型方块，根数多时仍自动变细
-        // 2026-11-14 owner：对齐参考图 —— 深蓝黑底上高饱和红涨 #ef3b3a / 深绿跌 #168d4f（仍是 A 股惯例）
-        itemStyle: { color: "#ef3b3a", color0: "#168d4f",
-                     borderColor: "#ff6b62", borderColor0: "#3fbf72", borderWidth: 1 },
+        // 2026-12-06 owner：「颜色无限度逼近同花顺」⇒ 阳线红实心 #ff3d3d、
+        // 阴线**白空心**（fill 取画布色 #1c1d21，只剩 1px 白边）——同花顺截图逐像素对照过。
+        itemStyle: { color: "#ff3d3d", color0: "#1c1d21",
+                     borderColor: "#ff3d3d", borderColor0: "#ffffff", borderWidth: 1 },
         // 箱体 + 缺口共用一个 markArea（ECharts 每个 series 只认一个）
         // ⚠️ 即使为空也要给 `{data: []}`，不能给 undefined：series 集合没变时走的是
         // **普通 merge**（见下面 setOption 注释），merge 不会因为 `markArea: undefined`
@@ -12222,26 +12281,26 @@ function renderStockChart(applyZoom = true) {
         return { name: _hasAmt ? "成交额(亿)" : "成交量(手)", type: "bar",
           xAxisIndex: 1, yAxisIndex: 1, barWidth: "60%", barMaxWidth: 12,
           // 2026-10-17：原来一律是半透明橙色 ⇒ 看不出放量是买还是卖。改为**按当日涨跌着色**。
-          // 2026-10-20：不透明度 .55→.82 提亮（深底上 .55 发灰、量能看不清），圆角 2px。
-          itemStyle: { borderRadius: [2, 2, 0, 0] },
+          // 2026-12-06 owner：「颜色无限度逼近同花顺」⇒ 量柱颜色**跟蜡烛一致**：
+          // 阳线红实心、阴线白空心（同花顺截图里量柱就是这么配的），不再是红/绿。
+          itemStyle: { borderRadius: [1, 1, 0, 0] },
           data: _vals.map((v, i) => {
             const o = period.ohlc[i];
-            const prev = i > 0 ? period.ohlc[i - 1][1] : null;
-            const up = !o ? true : (prev == null ? o[1] >= o[0] : o[1] >= prev);
-            return { value: v, itemStyle: { color: up ? "rgba(248,81,73,.82)" : "rgba(63,185,80,.82)" } };
+            const up = !o ? true : o[1] >= o[0];
+            return { value: v, itemStyle: up
+              ? { color: "#ff3d3d", borderColor: "#ff3d3d", borderWidth: 1, borderRadius: [1, 1, 0, 0] }
+              : { color: "#1c1d21", borderColor: "#ffffff", borderWidth: 1, borderRadius: [1, 1, 0, 0] } };
           }) };
       })(),
       // 量能均线：柱看"这一根"，线看"趋势"。
-      // 三色一起跑过 dataviz 校验器（dark surface #0d1117）：
-      //   亮度带 / 彩度 / 对比度全 PASS，最差相邻对 青 #0e9aa7 ↔ 紫 #9085e9 CVD ΔE 9.5、
-      //   常视觉 17.1（都在闸上）。别随手改这三个色 —— 换色要重跑校验器。
+      // 2026-12-06：同花顺量窗均线是 **MA5 黄 / MA10 白**（图例取样），照抄。
       ...(_voltMa5 ? [
         { name: `${_voltUnit}MA5`, type: "line", xAxisIndex: 1, yAxisIndex: 1, data: _voltMa5,
           symbol: "none", connectNulls: true, z: 3,
-          lineStyle: { width: 1.3, color: "#c98500", opacity: .95 }, itemStyle: { color: "#c98500" } },
+          lineStyle: { width: 1.3, color: "#ffd000", opacity: .95 }, itemStyle: { color: "#ffd000" } },
         { name: `${_voltUnit}MA10`, type: "line", xAxisIndex: 1, yAxisIndex: 1, data: _voltMa10,
           symbol: "none", connectNulls: true, z: 2,
-          lineStyle: { width: 1.3, color: "#9085e9", opacity: .9 }, itemStyle: { color: "#9085e9" } },
+          lineStyle: { width: 1.3, color: "#ffffff", opacity: .9 }, itemStyle: { color: "#ffffff" } },
       ] : []),
       // 2026-10-25 owner：**主力基准线**（60 根均量）。刻意画成**青色虚线 + 2px**：
       // 实线是"跟着走的均线"(MA5/MA10)，虚线是"参照水平"，一眼能分开；2px 是因为
@@ -12253,20 +12312,18 @@ function renderStockChart(applyZoom = true) {
         itemStyle: { color: "#0e9aa7" },
       }] : []),
       // MACD 窗口（2026-10-20 owner：更美化、醒目）
-      // ⚠️ 原来 DIF `#ff8c5a` / DEA `#f85149` 是**两个几乎一样的暖红** —— 深底细线上
-      //    根本分不出哪条是哪条（这是真正的可读性缺陷，不只是"不好看"）。
-      //    换成 dataviz 校验器验过的 蓝 `#3987e5` ↔ 品红 `#d55181`（dark：CVD ΔE 15.9、
-      //    常视觉 26.5，亮度带/对比度全 PASS）。柱仍按正负红绿，与全图涨跌语义一致。
+      // 2026-12-06：同花顺 MACD —— DIF 白线 / DEA 黄线 #ffd000 / 柱 红(正)·白(负)。
+      //   白 ↔ 黄在深底细线上对比靠色相（截图逐像素取样过），不再用蓝/品红。
       { name: "MACD-DIF", type: "line", data: period.macd.dif, xAxisIndex: 2, yAxisIndex: 2,
-        symbol: "none", z: 3, lineStyle: { color: "#3987e5", width: 1.4 } },
+        symbol: "none", z: 3, lineStyle: { color: "#ffffff", width: 1.4 } },
       { name: "MACD-DEA", type: "line", data: period.macd.dea, xAxisIndex: 2, yAxisIndex: 2,
-        symbol: "none", z: 3, lineStyle: { color: "#d55181", width: 1.4 } },
+        symbol: "none", z: 3, lineStyle: { color: "#ffd000", width: 1.4 } },
       { name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
         data: _macdHist.map((v, i) => ({
           value: v,
           itemStyle: _mFlipSet.has(i)
             ? { color: "#ff3b30", borderColor: "#ffffff", borderWidth: 1, borderRadius: [1, 1, 0, 0] }
-            : { color: Number(v) >= 0 ? "rgba(248,81,73,.9)" : "rgba(63,185,80,.9)",
+            : { color: Number(v) >= 0 ? "#ff3d3d" : "#ffffff",
                 borderRadius: [1, 1, 0, 0] },
         })),
         z: 1,
@@ -12288,9 +12345,9 @@ function renderStockChart(applyZoom = true) {
             lineStyle: { color: "#ff6b62", type: "dashed", width: 1, opacity: .85 },
           }] : []),
         ] } },
-      // RSI 窗口
+      // RSI 窗口（2026-12-06：同花顺 RSI6 黄 / RSI12 绿 / RSI24 蓝；单图只有一条 ⇒ 取 RSI6 黄）
       { name: "RSI", type: "line", data: period.rsi, xAxisIndex: 3, yAxisIndex: 3,
-        symbol: "none", lineStyle: { color: "#bc8cff", width: 1 },
+        symbol: "none", lineStyle: { color: "#ffd000", width: 1 },
         markLine: { symbol: "none", data: [{ yAxis: 30, lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed" } },
           { yAxis: 70, lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed" } }] } },
     ],
@@ -13163,6 +13220,13 @@ function turnoverCard(t) {
     ${stale}
   </div>`;
 }
+/* 指数全成分弹窗的服务周期常量：必须**先于** loadIndices 声明（模板里引用 _IM_NAMES，
+   放到后面会 TDZ）。前端 10s 轮询；后端 TTL=15s ⇒ TTL > 周期，隔拍命中。 */
+const INDEX_MEMBERS_POLL_MS = 10000;
+const _IM_NAMES = new Set(["中证A500", "中证1000", "中证500", "沪深300", "上证50",
+                           "科创50", "创业板指", "创业板50", "深证成指", "北证50"]);
+const _imState = { name: "", timer: null, rows: [], sort: "chg", busy: false };
+
 // 指数列表来自后端 core.board_index.GUI_INDEX_BOARD（单一真源），实时源掘金（不可用降级腾讯）。
 // `pre`（2026-10-28）：`{d, turn}` 由 poll_live_bundle 一次带回；缺省时按原路各自取。
 async function loadIndices(pre) {
@@ -13246,6 +13310,9 @@ async function loadIndices(pre) {
             <div class="mono ${cls}" style="font-size:11px">${pctTxt}</div>
             ${_asofTxt}
             ${badge}
+            ${_IM_NAMES.has(i.name) ? `<button class="mini-btn" style="margin-top:4px;font-size:10px;padding:1px 7px"
+                title="查看 ${esc(i.name)} 全部成分股（涨幅 / 总市值）"
+                onclick="event.stopPropagation();openIndexMembers('${esc(i.name)}')">成分股</button>` : ""}
           </div>`;
         }).join("")}
         ${turnoverCard(turn)}
@@ -13254,6 +13321,144 @@ async function loadIndices(pre) {
     body.innerHTML = `<div class="empty">指数加载失败: ${esc(e.message)}</div>`;
   }
 }
+
+/* ══ 指数全成分弹窗（2026-12-06 owner：「增加一个按钮，点击后查看所有成分股的涨幅和市值」）══
+   入口 = 指数板上每张卡的「成分股」按钮（中证A500/中证1000/中证500/沪深300/上证50/
+   科创50/创业板指/创业板50/深证成指/北证50 —— 与后端 `_IDX_MEMBER_NAMES` 同表）。
+   数据 = `load_index_members`（SWR：旧值立返 + 后台单飞；行情走 QuoteBus 共享档）。
+   弹窗打开期间 10s 轮询；与后端 TTL=15s 配（TTL > 周期 ⇒ 隔拍命中，无相位病）。 */
+function openIndexMembers(name) {
+  name = String(name || "");
+  if (!name) return;
+  _imState.name = name;
+  _imState.rows = [];
+  _imState.sort = "chg";
+  let m = document.getElementById("idxMembersModal");
+  if (!m) {
+    m = document.createElement("div");
+    m.id = "idxMembersModal";
+    m.className = "modal-mask";
+    m.style.display = "none";
+    m.innerHTML = `
+      <style>
+        #idxMembersModal .im-tb { width: 100%; border-collapse: collapse; font-size: 11px; }
+        #idxMembersModal .im-tb th { position: sticky; top: 0; background: #161b22; color: #8b949e;
+          font-weight: 600; padding: 4px 8px; text-align: right; cursor: pointer; user-select: none;
+          border-bottom: 1px solid #30363d; white-space: nowrap; }
+        #idxMembersModal .im-tb th:nth-child(1), #idxMembersModal .im-tb th:nth-child(2) { text-align: left; }
+        #idxMembersModal .im-tb td { padding: 2px 8px; text-align: right; white-space: nowrap;
+          border-bottom: 1px solid rgba(48,54,61,.4); }
+        #idxMembersModal .im-tb td:nth-child(1), #idxMembersModal .im-tb td:nth-child(2) { text-align: left; }
+        #idxMembersModal .im-tb tr:hover td { background: rgba(88,166,255,.08); cursor: pointer; }
+      </style>
+      <div class="modal" style="width:760px;max-width:94vw;height:78vh;display:flex;flex-direction:column">
+        <div class="modal-title"><span id="idxMembersTitle">成分股</span>
+          <div style="display:flex;gap:6px"><button class="mini-btn" onclick="closeIndexMembers()">×</button></div></div>
+        <div id="idxMembersMeta" class="cell-dim" style="font-size:11px;padding:2px 12px 4px"></div>
+        <div style="flex:1;min-height:0;overflow:auto;padding:0 8px 8px">
+          <table class="im-tb">
+            <thead><tr>
+              <th data-im-sort="code">代码</th><th data-im-sort="name">名称</th>
+              <th data-im-sort="price">最新价</th><th data-im-sort="chg">涨幅</th>
+              <th data-im-sort="mktcap">总市值(亿)</th>
+            </tr></thead>
+            <tbody id="idxMembersBody"></tbody>
+          </table>
+        </div>
+      </div>`;
+    document.body.appendChild(m);
+    m.addEventListener("click", (ev) => { if (ev.target === m) closeIndexMembers(); });
+    m.querySelectorAll("th[data-im-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.getAttribute("data-im-sort");
+        const cur = String(_imState.sort || "chg");
+        const curKey = cur.split(":")[0], curDir = cur.split(":")[1] || "desc";
+        // 同列再点反序；换列默认：代码/名称升序，涨幅/市值/价格降序
+        if (curKey === k) _imState.sort = k + (curDir === "desc" ? ":asc" : ":desc");
+        else _imState.sort = k + ((k === "code" || k === "name") ? ":asc" : ":desc");
+        _imRenderMembers();
+      });
+    });
+  }
+  m.style.display = "flex";
+  const t = document.getElementById("idxMembersTitle");
+  if (t) t.textContent = `${name} · 全部成分股`;
+  const meta = document.getElementById("idxMembersMeta");
+  if (meta) meta.textContent = "加载中…";
+  clearInterval(_imState.timer);
+  _imState.timer = setInterval(() => { if (_imState.name) _imRefreshMembers(); },
+                              INDEX_MEMBERS_POLL_MS);
+  _imRefreshMembers();
+}
+
+function closeIndexMembers() {
+  _imState.name = "";
+  _imState.rows = [];
+  clearInterval(_imState.timer);
+  _imState.timer = null;
+  const m = document.getElementById("idxMembersModal");
+  if (m) m.style.display = "none";
+}
+
+async function _imRefreshMembers() {
+  const name = _imState.name;
+  if (!name || _imState.busy) return;
+  _imState.busy = true;
+  try {
+    const d = await apiCall("load_index_members", name);
+    if (_imState.name !== name) return;            // 期间换了指数 ⇒ 丢弃旧响应
+    const meta = document.getElementById("idxMembersMeta");
+    if (!d || !d.available) {
+      if (meta) meta.textContent = (d && d.error) ? d.error : "不可用";
+      return;
+    }
+    _imState.rows = d.rows || [];
+    if (meta) {
+      const chg = _imState.rows.map(r => r.change_pct).filter(v => v != null);
+      const avg = chg.length ? chg.reduce((a, b) => a + b, 0) / chg.length : null;
+      meta.textContent = `${d.count} 只 · 上涨 ${chg.filter(v => v > 0).length} / 下跌 ${chg.filter(v => v < 0).length}`
+        + (avg != null ? ` · 平均涨幅 ${avg >= 0 ? "+" : ""}${avg.toFixed(2)}%` : "")
+        + ` · ${d.ts ? "行情 " + d.ts : ""}${d.stale ? "（旧值刷新中）" : ""}`
+        + ` · 总市值 = 腾讯快照口径（亿元）· 点击行看 K 线`;
+    }
+    _imRenderMembers();
+  } catch (e) {
+    const meta = document.getElementById("idxMembersMeta");
+    if (meta) meta.textContent = "加载失败：" + ((e && (e.message || e)) || "未知");
+  } finally {
+    _imState.busy = false;
+  }
+}
+
+function _imRenderMembers() {
+  const tbody = document.getElementById("idxMembersBody");
+  if (!tbody) return;
+  const [k, dir] = (_imState.sort || "chg").split(":");
+  const _v = (r) => (k === "chg" ? r.change_pct : k === "mktcap" ? r.mktcap
+    : k === "price" ? r.price : k === "name" ? r.name : r.code);
+  const rows = _imState.rows.slice().sort((a, b) => {
+    const va = _v(a), vb = _v(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;                       // 缺值永远沉底
+    if (vb == null) return -1;
+    const cmp = (typeof va === "string") ? String(va).localeCompare(String(vb), "zh")
+      : (Number(va) - Number(vb));
+    return dir === "asc" ? cmp : -cmp;
+  });
+  tbody.innerHTML = rows.map(r => {
+    const pct = r.change_pct;
+    const cls = pct == null ? "cell-dim" : pct > 0.05 ? "up" : pct < -0.05 ? "down" : "cell-dim";
+    const pctTxt = pct == null ? "—" : `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+    return `<tr onclick="openStockChart('${esc(r.code)}','${esc(r.name || "")}')"
+        title="点击查看 ${esc(r.name || "")} K线">
+      <td class="mono">${esc(r.code)}</td><td>${esc(r.name || r.code)}</td>
+      <td class="mono">${fmt(r.price, 2)}</td>
+      <td class="mono ${cls}">${pctTxt}</td>
+      <td class="mono">${r.mktcap == null ? "—" : fmt(r.mktcap, 0)}</td>
+    </tr>`;
+  }).join("");
+}
+
 
 // ---- 指数背离常驻提醒（2026-09-28）----
 // ⚠️ 观察提示，非交易信号：每条固定带证据分级 + 免责说明（口径见 analysis/index_divergence.py）。
@@ -16903,7 +17108,7 @@ function _renderImPane(code, name) {
   // 日MA5 的**线色**跟状态走（2026-11-26）：走平=灰、走平上翘=金、其它=蓝
   const _mf5 = ((_imData[code] || {}).ma5flag) || {};
   const _cMa5 = _mf5.state === "flat_turn_up" ? "#f0b90b"
-    : _mf5.state === "flat" ? "#8b949e" : "#58a6ff";
+    : _mf5.state === "flat" ? "#8b949e" : "#ffffff";
   const _wMa5 = _mf5.state === "flat_turn_up" ? 1.9 : 1.1;
   /* 2026-11-26 owner 更正：「5/13/21 日均线要显示成**连续变化**的曲线」——
      不再按天断开，而是一条贯穿整个多日 x 轴的连续折线（每个交易日内取该日的日线 MA 值，
@@ -16974,10 +17179,10 @@ function _renderImPane(code, name) {
                 : _mf5.state === "flat"
                   ? `<span style="color:#8b949e">（5日线走平：振幅 ${_mf5.flat_range}%）</span>` : "";
               return `<br><span style="color:${_cMa5}">日MA5 ${f(v[0])}</span>${stTxt}　`
-                + `<span style="color:#bc8cff">日MA13 ${f(v[1])}</span>　`
-                + `<span style="color:#2dd4bf">日MA21 ${f(v[2])}</span>　`
-                + `<span style="color:#f0883e">日MA34 ${f(v[3])}</span>　`
-                + `<span style="color:#a371f7">日MA55 ${f(v[4])}</span>`;
+                + `<span style="color:#ffd000">日MA13 ${f(v[1])}</span>　`
+                + `<span style="color:#ef39b2">日MA21 ${f(v[2])}</span>　`
+                + `<span style="color:#16c060">日MA34 ${f(v[3])}</span>　`
+                + `<span style="color:#2b8ed6">日MA55 ${f(v[4])}</span>`;
             })()
           + (dv == null ? ' <span style="color:#8b949e">（无昨日同分钟基准）</span>'
             : `<br>累计较昨日 <b style="color:${dv >= 0 ? "#f85149" : "#2ea043"}">`
@@ -17052,18 +17257,18 @@ function _renderImPane(code, name) {
         lineStyle: { width: _wMa5, color: _cMa5 } },
       { name: "日MA13", type: "line", sampling: "lttb", data: _dm13p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
-        lineStyle: { width: 1.1, color: "#bc8cff" } },
+        lineStyle: { width: 1.1, color: "#ffd000" } },
       { name: "日MA21", type: "line", sampling: "lttb", data: _dm21p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
-        lineStyle: { width: 1.1, color: "#2dd4bf" } },
-      /* 2026-11-26 owner：再加一条 34 日线（与多窗口日MA34 同色橙） */
+        lineStyle: { width: 1.1, color: "#ef39b2" } },
+      /* 2026-11-26 owner：再加一条 34 日线（与多窗口日MA34 同色——同花顺绿） */
       { name: "日MA34", type: "line", sampling: "lttb", data: _dm34p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
-        lineStyle: { width: 1.1, color: "#f0883e" } },
-      /* 2026-11-27 owner：再追加 55 日线（紫，与多窗口日MA55 同色） */
+        lineStyle: { width: 1.1, color: "#16c060" } },
+      /* 2026-11-27 owner：再追加 55 日线（蓝，与多窗口日MA55 同色） */
       { name: "日MA55", type: "line", sampling: "lttb", data: _dm55p, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
-        lineStyle: { width: 1.1, color: "#a371f7" } },
+        lineStyle: { width: 1.1, color: "#2b8ed6" } },
       /* 价格平滑线（黄）：30 点均线，用于看"趋势"而不是被 1 分钟噪声带节奏。
          2026-12-02 owner：「黄色的线显得太粗」——2px + 4px 外发光 → 1.2px 实线。 */
       { name: "平滑(30分)", type: "line", data: S.pma, xAxisIndex: 0, yAxisIndex: 0,
@@ -17134,7 +17339,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261205z11", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261206w", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18057,7 +18262,7 @@ function _mwBuildCells() {
     if (el && window.echarts) {
       try {
         mwInsts[i] = echarts.init(el);
-        mwInsts[i].setOption({ backgroundColor: "#000020", animation: false });
+        mwInsts[i].setOption({ backgroundColor: "#1c1d21", animation: false });
         _mwBindZoom(i, mwInsts[i]);
       } catch (e) { mwInsts[i] = null; }
     }
@@ -18100,7 +18305,7 @@ function mwPick(i, raw) {
   // 换票先清掉旧图，别让上一只票的线留在格子里
   const inst = mwInsts[i];
   if (inst) {
-    try { inst.clear(); inst.setOption({ backgroundColor: "#000020", animation: false }); }
+    try { inst.clear(); inst.setOption({ backgroundColor: "#1c1d21", animation: false }); }
     catch (e) { /* 忽略 */ }
   }
   const px = document.getElementById("mwPx" + i);
@@ -18251,9 +18456,10 @@ function _mwBoxMarkAreas(code, dates) {
 }
 
 function _mwOption(s, dma, levels, trades, zoom, code, mf) {
-  // 2026-11-11：跟随工具栏「缺口 / 买卖点」开关（同上下文 multip窗口共用；独立窗口默认开）
+  // 2026-11-11：跟随工具栏「缺口 / 买卖点」开关（同上下文 multip窗口共用）
+  // 2026-12-06：买卖点默认关（与单图同一口径：元素不存在也按关处理）
   const _mwShowGaps = (document.getElementById("tgGaps") || {}).checked !== false;
-  const _mwShowTrades = (document.getElementById("tgTrades") || {}).checked !== false;
+  const _mwShowTrades = (document.getElementById("tgTrades") || {}).checked === true;
   const gaps = _mwShowGaps ? buildGapAreas(s.ohlc, s.dates, 15, 0.003, 8) : [];   // 最近 15 自然日的缺口，一格最多 8 块
   // 2026-10-28 owner：主图画框提醒也要进多窗口（蓝实线框，与缺口的红绿虚线区分）
   const _mwBoxes2 = _mwBoxMarkAreas(code, s.dates);
@@ -18298,21 +18504,21 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
      日MA5 这条线的颜色/标签跟着状态走：走平=灰、走平上翘=金色、其它=蓝。 */
   const _mfSt = ((mf || {}).state) || "";
   const _ma5Color = _mfSt === "flat_turn_up" ? "#f0b90b"
-    : _mfSt === "flat" ? "#8b949e" : "#58a6ff";
+    : _mfSt === "flat" ? "#8b949e" : "#ffffff";
   const _ma5Bg = _mfSt === "flat_turn_up" ? "rgba(240,185,11,.95)"
-    : _mfSt === "flat" ? "rgba(139,148,158,.95)" : "rgba(88,166,255,.95)";
+    : _mfSt === "flat" ? "rgba(139,148,158,.95)" : "rgba(60,61,66,.95)";
   const _ma5Txt = _mfSt === "flat_turn_up" ? "日MA5·走平上翘"
     : _mfSt === "flat" ? "日MA5·走平" : "日MA5";
   const _dmaDefs = [
     // 2026-11-30 owner：「日线标注靠中间/右侧 挡住了最新价格柱」⇒ 全部标签挪到**左端**，
     // 并按上下两条队列错开距离（右侧留给最新 K 线）。
     { key: "ma5", color: _ma5Color, txt: _ma5Txt, bg: _ma5Bg, pos: "insideStartTop", dist: 0 },
-    { key: "ma34", color: "#f0883e", txt: "日MA34", bg: "rgba(240,136,62,.95)", pos: "insideStartTop", dist: 18 },
-    { key: "ma89", color: "#e3b341", txt: "日MA89", bg: "rgba(227,179,65,.95)", pos: "insideStartTop", dist: 36 },
-    { key: "ma144", color: "#7ee787", txt: "日MA144", bg: "rgba(126,231,135,.95)", pos: "insideStartTop", dist: 54 },
-    { key: "ma13", color: "#bc8cff", txt: "日MA13", bg: "rgba(124,77,255,.95)", pos: "insideStartBottom", dist: 0 },
-    { key: "ma21", color: "#2dd4bf", txt: "日MA21", bg: "rgba(13,148,136,.95)", pos: "insideStartBottom", dist: 18 },
-    { key: "ma55", color: "#a371f7", txt: "日MA55", bg: "rgba(163,113,247,.95)", pos: "insideStartBottom", dist: 36 },
+    { key: "ma34", color: "#16c060", txt: "日MA34", bg: "rgba(22,192,96,.95)", pos: "insideStartTop", dist: 18 },
+    { key: "ma89", color: "#8f6fda", txt: "日MA89", bg: "rgba(143,111,218,.95)", pos: "insideStartTop", dist: 36 },
+    { key: "ma144", color: "#a8b4e6", txt: "日MA144", bg: "rgba(168,180,230,.95)", pos: "insideStartTop", dist: 54 },
+    { key: "ma13", color: "#ffd000", txt: "日MA13", bg: "rgba(255,208,0,.95)", pos: "insideStartBottom", dist: 0 },
+    { key: "ma21", color: "#ef39b2", txt: "日MA21", bg: "rgba(239,57,178,.95)", pos: "insideStartBottom", dist: 18 },
+    { key: "ma55", color: "#2b8ed6", txt: "日MA55", bg: "rgba(43,142,214,.95)", pos: "insideStartBottom", dist: 36 },
   ];
   // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10 分格子）
   const _showDma = !["min30", "min60", "min120", "day", "week"].includes(mwPeriod);
@@ -18454,11 +18660,11 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   })();
   const volSer = vals.map((v, i) => {
     const o = ohlc[i];
-    const prev = i > 0 ? ohlc[i - 1][1] : null;
-    const up = !o ? true : (prev == null ? o[1] >= o[0] : o[1] >= prev);
-    // 2026-11-02：透明度 .8→.92、最宽 10→12 —— 九宫格里柱子只有 4~5px 宽，
-    // 再压暗/压细就与深底糊在一起（owner：「成交量太小很难看清」）。
-    return { value: v, itemStyle: { color: up ? "rgba(248,81,73,.92)" : "rgba(63,185,80,.92)" } };
+    const up = !o ? true : o[1] >= o[0];
+    // 2026-12-06：同花顺配色 —— 阳线红实心 / 阴线白空心（与蜡烛一致）。
+    return { value: v, itemStyle: up
+      ? { color: "#ff3d3d", borderColor: "#ff3d3d", borderWidth: 1 }
+      : { color: "#1c1d21", borderColor: "#ffffff", borderWidth: 1 } };
   });
   const _mz = _isDaily ? { vwap: [], zero: [] }
     : buildIntradayVwapZero(dates, ohlc, s.volume, s.amount);
@@ -18505,8 +18711,8 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     }
   });
 
-  // MACD（2026-10-21 owner：多窗口也要 MACD）。配色与单图一致（已过 dataviz 校验器）：
-  // DIF 蓝 #3987e5 / DEA 品红 #d55181，柱按正负红绿。
+  // MACD（2026-10-21 owner：多窗口也要 MACD）。配色与单图一致（2026-12-06 同花顺）：
+  // DIF 白 / DEA 黄 #ffd000，柱正红负白。
   const _macd = s.macd || {};
   /* 2026-11-03 owner：「第一根 MACD 的红线（翻红）要清晰，这个信号十分重要」——
      找出**每一个由绿转红的首根**（hist 从 ≤0 变 >0），给它们：
@@ -18525,10 +18731,10 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     value: v,
     itemStyle: _flipSet.has(i)
       ? { color: "#ff3b30", borderColor: "#ffffff", borderWidth: 1 }
-      : { color: Number(v) >= 0 ? "rgba(248,81,73,.9)" : "rgba(63,185,80,.9)" },
+      : { color: Number(v) >= 0 ? "#ff3d3d" : "#ffffff" },
   }));
   return {
-    animation: false, backgroundColor: "#000020",
+    animation: false, backgroundColor: "#1c1d21",
     // 成交额窗左上角的「最新一根」读数（2026-11-02）：
     // 九宫格里刻度字小、柱子矮，不悬停也要能读出当下量能有多大。
     // 文字描边（textBorder）保证压在柱子上也看得清；z 提到 series 之上。
@@ -18586,12 +18792,12 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
               + (_mz.vwap[i] != null ? `VWAP <b style="color:#f0b429">${_mz.vwap[i]}</b>` : "")
               + (_mz.vwap[i] != null && _mz.zero[i] != null ? "　" : "")
               + (_mz.zero[i] != null ? `0轴 ${_mz.zero[i]}` : "") : "")
-          + (dif != null ? `<br><span style="color:#3987e5">DIF ${dif}</span>　`
-              + `<span style="color:#d55181">DEA ${dea}</span>` : "")
+          + (dif != null ? `<br><span style="color:#ffffff">DIF ${dif}</span>　`
+              + `<span style="color:#ffd000">DEA ${dea}</span>` : "")
           + ((r6 != null || r12 != null || r24 != null)
-              ? `<br><span style="color:#bc8cff">RSI6 ${r6 ?? "—"}</span>　`
-                + `<span style="color:#f0883e">RSI12 ${r12 ?? "—"}</span>　`
-                + `<span style="color:#58a6ff">RSI24 ${r24 ?? "—"}</span>`
+              ? `<br><span style="color:#ffd000">RSI6 ${r6 ?? "—"}</span>　`
+                + `<span style="color:#0acc5a">RSI12 ${r12 ?? "—"}</span>　`
+                + `<span style="color:#2b8ed6">RSI24 ${r24 ?? "—"}</span>`
               : "");
       },
     },
@@ -18619,30 +18825,30 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
            { left: 40, right: _mwVpRight, top: "65%", height: "12%" },
            { left: 40, right: _mwVpRight, top: "79%", height: "12%" }],
     xAxis: [
-      { type: "category", data: dates, axisLine: { lineStyle: { color: "#2b333d" } },
+      { type: "category", data: dates, axisLine: { lineStyle: { color: "#3c3d42" } },
         axisLabel: { show: false } },
-      { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: "#2b333d" } },
+      { type: "category", data: dates, gridIndex: 1, axisLine: { lineStyle: { color: "#3c3d42" } },
         axisLabel: { show: false } },
-      { type: "category", data: dates, gridIndex: 2, axisLine: { lineStyle: { color: "#2b333d" } },
+      { type: "category", data: dates, gridIndex: 2, axisLine: { lineStyle: { color: "#3c3d42" } },
         axisLabel: { show: false } },
-      { type: "category", data: dates, gridIndex: 3, axisLine: { lineStyle: { color: "#2b333d" } },
+      { type: "category", data: dates, gridIndex: 3, axisLine: { lineStyle: { color: "#3c3d42" } },
         // 时间轴标签只挂在**最底窗(RSI)**；不写死 interval：滚轮缩放后根数会变，
         // 固定"每 dates.length/4 根一个"放大后只剩一两个标签，交给 ECharts 自动避让。
-        axisLabel: { color: "#8b949e", fontSize: 10 } },   // 9→10（2026-11-02：小屏也看得清）
+        axisLabel: { color: "#8b8b8b", fontSize: 10 } },   // 9→10（2026-11-02：小屏也看得清）
       // 密集区直方图专用的隐藏 x 轴（不参与 dataZoom，理由同单图）
       { type: "category", data: dates, gridIndex: 0, show: false,
         axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false },
         splitLine: { show: false } },
     ],
     yAxis: [
-      { scale: true, splitNumber: 3, axisLabel: { color: "#8b949e", fontSize: 10 },
-        splitLine: { lineStyle: { color: "rgba(139,148,158,.12)" } } },
+      { scale: true, splitNumber: 3, axisLabel: { color: "#b4b6b8", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#323337" } } },
       // 成交额窗（2026-11-02 owner：要能看清成交量）——
       //   ① `scale:false` 从 0 起算（量能大小关系不被"缩放"骗）；
       //   ② 只留 1 个刻度、显示**最大刻度值**（带亿/万单位），不再整条轴空白；
       //   ③ 最小刻度（0）由 formatter 隐藏，免得 9px 小字挤在一起。
       { scale: false, gridIndex: 1, splitNumber: 1,
-        axisLabel: { show: true, fontSize: 9, color: "#8b949e", margin: 2, formatter: _volFmt },
+        axisLabel: { show: true, fontSize: 9, color: "#b4b6b8", margin: 2, formatter: _volFmt },
         splitLine: { show: false }, axisLine: { show: false }, axisTick: { show: false } },
       { scale: true, splitNumber: 2, gridIndex: 2, axisLabel: { show: false },
         splitLine: { show: false } },
@@ -18665,8 +18871,9 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
               data: _lines.concat(_vpLine ? [_vpLine] : [], _ma5Line ? [_ma5Line] : [],
                                   _daySep) }
           : undefined,
-        itemStyle: { color: "#ef3b3a", color0: "#168d4f",
-                     borderColor: "#ff6b62", borderColor0: "#3fbf72", borderWidth: 1 } },
+        // 2026-12-06：同花顺配色（阳线红实心 / 阴线白空心），与单图一致
+        itemStyle: { color: "#ff3d3d", color0: "#1c1d21",
+                     borderColor: "#ff3d3d", borderColor0: "#ffffff", borderWidth: 1 } },
       // 密集成交区：右侧横向直方图（画在网格外留白里，不压 K 线/缺口/画框）
       ...(_vpSeries ? [_vpSeries] : []),
       // 本周期均线（2026-11-20 owner：多窗口也改斐波那契 5/13/21/34/55）。
@@ -18752,16 +18959,16 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         ] } },
       { name: "DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: _macd.dif || [],
         symbol: "none", connectNulls: true, z: 3,
-        lineStyle: { width: 1.1, color: "#3987e5" } },
+        lineStyle: { width: 1.1, color: "#ffffff" } },
       { name: "DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2, data: _macd.dea || [],
         symbol: "none", connectNulls: true, z: 3,
-        lineStyle: { width: 1.1, color: "#d55181" } },
+        lineStyle: { width: 1.1, color: "#ffd000" } },
       // RSI 6/12/24（2026-11-20 owner：多窗口也提供 RSI，分 6/12/24 三档）。
       // 与单图同一实现（Wilder）；30/70 虚线只挂在第一条上，三条共用一套刻度（0~100）。
       ...((s.rsi && (s.rsi.rsi6 || s.rsi.rsi12 || s.rsi.rsi24)) ? [
         { name: "RSI6", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: s.rsi.rsi6 || [],
           symbol: "none", connectNulls: true, z: 3,
-          lineStyle: { width: 1.1, color: "#bc8cff" },
+          lineStyle: { width: 1.1, color: "#ffd000" },
           markLine: { silent: true, symbol: "none", data: [
             { yAxis: 30, label: { show: false },
               lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed", width: 1 } },
@@ -18771,10 +18978,10 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
           ] } },
         { name: "RSI12", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: s.rsi.rsi12 || [],
           symbol: "none", connectNulls: true, z: 3,
-          lineStyle: { width: 1.1, color: "#f0883e" } },
+          lineStyle: { width: 1.1, color: "#0acc5a" } },
         { name: "RSI24", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: s.rsi.rsi24 || [],
           symbol: "none", connectNulls: true, z: 3,
-          lineStyle: { width: 1.1, color: "#58a6ff" } },
+          lineStyle: { width: 1.1, color: "#2b8ed6" } },
       ] : []),
     ],
   };

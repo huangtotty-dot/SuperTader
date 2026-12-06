@@ -123,6 +123,11 @@ _TTL_REGISTRY = [
          poll_re=r"_IDX_LEADERS_TTL_MS\s*=\s*(\d+)",
          exempt=None),                       # 86400s > 60s：名单日频（市值前10），
                                              # 重建在 core.index_leaders 后台单飞，前端只读缓存
+    dict(endpoint="load_index_members", ttl_name="_IDX_MEMBERS_TTL",
+         ttl_re=r"_IDX_MEMBERS_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"INDEX_MEMBERS_POLL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 15s > 10s：指数全成分弹窗打开期间 10s 轮询，
+                                             # 隔拍命中；成分表读 + QuoteBus 取数在后台单飞
     dict(endpoint="load_board_mktcap", ttl_name="_BOARD_MKTCAP_TTL",
          ttl_re=r"_BOARD_MKTCAP_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"setInterval\(boardMktcapTick,\s*(\d+)\)",

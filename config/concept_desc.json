@@ -48,6 +48,7 @@
  "IC载板": "IC（Integrated Circuit，集成电路）封装基板：ABF（Ajinomoto Build-up Film）载板与 BT（Bismaleimide Triazine）树脂基板，承载芯片并实现高密度互连。",
  "IC载板-IC封装基板": "IC 封装基板、FC-BGA、BT 载板及相关制造。",
  "IC载板-封装基板": "IC（Integrated Circuit，集成电路）封装基板：ABF（Ajinomoto Build-up Film）载板与 BT（Bismaleimide Triazine）树脂基板，承载芯片并实现高密度互连。",
+ "IC载板-玻璃基板": "玻璃基板/玻璃芯载板：以玻璃为芯层、TGV（Through Glass Via，玻璃通孔）实现高密度互连的先进封装载板；与显示面板用玻璃基板（彩虹/凯盛等）区分，本三级只收先进封装方向的玻璃载板与玻璃基材料。",
  "IaaS与边缘计算": "IaaS（Infrastructure as a Service，基础设施即服务）与边缘计算、CDN（Content Delivery Network，内容分发网络）。",
  "IaaS与边缘计算-IaaS计算与存储": "IaaS（Infrastructure as a Service，基础设施即服务）：公有云计算、存储与云服务转售运营。",
  "IaaS与边缘计算-边缘计算与CDN": "CDN（Content Delivery Network，内容分发网络）、边缘节点与分发网络。",

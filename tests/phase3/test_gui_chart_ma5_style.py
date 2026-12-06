@@ -117,7 +117,7 @@ class TestChartMA5Style(unittest.TestCase):
         self.assertIn("const _isLong = MA_PERIODS[i] === 610;", _JS)
         # 2026-12-05：144 日线单独配色（深青实线），其余仍走 MA_COLORS 的 1px 细线
         self.assertIn("MA_PERIODS[i] === 144 ? MA144_COLOR : MA_COLORS[i]", _JS)
-        self.assertIn("{ width: 1, color: _color }", _JS)
+        self.assertIn("{ width: _isLong ? 1.5 : 1, color: _color }", _JS)
 
     def test_legend_color_matches_line(self):
         self.assertIn("itemStyle: { color: _color }", _JS)
@@ -136,7 +136,7 @@ class TestChartMA5Style(unittest.TestCase):
         self.assertIn("const _isIntradayPeriod", _JS)
         self.assertIn("const dailyMaLines", _JS)
         self.assertIn("日线MA${o.p}", _JS)          # 标签由 _DMA_DEFS 的斐波那契周期生成
-        self.assertIn('color: "#58a6ff"', _JS)
+        self.assertIn('p: 5, color: "#ffffff"', _JS)
         self.assertIn("...dailyMaLines,", _JS)
         # 金线撤销后，口径说明改成直接讲 MA5 的根数含义（不再有"金线"前缀）
         self.assertIn("MA5(${_pcnHint})=5 根该周期K", _JS)
@@ -145,8 +145,8 @@ class TestChartMA5Style(unittest.TestCase):
     def test_intraday_daily_ma13_reference_line(self):
         """2026-11-20 owner：日线均线改斐波那契 —— 紫虚线 = 日线MA13（原 MA10）。"""
         self.assertIn("const dailyMaLines", _JS)
-        self.assertIn('{ i: 1, p: 13, color: "#bc8cff"', _JS)
-        self.assertIn("紫虚线=日线MA13", _JS)
+        self.assertIn('{ i: 1, p: 13, color: "#ffd000"', _JS)
+        self.assertIn("黄虚线=日线MA13", _JS)
 
 
 if __name__ == "__main__":

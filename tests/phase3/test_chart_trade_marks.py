@@ -42,3 +42,23 @@ class TestTradeMarksOnMinute:
         # 两条路径都要挂 trades，否则任何一个入口都会丢标记
         assert _PY.count('out["trades"] = _chart_trades(code)') >= 1
         assert 'payload["trades"] = _chart_trades(code)' in _PY
+
+
+class TestTradeMarksDefaultOff:
+    """2026-12-06 owner：「K线图默认不显示买卖点」。
+
+    契约：工具栏勾选框 `#tgTrades` 不带 `checked`（默认关）；单图与多窗口两处开关的
+    缺省语义必须是 `=== true`（元素不存在也按关），不能再回到 `!== false`（那是默认开）。
+    用户手动勾上后仍走 `chartToggleChanged()` 全图重绘。
+    """
+
+    def test_checkbox_unchecked_by_default(self):
+        html = (Path(_ROOT, "web", "index.html")).read_text(encoding="utf-8")
+        i = html.index('id="tgTrades"')
+        seg = html[max(0, i - 120):i + 120]
+        assert "checked" not in seg, "买卖点勾选框不能带 checked（默认关）"
+        assert 'onchange="chartToggleChanged()"' in seg
+
+    def test_default_off_semantics(self):
+        assert '(document.getElementById("tgTrades") || {}).checked === true' in _JS
+        assert '(document.getElementById("tgTrades") || {}).checked !== false' not in _JS

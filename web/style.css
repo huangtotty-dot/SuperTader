@@ -309,8 +309,9 @@ tr:hover td { background: rgba(243,93,43,.03); }
   text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
   font-size: 11px; color: var(--text-dim); }
 .modal-lg { display: flex; flex-direction: column; }
-.stock-chart { flex: 1; min-height: 300px; background: #0d1117; border-radius: 10px;
-  padding: 2px; }   /* 2026-10-17 owner：K线图改深色画布 —— 容器也铺同色底，避免圆角处露白 */
+.stock-chart { flex: 1; min-height: 300px; background: #1c1d21; border-radius: 10px;
+  padding: 2px; }   /* 2026-10-17 owner：K线图改深色画布 —— 容器也铺同色底，避免圆角处露白；
+                       2026-12-06 画布改同花顺 #1c1d21，容器跟着换 */
 
 /* ---- 多窗口看盘（2026-10-21 owner）：**独立浮窗** + 3×2 六格 ----
    ⚠️ 刻意**不用** `.modal-mask`（那是 position:fixed; inset:0 的全屏遮罩，z-index 400）：
@@ -746,6 +747,10 @@ body.mw-winmode #multiWatchWin {
 .idx-leader-grid .il-c5::before { content: "5日"; font-size: 9px; color: var(--text-faint);
   margin-right: 1px; }
 .idx-leader-grid .il-pct { flex: 0 0 auto; }
+/* 2026-12-06 owner：「市场风向中科创板/创业板用不同颜色显示，字体加粗」 */
+.mkt-star { color: #a371f7; font-weight: 700; }   /* 科创板 688/689：紫 */
+.mkt-gem  { color: #f0883e; font-weight: 700; }   /* 创业板 300/301：橙 */
+.il-nm .mkt-star, .il-nm .mkt-gem { font-weight: 700; }
 .beacon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 8px; align-items: start; }
 .beacon-tile { margin: 0; padding: 0; overflow: hidden; border-left: 4px solid var(--border-soft); }

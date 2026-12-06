@@ -88,9 +88,9 @@ class TestFrontendRendersAmount:
 class TestPanelStyling:
     """2026-10-20 owner：成交额/MACD 两个副图「更美化、醒目」。
 
-    配色不是拍脑袋选的 —— 都过了 dataviz 校验器（dark 面，CVD ΔE / 常视觉 ΔE / 亮度带 / 对比度）：
-      · 成交额MA5 `#c98500` ↔ MA10 `#9085e9`：CVD 27.3 / 常视觉 27.5
-      · MACD DIF `#3987e5` ↔ DEA `#d55181`：CVD 15.9 / 常视觉 26.5
+    配色在 2026-12-06 按 owner「颜色无限度逼近同花顺」整体换成同花顺取样色：
+      · 成交额MA5 `#ffd000`（黄） ↔ MA10 `#ffffff`（白）
+      · MACD DIF `#ffffff`（白） ↔ DEA `#ffd000`（黄）
     原来 MACD 两条线是 `#ff8c5a` / `#f85149` —— 两个几乎一样的暖红，深底细线上分不出谁是谁。
     """
 
@@ -100,13 +100,14 @@ class TestPanelStyling:
         # 「单位变量 + MA5/MA10 模板」同时成立，等价于原来的口径且覆盖成交量回落分支。
         assert 'const _voltUnit = _hasAmt ? "成交额" : "成交量";' in _JS
         assert "`${_voltUnit}MA5`" in _JS and "`${_voltUnit}MA10`" in _JS
-        assert '"#c98500"' in _JS and '"#9085e9"' in _JS
+        assert '"#ffd000"' in _JS and '"#ffffff"' in _JS   # 同花顺量窗均线 MA5 黄 / MA10 白
 
     def test_macd_lines_were_separated(self):
         # 只看 MACD 那一段（`#ff8c5a` 在别的图里还有用）
         _macd = _JS.split("// MACD 窗口")[1].split('{ name: "RSI"')[0]
         assert '"#ff8c5a"' not in _macd, "MACD-DIF 又回到与 DEA 几乎同色的旧配色"
-        assert '"#3987e5"' in _macd and '"#d55181"' in _macd
+        # 2026-12-06 同花顺：DIF 白 / DEA 黄
+        assert '"#ffffff"' in _macd and '"#ffd000"' in _macd
 
     def test_macd_has_zero_line(self):
         assert "yAxis: 0, lineStyle" in _JS

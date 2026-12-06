@@ -268,7 +268,8 @@ class TestFrontend:
         # 日线均线三条（颜色与单图的「日线MA5/10/20」一致）
         assert '"日MA5"' in _JS and '"日MA13"' in _JS and '"日MA21"' in _JS
         assert "markLine: (_lines.length || _vpLine || _ma5Line)" in _JS
-        assert '"#58a6ff"' in _JS and '"#bc8cff"' in _JS and '"#2dd4bf"' in _JS
+        # 2026-12-06：均线色改同花顺（日MA5 白 / 日MA13 黄 / 日MA21 品红）
+        assert '"#ffffff"' in _JS and '"#ffd000"' in _JS and '"#ef39b2"' in _JS
 
     def test_realtime_polling(self):
         assert "MW_PERIOD_MS = 4000" in _JS
@@ -434,8 +435,8 @@ class TestMacdPanel:
         assert 'name: "DIF"' in _JS and 'name: "DEA"' in _JS
         # 第三个网格（主图/成交额/MACD）
         assert 'gridIndex: 2' in _JS
-        # 配色与单图一致
-        assert '"#3987e5"' in _JS and '"#d55181"' in _JS
+        # 配色与单图一致（2026-12-06 同花顺：DIF 白 / DEA 黄）
+        assert '"#ffffff"' in _JS and '"#ffd000"' in _JS
 
 
 class TestNineCells:
@@ -606,7 +607,9 @@ class TestVolumePaneLegibility:
         assert '"亿"' in _JS and '"万"' in _JS
 
     def test_柱子更亮更宽且从0起算(self):
-        assert "rgba(248,81,73,.92)" in _JS and "rgba(63,185,80,.92)" in _JS
+        # 2026-12-06 同花顺：量柱跟蜡烛一致 —— 阳线红实心 / 阴线白空心
+        assert '? { color: "#ff3d3d", borderColor: "#ff3d3d", borderWidth: 1 }' in _JS
+        assert '{ color: "#1c1d21", borderColor: "#ffffff", borderWidth: 1 }' in _JS
         i = _JS.index('{ name: "量能", type: "bar"')
         assert "barMaxWidth: 12" in _JS[i:i + 200]
 

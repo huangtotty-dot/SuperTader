@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trader pannel</title>
-<link rel="stylesheet" href="style.css?v=20261206c">
+<link rel="stylesheet" href="style.css?v=20261206e">
 </head>
 <body>
 <header class="topbar">
@@ -672,7 +672,7 @@
       <div class="stock-toggles">
         <label class="toggle-item"><input type="checkbox" id="tgLevels" onchange="renderStockChart()"> 支撑压力</label>
         <label class="toggle-item"><input type="checkbox" id="tgBoxes" onchange="renderStockChart()"> 箱体</label>
-        <label class="toggle-item" title="显示/隐藏买卖点：券商真实成交 ▲买入 / ▼卖出（与图上三角形同源）"><input type="checkbox" id="tgTrades" checked onchange="chartToggleChanged()"> 买卖点</label>
+        <label class="toggle-item" title="显示/隐藏买卖点：券商真实成交 ▲买入 / ▼卖出（与图上三角形同源）"><input type="checkbox" id="tgTrades" onchange="chartToggleChanged()"> 买卖点</label>
         <label class="toggle-item" title="显示/隐藏跳空缺口色块（真缺口 + 跳空开盘；多窗口同步）"><input type="checkbox" id="tgGaps" checked onchange="chartToggleChanged()"> 缺口</label>
         <label class="toggle-item"><input type="checkbox" id="tgChannel" onchange="renderStockChart()"> 通道</label>
         <!-- 2026-12-01 owner：「K线界面默认均线打开」⇒ 默认勾选（仅本周期均线；「日线均线」仍默认关） -->
@@ -965,6 +965,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261205z11"></script>
+<script src="app.js?v=20261206w"></script>
 </body>
 </html>
