@@ -719,15 +719,25 @@ body.mw-winmode #multiWatchWin {
 .idx-leader-grid .il-tile.big { grid-column: 1 / -1; }
 /* 2026-12-06（owner：不要格内滚动，全部显示）：
    · 去掉 max-height/overflow —— 300 行一次性铺开，页面自身滚动即可；
-   · 列宽收到 225px、行高 15.5px ⇒ 全宽约 7 栏 × 43 行 ≈ 660px，比原来（6 栏×620px 带滚动条）更矮；
-   · 仍是 CSS grid（多列写法在限高下会横向溢出，别改回去）。 */
-.idx-leader-grid .il-tile.big .il-body { display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
-  gap: 0 14px; padding-right: 2px; }
+   · 行高 15.5px；body 不再是多列 grid —— 板块方格由 .il-sectors 自己排（见下）。 */
+.idx-leader-grid .il-tile.big .il-body { display: block; padding-right: 2px; }
 .idx-leader-grid .il-tile.big .il-row { font-size: 10.5px; line-height: 15.5px; gap: 5px; }
 .idx-leader-grid .il-tile.big .il-nm { flex: 1 1 auto; }
 .idx-leader-grid .il-tile.big .il-mc,
 .idx-leader-grid .il-tile.big .il-c5 { font-size: 9.5px; }
+/* 2026-12-06（owner：「沪深300用方格隔开各个概念」）：
+   每个板块一个**独立方格**（边框＋组头），方格在自适应网格里按只数降序排；
+   只数 >10 的格内部双列（column-count），避免金融 49 只把整格拉成一柱子。 */
+.idx-leader-grid .il-sectors { display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; align-items: start; }
+.idx-leader-grid .il-sector-box { border: 1px solid var(--border-soft); border-radius: 6px;
+  padding: 4px 6px; min-width: 0; background: rgba(139, 148, 158, .03); }
+.idx-leader-grid .il-sector-head { display: flex; align-items: baseline;
+  justify-content: space-between; gap: 6px; margin-bottom: 2px; padding-bottom: 2px;
+  font-size: 10.5px; font-weight: 600; color: var(--text-dim);
+  border-bottom: 1px dashed var(--border-soft); }
+.idx-leader-grid .il-sector-n { font-weight: 400; color: var(--text-faint); }
+.idx-leader-grid .il-sector-rows.cols2 { column-count: 2; column-gap: 10px; }
 /* 2026-12-05：中证1000 三段分组头（前20/中段20/末端20）—— 跨两列显示 */
 .idx-leader-grid .il-seg { column-span: all; display: flex; align-items: baseline;
   justify-content: space-between; margin: 3px 0 1px; padding-bottom: 1px;

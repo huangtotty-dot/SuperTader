@@ -6,7 +6,8 @@
      取第 1 个**非指数/机构**的 category{1..9}，过 `_SECTOR_MERGES`；没板块的用
      legacy 行业名经 `_SECTOR_LEGACY_MAP` 映射（仅展示用，不改数据）；仍未命中 → 其他（未归类）。
      ⚠️ 不能用 `_concept_board()`：它取"主板块"，工商银行会整组挂在「同花顺中特估100」下。
-  ② 前端只对沪深300 卡按 `sector` 分组（`il-seg` 组头：组名＋只数），组按只数降序，
+  ② 前端只对沪深300 卡按 `sector` 分组——每个板块一个**独立方格**（`il-sector-box`，
+     组头组名＋只数；>10 只的格内部双列），方格按只数降序，
      组内保持后端「当日涨幅降序」；其余指数卡（含中证1000 的 seg 分组）不受影响。
 
 运行：python -m unittest tests.phase3.test_beacon_csi300_sector_20261206
@@ -70,9 +71,11 @@ class TestWiring(unittest.TestCase):
 
     def test_前端按sector分组且只对沪深300(self):
         i = self.js.index("const _bySector =")
-        block = self.js[i:i + 1200]
+        block = self.js[i:i + 2200]
         self.assertIn("_all && rows.some(r => r && r.sector)", self.js[i:i + 120])
-        self.assertIn("il-seg", block)                       # 复用中证1000 的组头样式
+        self.assertIn("il-sector-box", block)                 # 每个板块一个方格
+        self.assertIn("il-sector-rows", block)
+        self.assertIn("cols2", block)                         # 大组内部双列
         self.assertIn("按板块分类", self.js)
         # 组排序：只数降序 → 名称
         self.assertIn("b[1].length - a[1].length", block)

@@ -1322,12 +1322,17 @@ function _idxLeaderGridHtml() {
         if (!gmap.has(k)) gmap.set(k, []);
         gmap.get(k).push(r);
       });
-      body = [...gmap.entries()]
+      // 2026-12-06 owner：「沪深300用方格隔开各个概念」——每个板块一个独立方格
+      // （边框 + 组头），方格按只数降序在自适应网格里排；只数多的格内部双列，
+      // 免得某个 49 只的板块把整格拉成一柱子。
+      body = `<div class="il-sectors">` + [...gmap.entries()]
         .sort((a, b) => (b[1].length - a[1].length) || a[0].localeCompare(b[0]))
         .map(([k, arr]) =>
-          `<div class="il-seg">${esc(k)}<span class="il-seg-n">${arr.length} 只</span></div>`
-          + arr.map(rowHtml).join("")
-        ).join("");
+          `<div class="il-sector-box"><div class="il-sector-head">${esc(k)}`
+          + `<span class="il-sector-n">${arr.length} 只</span></div>`
+          + `<div class="il-sector-rows${arr.length > 10 ? " cols2" : ""}">`
+          + arr.map(rowHtml).join("") + `</div></div>`
+        ).join("") + `</div>`;
     } else {
       body = rows.map(rowHtml).join("");
     }
@@ -17387,7 +17392,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261206z", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261206z2", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
