@@ -168,9 +168,15 @@ class TestLoadMarketBeacon(unittest.TestCase):
             self.assertIn(k, m, f"重列落地后行里仍缺 {k}")
 
     def test_rows_are_lead_and_mid_only(self):
-        """**只出 龙头/中军**，不得混入杂毛（owner 口径：代表公司）。"""
+        """**只出 龙头/中军**，不得混入杂毛（owner 口径：代表公司）。
+
+        例外：`kind == "index"` 的指数卡。2026-12-06 owner 明确要求
+        「市场风向标中补充沪深300中的全部成分股」——那张卡列**全部**成分，
+        tier 只用于配色、不做行过滤，所以不适用本契约。
+        """
         bad = [(s["name"], m["code"], m["tier"])
-               for s in self.r["sectors"] for m in s["rows"]
+               for s in self.r["sectors"] if s.get("kind") != "index"
+               for m in s["rows"]
                if m.get("tier") not in ("龙头", "中军")]
         self.assertFalse(bad, f"混入了非代表档：{bad[:5]}")
 
