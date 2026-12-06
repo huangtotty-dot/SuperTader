@@ -1288,6 +1288,9 @@ function _idxLeaderGridHtml() {
     // 2026-12-05 owner：中证1000 = 市值前20 / 中段20 / 末端20（后端行带 seg）。
     const hasSeg = rows.some(r => r && r.seg);
     const _all = name === "沪深300";      // 2026-12-06：沪深300 = 全部成分
+    // 2026-12-06 owner：「上证50 和 科创50 做同样的操作」——这三张指数卡按一级板块
+    // 分成小框显示（后端 load_index_leaders 给行补 sector）。
+    const _secNames = new Set(["沪深300", "上证50", "科创50"]);
     const rowHtml = r => {
       const code = String(r.code || "").split("_")[0];
       const q = _idxQ.cache[code];
@@ -1302,7 +1305,7 @@ function _idxLeaderGridHtml() {
     // 2026-12-06 owner：「沪深300按照板块分类显示」——行带后端 `sector`（一级板块，
     // 与猎手同一口径 _concept_board），按板块分组成带 `il-seg` 组头的小段；
     // 组按只数降序、同数按名称；组内保持后端「当日涨幅降序」。
-    const _bySector = _all && rows.some(r => r && r.sector);
+    const _bySector = _secNames.has(name) && rows.some(r => r && r.sector);
     if (hasSeg) {
       const groups = [];
       rows.forEach(r => {
@@ -1322,24 +1325,24 @@ function _idxLeaderGridHtml() {
         if (!gmap.has(k)) gmap.set(k, []);
         gmap.get(k).push(r);
       });
-      // 2026-12-06 owner：「沪深300用方格隔开各个概念」——每个板块一个独立方格
-      // （边框 + 组头），方格按只数降序在自适应网格里排；只数多的格内部双列，
-      // 免得某个 49 只的板块把整格拉成一柱子。
+      // 2026-12-06 owner：「沪深300应该有若干个小框，标注出对应的行业板块，然后里面是
+      // 对应的个股」——每个板块一个小框；框内行沿用完整四列（名称/总市值/5日/当日），
+      // owner 追加反馈「当日涨幅 5日涨幅 总市值信息消失了」⇒ 数字必须保留。
       body = `<div class="il-sectors">` + [...gmap.entries()]
         .sort((a, b) => (b[1].length - a[1].length) || a[0].localeCompare(b[0]))
         .map(([k, arr]) =>
           `<div class="il-sector-box"><div class="il-sector-head">${esc(k)}`
-          + `<span class="il-sector-n">${arr.length} 只</span></div>`
-          + `<div class="il-sector-rows${arr.length > 10 ? " cols2" : ""}">`
-          + arr.map(rowHtml).join("") + `</div></div>`
+          + `<span class="il-sector-n">${arr.length}</span></div>`
+          + `<div class="il-sector-rows">` + arr.map(rowHtml).join("") + `</div></div>`
         ).join("") + `</div>`;
     } else {
       body = rows.map(rowHtml).join("");
     }
     // 2026-12-06：沪深300 = 全部成分（300 只），限高滚动；其余仍是"市值前 N"
-    const big = n > 60;
+    const big = n > 60 || _bySector;      // 分格显示需要整行宽度，否则小框挤成一列
     const sub = hasSeg ? "市值前20 / 中段20 / 末端20"
-      : (_all ? (_bySector ? `按板块分类 · ${n} 只` : `全部成分 ${n} 只`) : `市值前${n}`);
+      : (_bySector ? `按板块分类 · ${n} 只`
+        : (_all ? `全部成分 ${n} 只` : `市值前${n}`));
     return `<div class="il-tile${many ? " many" : ""}${big ? " big" : ""}"><div class="il-head">${esc(name)}`
       + `<span class="il-sub">${sub}</span></div>`
       + `<div class="il-body${many ? " many" : ""}">${body}</div></div>`;
@@ -17392,7 +17395,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261206z2", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261206z5", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

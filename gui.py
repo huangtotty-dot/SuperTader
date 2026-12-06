@@ -5076,7 +5076,20 @@ class Api:
         """
         try:
             from core import index_leaders as _il
-            return _clean(_il.get_cached(self._IDX_LEADERS_TTL))
+            pay = _il.get_cached(self._IDX_LEADERS_TTL)
+            # 2026-12-06 owner：「上证50 和 科创50 做同样的操作」（沪深300 按板块小框分组）
+            # ——行上补一级板块（`_sector_map()`，mtime 缓存、零网络），前端按它分格。
+            try:
+                _smap = _sector_map()
+                for _nm, _rows in (pay.get("items") or {}).items():
+                    if _nm not in ("沪深300", "上证50", "科创50"):
+                        continue
+                    for _r in _rows:
+                        if isinstance(_r, dict) and "sector" not in _r:
+                            _r["sector"] = _smap.get(str(_r.get("code"))) or "其他（未归类）"
+            except Exception:
+                _swallow("gui.load_index_leaders")
+            return _clean(pay)
         except Exception:
             _swallow("gui.load_index_leaders")
             return _clean({"date": None, "items": {}, "pending": True})

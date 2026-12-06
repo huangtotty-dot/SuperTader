@@ -72,13 +72,44 @@ class TestWiring(unittest.TestCase):
     def test_前端按sector分组且只对沪深300(self):
         i = self.js.index("const _bySector =")
         block = self.js[i:i + 2200]
-        self.assertIn("_all && rows.some(r => r && r.sector)", self.js[i:i + 120])
+        self.assertIn("_secNames.has(name) && rows.some(r => r && r.sector)", self.js[i:i + 140])
         self.assertIn("il-sector-box", block)                 # 每个板块一个方格
         self.assertIn("il-sector-rows", block)
-        self.assertIn("cols2", block)                         # 大组内部双列
+        # 2026-12-06 owner 追加：「当日涨幅 5日涨幅 总市值信息消失了」⇒ 框内行必须仍是
+        # 完整四列（rowHtml 带 il-mc / il-c5 / il-pct），不能退回只列名字。
+        self.assertIn("arr.map(rowHtml)", block)
         self.assertIn("按板块分类", self.js)
         # 组排序：只数降序 → 名称
         self.assertIn("b[1].length - a[1].length", block)
+
+
+class TestOtherIndexCards(unittest.TestCase):
+    """2026-12-06 owner：「上证50 和 科创50 做同样的操作」——这三张指数卡都按板块分小框。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.py = (ROOT / "gui.py").read_text(encoding="utf-8")
+        cls.js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+
+    def test_后端给三张指数卡补sector(self):
+        self.assertIn('if _nm not in ("沪深300", "上证50", "科创50"):', self.py)
+        self.assertIn('_r["sector"] = _smap.get(str(_r.get("code")))', self.py)
+
+    def test_前端分格名单含上证50科创50(self):
+        self.assertIn('const _secNames = new Set(["沪深300", "上证50", "科创50"]);', self.js)
+        # 分格卡要整行宽度，否则 148px 的小框在窄格子里挤成一列
+        self.assertIn("const big = n > 60 || _bySector;", self.js)
+
+    def test_load_index_leaders_行带sector(self):
+        import gui
+        pay = gui.Api().load_index_leaders()
+        items = pay.get("items") or {}
+        if "上证50" not in items:          # 名单还没建好（后台单飞在建）⇒ 本用例不可判
+            self.skipTest("index_leaders 名单尚未就绪")
+        for nm in ("沪深300", "上证50", "科创50"):
+            rows = items.get(nm) or []
+            self.assertTrue(rows, nm)
+            self.assertEqual(len(rows), sum(1 for r in rows if r.get("sector")), nm)
 
 
 if __name__ == "__main__":
