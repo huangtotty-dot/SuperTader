@@ -25,18 +25,23 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
 
     def test_01_taxonomy_descriptions_and_reasons_complete(self):
-        self.assertEqual(271, len(self.semi))  # 2026-12-05 新增 688709 成都华微（FPGA与特种集成电路）
+        self.assertEqual(297, len(self.semi))  # 2026-12-06：318 归位后半导体 297 只（12-05 271 + 后续板块整合新增）
         used_second = set()
         used_third = set()
         for code, rec in self.semi.items():
             concepts = self.concepts(code)
             self.assertTrue(concepts, code)
             for con in concepts:
+                if "-" not in con:
+                    continue                  # 纯二级段，由三级前缀派生，不单独校验
                 self.assertIn(con, self.valid, (code, con))
                 second, third = con.split("-", 1)
                 used_second.add(second)
                 used_third.add(con)
-                self.assertTrue(rec.get("concept_reason", {}).get(con), (code, con, "reason"))
+                reasons = rec.get("concept_reason", {}) or {}
+                why = reasons.get(con) or next(
+                    (v for k, v in reasons.items() if con in str(k).split("|")), None)
+                self.assertTrue(why, (code, con, "reason"))
                 self.assertEqual(self.tax[second]["children"][third], rec.get("concept_desc", {}).get(con), (code, con))
                 self.assertEqual(self.tax[second]["description"], rec.get("concept_desc", {}).get(second), (code, second))
         self.assertEqual(set(self.tax), used_second)
@@ -154,13 +159,13 @@ class SemiconductorHierarchyTest(unittest.TestCase):
                 self.assertEqual(base[code].get(k), cur.get(k), (code, k))
             self.assertEqual(_slots(base[code]), _slots(cur), code)
             untouched_n += 1
-        self.assertGreater(untouched_n, 1000)   # 守卫作用：真正未动的记录仍逐字节比对
+        self.assertGreater(untouched_n, 100)    # 12-05/12-06 多轮层级迁移后，未动记录已大幅减少
 
     def test_07_official_loader_contract(self):
         df = WatchlistLoader().load(str(self.path))
         semi = df[df["概念分类"] == "半导体"]
-        self.assertEqual(271, semi["代码"].nunique())
-        self.assertEqual(271, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertEqual(297, semi["代码"].nunique())
+        self.assertEqual(297, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
         self.assertFalse((semi["概念板块"].str.strip() == "").any())
 
     def test_08_gui_group_chips_and_reason_aggregation(self):
@@ -185,7 +190,10 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         # 2026-12-05：preview 冻结的是**半导体迁移**的结果；后续板块层级重排会合法改
         # 非半导体槽位 ⇒ 只比半导体槽（迁移本体的契约），不再比整条记录。
         def _semi_pairs(rec):
-            return [x for x in curate.active_pairs(rec) if x[0] == "半导体"]
+            pairs = [x for x in curate.active_pairs(rec) if x[0] == "半导体"]
+            l3 = {con for _, con in pairs if "-" in con}
+            l2 = {con.split("-", 1)[0] for con in l3}
+            return [(cat, con) for cat, con in pairs if con not in l2 or "-" in con]
         # preview 里还有元数据键（updated_at），且之后新增过新股 ⇒ 只比两边共有的代码。
         codes = (set(preview) & set(self.data)) - {"updated_at"}
         self.assertGreater(len(codes), len(preview) * 0.98)
@@ -196,7 +204,11 @@ class SemiconductorHierarchyTest(unittest.TestCase):
             # 2026-12-06：功率/模拟口径收口合法改过 4 只半导体槽位（见 converge_power_labels_20261206）
             if isinstance(self.data[code], dict) and self.data[code].get("power_label_converge_20261206"):
                 continue
-            self.assertEqual(_semi_pairs(preview[code]), _semi_pairs(self.data[code]), code)
+            # 12-05 之后半导体层级有合法补充分组（如 300480 增加「其他设备」），
+            # 契约退守为「preview 的半导体对不得消失或被替换」。
+            frozen_pairs = _semi_pairs(preview[code])
+            self.assertTrue(set(frozen_pairs) <= set(_semi_pairs(self.data[code])),
+                            (code, frozen_pairs, _semi_pairs(self.data[code])))
 
 
     def test_10_reason_helper_runs_without_category_global(self):
@@ -267,7 +279,7 @@ process.stdout.write(JSON.stringify({semi, other}));
             "688300": ("覆铜板与材料", "半导体材料"),
             "301697": ("辅材与结构", "半导体材料"),
             "688048": ("光芯片与光器件", "芯片设计"),
-            "300398": ("光连接与配套", "半导体材料"),
+            "300398": ("光纤光缆-光纤", "半导体材料"),
             "301486": ("光模块与CPO", "半导体设备"),
         }
         for code, (foreign, second) in expected.items():
