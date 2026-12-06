@@ -39,6 +39,7 @@ class TestIndexMembersBackend(unittest.TestCase):
         body = _GUI[i:i + 400]
         self.assertIn("中证A500", body)
         self.assertIn("中证1000", body)
+        self.assertIn("中证2000", body)
 
     def test_js_api零网络_行情走QuoteBus(self):
         """铁律②：调用线程不许出网；实算在 _idx_members_bg 后台线程里。"""
@@ -71,6 +72,7 @@ class TestIndexMembersFrontend(unittest.TestCase):
         block = _JS[i:i + 240]
         self.assertIn("中证A500", block)
         self.assertIn("中证1000", block)
+        self.assertIn("中证2000", block)
 
     def test_涨幅市值两列都在(self):
         self.assertIn('data-im-sort="chg"', _JS)

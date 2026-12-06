@@ -138,5 +138,58 @@ class TestCategoryGuideFrontend(unittest.TestCase):
         self.assertIn(".h-category-guide-title", css)
 
 
+def _eval_l3_text(concept, hier_board="", l2s=()):
+    """真跑 app.js 里的 _l2TextOf/_l3Text（node），返回三级概念显示文本。"""
+    src_start = JS_SOURCE.index("    const _l2TextOf = c => {")
+    src_end = JS_SOURCE.index("    const stockRows = gPaged.map(gk => {", src_start)
+    script = "\n".join((
+        f"const _hierBN = {json.dumps(hier_board)};",
+        f"const HIER_L2 = {{}};",
+        "".join(f"HIER_L2[{json.dumps(hier_board)}] = {json.dumps(list(l2s))};") if hier_board else "",
+        JS_SOURCE[src_start:src_end],
+        f"process.stdout.write(_l3Text({json.dumps(concept)}));",
+    ))
+    executable = subprocess.run(
+        [shutil.which("node"), "-p", "process.execPath"], check=True,
+        capture_output=True, text=True, encoding="utf-8").stdout.strip()
+    env = os.environ.copy()
+    env["ELECTRON_RUN_AS_NODE"] = "1"
+    return subprocess.run([executable, "-e", script], check=True,
+                          capture_output=True, text=True, encoding="utf-8",
+                          env=env).stdout
+
+
+class TestL3ConceptLabel(unittest.TestCase):
+    """2026-12-06 owner（华为产业链截图）：「度 7只」「装 7只」——三级概念名被截成单字。
+
+    根因：渲染按**规范化二级名**长度切片（"昇腾（AI芯片）" 8 字），而概念串前缀只有
+    "昇腾" 2 字 ⇒ `l3.slice(gk.length + 1)` 多剪 6 字，只剩尾巴。
+    """
+
+    def test_旧切片没了_两处渲染都走_l3Text(self):
+        self.assertNotIn("l3.slice(gk.length + 1)", JS_SOURCE)
+        self.assertNotIn("x.l3.slice(l2.length + 1)", JS_SOURCE)
+        self.assertEqual(JS_SOURCE.count("const _l3Text = c =>"), 1)
+        self.assertEqual(JS_SOURCE.count("_l3Text("), 2)          # 两处渲染都走它
+
+    @unittest.skipUnless(shutil.which("node"), "需要 Node 跑 _l3Text")
+    def test_华为真概念串剥出正确三段名(self):
+        cases = {
+            "昇腾-生态软件与调度": "生态软件与调度",
+            "昇腾-芯片制造与封装": "芯片制造与封装",
+            "昇腾-整机与集成": "整机与集成",
+            "框架-算子与适配": "算子与适配",
+        }
+        for concept, want in cases.items():
+            self.assertEqual(_eval_l3_text(concept), want, concept)
+
+    @unittest.skipUnless(shutil.which("node"), "需要 Node 跑 _l3Text")
+    def test_HIER板块含连字符的二级名仍按最长前缀剥(self):
+        self.assertEqual(
+            _eval_l3_text("核心零部件-传动-减速器", "机器人",
+                          ("核心零部件-传动", "电机电控与感知")),
+            "减速器")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

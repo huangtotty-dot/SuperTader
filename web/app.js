@@ -1299,6 +1299,10 @@ function _idxLeaderGridHtml() {
         + `${_ilChg5(q, r)}${_ilPct(q)}</div>`;
     };
     let body;
+    // 2026-12-06 owner：「沪深300按照板块分类显示」——行带后端 `sector`（一级板块，
+    // 与猎手同一口径 _concept_board），按板块分组成带 `il-seg` 组头的小段；
+    // 组按只数降序、同数按名称；组内保持后端「当日涨幅降序」。
+    const _bySector = _all && rows.some(r => r && r.sector);
     if (hasSeg) {
       const groups = [];
       rows.forEach(r => {
@@ -1311,13 +1315,26 @@ function _idxLeaderGridHtml() {
         `<div class="il-seg">${esc(g.seg)}<span class="il-seg-n">${g.rows.length} 只</span></div>`
         + g.rows.map(rowHtml).join("")
       ).join("");
+    } else if (_bySector) {
+      const gmap = new Map();
+      rows.forEach(r => {
+        const k = String((r && r.sector) || "未分类");
+        if (!gmap.has(k)) gmap.set(k, []);
+        gmap.get(k).push(r);
+      });
+      body = [...gmap.entries()]
+        .sort((a, b) => (b[1].length - a[1].length) || a[0].localeCompare(b[0]))
+        .map(([k, arr]) =>
+          `<div class="il-seg">${esc(k)}<span class="il-seg-n">${arr.length} 只</span></div>`
+          + arr.map(rowHtml).join("")
+        ).join("");
     } else {
       body = rows.map(rowHtml).join("");
     }
     // 2026-12-06：沪深300 = 全部成分（300 只），限高滚动；其余仍是"市值前 N"
     const big = n > 60;
     const sub = hasSeg ? "市值前20 / 中段20 / 末端20"
-      : (_all ? `全部成分 ${n} 只` : `市值前${n}`);
+      : (_all ? (_bySector ? `按板块分类 · ${n} 只` : `全部成分 ${n} 只`) : `市值前${n}`);
     return `<div class="il-tile${many ? " many" : ""}${big ? " big" : ""}"><div class="il-head">${esc(name)}`
       + `<span class="il-sub">${sub}</span></div>`
       + `<div class="il-body${many ? " many" : ""}">${body}</div></div>`;
@@ -13223,7 +13240,7 @@ function turnoverCard(t) {
 /* 指数全成分弹窗的服务周期常量：必须**先于** loadIndices 声明（模板里引用 _IM_NAMES，
    放到后面会 TDZ）。前端 10s 轮询；后端 TTL=15s ⇒ TTL > 周期，隔拍命中。 */
 const INDEX_MEMBERS_POLL_MS = 10000;
-const _IM_NAMES = new Set(["中证A500", "中证1000", "中证500", "沪深300", "上证50",
+const _IM_NAMES = new Set(["中证A500", "中证1000", "中证2000", "中证500", "沪深300", "上证50",
                            "科创50", "创业板指", "创业板50", "深证成指", "北证50"]);
 const _imState = { name: "", timer: null, rows: [], sort: "chg", busy: false };
 
@@ -13296,15 +13313,24 @@ async function loadIndices(pre) {
                  title="${esc(div.freq + div.type + "背离｜" + div.evidence + "｜" + div.disclaimer)}">${div.type}背离 ${esc(div.freq)}</div>`
             : "";
           const srcTxt = i.source === "tencent" ? "腾讯"
-            : (i.source === "em" ? "东财" : (i.source === "tdx" ? "通达信" : ""));
+            : (i.source === "em" ? "东财" : (i.source === "tdx" ? "通达信"
+              : (i.source === "csindex" ? "中证指数" : "")));
           // 2026-10-26：平均股价改由**通达信本地**读取。通达信的 .day 只在客户端下载后才更新，
           // 所以可能滞后一天 —— 这种情况必须把「数据日」写出来，不能把昨天的收盘当实时价。
+          // 2026-12-06：中证2000 走中证官网，官网只给「最近交易日」⇒ 同样按数据日标注。
+          const _srcName = i.source === "tdx" ? "通达信本地"
+            : (i.source === "csindex" ? "中证指数官网" : "数据源");
           const _asofTxt = i.stale && i.asof
-            ? `<div style="font-size:9px;color:#d29922" title="通达信本地数据停在 ${esc(i.asof)}，打开通达信下载后会自动更新">数据日 ${esc(i.asof)}</div>`
+            ? `<div style="font-size:9px;color:#d29922" title="${_srcName}数据停在 ${esc(i.asof)}，${i.source === "tdx" ? "打开通达信下载后会自动更新" : "下个交易日开盘后自动更新"}">数据日 ${esc(i.asof)}</div>`
             : "";
-          const _tip = `点击查看K线${i.asof ? `｜数据日 ${i.asof}` : ""}${i.stale ? "（通达信未更新到今日，下方数值为该日收盘）" : ""}`;
-          return `<div class="idx-card" style="cursor:pointer;min-width:132px;text-align:center;position:relative"
-              onclick="openStockChart('${i.symbol}','${esc(i.name)}')" title="${esc(_tip)}">
+          // 中证2000：腾讯/新浪/东财/掘金都没有它的日线（2026-12-06 实测 kline 全空），
+          // 点开只会是一张坏图 ⇒ 这张卡不挂 K 线入口，只在 tooltip 里说清。
+          const _noKline = i.source === "csindex";
+          const _tip = _noKline
+            ? `${i.asof ? `数据日 ${i.asof}｜` : ""}中证指数官网发布，暂无日线数据源（不提供K线）`
+            : `点击查看K线${i.asof ? `｜数据日 ${i.asof}` : ""}${i.stale ? `（${_srcName}未更新到今日，下方数值为该日收盘）` : ""}`;
+          return `<div class="idx-card" style="cursor:${_noKline ? "default" : "pointer"};min-width:132px;text-align:center;position:relative"
+              ${_noKline ? "" : `onclick="openStockChart('${i.symbol}','${esc(i.name)}')"`} title="${esc(_tip)}">
             <div style="font-size:13px;color:var(--text-dim)">${esc(i.name)}${srcTxt ? `<span class="idx-src">${srcTxt}</span>` : ""}</div>
             <div class="mono" style="font-size:16px;font-weight:700">${fmt(i.price, 2)}</div>
             <div class="mono ${cls}" style="font-size:11px">${pctTxt}</div>
@@ -14772,6 +14798,28 @@ function renderHunter(h) {
       return "";
     };
     const _hasL3N = category === "半导体" || _hwCatN || !!_hierBN;
+    // 三级概念名的显示文本：剥掉**真实**的二级前缀。
+    // 2026-12-06 owner（华为产业链截图「度 7只」「装 7只」）：原实现按 `gk.length + 1` 切片，
+    // 而 gk 是规范化后的二级名（"昇腾（AI芯片）" 8 字），概念串却是 "昇腾-CANN/调度/…"（前
+    // 缀只有 2 字）⇒ 多切 6 字，只剩尾巴「度」「装」。这里按概念串自己的前缀切：
+    // 半导体/华为取首段（"昇腾"），HIER 板块取命中的最长 L2（"核心零部件-传动" 自身含 '-'）。
+    const _l2TextOf = c => {
+      const s = String(c || "");
+      let pre = s.split("-")[0];
+      if (_hierBN) {
+        let best = "";
+        for (const l2 of (HIER_L2[_hierBN] || [])) {
+          if (s.startsWith(l2 + "-") && l2.length > best.length) best = l2;
+        }
+        if (best) pre = best;
+      }
+      return pre;
+    };
+    const _l3Text = c => {
+      const s = String(c || "");
+      const pre = _l2TextOf(s);
+      return (pre && s.startsWith(pre + "-")) ? s.slice(pre.length + 1) : s;
+    };
     const stockRows = gPaged.map(gk => {
       const gs = subGroups[gk];
       // 2026-10-12 owner：「二级板块没有显示得分情况」。根因=原来的 **`gAvg` 取的是 `s.score`**，
@@ -14842,7 +14890,7 @@ function renderHunter(h) {
           const _lu3 = arr.filter(s => s.limit_up).length;
           return `<tr class="h-subgroup-head h-l3-sub"><td colspan="18">
         <span class="h-l3-sub-toggle" onclick="hunterToggleL3('${_id}', this)" title="点击展开/收起该三级概念的个股">▾</span>
-        <span class="h-subgroup-name">📄 ${esc(l3.slice(gk.length + 1) || l3)}</span>
+        <span class="h-subgroup-name">📄 ${esc(_l3Text(l3) || l3)}</span>
         <span class="cell-dim" style="font-size:10px">${arr.length}只${_av3 != null ? ` · 均分 <b>${_av3}</b>` : ""}${_lu3 ? ` · 涨停${_lu3}` : ""}</span>
         ${_d3 ? `<span class="h-subgroup-desc" title="${esc(l3 + "：" + _d3)}">${esc(_d3)}</span>` : ""}
       </td></tr>` + arr.map(s => { s._l3g = _id; return hunterRow(s, gk); }).join("");
@@ -14911,7 +14959,7 @@ function renderHunter(h) {
       <div class="h-l3-group">
         <div class="h-l3-head">${esc(l2)} <span class="cell-dim">${_l3ByL2[l2].length} 个三级</span></div>
         ${_l3ByL2[l2].map(x => `<div class="h-l3-card" title="${esc(x.l3)}">
-          <b>${esc(x.l3.slice(l2.length + 1) || x.l3)}</b>
+          <b>${esc(_l3Text(x.l3) || x.l3)}</b>
           <span class="cell-dim">${x.count}只 · D均分 ${fmt(x.avg, 1)}`
             + (x.bavg != null ? ` · 建仓均分 ${fmt(x.bavg, 1)}` : "") + `</span>
         </div>`).join("")}
@@ -17339,7 +17387,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261206w", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261206z", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。

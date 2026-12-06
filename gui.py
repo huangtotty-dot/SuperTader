@@ -109,6 +109,30 @@ NAMES = {
 # **605198 安德利 / 688003 天准科技**）只能渲染成"605198 605198"，看起来像坏了。
 # ⚠️ 该文件 **2MB**，必须按 mtime 缓存 —— 否则每轮 `_compute_auto_pnl` 都要解析一次。
 _JY_NAMES_CACHE = {"mtime": None, "map": {}}
+# 沪深300 按板块分组用：{6位码: 一级板块}（2026-12-06 owner「沪深300按照板块分类显示」）
+_SECTOR_MAP_CACHE = {"mtime": None, "map": {}}
+# 指数/机构口径的"板块"不是行业 ⇒ 分组时跳过，落到下一个行业槽位
+_SECTOR_EXCLUDE = {"同花顺漂亮100", "同花顺中特估100", "北交所", "成分股"}
+# 与 `_concept_board()` 同一套合并（子公司板块并到父板块，避免同义两组）
+_SECTOR_MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工",
+                  "煤化工": "化工", "冰雪经济": "大消费"}
+# **仅用于展示分组**：沪深300 里有 35 只从未进过我们的板块表（只有指数槽位），
+# 用 legacy `sector` 的首段（申万/同花顺行业）映射到板块名。不改任何数据。
+_SECTOR_LEGACY_MAP = {
+    "白色家电": "大消费", "食品制造业": "大消费", "一般零售": "大消费",
+    "农副食品加工业": "大农业",
+    "消费电子": "消费电子", "计算机、通信和其他电子设备制造业": "消费电子",
+    "乘用车": "汽车", "汽车制造业": "汽车", "汽车零部件": "汽车",
+    "电池": "电池",
+    "工程机械": "通用机械", "铁路、船舶、航空航天和其他运输设备制造业": "通用机械",
+    "保险业": "金融",
+    "小金属": "有色金属", "工业金属": "有色金属", "黑色金属冶炼和压延加工业": "有色金属",
+    "煤炭开采和洗选业": "煤炭",
+    "房地产业": "地产", "土木工程建筑业": "地产", "非金属矿物制品业": "地产",
+    "燃气生产和供应业": "环保与公用",
+    "铁路公路": "交运物流",
+    "计算机设备": "云计算",
+}
 # 概念档的**概念/行业**标签（个股联动用）：{6位码: {"concepts":[...], "sector": "..."}}，按 mtime 记忆
 _LINK_META_CACHE = {"mtime": None, "map": {}}
 
@@ -451,6 +475,44 @@ def _memo_boards(key, res):
         _BOARDS_MEMO[key] = (_time_mod.time(), res)
     except Exception:
         _swallow("gui._memo_boards")
+
+
+def _sector_map() -> dict:
+    """概念 watchlist → {6位码: 一级板块}，**跳过指数/机构板块**（沪深300 分组用）。
+
+    取第 1 个不在 `_SECTOR_EXCLUDE` 的 `category{1..9}`（与 `_concept_board` 同源、不同取舍：
+    那里要的是"主板块"，这里要的是**行业**，否则工商银行会整组挂在「同花顺中特估100」下）。
+    全空 → legacy `sector` 的首段 → "未分类"。按文件 mtime 缓存。
+    """
+    fp = BASE / "stock_hunter" / "watchlist_concept.json"
+    try:
+        _mt = fp.stat().st_mtime
+    except OSError:
+        return _SECTOR_MAP_CACHE["map"]
+    if _SECTOR_MAP_CACHE["mtime"] == _mt:
+        return _SECTOR_MAP_CACHE["map"]
+    out = {}
+    try:
+        d = json.loads(fp.read_text(encoding="utf-8"))
+        for code, info in d.items():
+            if not isinstance(info, dict) or not str(code).isdigit():
+                continue
+            cat = ""
+            for i in range(1, 10):
+                c = str(info.get(f"category{i}", "") or "").strip()
+                if c and c not in _SECTOR_EXCLUDE:
+                    cat = _SECTOR_MERGES.get(c, c)
+                    break
+            if not cat:
+                _legacy = str(info.get("sector") or "").split("/")[0].strip()
+                cat = _SECTOR_LEGACY_MAP.get(_legacy, "")
+            # 仍未命中 → 「其他（未归类）」。不直接拿 legacy 行业名当组名，
+            # 否则会出现「黑色金属冶炼和压延加工业」这种和板块表不同轴的组名。
+            out[str(code)] = cat or "其他（未归类）"
+        _SECTOR_MAP_CACHE.update({"mtime": _mt, "map": out})
+    except Exception:
+        _swallow("gui._sector_map")
+    return _SECTOR_MAP_CACHE["map"]
 
 
 def _concept_names() -> dict:
@@ -5030,7 +5092,7 @@ class Api:
     _IDX_MEMBERS_LOCK = threading.Lock()
     _IDX_MEMBERS_RUN = set()       # 在飞指数名（单飞）
     # 只开放宽基/板块指数（上证综合类 2000+ 只没意义，不进按钮）
-    _IDX_MEMBER_NAMES = ("中证A500", "中证1000", "中证500", "沪深300", "上证50",
+    _IDX_MEMBER_NAMES = ("中证A500", "中证1000", "中证2000", "中证500", "沪深300", "上证50",
                          "科创50", "创业板指", "创业板50", "深证成指", "北证50")
 
     def _idx_members_bg(self, name):
@@ -7250,6 +7312,25 @@ class Api:
                                        if d.get("change_pct") is not None else None),
                         "source": d.get("source") or "gm",
                     })
+                elif src == "csindex":
+                    # 中证指数公司官网（2026-12-06 owner：「还是少了中证2000」）：
+                    # 932000 这类 CSI 发布的指数腾讯/新浪都没有行情，改走官网 oneday 接口。
+                    price, pre_close, c_asof, c_pct = self._csindex_last(i.get("cs_index"))
+                    if not price:
+                        out["indices"].append({"symbol": sym, "name": name,
+                                               "error": "中证指数官网取不到", "source": "csindex"})
+                        continue
+                    chg = (price - pre_close) if pre_close else None
+                    out["indices"].append({
+                        "symbol": sym, "name": name, "price": price,
+                        "change": round(chg, 3) if chg is not None else None,
+                        "change_pct": (round(c_pct, 2) if c_pct is not None
+                                       else (round(chg / pre_close * 100.0, 2)
+                                             if (chg is not None and pre_close) else None)),
+                        "source": "csindex",
+                        "asof": c_asof,
+                        "stale": bool(c_asof) and str(c_asof) != datetime.now().strftime("%Y-%m-%d"),
+                    })
                 elif src == "em":
                     # 东财特殊条目（A股平均股价等）：非交易所指数，掘金无此标的。
                     # 2026-10-26 owner：「平均股价请使用通达信进行读取修复」——东财 push2delay
@@ -7696,6 +7777,48 @@ class Api:
             _swallow("gui._em_last_price")  # 原裸 pass：计数化（P1-6），行为等价
         _cache[secid] = (_t.time(), None, None, None)      # 负缓存，见函数开头注释
         return None, None, None
+
+    # ---------- 中证指数公司官网报价（中证2000 等 CSI 指数；2026-12-06） ----------
+    # 932000（中证2000）腾讯/新浪都没有行情；中证官网 oneday 接口给「最新交易日」的
+    # intraDayHeader：current/closePre/changePct/tradeDate（收盘后为全日值）。
+    # ⚠️ 只允许在**后台单飞线程**（_load_indices_impl）里调用 —— js_api 线程零网络（铁律②）。
+    # 中证官网偶发读超时（实测 8s 超时一次、随即成功）⇒ 60s 进程内缓存 + 失败回旧值，
+    # 宁可显示上一分钟的值并标 stale，也不要把卡片打成「取不到」。
+    _csindex_cache = {}     # code -> (ts, price, pre_close, asof, pct)
+
+    def _csindex_last(self, index_code):
+        """中证官网 → (price, pre_close, asof_date, change_pct)；失败回旧值/None 四元组。"""
+        if not index_code:
+            return None, None, None, None
+        key = str(index_code)
+        hit = Api._csindex_cache.get(key)
+        if hit and (_time_mod.time() - hit[0]) < 60.0:
+            return hit[1], hit[2], hit[3], hit[4]
+        last = hit[1:] if hit else (None, None, None, None)
+        for attempt in range(2):
+            try:
+                from core.market_data.http_pool import pooled_get
+                path = "/csindex-home/perf/index-perf-oneday?indexCode=" + key
+                txt = pooled_get("www.csindex.com.cn", path, 10.0,
+                                 {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0",
+                                  "Referer": "https://www.csindex.com.cn/"}, encoding="utf-8")
+                h = ((json.loads(txt) or {}).get("data") or {}).get("intraDayHeader") or {}
+
+                def _f(k):
+                    try:
+                        return float(h.get(k))
+                    except Exception:
+                        return None
+
+                price, pre = _f("current"), _f("closePre")
+                if price:
+                    pct = _f("changePct")
+                    asof = str(h.get("tradeDate") or "") or None
+                    Api._csindex_cache[key] = (_time_mod.time(), price, pre, asof, pct)
+                    return price, pre, asof, pct
+            except Exception:
+                _swallow("gui._csindex_last")
+        return last
 
     def _em_last_price_bounded(self, secid, timeout=1.0):
         """`_em_last_price` 的**非阻塞**取用（2026-10-10 改造，原为带硬超时的抛弃池）。
@@ -13086,13 +13209,18 @@ class Api:
         except Exception:
             _hs = []
         if _hs:
+            # 2026-12-06 owner：「沪深300按照板块分类显示」——行上带一级板块
+            # （`_sector_map()`：取第 1 个**非指数/机构**的 category{1..9}，legacy sector 兜底），
+            # 前端按它分组渲染；无板块的落「其他（未归类）」。
+            _bmap = _sector_map()
             ms = []
             for c in _hs:
                 pct, amt = _daily_stats(c)
                 if pct is None:
                     continue
                 ms.append({"code": c, "name": names.get(c, c),
-                           "change_pct": pct, "amount": amt})
+                           "change_pct": pct, "amount": amt,
+                           "sector": _bmap.get(c) or "其他（未归类）"})
             if ms:
                 _tier_sector_stocks(ms)
                 # 指数卡按**当日涨幅降序**（风向标要看"谁在涨"；概念卡的龙头/中军序不动）

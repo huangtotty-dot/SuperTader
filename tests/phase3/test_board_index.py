@@ -68,14 +68,21 @@ class TestIndexGmSymbol(unittest.TestCase):
 
 
 class TestGuiBoard(unittest.TestCase):
-    def test_all_eight(self):
-        # 2026-12-06：补中证A500 ⇒ 8 项（原 7 项）
-        self.assertEqual(len(gui_board()), 8)
+    def test_all_nine(self):
+        # 2026-12-06：补中证A500 + 中证2000 ⇒ 9 项（原 7 项）
+        self.assertEqual(len(gui_board()), 9)
 
     def test_filter_gm(self):
         gms = gui_board("gm")
         self.assertEqual(len(gms), 7)
         self.assertTrue(all(i["source"] == "gm" for i in gms))
+
+    def test_filter_csindex(self):
+        # 中证2000：CSI 发布，腾讯/新浪无行情 ⇒ source=csindex，走中证官网
+        cs = gui_board("csindex")
+        self.assertEqual(len(cs), 1)
+        self.assertEqual(cs[0]["name"], "中证2000")
+        self.assertEqual(cs[0]["cs_index"], "932000")
 
     def test_filter_em(self):
         ems = gui_board("em")

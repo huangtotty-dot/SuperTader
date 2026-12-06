@@ -66,7 +66,7 @@ class TestStockBoards(unittest.TestCase):
 
     def test_前端版本串与缓存已接(self):
         idx = Path(_ROOT, "web", "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261206w", idx)
+        self.assertIn("app.js?v=20261206z", idx)
         self.assertIn("apiCall(\"stock_boards\"", APP_JS)
         self.assertIn("_STOCK_BOARDS_TTL_MS", APP_JS)
 

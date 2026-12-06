@@ -77,6 +77,11 @@ GUI_INDEX_BOARD = [
     {"name": "中证1000", "symbol": "sh000852",     "gm": "SHSE.000852", "ts_code": "000852.SH", "source": "gm"},
     # 2026-12-06 owner：「盘中实时增加中证1000和中证A500」——中证1000 原就在，这里补 A500
     {"name": "中证A500", "symbol": "sh000510",     "gm": "SHSE.000510", "ts_code": "000510.SH", "source": "gm"},
+    # 2026-12-06 owner：「还是少了中证2000」——932000 是**中证指数公司**发布的指数，
+    # 腾讯/新浪都没有这条行情（实测 qt.gtimg.cn / hq.sinajs.cn 均返回空），
+    # 走中证官网 oneday 接口（source="csindex"，`cs_index` 为官网 indexCode）。
+    {"name": "中证2000", "symbol": "cs932000",    "gm": None,          "ts_code": None,        "source": "csindex",
+     "cs_index": "932000"},
     # 2026-10-26 owner：「平均股价请使用通达信进行读取修复」——东财 push2delay 常被风控，
     # 卡片长期显示「—」。通达信本地 `vipdoc/sh/lday/sh880003.day` 就有这条（880003 = 平均股价），
     # 由通达信客户端自己更新 ⇒ 优先读它，读不到才退回东财。`tdx` 字段就是映射。
