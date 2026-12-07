@@ -308,13 +308,21 @@ class TestFrontend:
         assert "const _livePx = Number(it.live_px) || 0;" in js
         assert "_lp[1] = Math.round(_livePx * 1000);" in js
 
-    def test_纵轴涨跌幅与0轴线(self):
-        """2026-12-02 owner：「纵轴显示涨幅百分比」「0 轴线请画出来」。"""
+    def test_纵轴点位与涨跌幅双轴(self):
+        """2026-12-07 owner：「多日分时还是以具体的价格/点数作为纵坐标，最好把涨幅百分比结合起来」。
+
+        主图回到**点位**（左轴）；右侧再挂一条**涨跌幅%**轴，锚 = 最近一个展示日的昨收
+        （当天精确，更早的日子看 tooltip 逐日换算）；0% 实线画在锚点价上。
+        """
         js = (_ROOT / "web" / "app.js").read_text(encoding="utf-8")
-        assert 'name: "涨跌幅%"' in js
-        assert 'data: S.pct, xAxisIndex: 0' in js, "主图改用涨跌幅%"
-        assert "const _pctOfDm" in js, "日均线同步换算成 %"
-        assert "yAxis: 0," in js and 'formatter: "0%"' in js, "0 轴实线 + 0% 标签"
+        assert 'data: S.px, xAxisIndex: 0' in js, "主图纵轴回到点位"
+        assert 'name: "点位"' in js
+        assert 'name: "涨跌幅%（按最近一日昨收）"' in js
+        assert "const _axisBase" in js and "const _px2pct" in js
+        assert "yAxis: +_axisBase.toFixed(2)" in js and 'formatter: "0%"' in js, "0% 实线落在锚点价"
+        # 日均线/平滑线随主图回到点位口径（不再换算成 %）
+        assert "data: _dm5," in js and "const _pmaPx" in js
+        assert "const _pctOfDm" not in js
 
     def test_默认当日与线条粗细(self):
         js = (_ROOT / "web" / "app.js").read_text(encoding="utf-8")

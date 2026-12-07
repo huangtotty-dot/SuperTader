@@ -123,3 +123,61 @@ class TestGetCached:
         assert len(hist) == 4
         assert hist[-1]["date"] == "2026-11-24", "取最近 3 天（升序）"
         assert hist[0]["date"] == "2026-11-21", "多出来的是基准日"
+
+
+class TestCalibration:
+    """2026-12-07：多日分时「累计较昨日」与多窗口看盘方向相反（owner 实报）。
+
+    根因：沉淀库里的历史日金额来自 tushare/GM，实测只有真实成交额的 ~43%
+    （12-04 2248 亿 vs 日线 5241 亿），而今日 tail 走腾讯 ⇒ 相减恒偏正（伪放量）。
+    修法：腾讯 store 的完整日覆盖同一天，再按**日线成交额**逐日校准。
+    """
+
+    def test_按日线成交额等比例缩放(self, monkeypatch):
+        monkeypatch.setattr(IM, "_daily_rows", lambda c: [
+            {"date": "2026-11-03", "amount": 400e4},      # 400 万元
+        ])
+        days = {"2026-11-03": [[930, 1000000, 100], [931, 1001000, 100]]}  # 合计 200 万元
+        out, chg = IM._calibrate_daily_amounts("sh000001", days)
+        assert chg
+        assert sum(p[2] for p in out["2026-11-03"]) == 400
+        # 只改金额，不动分钟/价格
+        assert [p[0] for p in out["2026-11-03"]] == [930, 931]
+        assert out["2026-11-03"][0][1] == 1000000
+
+    def test_今天不校准(self, monkeypatch):
+        today = IM._time.strftime("%Y-%m-%d")
+        monkeypatch.setattr(IM, "_daily_rows", lambda c: [{"date": today, "amount": 1e12}])
+        days = {today: [[930, 1000000, 100]]}
+        out, chg = IM._calibrate_daily_amounts("sh000001", days)
+        assert not chg and out[today][0][2] == 100
+
+    def test_无日线金额的标的跳过(self, monkeypatch):
+        # 个股日线缓存没有 amount 列 ⇒ 保持原样
+        monkeypatch.setattr(IM, "_daily_rows", lambda c: [{"date": "2026-11-03"}])
+        days = {"2026-11-03": [[930, 1000000, 100]]}
+        out, chg = IM._calibrate_daily_amounts("600584", days)
+        assert not chg and out["2026-11-03"][0][2] == 100
+
+    def test_store_只取完整的历史日(self, monkeypatch):
+        today = IM._time.strftime("%Y-%m-%d")
+        monkeypatch.setattr(IM, "_store_load", lambda c: {
+            "2026-11-03": [[930 + i, 1000000, 10] for i in range(240)],   # 完整
+            "2026-11-04": [[930, 1000000, 10]],                           # 半截
+            today: [[930 + i, 1000000, 10] for i in range(240)],          # 今天
+        })
+        got = IM._store_complete_days("sz399006")
+        assert list(got) == ["2026-11-03"]
+
+    def test_fetch_hist_腾讯日覆盖沉淀库并按日线校准(self, monkeypatch):
+        monkeypatch.setattr(IM, "_hist_disk_load", lambda c, d: {
+            "2026-11-03": [[930, 1000000, 50], [931, 1001000, 50]]})      # 旧源：合计 100 万元
+        monkeypatch.setattr(IM, "_store_complete_days", lambda c: {
+            "2026-11-03": [[930, 1000000, 150], [931, 1001000, 150]]})    # 腾讯：合计 300 万元
+        monkeypatch.setattr(IM, "_daily_rows", lambda c: [
+            {"date": "2026-11-03", "amount": 600e4}])                     # 日线：600 万元
+        monkeypatch.setattr(IM, "_last_completed_trading_day", lambda: "2026-11-03")
+        monkeypatch.setattr(IM, "_hist_disk_save", lambda c, d, data: None)
+        days, src = IM._fetch_hist("sz399006", 5)
+        assert src.get("store") == 1
+        assert sum(p[2] for p in days["2026-11-03"]) == 600

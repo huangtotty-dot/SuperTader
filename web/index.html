@@ -848,7 +848,9 @@
   <div id="imTabs" class="im-tabs"></div>
   <div id="intradayBody" style="flex:1 1 auto;min-height:0;overflow:auto;padding:2px 8px 8px">
     <div class="cell-dim" style="font-size:11px;padding:2px 2px 6px">
-      上方分时：白线 = **当日涨跌幅%**（纵轴，<b>0 轴 = 昨收</b>，带 0% 实线），<b style="color:#f0b90b">黄线 = 30 分钟平滑线（趋势）</b>，
+      上方分时：白线 = **分时点位**（左轴·点位；右轴同时给出 **涨跌幅%**，以<b>最近一日昨收</b>为 0，
+      更早日子的涨跌幅见 tooltip——逐日按各自昨收算），<b>0% 实线 = 最近一日昨收</b>，
+      <b style="color:#f0b90b">黄线 = 30 分钟平滑线（趋势）</b>，
       <span style="color:#58a6ff">日MA5</span>/<span style="color:#bc8cff">日MA13</span>/<span style="color:#2dd4bf">日MA21</span>/<span style="color:#f0883e">日MA34</span>/<span style="color:#a371f7">日MA55</span>
       画成连续折线（不同颜色），涨跌幅见 tooltip；「📐 量能按日归一」默认开
       （每天量能按自身最大累计差铺满，单日形态最清楚；关掉则用绝对亿元、跨天可比）。
@@ -930,7 +932,7 @@
              style="margin:0 2px;color:#c9d1d9"><input type="checkbox" id="tgMwXhair" checked> 光标同步</label>
       <!-- 2026-11-25 owner：「多窗口看盘增加一个指标：跟前日的成交量对比」；
            同日追加：「和昨天对比增量/缩量要和多日分时图一致」⇒ 改成**累计差额**面积。 -->
-      <label class="toggle-item" title="量差·昨日（与多日分时同款）：按日累计 (本根量 − 昨日同一时刻那根量)，零轴上方红=累计放量、下方绿=累计缩量，黄线=10 点均线"
+      <label class="toggle-item" title="量差·昨日：按日累计 (本根 − 昨日同一时刻那根)，零轴上方红=累计放量、下方绿=累计缩量，黄线=10 点均线。口径：指数=成交量(手)，个股=成交额(亿)；多日分时窗用成交额(亿)——量纲不同，但方向（放量/缩量）应一致"
              style="margin:0 2px;color:#c9d1d9"><input type="checkbox" id="tgMwVolCmp" checked onchange="mwTick()"> 量差·昨日</label>
       <!-- 2026-11-02 owner：多窗口也要显示密集成交区；与 K 线弹窗里的开关是同一状态 -->
       <button class="mini-btn" id="mwVpBtn" onclick="toggleVolumeProfile()"
@@ -965,6 +967,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261207a8"></script>
+<script src="app.js?v=20261207a10"></script>
 </body>
 </html>

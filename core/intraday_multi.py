@@ -692,6 +692,72 @@ def _from_tushare(code, days):
 _HIST_DISK_DIR = os.path.join(_ROOT, "t_io", "cache", "intraday_hist")
 
 
+def _store_complete_days(code):
+    """本地 store（腾讯 `minute/query`，金额与新浪/日线同口径）里**已完成**的完整日。
+
+    2026-12-07：多日分时的"累计较昨日"被 tushare/GM 的低估金额带偏（见
+    `_calibrate_daily_amounts` 注释）。store 里每个完整日有 241 点（09:30~15:00），
+    这里只取日期早于今天且点数 ≥235 的，避免把今天的半截分时当成历史日。
+    """
+    out = {}
+    try:
+        today_s = _time.strftime("%Y-%m-%d")
+        for d, pts in (_store_load(code) or {}).items():
+            if str(d) < today_s and pts and len(pts) >= 235:
+                out[str(d)] = pts
+    except Exception:
+        return {}
+    return out
+
+
+def _calibrate_daily_amounts(code, days_map):
+    """按**日线成交额**把已完成日的分钟金额缩放到当天总量；返回 (days_map, changed)。
+
+    背景（2026-12-07 owner 实报「多日分时的量能和多窗口看盘的矛盾」）：
+    分钟源口径并不统一 —— 本地 store（腾讯 minute/query）、新浪、日线与真实成交额
+    一致；而 `intraday_hist` 沉淀库里 tushare/GM 的**指数**分钟金额实测只有真实
+    成交额的 ~43%（12-04：2248 亿 vs 日线 5241 亿 / 腾讯 5181 亿）。多日分时把
+    "历史日(tushare/GM)"与"今日 tail(腾讯)"直接相减 ⇒ 「累计较昨日」恒偏正（伪放量），
+    而多窗口看盘两天都走腾讯 m5 成交量 ⇒ 显示缩量，两个窗口方向相反。
+    以日线成交额为锚逐日等比例缩放（只改金额，不改价格与分钟网格），把两侧拉回
+    同一口径；日线缓存里**没有 amount 的标的（个股）自动跳过**。
+    """
+    try:
+        today_s = _time.strftime("%Y-%m-%d")
+        want = {}
+        for r in (_daily_rows(code) or []):
+            d = str(r.get("date") or "")[:10]
+            try:
+                a = float(r.get("amount") or 0)
+                v = float(r.get("volume") or 0)
+            except (TypeError, ValueError):
+                a, v = 0.0, 0.0
+            # 锚点体检（2026-12-07）：中证1000 的日线缓存里 amount 被写成了 volume
+            # （两者逐位相同：245,765,387）⇒ 直接当锚会把分钟金额缩到 2 亿（真实 ~2000 亿）。
+            # 指数的 amount 是元、volume 是手 ⇒ 正常情况下 amount / volume ≈ 价×100 >> 1；
+            # amount ≤ volume 一律判废，宁可不校准。
+            if d and d < today_s and a > 0 and (v <= 0 or a > v):
+                want[d] = a
+        if not want:
+            return days_map, False
+        changed = False
+        for d, pts in list(days_map.items()):
+            a = want.get(d)
+            if not a or not pts:
+                continue
+            s = sum(float(p[2] or 0) for p in pts) * 1e4      # 万元 → 元
+            if s <= 0:
+                continue
+            k = a / s
+            if abs(k - 1.0) <= 0.005:                          # 已对齐（<0.5%）就不动
+                continue
+            days_map[d] = [[p[0], p[1], int(round(float(p[2] or 0) * k))] for p in pts]
+            changed = True
+        return days_map, changed
+    except Exception:
+        return days_map, False
+
+
 def _hist_disk_load(code, days):
     """分钟历史盘缓存：{date: pts}（**可跨日**——已完成交易日的分钟数据不可变）。
 
@@ -742,25 +808,47 @@ def _fetch_hist(code, days):
             return {}, {}
     # 盘缓存优先（同一交易日、深度够）⇒ 秒回；否则从它作为基底继续补
     _disk = _hist_disk_load(code, days)
-    if _disk:
-        src_days["disk"] = len(_disk)
+    # 2026-12-07：腾讯 store 的完整日**覆盖**沉淀库同一天（两者金额口径不同，
+    # 见 `_calibrate_daily_amounts`），再把所有已完成日校准到日线成交额。
+    _tencent = _store_complete_days(code)
+    if _disk or _tencent:
+        _base = dict(_disk or {})
+        if _tencent:
+            _base.update(_tencent)
+            src_days["store"] = len(_tencent)
+        if _disk:
+            src_days["disk"] = len(_disk)
+        # hist 契约**不含今天**（今天走实时 tail）；旧版沉淀库可能存过今天半截 ⇒ 先剔除。
+        _today_s = _time.strftime("%Y-%m-%d")
+        _base = {d: p for d, p in _base.items() if str(d) < _today_s and p}
+        _base, _chg = _calibrate_daily_amounts(code, _base)
+        if _chg:
+            _hist_disk_save(code, len(_base), _base)
         _last_done = _last_completed_trading_day()
-        _newest = max(_disk)
-        if _last_done and _newest >= _last_done:
-            return _disk, {"disk": len(_disk)}      # 秒回：深度够且已覆盖到上一交易日
-        # 只补 (newest, 今天) 的缺口 —— 通常只有 1~2 个交易日，1 个 tushare 请求
-        try:
-            from datetime import timedelta
-            _st = datetime.strptime(_newest, "%Y-%m-%d") + timedelta(days=1)
-            _gap = _ts_fetch_range(code, _st, datetime.now())
-            if _gap:
-                _disk.update(_gap)
-                src_days["tushare_gap"] = len(_gap)
-                _hist_disk_save(code, len(_disk), _disk)
-        except Exception:
-            pass
-        return _disk, src_days
-    store = _store_load(code)
+        # 深度也要够：store 只有最近几天，若只按"覆盖到上一交易日"就秒回，
+        # 100 天视图会只剩 6 天（2026-12-07 重建中证1000缓存时实测）。
+        if _base and _last_done and max(_base) >= _last_done and len(_base) >= int(days):
+            return _base, src_days     # 秒回：深度够且已覆盖到上一交易日
+        if _disk:
+            _newest = max(_disk)
+            # 只补 (newest, 今天) 的缺口 —— 通常只有 1~2 个交易日，1 个 tushare 请求
+            try:
+                from datetime import timedelta
+                _st = datetime.strptime(_newest, "%Y-%m-%d") + timedelta(days=1)
+                _gap = _ts_fetch_range(code, _st, datetime.now())
+                if _gap:
+                    _base.update(_gap)
+                    src_days["tushare_gap"] = len(_gap)
+            except Exception:
+                pass
+            # 缺口来自 tushare（金额口径同样偏低）⇒ 再校准一次；并剔除今天的半截。
+            _today_s = _time.strftime("%Y-%m-%d")
+            _base = {d: p for d, p in _base.items() if str(d) < _today_s and p}
+            _base, _chg2 = _calibrate_daily_amounts(code, _base)
+            if _chg2 or _chg:
+                _hist_disk_save(code, len(_base), _base)
+            return _base, src_days
+    store = _store_complete_days(code)
     if store:
         merged.update(store)
         src_days["store"] = len(store)
@@ -782,9 +870,13 @@ def _fetch_hist(code, days):
     if sina:
         src_days["sina"] = len(sina)
         merged.update(sina)         # 新浪覆盖（同为分钟成交额口径）
-    if src_days.get("disk") and len(merged) >= int(days):
-        return merged, src_days
-    _hist_disk_save(code, len(merged), merged)
+    # 契约：hist **不含今天**（今天由实时 tail 单独给）；store 里可能有今天的半截，
+    # 混进来会让 get_cached 把 live tail 丢掉（`today_date <= prev_date` 分支）。
+    _today_s = _time.strftime("%Y-%m-%d")
+    merged = {d: p for d, p in merged.items() if str(d) < _today_s and p}
+    merged, _chg = _calibrate_daily_amounts(code, merged)
+    if _chg or not (src_days.get("disk") and len(merged) >= int(days)):
+        _hist_disk_save(code, len(merged), merged)
     return merged, src_days
 
 

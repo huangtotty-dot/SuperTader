@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-07 10:00:00",
+  "updated_at": "2026-12-07 14:50:05",
   "open": {
     "603633": {
       "entry_date": "2026-12-02",
@@ -9,12 +9,12 @@
       "gap": 0.07017543859649122,
       "board": "机器人",
       "temp": 71.3,
-      "days_held": 2,
-      "last_check_date": "2026-12-04",
+      "days_held": 3,
+      "last_check_date": "2026-12-07",
       "days_held_calendar_fixed": {
-        "from": 1,
-        "to": 2,
-        "date": "2026-12-04"
+        "from": 2,
+        "to": 3,
+        "date": "2026-12-07"
       }
     },
     "600071": {
@@ -25,12 +25,12 @@
       "gap": 0.03748231966053739,
       "board": "机器人",
       "temp": 71.3,
-      "days_held": 2,
-      "last_check_date": "2026-12-04",
+      "days_held": 3,
+      "last_check_date": "2026-12-07",
       "days_held_calendar_fixed": {
-        "from": 1,
-        "to": 2,
-        "date": "2026-12-04"
+        "from": 2,
+        "to": 3,
+        "date": "2026-12-07"
       }
     },
     "300892": {
@@ -41,12 +41,12 @@
       "gap": 0.09429020429544277,
       "board": "大消费",
       "temp": 70.1,
-      "days_held": 1,
-      "last_check_date": "2026-12-04",
+      "days_held": 2,
+      "last_check_date": "2026-12-07",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-04"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-07"
       }
     },
     "002633": {
@@ -57,12 +57,12 @@
       "gap": 0.056650246305418595,
       "board": "机器人",
       "temp": 70.1,
-      "days_held": 1,
-      "last_check_date": "2026-12-04",
+      "days_held": 2,
+      "last_check_date": "2026-12-07",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-04"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-07"
       }
     },
     "000681": {
@@ -73,8 +73,13 @@
       "gap": 0.04771929824561405,
       "board": "华为产业链",
       "temp": 78.4,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-07",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-07"
+      }
     },
     "301117": {
       "entry_date": "2026-12-04",
@@ -84,8 +89,13 @@
       "gap": 0.02581261950286806,
       "board": "网络安全",
       "temp": 78.4,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-07",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-07"
+      }
     }
   },
   "closed": {
