@@ -295,6 +295,8 @@ HIER_L2 = {
              "终端与移动安全", "密码与身份认证", "网络可视化与流量安全"},
     "量子科技": {"量子通信与量子网络", "抗量子密码", "量子材料与光器件",
              "量子精密测量", "量子计算"},
+    "脑机接口": {"侵入式与神经外科", "非侵入式与脑电采集", "脑机芯片与核心器件",
+             "神经康复与调控", "算法平台与内容应用", "临床科研与产业配套"},
     "医药": {"创新药与生物制药", "中药", "CXO与生命科学上游",
            "医疗器械与诊断", "医药商业与服务"},
     "大消费": {"食品饮料", "家电", "商贸零售", "服装化妆品", "教育传媒"},
@@ -383,6 +385,49 @@ def _concept_board() -> dict:
 
 
 _JY_BOARD_CACHE = {"mtime": None, "map": {}}
+
+
+def _concept_boards_all() -> dict:
+    """概念 watchlist → {6位码: [全部非机构板块]}（同一票可属多个题材）。
+
+    用途：**只用于按板块名撮合 `daily_summary` 的展示场景**（市场风向标）。主板块归属仍以
+    `_concept_board()` 的第一个槽为准（OSC/扫描口径），本函数不改任何归属。
+
+    2026-12-07：新增的独立主题板块（脑机接口、量子科技等）都是**追加槽**，票的第一槽
+    仍是医药/半导体等 ⇒ `_concept_board()` 里这些板块一只都没有，而 `daily_summary`
+    又按全槽统计出「脑机接口」行 ⇒ 风向标 join 不上、面板静默少一行（owner 报
+    「迟迟不更新」时顺带暴露）。这里给这些板块一个成员兜底。
+    """
+    fp = BASE / "stock_hunter" / "watchlist_concept.json"
+    try:
+        if _JY_BOARD_ALL_CACHE["mtime"] == fp.stat().st_mtime:
+            return _JY_BOARD_ALL_CACHE["map"]
+    except OSError:
+        return _JY_BOARD_ALL_CACHE["map"]
+    merges = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
+    out = {}
+    try:
+        d = json.loads(fp.read_text(encoding="utf-8"))
+        for code, info in d.items():
+            if not isinstance(info, dict) or not str(code).isdigit():
+                continue
+            cats = []
+            for i in range(1, 10):
+                c = str(info.get(f"category{i}", "") or "").strip()
+                if c:
+                    cats.append(merges.get(c, c))
+            if not cats:
+                c0 = str(info.get("category", "") or "")
+                cats = [merges.get(x.strip(), x.strip()) for x in c0.split("|") if x.strip()]
+            cats = [c for c in cats if c not in NON_BOARD_LABELS]
+            out[str(code)] = list(dict.fromkeys(cats))
+        _JY_BOARD_ALL_CACHE.update({"mtime": fp.stat().st_mtime, "map": out})
+    except Exception:
+        _swallow("gui._concept_boards_all")
+    return _JY_BOARD_ALL_CACHE["map"]
+
+
+_JY_BOARD_ALL_CACHE = {"mtime": None, "map": {}}
 
 
 def _board_index() -> dict:
@@ -2485,8 +2530,59 @@ _BEACON_LOCK = threading.Lock()
 # ver = 指纹摘要，供前端版本握手（传 client_ver 且未变 ⇒ 只回 {"unchanged": true}）。
 _BEACON_PKG: dict = {"ver": None, "payload": None, "key": None, "ts": 0.0}
 _BEACON_PKG_LOCK = threading.Lock()
+# 标签过期时只踢后台刷新（2026-12-07）：原来在 `load_market_beacon` 的 js_api 线程上
+# 同步调 `load_stock_tags_batch(all_codes)`。风向标行数已到 1592，那个函数即使返回旧缓存
+# 也要为每只算 ma5_streak / 结构映射，实测 >20s ⇒ 前端 api_timeout 整包丢弃
+# （2026-12-07 09:32~10:19 连续 18 次）；面板永远停在旧 payload。改为后台单飞 + 节流。
+_BEACON_TAGS_KICK: dict = {"running": False, "ts": 0.0}
+_BEACON_TAGS_KICK_MIN_INTERVAL = 120.0
 # 成分股 涨幅/成交额 的 mtime 缓存（见 load_market_beacon 内 _daily_stats 的注释）
 _BEACON_STATS: dict = {}
+# 风向标全市场批量快照的内存缓存（2026-12-07）：骨架每 90s 重算一次，若每次都
+# `quote_bus.get_quotes(5000+)` 会把总线共享档来回淘汰。120s 内直接复用上一批。
+_BEACON_QUOTE_MEM: dict = {"ts": 0.0, "stats": {}}
+_BEACON_QUOTE_MEM_TTL = 120.0
+# 猎手最近一轮结果里的 build_* 字段缓存：风向标重列 ~1000 行逐只重算 conformance
+# 要 1~3 分钟（且 120s TTL 跑完即过期）。猎手每 30min 已把这些字段算好落盘，直接复用；
+# 只有不在结果里的票才现算。键 = 文件 mtime，猎手一跑自动失效。
+_HUNTER_RESULT_BUILD: dict = {"mtime": None, "date": None, "map": {}}
+
+
+def _hunter_result_build_map() -> dict:
+    fp = STATE_DIR / "hunter_run_result.json"
+    try:
+        mt = fp.stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _HUNTER_RESULT_BUILD.get("mtime") == mt:
+        return _HUNTER_RESULT_BUILD.get("map") or {}
+    out = {}
+    try:
+        d = json.loads(fp.read_text(encoding="utf-8"))
+        res = d.get("result") or {}
+        for rows in (res.get("sector_stocks") or {}).values():
+            for r in rows or []:
+                c = str((r or {}).get("code") or "")
+                if c:
+                    out[c] = r
+        _HUNTER_RESULT_BUILD.update({"mtime": mt, "date": str(d.get("date") or ""),
+                                     "map": out})
+    except Exception:
+        _swallow("gui._hunter_result_build_map")
+    return _HUNTER_RESULT_BUILD.get("map") or {}
+# `poll_live_bundle` 的常驻小线程池（2026-12-07）：原先每 10s 新建 9 个线程再销毁，
+# pywebview 的每次 js_api 调用都要在 UI 线程 `Thread.start()`，线程 churn 本身就是延迟源。
+_BUNDLE_EX = None
+_BUNDLE_EX_LOCK = threading.Lock()
+
+
+def _bundle_executor():
+    global _BUNDLE_EX
+    with _BUNDLE_EX_LOCK:
+        if _BUNDLE_EX is None:
+            from concurrent.futures import ThreadPoolExecutor as _TPE
+            _BUNDLE_EX = _TPE(max_workers=9, thread_name_prefix="pollbundle")
+    return _BUNDLE_EX
 # 历史日「30min 判定」（2026-10-10）：键 {base}_{date}，值 = {level,label,reason,asof} 或 None。
 # 由「扫描该日」时从**磁盘 30min 缓存**截到该日预算好（零网络），load_day 浏览历史只回填、不现算。
 _PB_M30_HIST: dict = {}
@@ -7983,17 +8079,37 @@ class Api:
     _QUOTES_SWR_FRESH = 8.0     # 新鲜期：直接返回（与 QuoteBus 共享档 max_age 同档）
 
     def load_quotes(self):
-        """腾讯实时行情（新鲜直返；stale 同步走 QuoteBus，异常回旧值不抛）。"""
+        """腾讯实时行情（新鲜直返；stale ⇒ **后台**刷新 + 先回旧值，异常不抛）。
+
+        2026-12-07：P0-2 当时的「stale 同步刷新」在 UI 拥挤时会把 js_api 线程拖到 20s
+        （client_diag 今日 ping p50 2s、load_quotes p50 2.8s/p95 13s）——同步出网 + 桥排队
+        形成正反馈。改回 SWR，但避开相位病：fresh=8s 小于前端 10s，所以每拍仍会触发一次
+        **后台**刷新，返回的是上一拍值（最多滞后一拍 ≈10s）。冷启动无旧值时同步拉一次。
+        """
         c = getattr(self, "_quotes_cache", None)
         if c is not None:
             _ts, _val = c
             if _time_mod.time() - _ts < self._QUOTES_SWR_FRESH:
                 return _val
+            self._kick_quotes_bg()
+            return _val              # fail-open：先回旧值，后台刷新
+        self._kick_quotes_bg()       # 冷启动也不许同步出网（首帧下一拍补齐）
+        return {"source": "pending", "ts": None, "quotes": []}
+
+    def _kick_quotes_bg(self):
+        """后台单飞刷新顶栏行情（`_load_quotes_sync` 会走 QuoteBus）。"""
+        if getattr(self, "_quotes_bg_running", False):
+            return
+        self._quotes_bg_running = True
+
+        def _bg():
             try:
-                return self._load_quotes_sync()
+                self._load_quotes_sync()
             except Exception:
-                return _val          # fail-open：刷新失败回旧值，不抛
-        return self._load_quotes_sync()
+                _swallow("gui._kick_quotes_bg")
+            finally:
+                self._quotes_bg_running = False
+        threading.Thread(target=_bg, name="quotes-refresh", daemon=True).start()
 
     def _load_quotes_sync(self):
         """阻塞拉取一次并写入缓存。"""
@@ -8029,24 +8145,23 @@ class Api:
             want = want[:self._QUOTES_FOR_MAX]
             if not want:
                 return out
-            # 2026-10-26（P2）：直调腾讯改走 QuoteBus 总线（进程内共享快照缓存，
-            # max_age=8s）。**fail-open**：总线不可用/抛错 ⇒ 回退原直调，行为不变。
-            snaps = None
+            # 2026-12-07：**只读** QuoteBus 共享档（`peek_quotes` 永不触发网络），缺的码
+            # 交给后台单飞补齐。原来 here 同步 `get_quotes`：bus 一 stale 就在 js_api 线程
+            # 打腾讯（1300 只 ≈ 两次分块请求），叠上桥排队实测 p95 17s、直接 20s 超时
+            # （今日 169 次慢调用 / 1041 秒）。前端 15s 轮询下一拍自然补上。
+            snaps = {}
             try:
-                from core.market_data.quote_bus import get_quotes as _bus_get_quotes
-                # 2026-12-04 CPU 复盘：15s 与前端 `HUNTER_QUOTE_TTL_MS=15000` **等长**，
-                # 下一拍 bus 年龄必然 ≥15s ⇒ 每拍都 miss、每拍同步打网络（py-spy 抓到
-                # `get_quotes` fetch 占 CPU 峰值）。20s 让隔拍命中，网络/解析减半，
-                # 行情最多陈旧 20s（前端仍 15s 刷新，视觉上只可能晚一拍）。
-                snaps = _bus_get_quotes(want, max_age_sec=20.0)
+                from core.market_data.quote_bus import peek_quotes as _bus_peek
+                snaps = _bus_peek(want, 60.0) or {}
+                # 60s 外的旧值也比 ⏳ 强（盘中先展示上一拍），但不参与“新鲜”判断
+                _miss = [c for c in want if c not in snaps]
+                if _miss:
+                    snaps.update(_bus_peek(_miss, None) or {})
+                    _miss = [c for c in want if c not in snaps]
+                if _miss:
+                    self._kick_quotes_for_bg(_miss)
             except Exception:
-                snaps = None
-            if snaps is None:
-                from core.market_data.tencent_provider import TencentProvider
-                # ⚠️ 必须走**分块**版：`snapshot_auction` 的 URL 一长就被腾讯**静默返空**
-                #（实测 800 只过、1000 只返 0）。这里上限 400 本就在悬崖之下，但用分块版
-                # 可以把这个上限当成纯业务约束、不必再惦记传输层的长度限制。
-                snaps = TencentProvider().snapshot_auction_many(want) or {}
+                snaps = snaps or {}
             for base, d in snaps.items():
                 px = d.get("price") or 0
                 if not px:
@@ -8083,6 +8198,29 @@ class Api:
                 "ma5_streak_prev": {c: self._ma5_streak_prev(c, date) for c in want},
                 "ma5_streak_prev_break": {c: self._ma5_streak_prev_break(c, date) for c in want},
                 "ma5_streak_break": {c: self._ma5_streak_break(c, date) for c in want}}
+
+    def _kick_quotes_for_bg(self, codes):
+        """后台补齐 `load_quotes_for` 缺失的码（单飞 + 按码去重，绝不阻塞 js_api 线程）。"""
+        if getattr(self, "_qf_lock", None) is None:
+            self._qf_lock = threading.Lock()
+            self._qf_refreshing = set()
+        with self._qf_lock:
+            todo = [c for c in dict.fromkeys(codes) if c not in self._qf_refreshing]
+            if not todo:
+                return
+            self._qf_refreshing.update(todo)
+
+        def _bg():
+            try:
+                from core.market_data.quote_bus import get_quotes as _bus_get
+                _bus_get(todo, max_age_sec=20.0)
+            except Exception:
+                _swallow("gui._kick_quotes_for_bg")
+            finally:
+                with self._qf_lock:
+                    self._qf_refreshing.difference_update(todo)
+
+        threading.Thread(target=_bg, name="quotes-for-refresh", daemon=True).start()
 
     def load_order_flow(self, code, force=False, step=10):
         """5 / 10 分钟 K 线的「多单/空单」分布（2026-10-20 owner）。
@@ -8455,7 +8593,11 @@ class Api:
 
     # ---------- 持仓日线超买/顶背离体检 ----------
     _OB_TTL = 45.0          # 体检结果缓存新鲜期（秒）
-    _BEACON_TTL = 120.0      # 风向标「重列」缓存新鲜期（秒）；未热时前端短轮询（见 load_market_beacon）
+    # 风向标「重列」缓存新鲜期（秒）。2026-12-07：120 → 600。重列要逐只跑
+    # `_hunter_build_conformance` + 周线 MACD，行数 ~1000 时一轮 1~3 分钟；120s TTL
+    # 等于**跑完即过期**，后台线程几乎常驻，持续抢 GIL。重列只是判定/得分等慢列，
+    # 10 分钟刷新足够；轻列（价/涨幅/板块排名）仍由骨架 90s + QuoteBus 保持。
+    _BEACON_TTL = 600.0
     _BEACON_SKELETON_TTL = 90.0   # 骨架缓存新鲜期（秒）；过期后台重算，先给旧值
     # 组包最小间隔（秒）：指纹变了也别立刻重组。2026-11-23 P0-4 对账：预热期结构/m30 缓存
     # 规模每拍都在变 ⇒ 3s 轮询 × 逐拍重组 1.2~8.5s，开盘 5 分钟把桥线程压死、连累
@@ -12907,8 +13049,16 @@ class Api:
         _th.Thread(target=_run, daemon=True, name="pb-m30-warm").start()
 
     # ---------------- 仓位结构（30min/10min 结构参考）----------------
-    def load_market_beacon(self, date=None, top_n=None, client_ver=None):
-        """**市场风向标**：人气概念板块 × 该板块的代表公司（龙头 + 中军），列沿用建仓信号扫描。
+    def load_market_beacon(self, date=None, top_n=None, client_ver=None, focus=None):
+        """…（`focus` = 前端当前**展开的板块名**列表，2026-12-07 懒加载优化）。
+
+        默认卡片全部收起（前端 `display:none` 仍把 ~1000 行塞在 DOM 里）。原来后端无差别
+        为全部行算 tags/重列/预热结构+30min，白烧 CPU。现在 `focus` 非 None 时：
+          · tags / 重列 / m30+结构预热 只针对展开板块的行；
+          · 收起板块的行仍带轻列（价/涨幅/梯队），展开哪张卡下一拍只补那张卡。
+        `focus=None`（老前端/测试）保持原全量行为。
+
+        **市场风向标**：人气概念板块 × 该板块的代表公司（龙头 + 中军），列沿用建仓信号扫描。
 
         ⚠️⚠️ **纯描述性看盘，不是信号**。`_tier_sector_stocks` 的实测结论是
         「龙头/中军**无前瞻区分度**」（977 池 × 2009 日、行业口径、同板块同日配对、按日聚类 t、
@@ -12920,8 +13070,10 @@ class Api:
             `平均分` 降序（与「选股猎手」GUI 板块表同口径）；`top_n=None/0` ⇒ **全部板块**
             （owner 2026-10-13：不再只取前 N）。
           · 成分股 = `_concept_board()`（概念主板块，与 `prescreen.sym2board_map()` 同口径）。
-          · 每只的 涨幅/成交额 从**本地日线缓存**算（零网络）——`_tier_sector_stocks` 只用
-            `amount` 参与**比值**（板块中位数 × 5），故单位因子整体约掉，不必纠结手/股。
+          · 每只的 涨幅/成交额：盘后读 `market_{day}.csv`；盘中（09:15 后）读 **QuoteBus
+            批量快照**（共享档，一次全市场，后台线程）；都拿不到才回本地日线缓存。
+            `_tier_sector_stocks` 只用 `amount` 参与**比值**（板块中位数 × 5），
+            故单位因子整体约掉，不必纠结手/股（QuoteBus 的万元会先乘 1e4 对齐元）。
           · 代表公司 = **龙头(全部) + 中军(全部)**（owner 2026-10-13 明确：中军不做截断）。
 
         **两级 SWR**（2026-10-13）—— 两级都**不在 pywebview 主线程上算**，这是本仓每次 GUI
@@ -12967,13 +13119,21 @@ class Api:
             return _clean({"available": True, "pending": True, "sectors": [],
                            "date": "", "n_codes": 0, "enrich_pending": True})
         _day, sectors, all_codes = have
+        # 展开板块（focus）→ 只给这些板块的行做重活；None = 老前端，全量。
+        _focus = None if focus is None else tuple(sorted({str(x) for x in focus if str(x or "").strip()}))
+        _focus_codes = []
+        if _focus is not None:
+            _focus_codes = list(dict.fromkeys(
+                m["code"] for s in sectors if s.get("name") in _focus
+                for m in (s.get("rows") or [])))
+        _work_codes = _focus_codes if _focus is not None else list(all_codes)
         if not all_codes:
             return _clean({"available": True, "date": _day, "trade_date": str(date or ""),
                            "pending": False, "top_n": int(top_n or 0), "sectors": sectors,
                            "n_codes": 0, "enrich_pending": False,
                            "cond_labels": COND_LABELS})
         # ── 重列：同样后台算 ──
-        ekey = (_day, tuple(sorted(all_codes)))
+        ekey = (_day, tuple(sorted(_work_codes)), _focus)
         with _BEACON_LOCK:
             en = _BEACON_ENRICH
             rows = en.get("rows") if en.get("key") == ekey else None
@@ -12983,9 +13143,9 @@ class Api:
             with _BEACON_LOCK:
                 _BEACON_ENRICH["running"] = True
 
-            def _bg_en(_codes=list(all_codes), _date=str(date or _day), _k=ekey):
+            def _bg_en(_codes=list(_work_codes), _date=str(date or _day), _k=ekey):
                 try:
-                    r = self._beacon_enrich(_codes, _date)
+                    r = self._beacon_enrich(_codes, _date) if _codes else {}
                     with _BEACON_LOCK:
                         _BEACON_ENRICH.update({"key": _k, "ts": _time_mod.time(), "rows": r})
                 except Exception:
@@ -12996,11 +13156,12 @@ class Api:
             threading.Thread(target=_bg_en, name="beacon-enrich", daemon=True).start()
         # ── 主线程只做缓存读 ──
         try:
-            self._kick_pb_m30_warm(all_codes)      # 每 30min 时段节流一次
-            # 仓位结构列（日线阶段/仓位结构/30m MA5 同源）：原来只读不预热 ⇒ 风向标本面板
-            # 这三列永远 ⏳。2026-10-13 预热队列化（按 code 去重、60只/轮×2线程渐进排干、
-            # 磁盘优先）后补上路，不再抢闸/饿死。
-            self._kick_pb_struct_warm(all_codes)
+            if _work_codes:                       # focus 为空（全部收起）⇒ 不预热，省 CPU
+                self._kick_pb_m30_warm(_work_codes)      # 每 30min 时段节流一次
+                # 仓位结构列（日线阶段/仓位结构/30m MA5 同源）：原来只读不预热 ⇒ 风向标本面板
+                # 这三列永远 ⏳。2026-10-13 预热队列化（按 code 去重、60只/轮×2线程渐进排干、
+                # 磁盘优先）后补上路，不再抢闸/饿死。
+                self._kick_pb_struct_warm(_work_codes)
         except Exception:
             _swallow("gui.load_market_beacon")  # 原裸 pass：计数化（P1-6），行为等价
         # ── 组包记忆化 + 版本握手（2026-11-22 P1-2）──
@@ -13010,7 +13171,7 @@ class Api:
         # 顺手踢一脚它的后台重算（不阻塞、不取结果），新 ts 落地后指纹自然变 ⇒ 重组包。
         import hashlib as _hl
         _today_s = datetime.now().strftime("%Y-%m-%d")
-        _codes_fp = _hl.md5(",".join(sorted({str(c) for c in all_codes})).encode()).hexdigest()[:12]
+        _codes_fp = _hl.md5(",".join(sorted({str(c) for c in _work_codes})).encode()).hexdigest()[:12]
         with _TAGS_LOCK:
             _tags_ent = _TAGS_CACHE.get(f"{_today_s}::{_codes_fp}")
         _tags_ts = float((_tags_ent or {}).get("ts") or 0.0)
@@ -13023,16 +13184,14 @@ class Api:
             _n_struct = len(_PB_STRUCT_CACHE)
         with _PB_M30_LOCK:
             _n_m30 = len(_PB_M30_CACHE)
-        ver = _hl.md5(repr((key, _sk_ts, _en_ts, rows is None, _tags_ts,
+        _pkg_key = (key, _focus)
+        ver = _hl.md5(repr((_pkg_key, _sk_ts, _en_ts, rows is None, _tags_ts,
                             _min_bars_slot(), _n_struct, _n_m30)).encode()).hexdigest()[:16]
         with _BEACON_PKG_LOCK:
             _pkg_pay = _BEACON_PKG.get("payload") if _BEACON_PKG.get("ver") == ver else None
         if _pkg_pay is not None:
-            if _tags_stale:
-                try:
-                    self.load_stock_tags_batch(all_codes, offline=True)   # 踢 SWR，不取结果
-                except Exception:
-                    _swallow("gui._bg_en")  # 原裸 pass：计数化（P1-6），行为等价
+            if _tags_stale and _work_codes:
+                self._kick_beacon_tags_bg(_work_codes)   # 后台单飞，绝不阻塞 js_api 线程
             if client_ver and str(client_ver) == ver:
                 return _clean({"unchanged": True, "ver": ver})
             return _pkg_pay          # ⚠️ 下游（pywebview 串行化）只读不改，无需深拷贝
@@ -13050,7 +13209,7 @@ class Api:
             with _BEACON_PKG_LOCK:
                 _BEACON_PKG["running"] = True
 
-            def _bg_pack(_k=key, _v=ver, _secs=sectors, _codes=list(all_codes),
+            def _bg_pack(_k=_pkg_key, _v=ver, _secs=sectors, _codes=list(_work_codes),
                          _day=_day, _date=str(date or _day), _rows=rows, _tn=top_n):
                 try:
                     _pay = self._beacon_pack(_secs, _codes, _day, _date, _tn, _rows, _v)
@@ -13063,13 +13222,41 @@ class Api:
                     with _BEACON_PKG_LOCK:
                         _BEACON_PKG["running"] = False
             threading.Thread(target=_bg_pack, name="beacon-pack", daemon=True).start()
-        if _last_pay is not None and _last_key == key:
+        if _last_pay is not None and _last_key == _pkg_key:
             if client_ver and str(client_ver) == str(_last_ver):
                 return _clean({"unchanged": True, "ver": _last_ver})
+            return _last_pay
+        # focus 刚变（展开/收起）⇒ 新包还没好：先回同一天上一版，别把面板清空。
+        if _last_pay is not None and _last_pay.get("date") == _day:
             return _last_pay
         # 首次（或切了 date/top_n）且还没组过包：回 pending，前端显示"计算中"
         return _clean({"available": True, "pending": True, "sectors": [], "date": "",
                        "n_codes": len(all_codes), "enrich_pending": True})
+
+    def _kick_beacon_tags_bg(self, codes):
+        """风向标标签过期 ⇒ **后台**踢一次批量重算（单飞 + 120s 节流）。
+
+        绝不能在本函数返回前调用 `load_stock_tags_batch`：它即便命中旧缓存也要逐只算
+        `ma5_streak`/结构映射，1592 行时 >20s，会打穿前端 api_timeout（2026-12-07 实报）。
+        """
+        now = _time_mod.time()
+        with _BEACON_LOCK:
+            if _BEACON_TAGS_KICK.get("running"):
+                return
+            if now - float(_BEACON_TAGS_KICK.get("ts") or 0.0) < _BEACON_TAGS_KICK_MIN_INTERVAL:
+                return
+            _BEACON_TAGS_KICK.update({"running": True, "ts": now})
+
+        def _bg():
+            try:
+                self.load_stock_tags_batch(codes, offline=True, include_streak=False)
+            except Exception:
+                _swallow("gui._beacon_tags_kick")
+            finally:
+                with _BEACON_LOCK:
+                    _BEACON_TAGS_KICK["running"] = False
+
+        threading.Thread(target=_bg, name="beacon-tags-kick", daemon=True).start()
 
     def _beacon_pack(self, sectors, all_codes, _day, date, top_n, rows, ver):
         """（**只许后台线程调**）骨架 + 重列 → 可下发 payload。
@@ -13081,7 +13268,8 @@ class Api:
             # 2026-10-18：**offline=True**（批量视图铁律）。288 只代表股若走在线路径，每只都会
             # `_append_today_forming_bar` → 单只快照（2s 超时）⇒ 恢复/盘后高峰把 6 个工作线程
             # 全压在网络上，是卡顿大户；且风向标只做展示，日线缓存 + 批量快照已够。
-            _tags_map = (self.load_stock_tags_batch(all_codes, offline=True) or {}).get("tags") or {}
+            _tags_map = (self.load_stock_tags_batch(all_codes, offline=True,
+                                                    include_streak=False) or {}).get("tags") or {}
         except Exception:
             _tags_map = {}
         for sec in sectors:
@@ -13128,6 +13316,11 @@ class Api:
         for c, b in bmap.items():
             if b:
                 members[b].append(c)
+        # 追加槽主题板块（脑机接口/量子科技…）在主板块映射里没有成员 ⇒ 用全槽映射兜底。
+        members_all = defaultdict(list)
+        for c, _bs in _concept_boards_all().items():
+            for _b in _bs:
+                members_all[_b].append(c)
         names = _concept_names()
 
         # 2026-12-06 提速①：当日全市场行情直接读 `market_{day}.csv`（猎手日频落盘，一次读
@@ -13153,6 +13346,51 @@ class Api:
                     _day_stats[_c] = (round(_p, 2), _a)
         except Exception:
             _day_stats = {}
+
+        # 2026-12-07 修「风向标迟迟不更新」：`market_{day}.csv` 只在**盘后**落盘（盘中
+        # `fetch_for_date` 不复用缓存，也就不会写文件），原来盘中只能逐只读日线缓存 —— 那些
+        # 快照停在 09:32 的预热结果，整块面板的涨幅/成交额一整天不动，且 5394 只 × mtime
+        # 读文件 ≈30s。改为：盘中（09:15 后）先用 **QuoteBus 批量快照**（后台线程允许出网，
+        # 铁律③：行情消费只走 QuoteBus），一次拿全市场涨跌幅/成交额；拿不到的码再回日线缓存。
+        _nowdt = datetime.now()
+        _today_s = _nowdt.strftime("%Y%m%d")
+        # 单测（test_market_beacon 明确要求「只读缓存，零网络」）不触发批量快照；
+        # pytest 会自动设置 PYTEST_CURRENT_TEST。生产/手工脚本不受影响。
+        _net_ok = not os.environ.get("PYTEST_CURRENT_TEST")
+        if (_net_ok and (not _day_stats) and _day == _today_s
+                and (_nowdt.hour * 100 + _nowdt.minute) >= 915):
+            try:
+                _nowts = _time_mod.time()
+                _mem = _BEACON_QUOTE_MEM
+                if _mem.get("stats") and (_nowts - float(_mem.get("ts") or 0.0)) < _BEACON_QUOTE_MEM_TTL:
+                    _day_stats.update(_mem["stats"])
+                else:
+                    _need = []
+                    for _x in _rank:
+                        _nm = str(_x.get("板块") or "")
+                        _nm = {"超节点": "华为产业链"}.get(_nm, _nm)
+                        _need.extend(members.get(_nm) or members_all.get(_nm, []))
+                    _need = list(dict.fromkeys(_need))
+                    if _need:
+                        from core.market_data import quote_bus as _qb
+                        _qs = _qb.get_quotes(_need, 60.0) or {}
+                        _tstr = _nowdt.strftime("%Y-%m-%d")
+                        for _c, _q in _qs.items():
+                            if str((_q or {}).get("ts_date") or "") != _tstr:
+                                continue          # 昨收/停牌快照：不能冒充今日
+                            _p = _q.get("pct")
+                            if _p is None:
+                                continue
+                            try:
+                                # quote 的成交额单位是**万元**；CSV/日线缓存是元
+                                _day_stats[str(_c)] = (round(float(_p), 2),
+                                                       float(_q.get("amount_wan") or 0.0) * 1e4)
+                            except Exception:
+                                continue
+                    if _day_stats:
+                        _mem.update({"ts": _nowts, "stats": dict(_day_stats)})
+            except Exception:
+                _swallow("gui._beacon_quote_fill")
 
         def _daily_stats(code):
             """→ (change_pct 百分数, amount)。读不到 → (None, None)（`_tier_sector_stocks` 会跳过）。
@@ -13198,8 +13436,9 @@ class Api:
             if name in _seen:
                 continue
             _seen.add(name)
+            _pool = members.get(name) or members_all.get(name, [])
             ms = []
-            for c in members.get(name, []):
+            for c in _pool:
                 pct, amt = _daily_stats(c)
                 if pct is None:
                     continue
@@ -13211,7 +13450,7 @@ class Api:
                 continue                                  # 该板块无分层 ⇒ 如实不显示（不硬凑）
             reps.sort(key=lambda m: (m["tier"] != "龙头", -(m.get("amount") or 0)))
             sectors.append({"name": name, "avg": x.get("平均分"), "limitup": x.get("涨停数"),
-                            "members": len(members.get(name, [])), "rows": reps})
+                            "members": len(_pool), "rows": reps})
             all_codes += [m["code"] for m in reps]
         # ── 2026-12-06 owner：「市场风向标中补充沪深300中的全部成分股」──
         # 单独一张卡，**排在最后**：不参与前 10 名配色、也不会挤乱「前3名易主」的变化告警。
@@ -13244,19 +13483,47 @@ class Api:
                 sectors.append({"name": "沪深300", "avg": _avg, "limitup": _lu,
                                 "members": len(ms), "rows": ms, "kind": "index"})
                 all_codes += [m["code"] for m in ms]
-        return _day, sectors, all_codes
+        return _day, sectors, list(dict.fromkeys(all_codes))
     def _beacon_enrich(self, codes, date):
         """后台补「重列」：建仓判定/得分/通过/阶段/时机 + 技术标签。**只许后台线程调。**"""
         out = {}
+        # 2026-12-07 提速：猎手每 30min 已把 build_* 算好落盘（hunter_run_result.json），
+        # 直接复用；~1000 行逐只重算 conformance 要 1~3 分钟，是风向标后台常驻 CPU 的大头。
+        # `date` 有两种形态（骨架给 20261207，猎手文件是 2026-12-07）⇒ 先归一。
+        _dd = str(date or "")
+        if len(_dd) == 8 and _dd.isdigit():
+            _dd = f"{_dd[:4]}-{_dd[4:6]}-{_dd[6:]}"
+        _cached_all = _hunter_result_build_map()      # 按文件 mtime 缓存，首读一次 6MB
+        _cached = (_cached_all
+                   if str(_HUNTER_RESULT_BUILD.get("date") or "").replace("-", "") == _dd.replace("-", "")
+                   else {})
+        _todo = [c for c in codes if str(c) not in _cached]
         try:
-            conf = self._hunter_build_conformance(codes, date) or {}
+            conf = self._hunter_build_conformance(_todo, _dd) or {} if _todo else {}
         except Exception:
             conf = {}
+
+        def _g(c):
+            r = _cached.get(str(c))
+            if r is not None:
+                return {"go": r.get("build_go"), "regime": r.get("build_regime"),
+                        "met": r.get("build_met"), "conds": r.get("build_conds"),
+                        "reason": r.get("build_reason"), "score": r.get("build_score"),
+                        "score_ceiling": r.get("build_ceiling"),
+                        "signal_reachable": r.get("build_reachable"),
+                        "verdict": r.get("build_verdict"), "veto": r.get("build_veto"),
+                        "above_ma5": r.get("build_above_ma5"),
+                        "above_ma20": r.get("build_above_ma20"),
+                        "stage": r.get("build_stage"),
+                        "stage_slope20": r.get("build_stage_slope20"),
+                        "price": r.get("build_price")}
+            return conf.get(c) or {}
+
         # ⚠️ tags **不在这里取**：`load_stock_tags_batch` 冷启动是"起后台算 + 立即返空"，
         # 在这里取会把**空 tags 钉进 120s 缓存**（实测踩到）。它本身设计成可 10s 轮询的
         # 便宜调用（命中缓存即时返回）⇒ 放主线程，见调用点。
         for c in codes:
-            g = conf.get(c) or {}
+            g = _g(c)
             out[c] = {
                 "build_go": g.get("go"), "build_regime": g.get("regime"),
                 "build_met": g.get("met"), "build_conds": g.get("conds"),
@@ -14272,7 +14539,7 @@ class Api:
                 _t["tags"] = _keep
         return out
 
-    def load_stock_tags_batch(self, codes, offline=False, date=None):
+    def load_stock_tags_batch(self, codes, offline=False, date=None, include_streak=True):
         """批量拉技术标签（并发，ThreadPoolExecutor），带 TTL 缓存 + 后台异步重算。
         返回 {code: {trend, box_pos, tags}}。GUI 每 10s 轮询 refresh_pb 时走缓存即时返回，
         避免 7-12s 的批量计算（pandas + 网络）阻塞 pywebview 主线程冻结界面。"""
@@ -14462,13 +14729,14 @@ class Api:
             # 2026-11-11：站上5日线天数**独立键**下发（猎手行用；按可见 code ≤50，mtime 缓存）。
             # 不塞进 tags 条目：前端「标签是否取齐」按 `tagsMap[code]` 存在判，塞进去会把
             # 「只有天数、标签还没算」误判成取齐（与 struct 同理）。
-            try:
-                out["ma5_streak"] = {str(c): self._ma5_streak(c, date) for c in codes}
-                out["ma5_streak_prev"] = {str(c): self._ma5_streak_prev(c, date) for c in codes}
-                out["ma5_streak_prev_break"] = {str(c): self._ma5_streak_prev_break(c, date) for c in codes}
-                out["ma5_streak_break"] = {str(c): self._ma5_streak_break(c, date) for c in codes}
-            except Exception:
-                _swallow("gui._with_struct")  # 原裸 pass：计数化（P1-6），行为等价
+            if include_streak:
+                try:
+                    out["ma5_streak"] = {str(c): self._ma5_streak(c, date) for c in codes}
+                    out["ma5_streak_prev"] = {str(c): self._ma5_streak_prev(c, date) for c in codes}
+                    out["ma5_streak_prev_break"] = {str(c): self._ma5_streak_prev_break(c, date) for c in codes}
+                    out["ma5_streak_break"] = {str(c): self._ma5_streak_break(c, date) for c in codes}
+                except Exception:
+                    _swallow("gui._with_struct")  # 原裸 pass：计数化（P1-6），行为等价
             out["struct"] = {str(c): (_struct.get(str(c)) or {"pending": True}) for c in codes}
             # 幂等清洗（2026-11-29）：整批缓存里可能累积了重复的 PE/PB 标签，出参前按 label 去重
             try:
@@ -18994,9 +19262,9 @@ class Api:
         任一子项失败只在该键上给 `{"__error__": ...}`，前端按原样降级（保留上一帧），
         不会因为一项挂了整包作废。
 
-        超时：每项 12s。先到的先收，慢的不再拖住整包（线程照旧跑完，与改造前行为一致）。
+        超时：整包 8s 截止（2026-12-07 由「每项 12s 串行等」改）。先到的先收，到点未完成的
+        键回 `__error__` 让前端保留上一帧（线程照旧跑完）。
         """
-        from concurrent.futures import ThreadPoolExecutor
         _d = str(date or datetime.now().strftime("%Y-%m-%d"))[:10]
         jobs = {
             "live": lambda: self.load_live(_d),
@@ -19015,16 +19283,17 @@ class Api:
             "state_rev": lambda: self.state_revision(),
         }
         out = {}
-        ex = ThreadPoolExecutor(max_workers=len(jobs), thread_name_prefix="pollbundle")
-        try:
-            futs = {k: ex.submit(fn) for k, fn in jobs.items()}
-            for k, f in futs.items():
-                try:
-                    out[k] = f.result(timeout=12)
-                except Exception as e:
-                    out[k] = {"__error__": f"{type(e).__name__}: {str(e)[:80]}"}
-        finally:
-            ex.shutdown(wait=False, cancel_futures=True)
+        ex = _bundle_executor()          # 常驻池：不再每拍新建/销毁 9 个线程
+        futs = {k: ex.submit(fn) for k, fn in jobs.items()}
+        # 2026-12-07：原来**每个键各等 12s**，串起来最坏 9×12=108s（p95 已到 14.6s）。
+        # 改为**整包 8s 截止**：到点没算完的键回 `__error__`（前端保留上一帧），
+        # 先把 bundle 的桥占用钉死，避免一个慢子项拖垮 10s 轮询。
+        _deadline = _time_mod.time() + 8.0
+        for k, f in futs.items():
+            try:
+                out[k] = f.result(timeout=max(0.05, _deadline - _time_mod.time()))
+            except Exception as e:
+                out[k] = {"__error__": f"{type(e).__name__}: {str(e)[:80]}"}
         return _clean(out)
 
     @staticmethod

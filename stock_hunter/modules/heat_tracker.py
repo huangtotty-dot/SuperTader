@@ -304,6 +304,13 @@ def compute_heat_scores(
             "涨幅>3%占比%": round(strong_up_ratio * 100, 1),
             "成交额放大倍数": round(amount_amplify, 2),
             "成交额总额(亿)": round(amount_total / 1e8, 2),
+            # 2026-12-07：summary 本身**没有**「股票数量」列（load_concept_summary 只出
+            # 细分数量/最强细分/前三强），而 `_save_sector_history` 匹配不到就写 0 ⇒
+            # 盘中 15min 回填路径写出的 daily_summary 全板块股票数=0、星轨 tooltip 的
+            # n 恒 0。成员数本函数已经算过（去重后 total），直接带出去。
+            "股票数量": total,
+            "股票数": total,
+            "前排率%": round(front_ratio * 100, 1),
         })
 
     heat_df = pd.DataFrame(heat_rows)
@@ -453,6 +460,20 @@ def _save_sector_history(date_str: str, summary_df: pd.DataFrame, heat_rows: lis
             "成交额放大倍数": hr.get("成交额放大倍数", 1.0),
             "上涨家数占比%": hr.get("上涨家数占比%", 0),
         }
+        # 2026-12-07：summary 里的这几列此前没落档 ⇒ 盘中 15min 回填路径写出的行缺
+        # 「细分数量/最强细分/前三强/股票数」，星轨 tooltip 与卡片读的就是它们。
+        for _k in ("细分数量", "最强细分", "最强细分得分", "前三强"):
+            if not match.empty and _k in match.columns:
+                _v = match.iloc[0][_k]
+                try:
+                    if pd.isna(_v):
+                        continue
+                    entry[_k] = (int(_v) if _k in ("细分数量", "最强细分得分")
+                                 else str(_v))
+                except Exception:
+                    continue   # 脏值宁可缺列，不能让 daily_summary 写盘抛错
+        if "股票数" in hr:
+            entry["股票数"] = int(hr.get("股票数") or 0)
         if _sub_details.get(sector_name):
             entry["细分明细"] = _sub_details[sector_name]
         sectors.append(entry)

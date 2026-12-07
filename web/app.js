@@ -856,10 +856,17 @@ const BEACON_Q_TTL_MS = 15000;
 function _beaconReady(d) {
   if (!d || d.available === false) return true;
   if (d.pending || d.enrich_pending) return false;
-  const rows = (d.sectors || []).reduce((a, s) => a.concat(s.rows || []), []);
-  return rows.length > 0 && rows.every(r => (r.tags || []).length > 0
+  // 2026-12-07 懒加载：只有**展开的卡片**需要重列/标签/结构；全部收起时直接算"齐"。
+  const secs = d.sectors || [];
+  const rows = secs.filter(s => _beaconOpen.has(s.name))
+                   .reduce((a, s) => a.concat(s.rows || []), []);
+  if (!rows.length) return true;
+  // 展开后也只要求 ≥90% 行就绪（~1000 行时后台预热不可能瞬间追齐）。
+  const n = rows.length;
+  const ok = r => (r.tags || []).length > 0
     && r.m30_verdict && r.m30_verdict.level && r.m30_verdict.level !== "pending"
-    && r.structure && !r.structure.pending);
+    && r.structure && !r.structure.pending;
+  return rows.filter(ok).length >= Math.ceil(n * 0.9);
 }
 
 /* 自带调度：本面板**不依赖任何轮询去驱动**（原来长在 #liveBody 里，被 10s 重渲染拖着走）。
@@ -907,7 +914,10 @@ async function loadMarketBeacon(force, dateOverride) {
     // 传全局选中日 ⇒ 与「选股猎手」同一天（后端取 ≤date 的最近一日）
     // 2026-11-22 P1-2：版本握手 —— 回传上次的 ver，后端组包指纹没变 ⇒ 只回
     // {unchanged:true, ver}（几百字节 vs 全量 200-400KB），前端跳过重建渲染、保留本地数据。
-    const d = await apiCall("load_market_beacon", _curDate, null, window._beaconVer || null);
+    // 2026-12-07 懒加载：把**当前展开的卡片名**传给后端，只给这些行算 tags/重列/预热。
+    // 默认全部收起 ⇒ focus=[] ⇒ 后端零重活；展开哪张卡下一拍只补那张卡。
+    const d = await apiCall("load_market_beacon", _curDate, null,
+                            window._beaconVer || null, Array.from(_beaconOpen));
     if (d && d.unchanged && d.ver && _beacon.data) {
       window._beaconVer = d.ver;
       _beacon.ts = Date.now();            // 数据没变：续一拍 TTL，不重渲染
@@ -1087,6 +1097,9 @@ function renderMarketBeacon(d) {
   }
   const secs = d.sectors || [];
   if (!secs.length) { el.innerHTML = '<div class="empty">当日无「有分层」的人气板块</div>'; return; }
+  // 2026-12-07：收起卡的行**不再生成 HTML**（~1000 行 × 17 列，主线程拼串/排版都要几十 ms），
+  // 展开时用这份 payload 按需填 tbody。quotes 也只对已展开的表取（见 loadBeaconQuotes）。
+  window._beaconPayload = d;
   const total = secs.reduce((a, s) => a + (s.rows || []).length, 0);
   const head = `<thead><tr>
     <th>股票</th><th class="num" title="总市值（亿元，腾讯实时快照，与「价」同一轮 10s 刷新；悬停看流通市值）。取不到显示 ⏳">市值<br><span style="font-size:9px;opacity:.6">亿</span></th>
@@ -1149,7 +1162,9 @@ function renderMarketBeacon(d) {
         </div>
       </div>
       <div id="beaconSec_${i}" class="beacon-detail" style="display:${_open ? "" : "none"}">
-        <div style="overflow-x:auto"><table class="h-table">${head}<tbody>${sec.rows.map(s => beaconRowHtml(s, d.cond_labels)).join("")}</tbody></table></div>
+        <div style="overflow-x:auto"><table class="h-table">${head}<tbody>${
+          _open ? sec.rows.map(s => beaconRowHtml(s, d.cond_labels)).join("") : ""
+        }</tbody></table></div>
       </div>
     </div>`;
   }).join("") + `</div>`;
@@ -1170,6 +1185,35 @@ function beaconToggle(i, force) {
   // 展开状态按**板块名**记（排名变化后不会串到别的板块）
   const name = card ? card.getAttribute("data-name") : null;
   if (name) { if (show) _beaconOpen.add(name); else _beaconOpen.delete(name); }
+  if (show) _beaconFillRows(name);
+  _scheduleBeaconFocusReload();
+}
+
+/* 收起卡的行是懒渲染的（见 renderMarketBeacon）：展开时按 payload 补 tbody。 */
+function _beaconFillRows(name) {
+  const p = window._beaconPayload;
+  if (!p || !name) return;
+  const sec = (p.sectors || []).find(s => s.name === name);
+  if (!sec) return;
+  const card = Array.from(document.querySelectorAll("#beaconBody .beacon-tile"))
+    .find(x => (x.getAttribute("data-name") || "") === name);
+  if (!card) return;
+  const tb = card.querySelector(".beacon-detail tbody");
+  if (tb && !tb.children.length) {
+    tb.innerHTML = (sec.rows || []).map(s => beaconRowHtml(s, p.cond_labels)).join("");
+    try { loadBeaconQuotes(true); } catch (e) { /* 静默 */ }
+  }
+}
+
+/* 2026-12-07：展开/收起改变了后端「重活范围」(focus) ⇒ 防抖后强制拉一拍。
+   beaconToggleAll 会连续调 N 次 beaconToggle，必须合并成一次请求。 */
+let _beaconFocusTimer = null;
+function _scheduleBeaconFocusReload() {
+  if (_beaconFocusTimer) clearTimeout(_beaconFocusTimer);
+  _beaconFocusTimer = setTimeout(() => {
+    _beaconFocusTimer = null;
+    try { loadMarketBeacon(true); } catch (e) { /* 静默 */ }
+  }, 250);
 }
 
 /* 直达沪深300 指数卡：滚动到卡片并展开（卡排在最后，不点很难发现） */
@@ -1196,7 +1240,10 @@ async function loadBeaconQuotes(force) {
   if (!_tabActive("tab-signals")) return;     // 看不见就不出网（⚠️ 风向标在 tab-signals 里；
                                               // 原来写成 "tab-live"——**根本不存在这个页面 id**，
                                               // 恒 false ⇒ 价/涨幅列永远 ⏳，2026-10-13 修）
-  const tds = document.querySelectorAll("#beaconBody td.h-price[data-hcode]");
+  // 2026-12-07：只给**展开的卡片**取实时价；收起卡的行在 DOM 里但 display:none，
+  // 原来一次把 ~1000 行全丢给 load_quotes_for（还要算 4 组 ma5），纯属白打。
+  const tds = document.querySelectorAll(
+    "#beaconBody .beacon-detail:not([style*='display: none']) td.h-price[data-hcode]");
   if (!tds.length) return;
   const codes = Array.from(tds).map(td => td.getAttribute("data-hcode"));
   _beaconQ.inflight = true;
@@ -1382,6 +1429,8 @@ async function loadIndexLeaders(force) {
 
 async function _loadIdxLeaderQuotes(force) {
   if (_idxQ.inflight) return;
+  // 2026-12-07：指数方格在 tab-signals；人不在本页时不必每次拉 300 只快照。
+  if (!_tabActive("tab-signals")) return;
   const now = Date.now();
   if (!force && now - _idxQ.last < IDX_Q_TTL_MS) { _renderIndexLeaderGrid(); return; }
   const d = _idxLeaders.data;
@@ -12731,6 +12780,11 @@ function hunterPage(category, dir) {
 // 展开板块：批量拉个股通道标注 + 算板块阶段
 // 展开状态/标签缓存模块级保存——分页重渲染后自动恢复展开，避免跳页收起
 const hunterOpenSectors = new Set();
+/* 2026-12-07 owner：「板块个股数量大时上下翻滚特别慢」。根因：**每个板块的明细行
+   （全池 ~6000 行 × 18 列）在渲染时就全塞进了 DOM**，收起只是 CSS `display:none` 隐藏，
+   滚动/命中测试/样式重算仍要背着这棵树。现在收起的板块只登记「行构建闭包」，不生成行；
+   展开那一刻才调它填 tbody（`toggleSectorExpand`）。每次渲染覆盖登记，数据始终是最新一帧。 */
+const HUNTER_ROW_BUILDERS = new Map();
 const hunterTagsCache = {};
 /* 2026-11-11：选股猎手「站上5日线天数」独立缓存（随标签批一起回来，但**不塞进 tags**，
    否则「标签取齐」判据会被只有天数的条目骗过）。 */
@@ -13146,6 +13200,14 @@ async function toggleSectorExpand(head, category) {
   if (opening) hunterOpenSectors.add(category); else hunterOpenSectors.delete(category);
   if (!opening) return;
   const tbody = wrap.querySelector("tbody.h-sector-group");
+  // 懒填行（2026-12-07）：收起状态下没生成明细行，展开这一刻才构建并插入。
+  // 先填再 await 标签 —— applySectorTags / _renderedCodesFor 都按 DOM 里的行取码。
+  if (tbody && !tbody.querySelector(".h-expand-row")) {
+    const _build = HUNTER_ROW_BUILDERS.get(category);
+    if (_build) {
+      try { tbody.innerHTML = _build(); } catch (e) { /* 单板块失败不阻断标签/行情 */ }
+    }
+  }
   // 实时价/涨幅：**先发**，与标签**并行**跑（2026-10-12）。⚠️ 上一版误把它放在 `await` 之后 ⇒
   // 白等标签 4~7 秒才发请求，等于没优化。必须在这行 await **之前**。
   loadHunterQuotes();
@@ -14104,6 +14166,31 @@ DIM_RULES.forEach(r => { DIM_NAME[r[0]] = r[1]; });
 const BOX_OSC_TTL_MS = 300000;
 let _boxOscCache = { day: null, ts: 0, inflight: false };
 let _boxOscOnlyA = false;
+
+/* 2026-12-07 owner：「箱体震荡个股默认闭合」。整张卡默认收起，只留标题行（日期/扫描/A级按钮
+   仍在标题行，收起也能操作）；用户手动展开后按 localStorage 记住，刷新/轮询重绘不覆盖。
+   注意：**只折叠显示、不停取数**——收起时下方扫描与近 3 年分布照常加载（展开即见）。 */
+const BOX_OSC_COLLAPSE_LS_KEY = "boxOscCardCollapsed";
+let _boxOscCardCollapsed = true;
+try {
+  const _v = localStorage.getItem(BOX_OSC_COLLAPSE_LS_KEY);
+  if (_v !== null) _boxOscCardCollapsed = _v === "1";
+} catch (e) { /* 隐私模式：按默认闭合 */ }
+function _boxOscApplyCollapsed() {
+  const wrap = document.getElementById("hunterBoxOscWrap");
+  const btn = document.getElementById("hunterBoxOscToggle");
+  if (wrap) wrap.style.display = _boxOscCardCollapsed ? "none" : "";
+  if (btn) btn.textContent = _boxOscCardCollapsed ? "▸" : "▾";
+}
+function toggleBoxOscCard() {
+  _boxOscCardCollapsed = !_boxOscCardCollapsed;
+  try { localStorage.setItem(BOX_OSC_COLLAPSE_LS_KEY, _boxOscCardCollapsed ? "1" : "0"); } catch (e) { /* 忽略 */ }
+  _boxOscApplyCollapsed();
+  // 收起时容器 display:none ⇒ 里面的 ECharts 若在隐藏状态初始化会得到 0 宽；展开后重画一帧。
+  if (!_boxOscCardCollapsed && _boxOscHist.data) {
+    setTimeout(() => { try { renderBoxOscHist(_boxOscHist.data); } catch (e) { /* 忽略 */ } }, 0);
+  }
+}
 function toggleBoxOscOnlyA() {
   _boxOscOnlyA = !_boxOscOnlyA;
   const b = document.getElementById("hunterBoxOscABtn");
@@ -14114,7 +14201,8 @@ function toggleBoxOscOnlyA() {
 function hunterBoxOscCard(dateStr) {
   return `
     <div class="card" style="margin-bottom:10px;padding:10px 14px">
-      <div class="card-title">📦 箱体震荡个股（跨度 ≥90 天｜振幅 5~20%｜近 60 日磨盘 ≥55 天｜斜率 ≤0.2%/日｜现价在箱体中部 12%~88%）
+      <div class="card-title"><button class="mini-btn" id="hunterBoxOscToggle" style="margin-right:6px"
+          onclick="toggleBoxOscCard()" title="展开/收起箱体震荡个股（默认闭合）">▸</button>📦 箱体震荡个股（跨度 ≥90 天｜振幅 5~20%｜近 60 日磨盘 ≥55 天｜斜率 ≤0.2%/日｜现价在箱体中部 12%~88%）
         <input type="date" id="hunterBoxOscDate" value="${esc(dateStr || todayStr())}"
           style="margin-left:8px;background:transparent;color:inherit;border:1px solid var(--border-soft);border-radius:4px;padding:1px 4px;font-size:12px"
           title="选任意交易日查看当日箱体震荡个股（按日缓存）">
@@ -14124,6 +14212,7 @@ function hunterBoxOscCard(dateStr) {
           onclick="toggleBoxOscOnlyA()" title="只看 A 级（酝酿评分 ≥90：磨盘满 60 天 + 跨度 90~119 天优先 + 振幅 10~15%）">🅰 只看A级</button>
         <span class="cell-dim" id="hunterBoxOscMeta" style="font-size:11px"></span>
       </div>
+      <div id="hunterBoxOscWrap">
       <div class="cell-dim" style="font-size:11px;line-height:1.8;margin:2px 0 6px">
         <b style="color:#f85149">A 级（≥90 分）</b>：磨盘接近满 60 天 + 跨度 90~119 天优先 + 振幅 10~15%（最优组合）　
         <b style="color:#f0b90b">B 级（80~89 分）</b>：磨盘/跨度/振幅中有一项偏弱　
@@ -14139,6 +14228,7 @@ function hunterBoxOscCard(dateStr) {
       </div>
       <div id="boxOscHistChart" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
       <div id="boxOscHistNote" class="cell-dim" style="font-size:10px"></div>
+      </div>
     </div>`;
 }
 
@@ -14506,6 +14596,8 @@ function renderHunter(h) {
                        "终端与移动安全", "密码与身份认证", "网络可视化与流量安全"]),
       "量子科技": new Set(["量子通信与量子网络", "抗量子密码", "量子材料与光器件",
                        "量子精密测量", "量子计算"]),
+      "脑机接口": new Set(["侵入式与神经外科", "非侵入式与脑电采集", "脑机芯片与核心器件",
+                       "神经康复与调控", "算法平台与内容应用", "临床科研与产业配套"]),
       "化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"]),
       "医药": new Set(["创新药与生物制药", "中药", "CXO与生命科学上游",
                      "医疗器械与诊断", "医药商业与服务"]),
@@ -14828,7 +14920,7 @@ function renderHunter(h) {
       const pre = _l2TextOf(s);
       return (pre && s.startsWith(pre + "-")) ? s.slice(pre.length + 1) : s;
     };
-    const stockRows = gPaged.map(gk => {
+    const _buildStockRows = () => gPaged.map(gk => {
       const gs = subGroups[gk];
       // 2026-10-12 owner：「二级板块没有显示得分情况」。根因=原来的 **`gAvg` 取的是 `s.score`**，
       // 那是**概念 D1–D11 总得分**（全池均值仅 ~0.8）⇒ 组头显示"均分1"，
@@ -14916,6 +15008,10 @@ function renderHunter(h) {
       gs.forEach(s => { s._l3g = ""; });
       return head + gs.map(s => hunterRow(s, gk)).join("");
     }).join("");
+    // 收起板块：不生成行（只登记构建闭包），展开时再填 —— 见 HUNTER_ROW_BUILDERS 注释。
+    // （此处 `_open` 还没声明；直接查集合，与下方 `const _open = hunterOpenSectors.has(category)` 同义。）
+    const stockRows = hunterOpenSectors.has(category) ? _buildStockRows() : "";
+    HUNTER_ROW_BUILDERS.set(category, _buildStockRows);
     const gTotal = groupKeys.length;
     const pageInfo = gTotal > PAGE
       ? `<div class="h-pager"><button class="mini-btn" onclick="hunterPage('${esc(category)}',-1)" ${gStart===0?'disabled':''}>←</button>
@@ -15231,6 +15327,8 @@ function renderHunter(h) {
 
 
   // 箱体震荡个股：卡片刚渲染出来 → 按 TTL 自动取（后台日频缓存；不点也能看到）
+  // 折叠态：innerHTML 重建后重新套一遍（默认闭合，用户展开过则保持展开）。
+  _boxOscApplyCollapsed();
   setTimeout(() => { try { loadBoxOscStocks(false, h.date || todayStr()); } catch (e) { } }, 60);
   setTimeout(() => { try { loadBoxOscHist(false); } catch (e) { } }, 120);
 
@@ -15270,6 +15368,13 @@ async function loadOBAnalysis() {
   if (_obRetryTimer) { clearTimeout(_obRetryTimer); _obRetryTimer = null; }
   if (chartModalOpen) {                    // 弹窗打开：暂停体检重算
     _obRetryTimer = setTimeout(loadOBAnalysis, 10000);
+    return null;
+  }
+  // 2026-12-07：体检面板只在 tab-signals。人不在这一页时 3~5s 的短轮询纯属白打
+  // （client_diag 今日 244 次慢调用，p50 2s/p95 8.3s）⇒ 切页期间降到 30s 兜底，
+  // 回到本页由 switchTab 立即补一拍。
+  if (!_signalsTabActive()) {
+    _obRetryTimer = setTimeout(loadOBAnalysis, 30000);
     return null;
   }
   try {

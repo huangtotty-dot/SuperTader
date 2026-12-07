@@ -77,11 +77,16 @@ class TestSectorJoin(unittest.TestCase):
         bmap = gui._concept_board()
         from collections import Counter
         cnt = Counter(v for v in bmap.values() if v)
+        # 2026-12-07：脑机接口/量子科技等独立主题板块是**追加槽**，主板块映射里可能 0 成员；
+        # 风向标改用 `_concept_boards_all()` 兜底（`_beacon_skeleton` 同口径），这里同步。
+        cnt_all = Counter(b for bs in gui._concept_boards_all().values() for b in bs)
         # 2026-12-03：「超节点」整合为「华为产业链」，历史 daily_summary 仍用旧名
         alias = {"超节点": "华为产业链"}
         missing = [x.get("板块") for x in (s[days[-1]] or [])[:20]
                    if not cnt.get(str(x.get("板块") or ""))
-                   and not cnt.get(alias.get(str(x.get("板块") or ""), ""))]
+                   and not cnt_all.get(str(x.get("板块") or ""))
+                   and not cnt.get(alias.get(str(x.get("板块") or ""), ""))
+                   and not cnt_all.get(alias.get(str(x.get("板块") or ""), ""))]
         self.assertFalse(missing,
                          f"最新日(={days[-1]}) 前 20 板块里有 join 不上的：{missing} —— "
                          "面板会静默少行（看起来像『今天没热度』）")
@@ -156,12 +161,12 @@ class TestLoadMarketBeacon(unittest.TestCase):
     def test_heavy_columns_arrive_after_enrich(self):
         """重列由后台线程补齐（实测 t+8s 出判定、t+12s 出标签）⇒ 轮询到落地再验字段齐备。
 
-        ⚠️ **只取 top_n=3**（约 46 只）：全板块是 332 只、后台补列 ~18s+，再叠上同批其它
-        用例与在跑的 GUI/策略抢 CPU，90s 超时**会偶发不够**（实测遇到过一次 FAILED 但复跑即绿）。
-        测试不该是时间敏感的 —— 小样本同样能验"重列会落地"，且把等待压到几秒。
+        ⚠️ **只取 top_n=3**：2026-12-07 风向标行数已到 ~1000（沪深300 全成分 + 各板块
+        龙头/中军不截断），全量 `_hunter_build_conformance` 冷进程实测 ~54s；再叠测试进程
+        与在跑的 GUI 抢 CPU，120s 会偶发不够 ⇒ 放宽到 180s。小样本仍只验"重列会落地"。
         """
-        rr = self._poll(lambda x: not x.get("enrich_pending"), 120, top_n=3)
-        self.assertFalse((rr or {}).get("enrich_pending"), "后台补列 90s 仍未落地")
+        rr = self._poll(lambda x: not x.get("enrich_pending"), 180, top_n=3)
+        self.assertFalse((rr or {}).get("enrich_pending"), "后台补列 180s 仍未落地")
         m = rr["sectors"][0]["rows"][0]
         for k in ("build_verdict", "build_score", "build_met", "build_conds",
                   "build_reason", "build_above_ma5"):

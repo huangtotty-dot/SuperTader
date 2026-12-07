@@ -9,6 +9,8 @@ compute_heat_scores），**跳过 xlsx 报告与所有飞书推送**，只写 da
 用法：
     python scripts/ops/regen_daily_summary_20261205.py --dates 20261204
     python scripts/ops/regen_daily_summary_20261205.py --dates 20261126,20261127,20261130,20261201,20261202,20261203,20261204
+    # 新板块补历史（2026-12-07 脑机接口）：--board 只影响跑完打印哪一行
+    python scripts/ops/regen_daily_summary_20261205.py --dates 20261124,...,20261204 --board 脑机接口
 """
 import argparse
 import json
@@ -80,15 +82,21 @@ def regen(ds: str) -> None:
         from modules.heat_tracker import save_daily_summary as _save_hs
         _save_hs(ds, rows)
         rows = (load_history() or {}).get(ds) or []
-    q = [r for r in rows if r.get("板块") == "量子科技"]
-    print(f"[done] {ds} 板块 {len(rows)} 个，量子科技: "
+    q = [r for r in rows if r.get("板块") == _BOARD]
+    print(f"[done] {ds} 板块 {len(rows)} 个，{_BOARD}: "
           f"{q[0] if q else 'MISSING'}  ({time.time() - t0:.0f}s)", flush=True)
 
 
+_BOARD = "量子科技"
+
+
 def main():
+    global _BOARD
     ap = argparse.ArgumentParser()
     ap.add_argument("--dates", required=True, help="逗号分隔 YYYYMMDD")
+    ap.add_argument("--board", default="量子科技", help="跑完打印该板块当日行（校验用）")
     args = ap.parse_args()
+    _BOARD = args.board
     for ds in [x.strip() for x in args.dates.split(",") if x.strip()]:
         regen(ds)
 

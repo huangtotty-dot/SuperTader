@@ -246,8 +246,8 @@ class TestCallThreadNoBareNetwork(unittest.TestCase):
 #   类别 "registered" ⇒ 基础设施/用户触发一次性/历史日线等登记豁免（非轮询实时行情消费）
 # 新增未登记位置 ⇒ 测试失败：走 QuoteBus（core.market_data.quote_bus.get_quotes）或登记豁免。
 _TENCENT_FREEZE = {
-    ("gui.py", "snaps = TencentProvider().snapshot_auction_many(want) or {}"): (
-        "failopen", "load_quotes_for：bus 异常 ⇒ 回退直调（2026-10-26 P2 收编）"),
+    # 2026-12-07：load_quotes_for 的同步回退已删除（改为 peek_quotes + 后台补齐），
+    # 由 _kick_quotes_for_bg 走 QuoteBus，不再有独立直连。
     ("gui.py", "snaps = TencentProvider().snapshot_auction(list(symbols.keys()))"): (
         "failopen", "_load_quotes_build：bus 异常 ⇒ 回退直调（2026-10-26 P2 收编）"),
     ("gui.py", "_snaps = TencentProvider().snapshot_auction([base]) or {}"): (

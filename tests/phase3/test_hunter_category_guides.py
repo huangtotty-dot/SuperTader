@@ -141,7 +141,9 @@ class TestCategoryGuideFrontend(unittest.TestCase):
 def _eval_l3_text(concept, hier_board="", l2s=()):
     """真跑 app.js 里的 _l2TextOf/_l3Text（node），返回三级概念显示文本。"""
     src_start = JS_SOURCE.index("    const _l2TextOf = c => {")
-    src_end = JS_SOURCE.index("    const stockRows = gPaged.map(gk => {", src_start)
+    # 2026-12-07：明细行改成「收起不生成、展开才构建」后，行构建闭包改名（原
+    # `const stockRows = gPaged.map(gk => {`），切片终点跟着挪；语义仍是"到行构建为止"。
+    src_end = JS_SOURCE.index("    const _buildStockRows = () => gPaged.map(gk => {", src_start)
     script = "\n".join((
         f"const _hierBN = {json.dumps(hier_board)};",
         f"const HIER_L2 = {{}};",

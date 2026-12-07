@@ -46,7 +46,11 @@ from core.paths import QUOTE_BUS_FILE, QUOTE_BUS_LOCK_FILE, STATE_DIR as _STATE_
 _BUS_FP = QUOTE_BUS_FILE
 _LOCK_FP = QUOTE_BUS_LOCK_FILE
 
-_MAX_ENTRIES = 2000          # 共享档容量上限；超出按 ts 最旧淘汰
+# 共享档容量上限；超出按 ts 最旧淘汰。
+# 2026-12-07：2000 → 6000。风向标一次要 5394 只（全板块成分），2000 的容量导致
+# 刚写进去就被淘汰 ⇒ 下一拍又整批 cache miss + 重新打腾讯，还和别的轮询抢锁。
+# 6000 覆盖全 A 常用池；文件约 2.4MB，读取有 1s 进程内 memo，代价可接受。
+_MAX_ENTRIES = 6000
 _MEMO_TTL_SEC = 1.0          # 进程内 memo：1s 内不重读共享档
 _SAVE_MIN_INTERVAL = 2.0     # 共享档写盘节流：最快 2s 一次（py-spy：JSON 编码占 ~6.6% CPU）
 _LAST_SAVE = {"ts": 0.0}

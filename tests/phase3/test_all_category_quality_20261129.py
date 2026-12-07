@@ -110,7 +110,7 @@ class AllCategoryQualityTest(unittest.TestCase):
                  "超节点": "PCB"}
         # 11-29 报表之后 owner 新建/拆出的板块（报表是历史快照，不追改）
         post_1129 = {"交运物流", "轻工制造", "通用机械", "环保与公用",
-                     "华为产业链", "量子科技", "专业服务"}
+                     "华为产业链", "量子科技", "专业服务", "脑机接口"}
         current = {merge.get(cat, cat) for pairs in self.pairs.values() for cat, _ in pairs}
         current.add("未分类（非板块）")
         reported = {merge.get(row["category"], row["category"]) for row in rows}

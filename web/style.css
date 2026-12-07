@@ -828,6 +828,9 @@ body.mw-winmode #multiWatchWin {
 .hunter-leads { font-size: 11px; color: var(--text-dim); line-height: 1.7; }
 .hunter-leads b { color: var(--accent); }
 .hunter-detail { display: none; border-top: 1px solid var(--border-soft); overflow-x: auto; }
+/* 2026-12-07：大板块展开后明细可达数百行；屏幕外时整块跳过渲染/布局（滚动不背着它走）。
+   `auto` 的 intrinsic-size = 首次渲染后记住真实高度，滚动条不会一直按估计值跳。 */
+.hunter-detail { content-visibility: auto; contain-intrinsic-size: auto 700px; }
 .hunter-detail.open { display: block; }
 .hunter-detail .h-expand { padding: 6px 8px 6px 12px; background: transparent; border-top: none; }
 /* 展开成整行时标题区横向排布，别浪费整行宽度 */

@@ -47,7 +47,8 @@ class TestBeaconSpeed(unittest.TestCase):
 
     def test_后台组包函数存在且做逐只字段(self):
         body = self._fn_body("_beacon_pack", 4000)
-        for key in ("load_stock_tags_batch(all_codes, offline=True)",
+        for key in ("load_stock_tags_batch(all_codes, offline=True,",
+                    "include_streak=False",
                     "self._pb_struct_get(m[\"code\"])",
                     "self._m30_verdict_pb(m[\"code\"])"):
             self.assertIn(key, body)
