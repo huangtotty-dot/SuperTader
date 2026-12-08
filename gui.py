@@ -17110,8 +17110,12 @@ class Api:
         for s in d.get("stocks") or []:
             key = (s.get("account") or "", s.get("code"))
             cur = float(s.get("total_pnl") or 0.0)
-            s["mtd_reduction"] = round(cur - base_map.get(key, 0.0), 2)
+            base_v = base_map.get(key, 0.0)
+            s["mtd_reduction"] = round(cur - base_v, 2)
             s["mtd_base"] = base
+            # 2026-12-08：把上月末的合计盈亏**存下来** ⇒ 前端用实时价重算 `total_pnl` 后
+            # 仍能重算「本月减亏额度」（否则只能看着旧值）。
+            s["mtd_base_pnl"] = round(base_v, 2)
 
     @staticmethod
     def _ledger_eod_target(now):
@@ -17137,47 +17141,105 @@ class Api:
         但持仓浮动会随已完成交易日的收盘价变化。目标日由本地指数交易日历决定：
         盘中最多取上一交易日，收盘后/周末/节假日取最近已完成交易日。
         补点 `today_est` 为兼容前端的既有字段，真实价格日另存 `price_date`。
+
+        2026-12-08 owner：「导入最新交割单后，盈亏没跟着最新股价走」。分两段：
+        ① **浮动刷新**每次都做（日线缓存最后一根；与 data_through 无关）；
+        ② 补点仍只在台账未覆盖 target 时做（盘中不补今日点）。
         """
         now = now or datetime.now()
         target = Api._ledger_eod_target(now)
-        thru = str(d.get("data_through") or "")
-        if not target or not thru or thru >= target:
-            return
         cum, cum_all = d.get("cum") or [], d.get("cum_all") or []
-        if not cum or not cum_all:
+        if not target or not cum or not cum_all:
             return
-        # 汇总区与补点必须共用同一个目标日收盘价，避免“汇总已更新、曲线仍停在旧浮盈”。
+        # ── ① 浮动刷新：与补点**解耦**（2026-12-08）──
+        # 原来 `thru >= target` 就整体 return ⇒ 导入的台账已覆盖目标日时，浮动永远停在
+        # 导入那一刻（盘中价格再走也不动；收盘后也不刷新）。现在每次都按日线缓存**最后
+        # 一行**重算在场持仓：盘中是当日 forming 根（≈最新价），收盘后即当日收盘。
+        # 更实时的盘中价由前端用 10s `state.quotes` 再叠一层（见 app.js `_thLiveOverlay`）。
         try:
-            from core.trade_history import daily_close_on
-            _acc_u, _acc_mv = {}, {}
-            for s in d.get("stocks") or []:
+            from core.trade_history import daily_last_close
+            _acc_u, _acc_mv, _acc_b = {}, {}, {}
+            _stocks = d.get("stocks") or []
+            # 2026-12-08 owner：「拓维的盈亏还是不对」。券商 App 的「参考盈亏」= 实持股数 ×
+            # (现价 − **券商摊薄成本**)，只算**当前持仓段**（清仓后再买会重置）；台账的
+            # 「已实现」是全历史。两者既不能相加也不能互相替换（券商的摊薄成本里已经包含
+            # 本段的已实现，直接拿来当成本基数会重复计算），所以这里**并排**再给一组券商
+            # 口径：`pos_qty / pos_cost / pos_gap / broker_pnl`。
+            # 数据源 = 持仓截图对账过的 holdings_manual.json（qty/base 的唯一写入源）。
+            _hm = _load_json(HOLDINGS_MANUAL, {})
+            _hold_ok = (isinstance(_hm, dict) and bool(_hm)
+                        and len({str(x.get("account") or "") for x in _stocks}) == 1)
+            for s in _stocks:
                 q = int(s.get("open_qty") or 0)
-                if q <= 0:
-                    continue
-                px = daily_close_on(s.get("code"), target)
-                if px and px > 0:
+                hq, hc = 0, 0.0
+                if _hold_ok:
+                    _h = _hm.get(str(s.get("code") or ""))
+                    if isinstance(_h, dict):
+                        try:
+                            hq = int(float(_h.get("qty") or 0))
+                            hc = float(_h.get("cost") or 0.0)
+                        except Exception:
+                            hq, hc = 0, 0.0
+                px = daily_last_close(s.get("code")) if (q > 0 or hq > 0) else None
+                if q > 0 and px and px > 0:
                     s["last_price"] = round(float(px), 3)
                     s["market_value"] = round(float(px) * q, 2)
                     s["unrealized"] = round(s["market_value"] - float(s.get("cost_basis") or 0), 2)
-                    s["total_pnl"] = round(float(s.get("realized") or 0) + s["unrealized"], 2)
+                    # 合计含「其他收支」（股息/补扣），与券商「期间盈亏」同口径（2026-12-08）
+                    s["total_pnl"] = round(float(s.get("realized") or 0) + s["unrealized"]
+                                           + float(s.get("misc") or 0), 2)
+                if hq > 0 and hc > 0:
+                    _hp = float(px) if (px and px > 0) else float(s.get("last_price") or 0)
+                    s["pos_qty"] = hq
+                    s["pos_cost"] = round(hc, 4)
+                    s["pos_gap"] = hq - q          # >0：有成交还没导入（如当日买入）
+                    if _hp > 0:
+                        s["broker_pnl"] = round(_hp * hq - hc * hq, 2)
+                if q <= 0:
+                    # 已清仓：合计 = 已实现 + 其他收支（股息/补扣）。旧台账落盘时还没把 misc
+                    # 并进 total_pnl，这里读时补算一次（纯算术、零成本），不必等重导。
+                    try:
+                        s["total_pnl"] = round(float(s.get("realized") or 0)
+                                               + float(s.get("unrealized") or 0)
+                                               + float(s.get("misc") or 0), 2)
+                    except Exception:
+                        _swallow("gui._ledger_append_today.closed")
+                    continue
                 a = s.get("account") or ""
                 _acc_u[a] = _acc_u.get(a, 0.0) + float(s.get("unrealized") or 0)
                 _acc_mv[a] = _acc_mv.get(a, 0.0) + float(s.get("market_value") or 0)
+                if s.get("broker_pnl") is not None:
+                    _acc_b[a] = _acc_b.get(a, 0.0) + float(s["broker_pnl"])
+            # 账户级「其他收支」按**逐股求和**（旧台账的账户行没存 misc，不能依赖它）
+            _acc_m = {}
+            for s in _stocks:
+                _a = s.get("account") or ""
+                _acc_m[_a] = _acc_m.get(_a, 0.0) + float(s.get("misc") or 0)
             for a in d.get("accounts") or []:
                 k = a.get("account") or ""
                 if k in _acc_u:
                     a["unrealized"] = round(_acc_u[k], 2)
                     a["market_value"] = round(_acc_mv[k], 2)
-                    a["total_pnl"] = round(float(a.get("realized") or 0) + a["unrealized"], 2)
+                    a["misc"] = round(_acc_m.get(k, 0.0), 2)
+                    a["total_pnl"] = round(float(a.get("realized") or 0) + a["unrealized"]
+                                           + a["misc"], 2)
                     _buy = float(a.get("buy_amt") or 0)
                     if _buy:
                         a["total_pct"] = round(a["total_pnl"] / _buy * 100.0, 3)
+                # 券商口径的持仓盈亏（= 券商 App 账户页的「持仓盈亏」）；未对账的账户不给
+                if k in _acc_b:
+                    a["broker_pnl"] = round(_acc_b[k], 2)
             if _acc_u:
                 d["total_unrealized"] = round(sum(_acc_u.values()), 2)
             d["total_pnl"] = round(float(d.get("total_realized") or 0.0)
-                                   + float(d.get("total_unrealized") or 0.0), 2)
+                                   + float(d.get("total_unrealized") or 0.0)
+                                   + float(d.get("total_misc") or 0.0), 2)
         except Exception:
             _swallow("gui._ledger_append_today")
+        # ── ② 补点：仅在台账还没覆盖 target 时（保持「盘中不补今日点」原语义）──
+        thru = str(d.get("data_through") or "")
+        if not thru or thru >= target:
+            return
         unreal_by_acc = {}
         for s in d.get("stocks") or []:
             a = s.get("account") or ""
@@ -17216,9 +17278,23 @@ class Api:
 
         `path` 可为单个路径字符串或路径列表（CLI/测试用）。**增量导入**：与上一次已落盘的
         成交行合并去重后再跑台账——券商是「每期一份」，日常只导新那几天，不能把老数据冲掉。
-        解析 → 原子写 t_io/state/trade_history_ledger.json → 返回台账。
-        注意：跑在 pywebview 串行主线程，多份大文件约 1~3s 会短暂卡界面（用户主动点击触发）。
         """
+        return self._import_trade_files(path)
+
+    def import_trade_statement(self, path=None, account=None):
+        """「添加历史交割单」（2026-12-08 owner）：把**另一个资金账号**/另一种导出并进同一本台账。
+
+        与「导入历史成交」的区别只有账户归属：
+          · 文件里有资金账号列 ⇒ 照它归户（多账户各自建账）；
+          · PDF 交割单没有账户列 ⇒ 先返回 `needs_account`，由前端问清账户名后带 `account`
+            再调一次（否则会被旧启发式并进主账户，或兜底成 table/交割单 这类假账户）。
+        之后与增量导入完全同一条链：合并去重 → 重跑台账 → 落盘 → 回写 accounts_config，
+        账户汇总/做T/累计曲线自动按多账户重算。
+        """
+        return self._import_trade_files(path, statement=True, account=account)
+
+    def _import_trade_files(self, path=None, statement=False, account=None):
+        """导入/追加成交文件的公共实现（见上面两个公开入口的 docstring）。"""
         src = path
         if not src:
             try:
@@ -17245,9 +17321,42 @@ class Api:
         prev = _load_json(TRADE_HISTORY_LEDGER, None)
         prev_trades = (prev or {}).get("trades") if isinstance(prev, dict) else None
         prev_through = (prev or {}).get("data_through") if isinstance(prev, dict) else None
+        # 旧台账的来源（没记过就当「历史成交」导的）—— 决定全量重导替换哪一份流水
+        prev_source = ((prev or {}).get("import_mode") or "history") \
+            if isinstance(prev, dict) else "history"
+        existing_accs = sorted({str(t.get("account") or "").strip()
+                                for t in (prev_trades or [])} - {""})
+        # 「添加历史交割单」：它与「历史成交」**互为补充、同属一个账户** ⇒ 台账只有一个账户时
+        # 直接并进去，不问账户名。只有「没有账户列 + 台账里 0 个或多个账户」才需要前端问。
+        if statement and not str(account or "").strip():
+            if len(existing_accs) == 1:
+                account = existing_accs[0]
+            else:
+                try:
+                    from core.trade_history import trades_of as _trades_of, _is_generic_account_name
+                    _no_acc = False
+                    for _p in fps:
+                        try:
+                            _rows = _trades_of(_p)
+                        except Exception:
+                            continue                  # 解析失败交给下面的 build 报错
+                        if _rows and not any((t.get("account") or "").strip() for t in _rows):
+                            _no_acc = True
+                            break
+                    if _no_acc:
+                        _stem = os.path.splitext(fps[0].name)[0]
+                        return {"imported": False, "needs_account": True,
+                                "files": [str(p) for p in fps],
+                                "choices": existing_accs,
+                                "suggest": "" if _is_generic_account_name(_stem) else _stem,
+                                "message": "这份文件没有资金账号列，请指定它属于哪个账户"}
+                except Exception:
+                    _swallow("gui.import_trade_statement.probe")
         try:
             from core.trade_history import build_from_files
-            led = build_from_files(fps, prev_trades=prev_trades)
+            led = build_from_files(fps, prev_trades=prev_trades, account=account,
+                                   source=("statement" if statement else "history"),
+                                   prev_source=prev_source)
         except Exception as e:
             return {"imported": False, "error": f"解析失败: {str(e)[:200]}"}
         if not led.get("stocks"):
@@ -17262,6 +17371,14 @@ class Api:
         led["data_through"] = end
         led["prev_data_through"] = prev_through
         led["advanced"] = bool(end and (not prev_through or end > prev_through))
+        # 记住最后一次导入的来源：下次给旧台账补 `_src`（互为补充的两份不能互相覆盖）
+        led["import_mode"] = "statement" if statement else "history"
+        if statement:
+            # 追加交割单：全局 data_through 可能被主账户占着，按「成交总数是否增加」判新增
+            _prev_n = int(((prev or {}).get("range") or {}).get("n_trades") or 0) \
+                if isinstance(prev, dict) else 0
+            _new_n = int((led.get("range") or {}).get("n_trades") or 0)
+            led["advanced"] = bool(_new_n > _prev_n or led["advanced"])
         srcs = led.get("sources") or [p.name for p in fps]
         led["source"] = " + ".join(srcs) if len(srcs) > 1 else (srcs[0] if srcs else "")
         led["imported_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

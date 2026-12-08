@@ -109,10 +109,11 @@
   <div class="tab-page active" id="tab-charts">
     <div class="section" id="trade-history">
       <h2>历史成交盈亏
-        <span class="cell-dim" style="font-size:12px;font-weight:normal">券商「历史成交」导出 · 按移动加权平均成本复原每只股票的已实现盈亏 · 做T收益=同账户同票同日买卖配对（扣本笔费用）；做T净额=毛价差−全部交易费用· 导出里没有资金账号时**文件名即账户名**（一个账户一个文件）</span>
+        <span class="cell-dim" style="font-size:12px;font-weight:normal">券商「历史成交」导出 · 按移动加权平均成本复原每只股票的已实现盈亏 · 做T收益=同账户同票同日买卖配对（扣本笔费用）；做T净额=毛价差−全部交易费用· 导出里没有资金账号时**文件名即账户名**（一个账户一个文件）· 「添加历史交割单」= 同一账户的另一份导出（历史成交/交割单**互为补充**，按来源各自维护、重导一份不会冲掉另一份，默认并入已有账户）</span>
         <select id="thAccount" class="mini-input" style="margin-left:8px;display:none"
                 onchange="renderTradeHistory(state.tradeHistory||{})" title="按资金账号筛选"></select>
         <button class="mini-btn primary" onclick="importTradeHistory()" title="选择券商导出的历史成交（xls/xlsx，可多选；本地解析，不上传）">📥 导入历史成交</button>
+        <button class="mini-btn" onclick="importTradeStatement()" title="添加同一账户的另一份导出（历史成交或交割单 PDF，二者互为补充）。默认并入已有账户；有资金账号列则自动归户；台账有多个账户且文件无账号列时才会问">📥 添加历史交割单</button>
       </h2>
       <div id="thMeta" class="cell-dim" style="font-size:12px;margin-bottom:8px"></div>
       <div id="thBars"></div>
@@ -967,6 +968,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261207a10"></script>
+<script src="app.js?v=20261208a4"></script>
 </body>
 </html>

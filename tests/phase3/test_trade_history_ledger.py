@@ -326,6 +326,23 @@ class TestFileReaders(unittest.TestCase):
         self.assertEqual(led["range"]["n_trades"], 2)
         self.assertEqual(led["stocks"][0]["open_qty"], 20000)
 
+    def test_03f_日内时间倒序也按成交先后入账(self):
+        """2026-12-08：`table2.xls` 导出**日内是时间倒序**（14:55 在 09:30 前面）。
+
+        只按日稳定排序会把卖出腿排在买入腿前面 ⇒ 移动加权成本/孤儿判定全错。
+        有成交时间列必须按 (日期, 时间) 升序再入账。
+        """
+        head = ["成交日期", "成交时间", "证券代码", "证券名称", "操作",
+                "成交数量", "成交均价", "成交金额", "发生金额"]
+        p = self._xlsx("d.xlsx", head, [
+            ("2026-01-05", "14:00:00", "600000", "测试丙", "卖出", 100, 11, 1100, 1095),
+            ("2026-01-05", "09:30:00", "600000", "测试丙", "买入", 100, 10, 1000, -1005),
+        ])
+        led = j.build_from_files([p])
+        s = led["stocks"][0]
+        self.assertEqual(s["open_qty"], 0, "倒序文件若不按时间排序，卖出会先于买入 ⇒ 变孤儿、仓位错")
+        self.assertAlmostEqual(s["realized"], 90.0, places=2)
+
     def test_04_坏文件不拖垮其余(self):
         p = self.d / "broken.xlsx"
         p.write_bytes(b"not an excel at all")
@@ -355,8 +372,10 @@ class TestHistorySchema(unittest.TestCase):
         self.assertEqual(t["time"], "09:31:05")
         self.assertEqual(t["amount"], 1000.0, "无成交金额列时应按 价×量 补算")
         self.assertFalse(t["non_trade"], "补算后不能被误判成非资金过户")
-        self.assertEqual(tr[2]["op"], "买入", "B 应识别为买入")
-        self.assertEqual(tr[3]["op"], "卖出", "S 应识别为卖出")
+        # 2026-12-08：有成交时间列后按 (日期, 时间) 排，行序不再等于文件行序 ⇒ 按内容找
+        by_acc = {(t["account"], t["op"]) for t in tr}
+        self.assertIn(("B002", "买入"), by_acc, "B 应识别为买入")
+        self.assertIn(("B002", "卖出"), by_acc, "S 应识别为卖出")
 
     def test_02_多账户分开建账(self):
         led = j.build_ledger(j.parse_table_rows(self._rows()))
@@ -472,7 +491,9 @@ class TestIncrementalImport(unittest.TestCase):
         self.assertFalse(r2["advanced"], "没有新交易日应标 False")
         self.assertEqual(r2["range"]["n_trades"], r1["range"]["n_trades"])
         self.assertAlmostEqual(r2["total_realized"], r1["total_realized"], places=2)
-        self.assertEqual(r2["dup_dropped"], 2)
+        # 2026-12-08：同账户同来源的全量重导改为「整份替换旧行」⇒ 不再走去重路径，
+        # dup_dropped 由 2 变 0；结果（笔数/已实现）完全一致。
+        self.assertEqual(r2["dup_dropped"], 0)
 
     def _mk_noacc(self, name, rows):
         import openpyxl
@@ -661,10 +682,6 @@ class TestRealBrokerFormats(unittest.TestCase):
         self.assertAlmostEqual(led2["accounts"][0]["total_pnl"], 195.0, places=2)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class TestStockMonthly(unittest.TestCase):
     """2026-12-02：逐股明细点击 → 月度已实现柱状图的数据源。"""
 
@@ -761,3 +778,88 @@ class TestMonthTStocks(unittest.TestCase):
         self.assertIn("showMonthTStocks", js)
         self.assertIn('echInstances["echThT"]', js)
         self.assertIn("t_month_stocks", js)
+
+
+class TestRecon(unittest.TestCase):
+    """台账自检（2026-12-08 owner：「下次只上传交割单和历史成交就能得出准确结果」）。
+
+    券商导出的「可用余额/股票余额」列是**逐笔成交后的持仓快照**。把它与我们按移动加权
+    重放出来的持仓逐笔比对，就是「这份台账准不准」的免费证据：
+      · 全对 ⇒ 导出覆盖了该账户的完整历史，重放 = 券商持仓，已实现/浮动可直接采信；
+      · 对不上 ⇒ 导出窗口之前还有持仓或漏了成交，必须报警（不能默默算一个偏低的已实现）。
+    """
+
+    def test_全对时给出可采信证据(self):
+        tr = j.parse_rows(MAIN)                       # 表里带「可用余额」，且从 0 仓开始建
+        led = j.build_ledger(tr)
+        r = led["recon"]
+        self.assertTrue(r["is_share_balance"])
+        self.assertEqual(r["mismatch"], 0, r["samples"])
+        self.assertEqual(r["checked"], r["ok"])
+        self.assertGreater(r["checked"], 0)
+        self.assertEqual(led["parse_warnings"], [])
+
+    def test_窗口前有持仓时必须报警(self):
+        """截掉前几笔 ⇒ 重放从 0 仓开始，与表内余额必然对不上（这正是要拦的情形）。"""
+        row = "成交日期 证券代码 证券名称 操作 成交数量 成交均价 成交金额 可用余额 发生金额"
+        tr = j.parse_rows([
+            row,
+            "20260104 000001 测试甲 卖出 100 11 1100 400 1094",
+            "20260103 000001 测试甲 买入 200 10 2000 500 -2005",
+        ])
+        led = j.build_ledger(tr)
+        r = led["recon"]
+        self.assertTrue(r["is_share_balance"])
+        self.assertGreater(r["mismatch"], 0)
+        self.assertTrue(r["samples"], "报警必须带样本，否则没法查")
+        self.assertTrue(led["parse_warnings"])
+
+    def test_资金余额列不被误判成股份余额(self):
+        """有些券商「余额」列是资金余额 ⇒ 样本够大且几乎全不符时，整体判定不是股份余额。"""
+        rows = ["成交日期 证券代码 证券名称 操作 成交数量 成交均价 成交金额 余额 发生金额"]
+        for k in range(25):
+            rows.append(f"202601{k % 28 + 1:02d} 00000{k % 5} 测试 买入 100 10 1000 "
+                        f"{100000 + k * 7919} -1005")
+        r = j.build_ledger(j.parse_rows(rows))["recon"]
+        self.assertFalse(r["is_share_balance"], "该列不是股份余额，不该拿它报警")
+        self.assertEqual(r["mismatch"], 0)
+
+    def test_无余额列时不出结论(self):
+        row = "成交日期 证券代码 证券名称 操作 成交数量 成交均价 成交金额 发生金额"
+        r = j.build_ledger(j.parse_rows([row, "20260102 000001 测试甲 买入 100 10 1000 -1005"]))["recon"]
+        self.assertEqual(r["checked"], 0)
+        self.assertIsNone(r["is_share_balance"], "没有余额列 ⇒ 不下结论（None，不是 False）")
+
+
+class TestTotalPnlIncludesMisc(unittest.TestCase):
+    """2026-12-08：合计必须含「其他收支」（qty=0 的股息/补扣）。
+
+    券商「期间盈亏」= 卖出回款 + 期末市值 − 买入支出，本来就含这些钱。实测领益智造
+    两边差 12.80 = 股息 16.0 − 补扣 3.2，并入后与同花顺分毫不差。
+    """
+
+    def test_逐股合计等于已实现加浮动加其他收支(self):
+        led = j.build_ledger(j.parse_rows(MAIN))
+        s = next(x for x in led["stocks"] if x["code"] == "000001")
+        self.assertAlmostEqual(s["misc"], -5.0, places=2)
+        self.assertAlmostEqual(
+            s["total_pnl"], round(s["realized"] + s["unrealized"] + s["misc"], 2), places=2)
+
+    def test_台账合计与分项之和一致(self):
+        led = j.build_ledger(j.parse_rows(MAIN))
+        self.assertAlmostEqual(
+            led["total_pnl"],
+            round(led["total_realized"] + led["total_unrealized"] + led["total_misc"], 2),
+            places=2)
+        self.assertAlmostEqual(
+            led["total_pnl"], round(sum(x["total_pnl"] for x in led["stocks"]), 2), places=2)
+
+    def test_账户合计也含其他收支(self):
+        led = j.build_ledger(j.parse_rows(MAIN))
+        for a in led["accounts"]:
+            self.assertAlmostEqual(
+                a["total_pnl"], round(a["realized"] + a["unrealized"] + a["misc"], 2), places=2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

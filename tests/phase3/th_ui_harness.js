@@ -86,7 +86,8 @@ function extract(name) {
   throw new Error('大括号不配平: ' + name);
 }
 
-const NEEDED = ['esc', 'fmt', 'clsOf', 'pnlColor', 'echGuard', '_jgdSlice', 'renderTradeHistory'];
+const NEEDED = ['esc', 'fmt', 'clsOf', 'pnlColor', 'echGuard', '_jgdSlice',
+                '_thLiveOverlay', 'renderTradeHistory'];
 const body = NEEDED.map(extract).join('\n\n');
 
 // ---- DOM / ECharts 桩 ----
@@ -108,12 +109,16 @@ const sandbox = {
   console: { error: (...a) => errors.push(a.map(String).join(' ')), log: () => {}, warn: () => {} },
   echRender: (id) => rendered.push(id),
   echClear: (id) => cleared.push(id),
+  // 累计收益趋势图用了 `new echarts.graphic.LinearGradient(...)`，做T图会查 `echInstances`
+  // 挂点击事件 —— 桩里缺这两个全局会整张图抛 ReferenceError（2026-12-08 前的既存失败）。
+  echarts: { graphic: { LinearGradient: function () { return {}; } } },
+  echInstances: {},
   ECH_BASE: { grid: {}, xAxis: {}, yAxis: {}, tooltip: {} },
   state: {},
 };
 
 const factory = new Function(...Object.keys(sandbox),
-  body + '\nreturn { renderTradeHistory };');
+  body + '\nreturn { renderTradeHistory, _thLiveOverlay };');
 const mod = factory(...Object.values(sandbox));
 
 const EXPECT = ['echThMonth', 'echThTNet', 'echThFee', 'echThT', 'echThCumPct'];
@@ -162,6 +167,74 @@ try {
   bad++;
 }
 led.t_monthly = real;
+
+// ---- 实时覆盖（2026-12-08）：导入后台账的浮动跟随 10s 报价，且反复渲染不累加 ----
+try {
+  const live = {
+    imported: true,
+    stocks: [{ account: '东方', code: '600000', name: '测试甲', open_qty: 300, cost_basis: 2700,
+               realized: 100, unrealized: 0, market_value: 0, total_pnl: 100,
+               buy_amt: 2700, sell_amt: 0, fees: 0, n_trades: 5, pnl_pct: 3.7,
+               first: '2026-01-05', last: '2026-03-02', mtd_base_pnl: 50 }],
+    accounts: [{ account: '东方', realized: 100, unrealized: 0, market_value: 0, total_pnl: 100,
+                 buy_amt: 2700, n_trades: 5, n_stocks: 1, open_qty: 300, open_cost: 2700 }],
+    cum: [{ account: '东方', date: '2026-03-02', cum_realized: 100, cum_buy: 2700, cum_total: 100 }],
+    cum_all: [{ date: '2026-03-02', cum_realized: 100, cum_buy: 2700, cum_total: 100,
+                pct_total: 3.7, delta_total: 100 }],
+    total_realized: 100, total_unrealized: 0, total_pnl: 100,
+  };
+  sandbox.state.quotes = [{ code: '600000', price: 10.0 }];
+  const a = mod._thLiveOverlay(JSON.parse(JSON.stringify(live)));
+  const b = mod._thLiveOverlay(a);        // 再叠一次必须幂等
+  const s = a.stocks[0];
+  const livePts = a.cum_all.filter(x => x.live).length;
+  const ok = Math.abs(s.unrealized - 300) < 0.01          // 10×300 − 2700
+    && Math.abs(a.total_pnl - 400) < 0.01                 // 已实现 100 + 浮动 300
+    && Math.abs(a.accounts[0].total_pnl - 400) < 0.01
+    && Math.abs(s.mtd_reduction - 350) < 0.01             // 400 − 上月末 50
+    && livePts === 1                                      // 只补一个今日实时点
+    && Math.abs(b.total_pnl - 400) < 0.01                 // 幂等：不累加
+    && b.cum_all.filter(x => x.live).length === 1
+    && b.stocks[0].code === '600000' && b.stocks[0].open_qty === 300;
+  console.log(ok ? '  ✓ 实时覆盖：浮动/合计/本月减亏按实时价重算，重复叠加幂等'
+                 : '  ✗ 实时覆盖：数值或幂等性不符（见上）');
+  if (!ok) bad++;
+  // 报价里没有该票 ⇒ 保持台账原值，绝不把浮动清零
+  sandbox.state.quotes = [{ code: '999999', price: 1.0 }];
+  const c = mod._thLiveOverlay(JSON.parse(JSON.stringify(live)));
+  const keepOk = c.stocks[0].unrealized === 0 && c.total_pnl === 100 && !c._th_live;
+  console.log(keepOk ? '  ✓ 无实时价：保留台账原值（不清零）' : '  ✗ 无实时价：台账原值被改坏');
+  if (!keepOk) bad++;
+} catch (e) {
+  console.log(`  ✗ 实时覆盖：抛异常 ${e.message}`);
+  bad++;
+}
+
+// ---- 券商口径（2026-12-08）：实持股数 ×(实时价 − 券商摊薄成本) ----
+// 台账只知道 300 股（当日买入 300 股还没导入），券商实持 600 股 ⇒ 两个口径并排给，互不污染。
+try {
+  const liveB = {
+    imported: true,
+    stocks: [{ account: '东方', code: '600000', name: '测试甲', open_qty: 300, cost_basis: 2700,
+               realized: 100, unrealized: 0, market_value: 0, total_pnl: 100,
+               pos_qty: 600, pos_cost: 5, pos_gap: 300, broker_pnl: 0 }],
+    accounts: [{ account: '东方', realized: 100, unrealized: 0, total_pnl: 100, buy_amt: 2700 }],
+    cum: [], cum_all: [], total_realized: 100, total_unrealized: 0, total_pnl: 100,
+  };
+  sandbox.state.quotes = [{ code: '600000', price: 10.0 }];
+  const b = mod._thLiveOverlay(JSON.parse(JSON.stringify(liveB)));
+  const sb = b.stocks[0];
+  const okB = Math.abs(sb.broker_pnl - 3000) < 0.01            // 600×10 − 600×5
+    && Math.abs(sb.unrealized - 300) < 0.01                    // 台账口径不受券商口径影响
+    && Math.abs(b.accounts[0].broker_pnl - 3000) < 0.01
+    && Math.abs(b.accounts[0].unrealized - 300) < 0.01;
+  console.log(okB ? '  ✓ 券商口径：按实持股数重算，台账口径保持不变'
+                  : '  ✗ 券商口径：数值不符或污染了台账口径');
+  if (!okB) bad++;
+} catch (e) {
+  console.log(`  ✗ 券商口径：抛异常 ${e.message}`);
+  bad++;
+}
 
 console.log(bad ? `\n结果: ${bad} 项失败` : '\n结果: ALL PASS');
 process.exit(bad ? 1 : 0);

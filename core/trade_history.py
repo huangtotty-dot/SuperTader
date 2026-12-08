@@ -240,7 +240,11 @@ def parse_table_rows(rows):
         # 非资金过户（红股入账/转增/份额折算）：改了数量但成交金额=0，不是真成交
         t["non_trade"] = bool(t["qty"] > 0 and t["amount"] == 0)
         trades.append(t)
-    trades.sort(key=lambda x: x["date"])
+    # 2026-12-08：有的导出（东方 `table2.xls`）**日内是时间倒序**（14:55 的成交排在 10:03 前面），
+    # 只按日稳定排序会把同日买卖腿倒着喂给移动加权成本 ⇒ 已实现/孤儿判定随文件而变
+    # （实测两份同源文件的总已实现差 131.74）。有「成交时间」列就按 (日期, 时间) 升序；
+    # 没有时间列的老格式保持文件原序——那是成交先后。
+    trades.sort(key=lambda x: (x["date"], x.get("time") or ""))
     return trades
 
 
@@ -306,9 +310,11 @@ def parse_rows(lines):
             t["net"] = (t["amount"] - f) if op == "卖出" else -(t["amount"] + f)
         t["non_trade"] = bool(t["qty"] > 0 and t["amount"] == 0)
         trades.append(t)
-    # 交割单跨日是**降序**（最新在前），但日**内**已是成交先后顺序 ⇒ 只能按日稳定排序，
-    # 否则同日买卖腿会被打乱、加权平均成本算错。
-    trades.sort(key=lambda x: x["date"])
+    # 2026-12-08：有的导出（东方 `table2.xls`）**日内是时间倒序**（14:55 的成交排在 10:03 前面），
+    # 只按日稳定排序会把同日买卖腿倒着喂给移动加权成本 ⇒ 已实现/孤儿判定随文件而变
+    # （实测两份同源文件的总已实现差 131.74）。有「成交时间」列就按 (日期, 时间) 升序；
+    # 没有时间列的老格式保持文件原序——那是成交先后。
+    trades.sort(key=lambda x: (x["date"], x.get("time") or ""))
     return trades
 
 
@@ -575,12 +581,25 @@ def build_ledger(trades, price_fn=None):
         if t["avail"] is not None:
             avail_checks.append((t["avail"], b["qty"], t["date"], code))
 
-    # 余额对账：只有当「余额」列确实像**股份余额**时才当异常报。有些券商的该列是资金余额
-    # ⇒ 样本够大（≥20 行）且不符比例超 30% 时，判定这列不是股份余额，整体不报。
+    # ── 股份余额自检（2026-12-08）────────────────────────────────────────────
+    # 券商导出普遍带「可用余额 / 证券余额 / 股票余额」列 ⇒ 那是**逐笔成交后的持仓快照**。
+    # 把它和我们按移动加权重放出来的持仓逐笔比对，就是「这份台账有没有算错」的免费证据：
+    #   · 全部相等 ⇒ 导出覆盖了该账户的完整历史，重放 = 券商持仓，已实现/浮动都可直接采信；
+    #   · 有不相等的 ⇒ 导出窗口之前还有持仓（或漏了成交），那些票的已实现只算了配对部分，
+    #     必须在导入时就报警，而不是等 owner 几个月后发现数字不对。
+    # 只有当「余额」列确实像**股份余额**时才认：有些券商该列是资金余额 ⇒ 样本够大（≥20 行）
+    # 且不符比例超 30% 时，判定这列不是股份余额，整体不报。
+    recon = {"checked": 0, "ok": 0, "mismatch": 0,
+             "is_share_balance": None, "samples": [], "orphan": []}
     if avail_checks:
         bad = [c for c in avail_checks if c[0] != c[1]]
         is_share_balance = (len(avail_checks) < 20) or (len(bad) <= 0.3 * len(avail_checks))
+        recon["is_share_balance"] = bool(is_share_balance)
         if is_share_balance:
+            recon.update({"checked": len(avail_checks),
+                          "ok": len(avail_checks) - len(bad),
+                          "mismatch": len(bad),
+                          "samples": [f"{d} {c} 余额{a} ≠ 推算{q}" for a, q, d, c in bad[:10]]})
             for a, q, d, c in bad:
                 warnings.append(f"{d} {c} 可用余额 {a} ≠ 推算持仓 {q}")
 
@@ -596,7 +615,10 @@ def build_ledger(trades, price_fn=None):
             "code": b["code"], "account": b["account"], "name": b["name"],
             "realized": round(b["realized"], 2),
             "unrealized": round(unreal, 2),
-            "total_pnl": round(b["realized"] + unreal, 2),
+            # 2026-12-08：合计 = 已实现 + 浮动 + **其他收支**（qty=0 的股息/补扣这类资金流水）。
+            # 券商「期间盈亏」= 卖出回款 + 期末市值 − 买入支出，本来就含这些钱；不含就会差一笔。
+            # 实测领益智造差 12.80 = 股息 16.0 − 补扣 3.2，并入后与同花顺分毫不差。
+            "total_pnl": round(b["realized"] + unreal + b["misc"], 2),
             "last_price": round(mv / b["qty"], 3) if mv and b["qty"] else None,
             "market_value": round(mv, 2),
             "misc": round(b["misc"], 2),
@@ -742,8 +764,9 @@ def build_ledger(trades, price_fn=None):
         a = acc_map.setdefault(s["account"], {
             "account": s["account"], "realized": 0.0, "fees": 0.0, "buy_amt": 0.0,
             "n_trades": 0, "n_stocks": 0, "open_qty": 0, "open_cost": 0.0,
-            "unrealized": 0.0, "market_value": 0.0})
+            "unrealized": 0.0, "market_value": 0.0, "misc": 0.0})
         a["realized"] += s["realized"]
+        a["misc"] += s.get("misc") or 0.0
         a["fees"] += s["fees"]
         a["buy_amt"] += s["buy_amt"]
         a["n_trades"] += s["n_trades"]
@@ -767,7 +790,8 @@ def build_ledger(trades, price_fn=None):
         a["open_cost"] = round(a["open_cost"], 2)
         a["unrealized"] = round(a["unrealized"], 2)
         a["market_value"] = round(a["market_value"], 2)
-        a["total_pnl"] = round(a["realized"] + a["unrealized"], 2)
+        a["misc"] = round(a["misc"], 2)
+        a["total_pnl"] = round(a["realized"] + a["unrealized"] + a["misc"], 2)
         a.setdefault("t_pnl", 0.0)
         a.setdefault("t_gross", a["t_pnl"])
         a["t_net"] = round(a["t_gross"] - a["fees"], 2)
@@ -873,7 +897,7 @@ def build_ledger(trades, price_fn=None):
         "total_t_net": t_net,
         "total_realized": total_realized,
         "total_unrealized": total_unrealized,
-        "total_pnl": round(total_realized + total_unrealized, 2),
+        "total_pnl": round(total_realized + total_unrealized + total_misc, 2),
         "total_misc": total_misc,
         "total_fees": round(total_fees[0], 2),
         "fee_breakdown": {k: round(v, 2) for k, v in fee_breakdown.items()},
@@ -886,6 +910,7 @@ def build_ledger(trades, price_fn=None):
             "n_stocks": len(stocks),
         },
         "parse_warnings": warnings[:50],
+        "recon": dict(recon, orphan=[s["code"] for s in stocks if s.get("orphan")]),
     }
 
 
@@ -1268,8 +1293,9 @@ def _is_generic_account_name(name: str) -> bool:
             or n.endswith("_table") or n == "table")
 
 
-def build_from_files(paths, prev_trades=None):
-    """**多份**历史成交 → 单一台账（含 `sources` / `dup_dropped` / `parse_warnings` / `trades`）。
+def build_from_files(paths, prev_trades=None, account=None, source="history",
+                     prev_source="history"):
+    """**多份**历史成交 / 交割单 → 单一台账（含 `sources` / `dup_dropped` / `parse_warnings` / `trades`）。
 
     逐个文件只解析一次成交行 → 合并去重 → 统一跑台账；单个文件失败不影响其余。
 
@@ -1277,11 +1303,22 @@ def build_from_files(paths, prev_trades=None):
     所以必须把老数据带上再做一次台账——否则只导新文件会把历史冲掉（实测过）。
     合并仍走去重，重叠区间的同一笔只会算一次。
     返回的台账里带 `trades`（合并后的原始成交行），供调用方落盘当下一轮的记忆。
+
+    `account`（2026-12-08）：**强制账户名**，只作用于「文件里没有资金账号列」的成交行。
+    仅用于台账里已有多个账户、又导入无账户列文件时由调用方指定；单账户场景不必传。
+
+    `source` / `prev_source`（2026-12-08）：**来源标记**。券商同时提供「历史成交」和
+    「交割单」，两者**互为补充、同属一个账户**。每条成交打 `_src`，全量重导的替换范围按
+    **(账户, 来源)** 判定：重导「历史成交」不能把「交割单」补进来的流水冲掉，反之亦然。
+    `prev_source` 给旧台账（没有 `_src` 的行）补标记——旧台账就是「历史成交」导的。
     """
     lists, sources, errors, diag = [], [], [], []
-    prev_trades = list(prev_trades or [])
+    prev_trades = [dict(t) for t in (prev_trades or [])]
+    for t in prev_trades:
+        t.setdefault("_src", prev_source)
     prev_accs = {str(t.get("account") or "").strip() for t in prev_trades} - {""}
-    prev_dates = [str(t.get("date") or "") for t in prev_trades if t.get("date")]
+    forced = str(account or "").strip()
+    new_files = []
     for p in paths:
         name = os.path.basename(str(p))
         try:
@@ -1291,29 +1328,54 @@ def build_from_files(paths, prev_trades=None):
             continue
         if rows:
             # 账户归属：文件里有账户列就用它；没有时的兜底（2026-12-02 修正）：
+            #   · 调用方**强制指定**账户 ⇒ 用它（多账户时前端问出来的）；
             #   · 前一次只有**一个**真实账户 ⇒ 视为同一账户的增量/重导，**沿用该账户名**
             #     （原实现用文件名，`table.xls` 会造出一个假账户 "table"，逐股图出现两张）；
-            #   · 覆盖了旧区间（起≤旧起 且 止≥旧止）⇒ 判定为**全量重导**，替换该账户旧流水，
-            #     否则同一段历史会按两个账户各算一遍、总已实现翻倍；
             #   · 多个旧账户 / 首次导入 ⇒ 文件名兜底；文件名是 table/sheet/导出 这类泛名时
             #     记为「未标注」，不再冒充独立账户。
             if not any((t.get("account") or "").strip() for t in rows):
                 stem = os.path.splitext(name)[0]
-                if len(prev_accs) == 1:
+                if forced:
+                    acc = forced
+                elif len(prev_accs) == 1:
                     acc = next(iter(prev_accs))
-                    _d = [str(t.get("date") or "") for t in rows if t.get("date")]
-                    if prev_dates and _d and min(_d) <= min(prev_dates) and max(_d) >= max(prev_dates):
-                        prev_trades = [t for t in prev_trades
-                                       if str(t.get("account") or "").strip() != acc]
-                        prev_dates = [str(t.get("date") or "") for t in prev_trades if t.get("date")]
                 else:
                     acc = "未标注" if _is_generic_account_name(stem) else stem
                 for t in rows:
                     t["account"] = acc
+            for t in rows:
+                t["_src"] = source
             lists.append(rows)
             sources.append(name)
+            new_files.append(rows)
         else:
             errors.append(f"{name}: 未解析到成交记录")
+    # 全量重导：新数据的**日期区间覆盖**同账户同来源的旧区间 ⇒ 替换**那一份**旧流水。
+    # 关键：只动同来源；历史成交 / 交割单互为补充，另一份必须原样保留。
+    if prev_trades and new_files:
+        def _rng(rows):
+            rng = {}
+            for t in rows:
+                a = str(t.get("account") or "").strip()
+                d = str(t.get("date") or "")
+                if not d:
+                    continue
+                lo, hi, n = rng.get(a, (d, d, 0))
+                rng[a] = (min(lo, d), max(hi, d), n + 1)
+            return rng
+
+        new_rng = _rng([t for rows in new_files for t in rows])
+        old_rng = _rng([t for t in prev_trades if t.get("_src") == source])
+        # 覆盖旧区间 **且** 新行数不少于旧行数才算「全量重导」——防止一份子集文件
+        # （例如只含最近几天的交割单）把同来源的历史整段抹掉。
+        replace_accs = {a for a, (lo, hi, n) in new_rng.items()
+                        if a in old_rng and lo <= old_rng[a][0] and hi >= old_rng[a][1]
+                        and n >= old_rng[a][2]}
+        if replace_accs:
+            prev_trades = [
+                t for t in prev_trades
+                if not (t.get("_src") == source
+                        and str(t.get("account") or "").strip() in replace_accs)]
     if prev_trades:
         lists.insert(0, prev_trades)
     trades, dup = merge_trades(lists)

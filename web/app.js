@@ -230,7 +230,10 @@ const _API_TIMEOUT_OVERRIDE = { recompute_pb: 300000, load_stock_chart: 45000,
   load_abnormal_pool: 120000, load_shelter_pool: 120000,
   // 2026-12-05：池子 3820→5937 后整包 5.9MB，桥接 + 首帧解析在 CPU 被猎手/重算占满时
   // 会卡过 20s ⇒ 报「超时、该次结果已丢弃」，表永远空着。猎手是整表接口，放宽到 60s。
-  load_hunter: 60000 };
+  load_hunter: 60000,
+  // 2026-12-08：「添加历史交割单」要先把文件解析一遍探账户列、再解析一遍建账（PDF 更慢），
+  // 20s 在 CPU 被占满时可能不够 ⇒ 两个导入入口都放宽到 120s（用户主动点击、可等待）。
+  import_trade_history: 120000, import_trade_statement: 120000 };
 const _API_MAX_INFLIGHT = 6;
 let _apiInflight = 0;
 let _apiTimeoutCnt = 0;
@@ -787,6 +790,8 @@ async function refreshLive(reset) {
 function _applyQuotesPayload(q, skipPb) {
   updateSidebarSummary((q && q.quotes) || []);
   state.quotes = (q && q.quotes) || [];
+  // 手动盘盈亏分析：台账里仍持仓的浮动跟随这拍实时价（只在该页可见时重绘，15s 节流）
+  _thLiveTick();
   if (state.payload && !skipPb) {
     // PB 表价格/涨幅实时更新（2026-10-12 owner：「建仓信号扫描没有显示个股实时涨幅」。
     // 根因=此处原先**只搬了 price、把 change_pct 丢了**，而 scan trace 里本就没有涨跌幅
@@ -1591,6 +1596,43 @@ async function loadTradeHistory(force) {
   } catch (e) { /* 桥接未就绪时忽略 */ }
 }
 
+/* 台账自检（2026-12-08）：券商导出的「可用余额/证券余额/股票余额」列是**逐笔成交后的持仓快照**，
+   和重放出来的持仓逐笔相等 ⇒ 这份导出覆盖了账户的完整历史，已实现/浮动可直接采信；
+   对不上 ⇒ 导出窗口之前还有持仓（或漏了成交），那些票的已实现只算了配对得上的一部分。 */
+function _reconText(d) {
+  const r = (d && d.recon) || null;
+  if (!r || !r.is_share_balance || !r.checked) return "";
+  return r.mismatch
+    ? `⚠ 股份余额 ${r.mismatch}/${r.checked} 笔对不上（导出窗口前有持仓或漏成交）`
+    : `✓ 股份余额 ${r.checked} 笔全对`;
+}
+
+/* 导入/追加成交后的统一收尾：重绘台账 + 刷新账户/侧栏 + 丢缓存 + 状态提示。 */
+function _afterTradeImport(d, label) {
+  renderTradeHistory(d);
+  refreshAccountLabels();   // 账户名以新台账为准，持仓表等要跟着更新
+  // 2026-12-02 owner：「加载最新交割单后更新所有的盈亏信息」——
+  // 导入接口已把台账的已实现写回 accounts_config ⇒ 立即重拉侧栏/账户汇总/仓位管理器，
+  // 不等下一次 10s 指纹轮询（否则用户看到的还是旧已实现/旧收益率）。
+  apiCall("load_portfolio_config").then(cfg => {
+    if (!cfg) return;
+    portfolioCfg = cfg;
+    if (state.quotes && state.quotes.length) updateSidebarSummary(state.quotes);
+  }).catch(() => {});
+  // 台账变了 ⇒ 历史成交/累计曲线的 30s 缓存丢掉，避免切页又回到旧值
+  _tradeHistCache = { ts: 0, data: null };
+  // 2026-12-02 owner：导入/分析完成要有明确提示，再让用户去点「月度」
+  try {
+    const _n = (d.range || {}).n_trades || 0;
+    const _accs = (d.accounts || []).map(a => a.account).filter(Boolean);
+    statusEl(`${label}：${_n} 笔`
+      + (_accs.length > 1 ? ` · ${_accs.length} 个账户` : "")
+      + ` · 已实现 ${fmt(d.total_realized, 0)} · 浮动 ${fmt(d.total_unrealized, 0)}`
+      + (_reconText(d) ? ` · ${_reconText(d)}` : "")
+      + ` —— 可点击逐股明细的「📊月度」查看每月盈亏`, "ok");
+  } catch (e) { /* 状态栏不存在时忽略 */ }
+}
+
 async function importTradeHistory() {
   const meta = document.getElementById("thMeta");
   if (meta) meta.textContent = "解析中…（多份大文件约需数秒）";
@@ -1601,27 +1643,78 @@ async function importTradeHistory() {
       if (meta) meta.innerHTML = `<span class="down">导入失败：${esc((d && d.error) || "未知错误")}</span>`;
       return;
     }
-    renderTradeHistory(d);
-    refreshAccountLabels();   // 账户名以新台账为准，持仓表等要跟着更新
-    // 2026-12-02 owner：「加载最新交割单后更新所有的盈亏信息」——
-    // 导入接口已把台账的已实现写回 accounts_config ⇒ 立即重拉侧栏/账户汇总/仓位管理器，
-    // 不等下一次 10s 指纹轮询（否则用户看到的还是旧已实现/旧收益率）。
-    apiCall("load_portfolio_config").then(cfg => {
-      if (!cfg) return;
-      portfolioCfg = cfg;
-      if (state.quotes && state.quotes.length) updateSidebarSummary(state.quotes);
-    }).catch(() => {});
-    // 台账变了 ⇒ 历史成交/累计曲线的 30s 缓存丢掉，避免切页又回到旧值
-    _tradeHistCache = { ts: 0, data: null };
-    // 2026-12-02 owner：导入/分析完成要有明确提示，再让用户去点「月度」
-    try {
-      const _n = (d.range || {}).n_trades || 0;
-      statusEl(`交割单分析完成：${_n} 笔 · 已实现 ${fmt(d.total_realized, 0)} · 浮动 ${fmt(d.total_unrealized, 0)}`
-        + ` —— 可点击逐股明细的「📊月度」查看每月盈亏`, "ok");
-    } catch (e) { /* 状态栏不存在时忽略 */ }
+    _afterTradeImport(d, "交割单分析完成");
   } catch (e) {
     if (meta) meta.innerHTML = `<span class="down">导入失败：${esc(e.message)}</span>`;
   }
+}
+
+/* 「添加历史交割单」（2026-12-08 owner）：交割单与历史成交**互为补充、同属一个账户** ⇒
+   默认直接并进已有账户（按来源标记各自维护，重导一份不会冲掉另一份）。
+   只有台账里**已有多个账户且文件没有资金账号列**时，才弹框问这次属于哪个账户。 */
+async function importTradeStatement() {
+  const meta = document.getElementById("thMeta");
+  if (meta) meta.textContent = "解析中…（多份大文件约需数秒）";
+  try {
+    let d = await apiCall("import_trade_statement");
+    if (d && d.needs_account) {
+      const acc = await _promptAccountName(d.suggest || "", d.choices || []);
+      if (!acc) { if (meta) meta.textContent = "已取消"; return; }
+      if (meta) meta.textContent = "解析中…（正在并入台账）";
+      d = await apiCall("import_trade_statement", d.files, acc);
+    }
+    if (!d || !d.imported) {
+      if (d && d.cancelled) { loadTradeHistory(true); return; }
+      if (meta) meta.innerHTML = `<span class="down">导入失败：${esc((d && d.error) || "未知错误")}</span>`;
+      return;
+    }
+    _afterTradeImport(d, "交割单已并入台账");
+  } catch (e) {
+    if (meta) meta.innerHTML = `<span class="down">导入失败：${esc(e.message)}</span>`;
+  }
+}
+
+/* 小输入框弹窗（Promise）：返回账户名；取消返回 null。
+   choices = 台账里已有的账户名 ⇒ 给一排快捷按钮（多账户时用）。 */
+function _promptAccountName(suggest, choices) {
+  const opts = (choices || []).filter(Boolean);
+  return new Promise(resolve => {
+    const ov = document.createElement("div");
+    ov.className = "modal-mask";
+    ov.innerHTML = `<div class="modal" style="width:460px">
+      <div class="modal-title">这份文件没有资金账号</div>
+      <div class="modal-body" style="padding:14px">
+        <div class="cell-dim" style="font-size:12px;line-height:1.7;margin-bottom:8px">
+          台账里有多个账户，请指明这份文件属于哪个；也可以输入新账户名。
+          同名账户会合并建账，不同名各自独立。</div>
+        ${opts.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">`
+          + opts.map(a => `<button class="mini-btn stmt-acc-pick" data-acc="${esc(a)}">${esc(a)}</button>`).join("")
+          + `</div>` : ""}
+        <input id="stmtAccInput" class="mini-input" style="width:100%"
+               value="${esc(suggest || "")}" placeholder="账户名">
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;padding:10px 14px">
+        <button class="mini-btn" id="stmtAccCancel">取消</button>
+        <button class="mini-btn primary" id="stmtAccOk">确定</button>
+      </div>
+    </div>`;
+    document.body.appendChild(ov);
+    const inp = ov.querySelector("#stmtAccInput");
+    const done = v => { try { ov.remove(); } catch (e) { } resolve(v); };
+    ov.querySelector("#stmtAccCancel").onclick = () => done(null);
+    ov.querySelector("#stmtAccOk").onclick = () => {
+      const v = (inp.value || "").trim();
+      if (!v) { inp.focus(); return; }
+      done(v);
+    };
+    ov.querySelectorAll(".stmt-acc-pick").forEach(b => {
+      b.onclick = () => done(b.dataset.acc);
+    });
+    inp.addEventListener("keydown", e => {
+      if (e.key === "Enter") ov.querySelector("#stmtAccOk").click();
+    });
+    setTimeout(() => inp.focus(), 30);
+  });
 }
 
 // 全站账户列表（历史成交为源）——启动拉一次，导入后刷新
@@ -1708,7 +1801,128 @@ function _jgdSlice(d, acc) {
   };
 }
 
+/* ===== 手动盘盈亏：仍持仓的浮动叠加 10s 实时报价（2026-12-08 owner） =====
+   问题：台账里的 `unrealized` 是**导入/加载那一刻**用日线缓存算的；导入后价格再动，
+   meta 汇总 / 逐股明细 / 累计总盈亏末点都停在原位，看着像"盈亏没更新"。
+   做法：用 `state.quotes`（10s 一轮，与持仓表同源）对 open_qty>0 的票重算
+   市值/浮动/合计，再重算账户行、总计，并给「累计总盈亏」补一个**今日实时点**
+   （同日已存在就原地更新）。全部从 realized/open_qty/cost_basis 重算 ⇒ **幂等**，
+   反复渲染不会累加。取不到实时价的票保留台账原值（日线缓存 last_price）。 */
+function _thLiveOverlay(d) {
+  if (!d || !d.imported || !Array.isArray(d.stocks)) return d;
+  const qmap = {};
+  (state.quotes || []).forEach(q => {
+    if (q && q.code && Number(q.price) > 0) qmap[String(q.code)] = Number(q.price);
+  });
+  if (!Object.keys(qmap).length) return d;
+  const r2 = x => Math.round(x * 100) / 100;
+  let hit = 0;
+  d.stocks.forEach(s => {
+    const qty = Number(s.open_qty) || 0;
+    const hq = Number(s.pos_qty) || 0;          // 券商实持股数（持仓截图对账）
+    const px = (qty > 0 || hq > 0) ? qmap[String(s.code)] : null;
+    if (!(px > 0)) return;
+    s.last_price = Math.round(px * 1000) / 1000;
+    if (qty > 0) {
+      hit++;
+      const mv = r2(px * qty);
+      s.market_value = mv;
+      s.unrealized = r2(mv - (Number(s.cost_basis) || 0));
+      // 合计含「其他收支」（股息/补扣），与券商「期间盈亏」同口径（2026-12-08）
+      s.total_pnl = r2((Number(s.realized) || 0) + s.unrealized + (Number(s.misc) || 0));
+      if (s.mtd_base_pnl != null) s.mtd_reduction = r2(s.total_pnl - Number(s.mtd_base_pnl));
+    }
+    // 券商口径 = 实持股数 ×(现价 − 券商摊薄成本)，即券商 App 的「参考盈亏」（只算当前持仓段）
+    if (hq > 0 && Number(s.pos_cost) > 0) s.broker_pnl = r2(px * hq - hq * Number(s.pos_cost));
+  });
+  if (!hit) return d;
+  // 账户行 / 总计：按（账户, 股票）重新求和（不是累加 ⇒ 幂等）
+  const acc = {};
+  d.stocks.forEach(s => {
+    const k = s.account || "";
+    const a = acc[k] || (acc[k] = { u: 0, mv: 0, b: 0, nb: 0 });
+    a.u += Number(s.unrealized) || 0;
+    a.mv += Number(s.market_value) || 0;
+    if (s.broker_pnl != null) { a.b += Number(s.broker_pnl) || 0; a.nb++; }
+  });
+  (d.accounts || []).forEach(a => {
+    const x = acc[a.account || ""];
+    if (!x) return;
+    a.unrealized = r2(x.u);
+    a.market_value = r2(x.mv);
+    a.total_pnl = r2((Number(a.realized) || 0) + a.unrealized + (Number(a.misc) || 0));
+    const buy = Number(a.buy_amt) || 0;
+    if (buy) a.total_pct = Math.round(a.total_pnl / buy * 100 * 1000) / 1000;
+    if (x.nb) a.broker_pnl = r2(x.b);
+  });
+  d.total_unrealized = r2(d.stocks.reduce((z, s) => z + (Number(s.unrealized) || 0), 0));
+  d.total_pnl = r2((Number(d.total_realized) || 0) + d.total_unrealized + (Number(d.total_misc) || 0));
+  // 「累计总盈亏」最后一点 = 累计已实现 + 当前浮动（与后端补点同口径）；按本地日期补今日点
+  const _n = new Date();
+  const _p2 = x => String(x).padStart(2, "0");
+  const today = `${_n.getFullYear()}-${_p2(_n.getMonth() + 1)}-${_p2(_n.getDate())}`;
+  const unrealOf = k => (acc[k] ? acc[k].u : 0);
+  const lastCum = {};
+  (d.cum || []).forEach(e => {
+    const k = e.account || "";
+    const l = lastCum[k];
+    if (!l || String(e.date) >= String(l.date)) lastCum[k] = e;
+  });
+  Object.keys(lastCum).forEach(k => {
+    const e = lastCum[k];
+    const total = r2((Number(e.cum_realized) || 0) + unrealOf(k));
+    if (String(e.date) === today) {
+      e.cum_total = total;
+      if (e.cum_buy) e.pct_total = Math.round(total / e.cum_buy * 100 * 1000) / 1000;
+    } else {
+      d.cum.push({ account: k, date: today, cum_realized: e.cum_realized,
+                   cum_buy: e.cum_buy, pct: e.pct, cum_total: total,
+                   pct_total: e.cum_buy ? Math.round(total / e.cum_buy * 100 * 1000) / 1000 : null,
+                   live: true });
+    }
+  });
+  const ca = d.cum_all || [];
+  if (ca.length) {
+    const e = ca[ca.length - 1];
+    const tot = d.total_pnl;
+    if (String(e.date) === today) {
+      e.cum_total = tot;
+      if (e.cum_buy) e.pct_total = Math.round(tot / e.cum_buy * 100 * 1000) / 1000;
+      const prev = ca.length > 1 ? ca[ca.length - 2] : null;
+      e.delta_total = r2(tot - (prev ? Number(prev.cum_total) || 0 : 0));
+    } else {
+      const prevTot = Number(e.cum_total) || 0;
+      ca.push({ date: today, cum_realized: d.total_realized, cum_buy: e.cum_buy,
+                pct: e.pct, cum_total: tot,
+                pct_total: e.cum_buy ? Math.round(tot / e.cum_buy * 100 * 1000) / 1000 : null,
+                delta_total: r2(tot - prevTot), live: true });
+    }
+  }
+  d._th_live = true;
+  return d;
+}
+
+/* 该页可见时才重绘，15s 节流 + 价格指纹（收盘后/无变动 ⇒ 一次都不重绘，零 CPU）。 */
+let _thLiveAt = 0, _thLiveSig = "";
+function _thLiveTick() {
+  if (!state.tradeHistory || !state.tradeHistory.imported) return;
+  const tab = document.getElementById("tab-charts");
+  if (!tab || !tab.classList || !tab.classList.contains("active")) return;
+  const now = Date.now();
+  if (now - _thLiveAt < 15000) return;
+  const qmap = {};
+  (state.quotes || []).forEach(q => { if (q && q.code) qmap[String(q.code)] = Number(q.price) || 0; });
+  const sig = (state.tradeHistory.stocks || [])
+    .filter(s => Number(s.open_qty) > 0).map(s => String(qmap[String(s.code)] || 0)).join(",");
+  if (sig === _thLiveSig) return;          // 价格没变（收盘后）⇒ 不重绘
+  _thLiveAt = now;
+  _thLiveSig = sig;
+  try { renderTradeHistory(state.tradeHistory); }
+  catch (e) { /* 面板保持上一帧 */ }
+}
+
 function renderTradeHistory(d) {
+  d = _thLiveOverlay(d);   // 浮动部分用 10s 实时报价覆盖（幂等；见上方说明）
   const meta = document.getElementById("thMeta");
   const body = document.getElementById("thBody");
   if (!meta && !body) return;
@@ -1754,7 +1968,18 @@ function renderTradeHistory(d) {
       + ` · ${esc(r.start || "")} ~ ${esc(r.end || "")} · ${r.n_trades || 0} 笔 · `
       + `已实现 <span class="${clsOf(v.totalRealized)}"><b>${f(v.totalRealized)}</b></span> · `
       + `浮动 <span class="${clsOf(v.totalUnreal)}">${f(v.totalUnreal)}</span> · `
-      + `合计 <b class="${clsOf(v.totalPnl)}">${f(v.totalPnl)}</b> · `
+      + `合计 <b class="${clsOf(v.totalPnl)}">${f(v.totalPnl)}</b>`
+      + (d._th_live ? ` <span class="badge" style="background:#1e3a2a;color:#3fb950" title="浮动部分按 10s 实时行情重算（不是导入时快照）">浮动含实时价</span>` : "")
+      // 自检：导出自带的「股份余额」列 vs 重放持仓（逐笔）
+      + (d.recon && d.recon.is_share_balance && d.recon.checked
+          ? (d.recon.mismatch
+              ? ` <span class="badge" style="background:#5a3a2a;color:#ffb454" title="${esc((d.recon.samples || []).join("；") || "导出窗口之前有持仓，或漏了成交")}">⚠ 股份余额 ${d.recon.mismatch}/${d.recon.checked} 对不上</span>`
+              : ` <span class="badge" style="background:#1e3a2a;color:#3fb950" title="券商导出的「可用余额/股票余额」是逐笔持仓快照，与重放持仓逐笔相等 ⇒ 导出覆盖了账户完整历史，已实现/浮动可直接采信">✓ 股份余额 ${d.recon.checked} 笔全对</span>`)
+          : "")
+      + (d.recon && (d.recon.orphan || []).length
+          ? ` <span class="badge" style="background:#5a3a2a;color:#ffb454" title="这些票在导出窗口之前就有持仓：卖出腿没有对应买入腿，已实现只算了配对得上的一部分">⚠ ${d.recon.orphan.length} 只票有窗口前持仓</span>`
+          : "")
+      + ` · `
       + `做T收益 <span class="${clsOf(v.totalT)}"><b>${f(v.totalT)}</b></span> · `
       + `<span title="做T净额 = 毛价差（不含费用）− 全部交易费用；不会把做T自身的费用扣两遍">`
       + `做T净额(扣全部费用) <b class="${clsOf(v.totalTNet)}">${f(v.totalTNet)}</b></span>`
@@ -1785,6 +2010,7 @@ function renderTradeHistory(d) {
           <td>${esc(a.account || "（未标注账户）")}</td>
           <td class="num ${clsOf(a.realized)}">${f(a.realized)}</td>
           <td class="num ${clsOf(a.unrealized || 0)}">${a.unrealized ? f(a.unrealized) : "—"}</td>
+          <td class="num ${clsOf(a.broker_pnl)}" title="券商口径：各票「实持股数 ×(现价 − 券商摊薄成本)」之和 = 券商 App 账户页的「持仓盈亏」">${a.broker_pnl == null ? "—" : f(a.broker_pnl)}</td>
           <td class="num ${clsOf(a.total_pnl || 0)}"><b>${f(a.total_pnl || 0)}</b> <span class="cell-dim" style="font-size:10px">(${pctOf({pnl_pct: a.total_pct})})</span></td>
           <td class="num ${clsOf(a.t_pnl || 0)}">${a.t_pnl ? f(a.t_pnl) : "—"}</td>
           <td class="num cell-dim">${fmt(a.fees || 0, 0)}</td>
@@ -1794,8 +2020,9 @@ function renderTradeHistory(d) {
           <td class="num cell-dim">${a.open_qty ? fmt(a.open_qty, 0) + "（成本 " + fmt(a.open_cost || 0, 0) + "）" : "—"}</td>
         </tr>`;
       }).join("");
-      accBox.innerHTML = `<div class="card-title">各账户汇总（口径同券商：合计＝已实现＋浮动；收益率＝合计 ÷ 累计买入成本）</div>
+      accBox.innerHTML = `<div class="card-title">各账户汇总（口径同券商「期间盈亏」：合计＝已实现＋浮动＋其他收支(股息/补扣)；收益率＝合计 ÷ 累计买入成本）</div>
         <table><thead><tr><th>账户</th><th class="num">已实现</th><th class="num">浮动</th>
+        <th class="num" title="券商口径：实持股数 ×(现价 − 券商摊薄成本) 之和 = 券商 App 账户页的「持仓盈亏」">券商口径持仓</th>
         <th class="num">合计（收益率）</th>
         <th class="num">做T收益</th><th class="num">交易费用</th><th class="num">累计买入成本</th>
         <th class="num">笔数</th><th class="num">股票数</th><th class="num">在场股数</th>
@@ -1820,9 +2047,9 @@ function renderTradeHistory(d) {
       const sub = stocks.filter(x => (x.account || "") === g.key);
       if (!sub.length) return "";
       const head = g.label
-        ? `<div class="card-title">${esc(g.label)} · 逐股盈亏（合计＝已实现＋浮动）
+        ? `<div class="card-title">${esc(g.label)} · 逐股盈亏（合计＝已实现＋浮动＋其他收支）
              <span class="cell-dim" style="font-weight:normal">已实现 ${f(g.rows.realized || 0)} · 浮动 ${f(g.rows.unrealized || 0)} · 合计 <b>${f(g.rows.total_pnl || 0)}</b> (${(g.rows.total_pct || 0).toFixed(2)}%) · 做T ${f(g.rows.t_pnl || 0)} · 在场 ${fmt(g.rows.open_qty || 0, 0)} 股</span></div>`
-        : `<div class="card-title">逐股盈亏（合计＝已实现＋浮动）</div>`;
+        : `<div class="card-title">逐股盈亏（合计＝已实现＋浮动＋其他收支）</div>`;
       const h = Math.max(240, 22 * sub.length + 40);
       return `<div class="card" style="margin-bottom:12px">${head}<div id="echThBar_${gi}" class="echart" style="height:${h}px"></div></div>`;
     }).join("");
@@ -1840,7 +2067,13 @@ function renderTradeHistory(d) {
               + `<br>合计: <b style="color:${pnlColor(s.total_pnl)}">${f(s.total_pnl)}</b>`
               + `<br><span style="color:#8b949e">已实现 ${f(s.realized)}`
               + (s.open_qty ? ` · 浮动 ${f(s.unrealized)}（${fmt(s.open_qty, 0)} 股 @${fmt(s.last_price, 3)}）` : "（已清仓）")
-              + `</span><br>买入 ${fmt(s.buy_amt, 0)} / 卖出 ${fmt(s.sell_amt, 0)} · 费 ${fmt(s.fees, 0)}`
+              + `</span>`
+              + (s.broker_pnl != null
+                  ? `<br><span style="color:#8b949e">券商口径（实持 ${fmt(s.pos_qty, 0)} 股 @${fmt(s.pos_cost, 3)}）：</span> <b style="color:${pnlColor(s.broker_pnl)}">${f(s.broker_pnl)}</b>`
+                    + (s.pos_gap ? `<span style="color:#ffb454"> ⚠ ${fmt(s.pos_gap, 0)} 股未入账</span>` : "")
+                  : "")
+              + (s.misc ? `<br><span style="color:#8b949e">其他收支（股息/补扣）：</span> <b style="color:${pnlColor(s.misc)}">${f(s.misc)}</b>` : "")
+              + `<br>买入 ${fmt(s.buy_amt, 0)} / 卖出 ${fmt(s.sell_amt, 0)} · 费 ${fmt(s.fees, 0)}`
               + `<br>成交 ${s.n_trades} 笔 · ${esc(s.first)} ~ ${esc(s.last)}`;
           } },
         xAxis: { ...ECH_BASE.xAxis, type: "value",
@@ -1865,7 +2098,8 @@ function renderTradeHistory(d) {
           const r = cum[p[0].dataIndex];
           return `<b>${r.date}</b><br>累计已实现: `
             + `<b style="color:${pnlColor(r.cum_realized)}">${f(r.cum_realized)}</b>`
-            + (r.today_est ? '<br><span style="color:#8b949e">今日点：当天无成交记录，仅为占位</span>' : "");
+            + (r.live ? '<br><span style="color:#3fb950">盘中实时：浮动按最新价</span>'
+                      : (r.today_est ? '<br><span style="color:#8b949e">今日点：当天无成交记录，仅为占位</span>' : ""));
         } },
       xAxis: { ...ECH_BASE.xAxis, type: "category", data: cum.map(x => x.date.slice(5)) },
       yAxis: { ...ECH_BASE.yAxis, axisLabel: { color: "#8b949e", fontSize: 10,
@@ -1934,7 +2168,8 @@ function renderTradeHistory(d) {
             + `<br>累计总盈亏: <b style="color:${pnlColor(r.cum_total)}">${f(r.cum_total)}</b>`
             + (d == null ? "" : `<br>当月变动: <b style="color:${pnlColor(d)}">${f(d)}</b>`)
             + `<br><span style="color:#8b949e">已实现 ${f(r.cum_realized)} · 累计买入 ${fmt(r.cum_buy || 0, 0)}</span>`
-            + (r.today_est ? '<br><span style="color:#8b949e">无成交补点：浮动按该日已完成收盘价估算</span>' : "");
+            + (r.live ? '<br><span style="color:#3fb950">盘中实时：浮动按最新价</span>'
+                      : (r.today_est ? '<br><span style="color:#8b949e">无成交补点：浮动按该日已完成收盘价估算</span>' : ""));
         } },
         // 2026-11-05 owner：「累计收益趋势没有更新11月月份的坐标」——数据里最后一点是
         // 收盘后补的「今天」（11-05），但 category 轴默认**不强制标注末端**，自动抽稀后
@@ -2153,6 +2388,7 @@ function renderTradeHistory(d) {
       <td class="num ${clsOf(s.realized)}">${f(s.realized)}</td>
       <td class="num ${clsOf(s.unrealized || 0)}">${s.unrealized ? f(s.unrealized) : "—"}</td>
       <td class="num ${clsOf(s.total_pnl || 0)}" style="min-width:130px"><b>${f(s.total_pnl || 0)}</b>${pnlBar(s.total_pnl)}</td>
+      <td class="num ${clsOf(s.broker_pnl)}" title="券商口径 = 实持股数 ×(现价 − 券商摊薄成本)，等于券商 App 的「参考盈亏」，只算当前持仓段（清仓后再买会重置）。台账「合计」是全历史，两者之差 = 上一段持仓清仓时已落袋的盈亏。">${s.broker_pnl == null ? "—" : f(s.broker_pnl)}${s.pos_gap ? `<br><span class="cell-dim" style="font-size:10px">差额 ${fmt(s.pos_gap, 0)} 股未入账</span>` : ""}</td>
       <td class="num ${clsOf(s.mtd_reduction)}">${s.mtd_reduction == null ? "—" : f(s.mtd_reduction)}</td>
       <td class="num ${t ? clsOf(t.pnl) : ""}">${t ? f(t.pnl) : "—"}</td>
       <td class="num cell-dim">${t ? t.n_pairs : "—"}</td>
@@ -2161,13 +2397,13 @@ function renderTradeHistory(d) {
       <td class="num cell-dim">${fmt(s.sell_amt, 0)}</td>
       <td class="num cell-dim">${fmt(s.fees, 0)}</td>
       <td class="num">${s.n_trades}</td>
-      <td class="num">${s.open_qty ? fmt(s.open_qty, 0) : "—"}</td>
+      <td class="num">${s.open_qty ? fmt(s.open_qty, 0) : "—"}${s.pos_gap ? ` <span class="badge" style="background:#5a3a2a;color:#ffb454;font-size:10px" title="券商实持 ${fmt(s.pos_qty, 0)} 股；台账 ${fmt(s.open_qty, 0)} 股；差额来自尚未导入的成交（通常是当日买入）">实持${fmt(s.pos_qty, 0)}</span>` : ""}</td>
       <td class="mono cell-dim" style="font-size:11px">${esc(s.first)} ~ ${esc(s.last)}</td>
     </tr>`;
   }).join("");
   body.innerHTML = `<div class="card-title">逐股明细（已实现降序，共 ${stocks.length} 只）</div>
     <table><thead><tr><th>股票</th><th class="num">已实现</th><th class="num">浮动</th>
-    <th class="num" title="下方条长 = 盈亏幅度（相对全表最大|合计|）">合计</th><th class="num" title="本月减亏额度 = 当前合计盈亏 − 上月末最后一个交易日的合计盈亏（已实现+浮动，同「合计」口径）。正=本月减亏/改善，负=本月增亏/恶化">本月减亏<br><span style="font-size:9px;opacity:.6">较上月末</span></th><th class="num">做T收益</th>
+    <th class="num" title="下方条长 = 盈亏幅度（相对全表最大|合计|）">合计</th><th class="num" title="券商口径：实持股数 ×(现价 − 券商摊薄成本) = 券商 App 的「参考盈亏」，只算当前持仓段（清仓后再买会重置）。台账「合计」是全历史，两者之差 = 上一段持仓清仓时已落袋的盈亏。">券商口径<br><span style="font-size:9px;opacity:.6">当前持仓段</span></th><th class="num" title="本月减亏额度 = 当前合计盈亏 − 上月末最后一个交易日的合计盈亏（已实现+浮动，同「合计」口径）。正=本月减亏/改善，负=本月增亏/恶化">本月减亏<br><span style="font-size:9px;opacity:.6">较上月末</span></th><th class="num">做T收益</th>
     <th class="num">做T日</th><th class="num">收益率</th>
     <th class="num">买入额</th><th class="num">卖出额</th><th class="num">费用</th>
     <th class="num">笔数</th><th class="num">仍持有</th><th>区间</th></tr></thead>

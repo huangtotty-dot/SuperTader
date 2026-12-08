@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-07 14:50:05",
+  "updated_at": "2026-12-08 10:00:58",
   "open": {
     "603633": {
       "entry_date": "2026-12-02",
@@ -96,6 +96,28 @@
         "to": 1,
         "date": "2026-12-07"
       }
+    },
+    "603001": {
+      "entry_date": "2026-12-08",
+      "entry_price": 9.05,
+      "qty": 3600,
+      "dev20": -0.068659,
+      "gap": 0.13108614232209748,
+      "board": "大消费",
+      "temp": 43.8,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "605179": {
+      "entry_date": "2026-12-08",
+      "entry_price": 19.32,
+      "qty": 100,
+      "dev20": -0.046858,
+      "gap": 0.10005589714924534,
+      "board": "大消费",
+      "temp": 43.8,
+      "days_held": 0,
+      "last_check_date": null
     }
   },
   "closed": {

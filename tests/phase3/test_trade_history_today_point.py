@@ -10,10 +10,13 @@
 
 运行：python -m pytest tests/phase3/test_trade_history_today_point.py -q
 """
+import json
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -50,6 +53,15 @@ class TestLedgerTodayPoint(unittest.TestCase):
         patcher = patch.object(gui.Api, "_ledger_eod_target", side_effect=target)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # 2026-12-08：`_ledger_append_today` 会读 holdings_manual.json 叠「券商口径」，
+        # 测试必须指向空文件（否则读真实持仓、断言随实盘漂移）。
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.holdings = Path(self._tmp.name) / "holdings_manual.json"
+        self.holdings.write_text("{}", encoding="utf-8")
+        hp = patch.object(gui, "HOLDINGS_MANUAL", self.holdings)
+        hp.start()
+        self.addCleanup(hp.stop)
 
     def test_收盘后补今日点(self):
         d = _ledger()
@@ -93,6 +105,64 @@ class TestLedgerTodayPoint(unittest.TestCase):
     def test_空台账不炸(self):
         APPEND({}, datetime(2026, 10, 23, 16, 30))
         APPEND({"cum": []}, datetime(2026, 10, 23, 16, 30))
+
+    def test_导入已到目标日也刷新浮动(self):
+        """2026-12-08：`data_through >= target` 时原先整体 return ⇒ 导入后台账浮动永远不刷新。
+
+        现在浮动刷新与补点解耦：仍按日线缓存最后一根重算在场持仓，只是**不补曲线点**。
+        """
+        d = _ledger()
+        d["data_through"] = "2026-10-23"
+        d["total_realized"], d["total_unrealized"] = 5.0, 0.0
+        d["stocks"] = [{"account": "A", "code": "600000", "open_qty": 100,
+                        "cost_basis": 900.0, "realized": 5.0, "unrealized": 0.0,
+                        "market_value": 0.0, "total_pnl": 5.0}]
+        with patch("core.trade_history.daily_last_close", return_value=10.0):
+            APPEND(d, datetime(2026, 10, 23, 10, 30))
+        s = d["stocks"][0]
+        self.assertAlmostEqual(s["unrealized"], 100.0)      # 10 × 100 − 900
+        self.assertAlmostEqual(s["total_pnl"], 105.0)
+        self.assertAlmostEqual(d["total_unrealized"], 100.0)
+        self.assertAlmostEqual(d["total_pnl"], 105.0)
+        self.assertEqual(len(d["cum"]), 1, "盘中仍不补今日点，只刷浮动")
+
+    def test_券商口径按实持股数与摊薄成本(self):
+        """2026-12-08 owner：「拓维盈亏还是不对」——券商「参考盈亏」只算当前持仓段。"""
+        self.holdings.write_text(json.dumps({
+            "600000": {"qty": 600, "cost": 32.197},
+            "600001": {"qty": 100, "cost": 5.0},
+        }), encoding="utf-8")
+        d = _ledger()
+        d["stocks"] = [{"account": "A", "code": "600000", "open_qty": 300,
+                        "cost_basis": 300 * 32.5767, "realized": -5113.52,
+                        "unrealized": 0.0, "market_value": 0.0, "total_pnl": -5113.52}]
+        with patch("core.trade_history.daily_last_close", return_value=34.37):
+            APPEND(d, datetime(2026, 10, 23, 10, 30))
+        s = d["stocks"][0]
+        self.assertEqual(s["pos_qty"], 600)
+        self.assertAlmostEqual(s["pos_cost"], 32.197, places=4)
+        self.assertEqual(s["pos_gap"], 300, "当日买入 300 股还没导入 ⇒ 差额 +300")
+        self.assertAlmostEqual(s["broker_pnl"], round(600 * 34.37 - 600 * 32.197, 2), places=2)
+        # 台账口径**不受影响**：浮动仍按台账 open_qty=300 与移动加权成本算
+        self.assertAlmostEqual(s["unrealized"], round(300 * 34.37 - 300 * 32.5767, 2), places=2)
+        self.assertAlmostEqual(s["total_pnl"], round(-5113.52 + s["unrealized"], 2), places=2)
+
+    def test_多账户台账不叠加券商口径(self):
+        """holdings_manual 是不分账户的一张表 ⇒ 台账多账户时无法归属，宁可不给（不猜）。"""
+        self.holdings.write_text(json.dumps({"600000": {"qty": 600, "cost": 32.197}}),
+                                 encoding="utf-8")
+        d = _ledger()
+        d["stocks"] = [{"account": "A", "code": "600000", "open_qty": 300,
+                        "cost_basis": 9000.0, "realized": 0.0, "unrealized": 0.0,
+                        "market_value": 0.0, "total_pnl": 0.0},
+                       {"account": "B", "code": "600000", "open_qty": 100,
+                        "cost_basis": 3000.0, "realized": 0.0, "unrealized": 0.0,
+                        "market_value": 0.0, "total_pnl": 0.0}]
+        with patch("core.trade_history.daily_last_close", return_value=10.0):
+            APPEND(d, datetime(2026, 10, 23, 10, 30))
+        for s in d["stocks"]:
+            self.assertNotIn("broker_pnl", s)
+            self.assertNotIn("pos_qty", s)
 
 
 if __name__ == "__main__":
