@@ -85,6 +85,11 @@ def _shadow(as_of: str, root: Path):
     return shadow.create_eod_plans(as_of, root=root)
 
 
+def _osc_accel_shadow(as_of: str, root: Path):
+    from core import osc_accel_shadow as shadow
+    return shadow.record_signal(as_of, root=root)
+
+
 def _hypothesis(as_of: str, root: Path):
     """先完成 composite，再运行原 MA5 假说臂；控制台证据和结构化结果同时落盘。"""
     from scripts.experiment import h_hypothesis_daily as H
@@ -150,7 +155,7 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
     report = {"schema": 1, "as_of": day, "started_at": _now(),
               "status": "running", "steps": [],
               "sequence": ["eod_cache", "breadth", "composite", "h6_shadow_plan",
-                           "hypothesis", "sector_ingest"]}
+                           "osc_accel_shadow", "hypothesis", "sector_ingest"]}
     steps = report["steps"]
 
     def finish(status):
@@ -191,6 +196,17 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
         steps.append({"name": "h6_shadow_plan", "status": "failed", "at": _now(),
                       "error": f"{type(e).__name__}: {str(e)[:500]}",
                       "detail": "影子失败仅留痕，继续 hypothesis；不触交易/通知"})
+
+    # 涨停家数加速影子（2026-12-08 owner）：只读旁路，同样失败仅留痕。
+    try:
+        accel = _osc_accel_shadow(day, root)
+        steps.append({"name": "osc_accel_shadow",
+                      "status": str((accel or {}).get("status") or "no_action"),
+                      "at": _now(), "detail": accel})
+    except Exception as e:
+        steps.append({"name": "osc_accel_shadow", "status": "failed", "at": _now(),
+                      "error": f"{type(e).__name__}: {str(e)[:500]}",
+                      "detail": "涨停家数加速影子失败仅留痕，继续 hypothesis；不触交易/通知"})
 
     try:
         hyp = (hypothesis_runner or _hypothesis)(day, root)

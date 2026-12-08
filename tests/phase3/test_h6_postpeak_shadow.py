@@ -158,6 +158,28 @@ class TestEodPlans(unittest.TestCase):
             self.assertEqual(f.book_bytes(), before)
             self.assertFalse((f.root / H6.OUT_REL / "actions").exists())
 
+    def test_reentry_survives_input_file_rewrite_with_same_semantics(self):
+        """2026-12-08：EOD 期间 composite/meta/calendar/book 会被重写（timestamp/字节漂移）。
+
+        若 plan_key 把文件级 sha256 纳入摘要，同一天第二次跑就误判 plan_payload_conflict
+        锁死（12-07 首日即发生）。语义不变时重跑必须幂等、不得锁臂。
+        """
+        with tempfile.TemporaryDirectory() as td:
+            f = Fixture(Path(td))
+            f.create()
+            path = f.root / H6.OUT_REL / "plans" / f"{SOURCE}.primary.json"
+            original = path.read_bytes()
+            # 模拟 EOD 重写：meta 加 generated_at（字节漂移）、calendar/book 原地重写。
+            # 语义内容（series_sha256 / as_of / 账本 qty）完全不变。
+            f.meta["generated_at"] = "2026-12-08T15:30:00"
+            f.refresh_meta()                              # 重算 series_sha256 并重写 composite+meta
+            dump(f.calendar_path, f.calendar)             # 重写 calendar（字节漂移）
+            dump(f.book_dir / "positions.json", {"open": f.positions})  # 重写 book
+            again = f.create()
+            self.assertTrue(again["arms"]["primary"]["idempotent"], again)
+            self.assertFalse(f.state()["locked"])
+            self.assertEqual(path.read_bytes(), original, "计划文件不得被重写")
+
     def test_stale_na_and_future_inputs_are_no_action_without_plans(self):
         cases = ("meta_stale", "source_na", "composite_future",
                  "calendar_future", "calendar_stale")

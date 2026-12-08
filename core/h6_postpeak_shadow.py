@@ -447,12 +447,17 @@ def create_eod_plans(as_of: str, root=ROOT, book_dir=None, now=None) -> dict:
                       "inputs": {"composite": composite_meta, "meta": meta_meta,
                                  "calendar": calendar_meta, "book": book_meta}}
             plan = dict(stable)
-            plan["plan_key"] = _digest(stable)
+            # 2026-12-08：`inputs` 是文件级 sha256 溯源（composite/meta/calendar/book），
+            # 但 EOD 期间这些文件会被重新生成/更新（timestamp/内容漂移），把它纳入 plan_key
+            # 会让「同一天第二次跑」误判成 plan_payload_conflict 锁死（12-07 首日即发生）。
+            # 幂等性只需依赖**语义内容**（gate + events + 固定字段）——输入真正变化时，
+            # gate/events 必变；文件仅重写、语义不变时，plan 本就该保持不变。
+            plan["plan_key"] = _digest({k: v for k, v in stable.items() if k != "inputs"})
             plan["available_at"] = _now_text(now)
             path = _plan_path(root, spec, source)
             if path.exists():
                 old = read_json_strict(path)
-                if (not _embedded_key_valid(old, "plan_key", ("available_at",))
+                if (not _embedded_key_valid(old, "plan_key", ("available_at", "inputs"))
                         or old.get("plan_key") != plan["plan_key"]):
                     _lock_arm(root, spec, "plan_payload_conflict", now)
                     result["arms"][arm] = {"status": "no_action",
@@ -503,7 +508,7 @@ def _read_plan(path: Path) -> dict:
             or plan.get("plan_id") != expected_id
             or plan.get("action_date_rule") != "next_trading_day_requires_live_bar_proof"
             or path.name != f"{source}.{spec['arm']}.json"
-            or not _embedded_key_valid(plan, "plan_key", ("available_at",))):
+            or not _embedded_key_valid(plan, "plan_key", ("available_at", "inputs"))):
         raise ShadowInputError(f"plan_integrity_or_spec_mismatch:{path}")
     for event in plan["events"]:
         if not isinstance(event, dict):
