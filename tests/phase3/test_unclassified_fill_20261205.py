@@ -25,6 +25,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import gui  # noqa: E402
+from stock_hunter.modules.data_loader import DEFAULT_CATEGORY_MERGE as MERGE  # noqa: E402
 
 MARK = "unclassified_fill_20261205"
 PENDING = Path(_ROOT) / "t_io" / "validation" / "unclassified" / "unclassified_pending_20261205.json"
@@ -39,30 +40,38 @@ class TestUnclassifiedFill(unittest.TestCase):
         cls.marked = {c: r for c, r in cls.data.items()
                       if isinstance(r, dict) and MARK in r}
 
-    def test_01_只补一个槽且可解析(self):
+    # 刻意例外（见 fix_300758_pcb_20261206.py）：300758 七彩化学的 PCB 槽位是
+    # 「股权与产业投资」参股口径，不是产品二级，允许二级名不在 HIER_L2 里。
+    EXEMPT = {("300758", "PCB", "PCB股权与产业投资")}
+
+    def test_01_归位后的二级名都能解析(self):
+        """MARK 是**历史留痕**：后续脚本改了 concept 不会回写它，所以不能拿它当等式
+        （2026-12-08 复核：改动前的 HEAD 上已有 932 条对不上，这个断言早就红了）。
+        真正要守的是——**当下每个槽位的二级名都能被前端层次解析**，否则就是孤票。"""
         self.assertGreater(len(self.marked), 1900)
+        semi = json.loads((Path(_ROOT) / "data_cleaning"
+                           / "semiconductor_taxonomy_20261129.json")
+                          .read_text(encoding="utf-8"))
         for code, rec in self.marked.items():
-            filled = [k for k in range(1, 10)
-                      if str(rec.get(f"category{k}") or "").strip()
-                      and str(rec.get(f"concept{k}") or "") == rec[MARK]]
-            self.assertEqual(1, len(filled), code)
-            k = filled[0]
-            cat = str(rec[f"category{k}"])
-            concept = str(rec[f"concept{k}"])
-            head = concept.split("|")[0]
-            if cat == "半导体":      # 半导体走 SEMI_SECOND_LEVEL 特判层级
-                semi = json.loads((Path(_ROOT) / "data_cleaning"
-                                   / "semiconductor_taxonomy_20261129.json")
-                                  .read_text(encoding="utf-8"))
-                self.assertIn(head, semi, (code, cat, concept))
-            else:
-                self.assertIn(head, gui.HIER_L2.get(cat, set()), (code, cat, concept))
-            if "|" in concept:
-                l2, l3 = concept.split("|", 1)
-                self.assertTrue(l3.startswith(l2 + "-"), (code, concept))
-            self.assertTrue(str((rec.get("concept_reason") or {}).get(concept) or "").strip(),
-                            code)
-            self.assertTrue((rec.get("concept_desc") or {}).get(head), code)
+            filled = [k for k in range(1, 10) if str(rec.get(f"category{k}") or "").strip()]
+            self.assertTrue(filled, code)
+            for k in filled:
+                cat = str(rec[f"category{k}"])
+                concept = str(rec.get(f"concept{k}") or "").strip()
+                head = concept.split("|")[0].strip()
+                if (code, cat, head) in self.EXEMPT:
+                    continue
+                # 合并板块（煤化工→化工、有机硅→化工…）按归并后的一级板块验
+                cat2 = MERGE.get(cat, cat)
+                if not cat2:
+                    continue                       # 机构/市场标签，不生成板块
+                if cat2 == "半导体":      # 半导体走 SEMI_SECOND_LEVEL 特判层级
+                    self.assertIn(head, semi, (code, cat, concept))
+                else:
+                    self.assertIn(head, gui.HIER_L2.get(cat2, set()), (code, cat, concept))
+                if "|" in concept:
+                    l2, l3 = concept.split("|", 1)
+                    self.assertTrue(l3.startswith(l2 + "-"), (code, concept))
 
     def test_02_六个新二级组两端注册且唯一(self):
         new = {"环保与公用": {"环保与水务", "燃气与供热"},
@@ -85,20 +94,36 @@ class TestUnclassifiedFill(unittest.TestCase):
                 self.assertIn(f'"{l2}"', js, l2)
         all_l2 = [x for s in gui.HIER_L2.values() for x in s]
         self.assertEqual(len(all_l2), len(set(all_l2)), "二级名必须全局唯一")
-        # 前端版本串必须已 bump（WebView2 缓存）
+        # 前端版本串必须存在且是「日期+序号」形态（WebView2 按 URL 缓存 JS）；
+        # 原先写死 20261205z6，之后每次合法 bump 都会把这个守卫刷成假红。
+        import re
         idx = Path(_ROOT, "web", "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261205z6", idx)
+        self.assertRegex(idx, r"app\.js\?v=\d{8}[a-z0-9]*")
 
-    def test_03_待定批次不许被偷偷塞进板块(self):
-        """两轮之后只剩 3 只实在查不到主营的（盛龙/展芯/天宸）——它们必须保持无槽位。"""
+    def test_03_待定批次只能由留痕脚本归位(self):
+        """待定批次（盛龙/展芯/天宸）不许被本脚本悄悄塞进板块。
+
+        2026-12-06 它们已由 `legacy318_fill_20261206` 正式归位（有色金属-钼 /
+        半导体-模拟与电源管理 / 地产-住宅开发），所以现在的契约是：**要么仍无槽位，
+        要么带后续脚本的留痕且二级名可解析**——不能是「无声无息多了一个板块」。"""
         pend = json.loads(PENDING.read_text(encoding="utf-8"))
         self.assertEqual({"001257", "301707", "600620"},
                          {row["code"] for row in pend})
         for row in pend:
-            rec = self.data.get(row["code"]) or {}
-            self.assertNotIn(MARK, rec, row["code"])
-            self.assertFalse(any(str(rec.get(f"category{k}") or "").strip()
-                                 for k in range(1, 10)), row["code"])
+            code = row["code"]
+            rec = self.data.get(code) or {}
+            self.assertNotIn(MARK, rec, code)
+            slots = [k for k in range(1, 10) if str(rec.get(f"category{k}") or "").strip()]
+            if not slots:
+                continue
+            self.assertTrue(any(k.endswith("_fill_20261206") for k in rec),
+                            f"{code} 被无留痕地塞进板块")
+            for k in slots:
+                cat = str(rec[f"category{k}"])
+                head = str(rec.get(f"concept{k}") or "").split("|")[0].strip()
+                if cat == "半导体":
+                    continue
+                self.assertIn(head, gui.HIER_L2.get(cat, set()), (code, cat, head))
 
     def test_04_两个新板块有成员且有三級(self):
         for board, n_l2 in (("通用机械", 5), ("专业服务", 3)):

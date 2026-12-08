@@ -390,8 +390,10 @@ body.mw-winmode #multiWatchWin {
   font-family: var(--mono, monospace); text-align: center; }
 .mw-inp::placeholder { color: #6e7681; }
 .mw-inp:focus { outline: none; border-color: var(--accent); }
-.mw-name { font-size: 12px; color: #c9d1d9; white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; max-width: 96px; }
+.mw-name { flex: 0 1 auto; font-size: 12px; color: #c9d1d9; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 96px; cursor: pointer; }
+/* 2026-12-08 owner：「多窗口看盘点左上角股票名 → 拉出完整 K 线图」——名称是点击目标 */
+.mw-name:hover { color: var(--accent); text-decoration: underline; }
 .mw-px { font-size: 12px; font-family: var(--mono, monospace); white-space: nowrap; }
 .mw-chart { flex: 1; min-height: 0; }
 /* 窄屏退化：1 列（笔记本竖屏/小窗） */

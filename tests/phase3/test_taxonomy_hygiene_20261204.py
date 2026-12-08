@@ -90,10 +90,6 @@ class TestTaxonomyHygiene(unittest.TestCase):
         self.assertLess(missing, 20, f"仍缺概念文案 {missing} 处")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestL3Subpage(unittest.TestCase):
     def test_三级子页与三板块层级(self):
         from pathlib import Path
@@ -117,3 +113,67 @@ class TestHierEnrich(unittest.TestCase):
         from pathlib import Path
         js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn('"化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"])', js)
+
+
+class TestMetalNewMaterialsBoard(unittest.TestCase):
+    """有色金属新增二级「金属新材料」（2026-12-08，owner；同花顺口径）。
+
+    同花顺行业树：有色金属 → 贵金属 / 工业金属 / 小金属 / 金属新材料。
+    原先新材料与钢铁、贸易混在兜底的「其他材料与配套」里，二级不可比。
+    """
+
+    GROUPS = {"磁性材料", "高温合金与特种合金", "粉末冶金与金属粉体",
+              "铜铝加工材", "电子与功能材料"}
+
+    def _members(self):
+        got = {}
+        for code, info in WL.items():
+            if not isinstance(info, dict):
+                continue
+            for k in range(1, 10):
+                if str(info.get(f"category{k}") or "") != "有色金属":
+                    continue
+                for piece in str(info.get(f"concept{k}") or "").split("|"):
+                    piece = piece.strip()
+                    if piece.startswith("金属新材料"):
+                        got.setdefault(code, set()).add(piece)
+        return got
+
+    def test_二级已登记且前后端一致(self):
+        from pathlib import Path
+        self.assertIn("金属新材料", gui.HIER_L2["有色金属"])
+        self.assertIn("其他材料与配套", gui.HIER_L2["有色金属"], "钢铁与制品仍在兜底二级下")
+        js = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('"有色金属": new Set(["贵金属", "工业金属", "稀有金属", '
+                      '"金属新材料", "其他材料与配套"])', js)
+
+    def test_成分都成对带二级与三级(self):
+        got = self._members()
+        self.assertEqual(len(got), 36, f"金属新材料成分数 {len(got)}")
+        for code, pieces in got.items():
+            self.assertIn("金属新材料", pieces, f"{code} 缺二级标签")
+            l3 = sorted(x for x in pieces if x.startswith("金属新材料-"))
+            self.assertEqual(len(l3), 1, f"{code} 三级应恰好 1 个：{l3}")
+            self.assertIn(l3[0].split("-", 1)[1], self.GROUPS, f"{code} 三级不在册：{l3[0]}")
+
+    def test_三级组齐且都有文案(self):
+        got = self._members()
+        used = {x.split("-", 1)[1] for pieces in got.values()
+                for x in pieces if x.startswith("金属新材料-")}
+        self.assertEqual(used, self.GROUPS)
+        descs = gui._concept_all_concept_descs()
+        for name in ["金属新材料"] + [f"金属新材料-{g}" for g in self.GROUPS]:
+            self.assertTrue(descs.get(name), f"缺文案：{name}")
+
+    def test_旧兜底三级已清空(self):
+        """`其他材料与配套-金属新材料` 不该再有任何成分（避免同一只票双挂）。"""
+        for code, info in WL.items():
+            if not isinstance(info, dict):
+                continue
+            for k in range(1, 10):
+                self.assertNotIn("其他材料与配套-金属新材料",
+                                 str(info.get(f"concept{k}") or ""), code)
+
+
+if __name__ == "__main__":
+    unittest.main()

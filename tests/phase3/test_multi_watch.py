@@ -255,6 +255,27 @@ class TestFrontend:
         """owner：窗口里不要显示代码，直接显示名字。下拉项文案 = 名称（取不到才回退代码）。"""
         assert "${esc(h.name || h.code)}</option>" in _JS
 
+    def test_click_name_opens_full_chart(self):
+        """owner 2026-12-08：「多窗口看盘中，点击左上角的股票名字就拉出完整的 K 线图」。
+
+        每格头部加一个可点击名称（左上方），点它走单图那套 `openStockChart`；
+        下拉/手输框仍是切换标的的入口，互不干扰。
+        """
+        assert 'class="mw-name"' in _JS
+        assert 'id="mwName${i}"' in _JS
+        assert "function mwOpenChart(i)" in _JS
+        assert "openStockChart(c, _mwNameOf(c))" in _JS
+        assert 'onclick="mwOpenChart(${i})"' in _JS
+        # 名称来源：后端 name（缓存）> 指数表 > 体检持仓 > 避风港湾 > 代码
+        assert "const _mwNameCache = {}" in _JS
+        assert "function _mwNameOf(code)" in _JS
+        # 后端首拍带回 name 时，同步左上角可点击名称（手输代码 → 显示名称）
+        seg = _JS.split("function _mwSetOptionName")[1][:600]
+        assert '"mwName" + i' in seg
+        # CSS：名称是可点击目标（hover 高亮）
+        _CSS = (_ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        assert ".mw-name" in _CSS and "cursor: pointer" in _CSS
+
     def test_gap_and_daily_ma_drawn(self):
         """owner：① 缺口没显示 ② 5/10/20 日均线没显示。"""
         # 缺口与单图共用同一个函数，口径不会漂

@@ -14811,7 +14811,7 @@ function renderHunter(h) {
                        "火箭与发射", "地面与数据应用"]),
       "消费电子": new Set(["消费电子终端", "消费电子制造", "光学与显示", "LED与照明",
                        "被动元件与精密件"]),
-      "有色金属": new Set(["贵金属", "工业金属", "稀有金属", "其他材料与配套"]),
+      "有色金属": new Set(["贵金属", "工业金属", "稀有金属", "金属新材料", "其他材料与配套"]),
       "汽车": new Set(["整车与摩托", "底盘与传动", "发动机与热管理", "车身与内外饰",
                      "汽车电子与安全", "车轮轮胎与压铸", "制造装备"]),
       "低空经济": new Set(["整机与飞行器", "动力与电驱", "材料与结构", "空管与通信导航",
@@ -18637,6 +18637,30 @@ function _mwBindResize() {
 
 function mwRefreshAll() { mwTick(); }
 
+/* 2026-12-08 owner：「多窗口看盘中，点击左上角的股票名字就拉出完整的 K 线图」。
+   每格头部加一个**可点击的名称**（左上方），点它走单图那套 `openStockChart`（3200 根深档 +
+   全部工具栏）；下拉/手输框仍是「切换标的」的两个入口，互不干扰。
+   名称来源：后端 `load_multi_chart` 每拍带回的 `name`（写进 _mwNameCache）优先，
+   否则查指数表/体检持仓/避风港湾，再否则退回代码。 */
+const _mwNameCache = {};                       // code -> name（手输代码由后端首拍带回）
+function _mwNameOf(code) {
+  const c = _mwNormCode(code);
+  if (!c) return String(code || "");
+  if (_mwNameCache[c]) return _mwNameCache[c];
+  const ix = MW_INDEXES.find(x => x.code === c);
+  if (ix) return ix.name;
+  const h = _mwHoldings().find(x => x.code === c);
+  if (h) return h.name || c;
+  const sh = ((_mwPools && _mwPools.shelter) || []).find(x => x.code === c);
+  if (sh) return sh.name || c;
+  return c;
+}
+function mwOpenChart(i) {
+  const c = _mwNormCode(mwCodes[i] || "");
+  if (!c) return;
+  openStockChart(c, _mwNameOf(c));
+}
+
 function _mwBuildCells() {
   const host = document.getElementById("multiWatchGrid");
   if (!host) return;
@@ -18679,7 +18703,9 @@ function _mwBuildCells() {
       + extra;
     return `<div class="mw-cell">
       <div class="mw-head">
-        <select class="mw-sel" title="大盘指数 / 持仓股 / 避风港湾里的股票"
+        <span class="mw-name" id="mwName${i}" title="点击打开完整 K 线图"
+              onclick="mwOpenChart(${i})">${esc(_mwNameOf(c))}</span>
+        <select class="mw-sel" title="切换标的（大盘指数 / 持仓股 / 避风港湾）"
                 onchange="mwPick(${i}, this.value)">${opts}</select>
         <!-- 2026-12-01 owner：「多窗口看盘要支持输入任何一只股票代码进行查看 K 线」。
              下拉仍按名称选（体检持仓 / 避风港湾 / 指数），手输框补上任意代码：
@@ -18737,6 +18763,9 @@ function mwPick(i, raw) {
   // 手输框回填规范码（`sh000001` 原样、裸 6 位原样）；清空格子时一并清空
   const inp = document.getElementById("mwInp" + i);
   if (inp && inp.value !== code) inp.value = code;
+  // 左上角名称跟着换（点它可开完整 K 线）
+  const nm = document.getElementById("mwName" + i);
+  if (nm) nm.textContent = _mwNameOf(code) || "";
   // 换票先清掉旧图，别让上一只票的线留在格子里
   const inst = mwInsts[i];
   if (inst) {
@@ -18757,6 +18786,10 @@ function _mwSetOptionName(i, code, name) {
   if (!sel || !name) return;
   const o = Array.from(sel.options).find(x => x.value === code);
   if (o && o.textContent === code) o.textContent = name;
+  // 同步左上角可点击名称（手输代码首拍回来时，把「代码」换成「名称」）
+  _mwNameCache[_mwNormCode(code)] = name;
+  const nm = document.getElementById("mwName" + i);
+  if (nm && nm.textContent !== name) nm.textContent = name;
 }
 
 /* ===== 多图同步十字光标（2026-11-14，TradingView「多图同步十字光标」）=====
