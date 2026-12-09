@@ -2192,22 +2192,28 @@ function renderTradeHistory(d) {
               data: [{ yAxis: 0 }] } },
           // 黄色虚线 = 右轴(元)的**累计总盈亏（含浮动）**。颜色 #d29922（琥珀）刻意与蓝线拉
           // 开色相：蓝=比例、黄=金额，两个口径别混读（详见上方注释块与「历史 bug」）。
-          // 2026-12-02 owner：「黄色线区域」用面积图 —— 以 0 元为基线填充：
-          // 累计总盈亏在 0 以下时是回撤面积、以上时是盈利面积（右轴单位：元）。
+          // 2026-12-09 owner：「收益为正的部分用红色面积图显示，负的维持不变」——
+          // 拆成两条**同名** series（ECharts 按 name 合并图例，仍是「累计总盈亏(右·元)」一项）：
+          // 正段（>0）红色面积、负段（<0）维持原来的黄色面积。
           { name: "累计总盈亏(右·元)", type: "line", yAxisIndex: 1, smooth: true, symbol: "none",
-            data: curve.map(x => x.cum_total ?? x.cum_realized), lineStyle: { color: "rgba(210,153,34,.8)", width: 1, type: "dashed" },
-            itemStyle: { color: "#d29922" },
-            areaStyle: { origin: 0, opacity: 1,
-              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                { offset: 0, color: "rgba(210,153,34,.30)" },
-                { offset: 1, color: "rgba(210,153,34,.02)" },
-              ]) },
+            data: curve.map(x => { const v = x.cum_total ?? x.cum_realized; return v > 0 ? v : null; }),
+            lineStyle: { color: "#f85149", width: 1 }, itemStyle: { color: "#f85149" },
+            areaStyle: { origin: 0, color: "rgba(248,81,73,.22)" },
             // ① 每月起点竖虚线 + 「N月」标签（2026-11-17：月度可读性）。首月不画（贴着 Y 轴没意义）。
             markLine: { silent: true, symbol: "none",
               lineStyle: { color: "rgba(139,148,158,.35)", type: "dashed", width: 1 },
               label: { show: true, position: "insideEndTop", color: "#8b949e", fontSize: 9,
                        formatter: p => p.name },
               data: monthFirst.slice(1).map(mf => ({ xAxis: mf.i, name: mf.label })) } },
+          { name: "累计总盈亏(右·元)", type: "line", yAxisIndex: 1, smooth: true, symbol: "none",
+            data: curve.map(x => { const v = x.cum_total ?? x.cum_realized; return v < 0 ? v : null; }),
+            lineStyle: { color: "rgba(210,153,34,.8)", width: 1, type: "dashed" },
+            itemStyle: { color: "#d29922" },
+            areaStyle: { origin: 0, opacity: 1,
+              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: "rgba(210,153,34,.30)" },
+                { offset: 1, color: "rgba(210,153,34,.02)" },
+              ]) } },
           // ② 当月盈亏柱：只在每月第一个交易日有值（其余 null 自动跳空），红赚绿亏、半透明别抢主线。
           { name: "当月盈亏(右·元)", type: "bar", yAxisIndex: 1, barMaxWidth: 10,
             data: curve.map((x, i) => monthDelta[i] == null ? null
