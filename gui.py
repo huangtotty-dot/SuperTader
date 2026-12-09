@@ -8952,6 +8952,7 @@ class Api:
             out["stocks"].append({
                 "code": code, "name": info.get("name", code),
                 "price": cur_close,
+                "qty": info.get("qty"),
                 "trend": trend,
                 "trend_src": trend_src,
                 "verdict": {"level": _vlevel, "label": _vlabel, "reason": _vreason},
@@ -8978,6 +8979,11 @@ class Api:
                 # 主线程零计算零网络）。是**结构参考、不是买卖信号**（见 core/position_structure.py）。
                 "structure": self._pb_struct_get(base_code),
             })
+        # 总资金（现有总资金 = 持仓市值 + 可用现金），供前端「占总资金%」列与汇总（2026-12-09 owner）
+        _tot_mv = sum(float(s.get("qty") or 0) * float(s.get("price") or 0)
+                      for s in out["stocks"])
+        _avail, _ = _reconcile_cash()
+        out["total_capital"] = round(_tot_mv + (float(_avail) if _avail else 0.0), 2)
         if pending:
             out["pending"] = pending      # 未就绪的持仓数（>0 ⇒ 前端稍后重拉）
         if _cold:

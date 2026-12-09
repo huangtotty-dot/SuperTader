@@ -15664,6 +15664,9 @@ function renderOB(ob) {
     return;
   }
   const _VCLS = { high: "badge signal", watch: "badge approach", bull: "badge bear" };
+  // 占总资金% 列（2026-12-09 owner）：总资金 = 现有总资金（持仓市值 + 可用现金）
+  const _totCap = Number(ob.total_capital) || 0;
+  const _totMv = (ob.stocks || []).reduce((a, s) => a + (s.qty && s.price ? s.qty * s.price : 0), 0);
   // 2026-12-02：列与「建仓信号扫描」对齐 —— 扫描侧字段由后端 `scan` 行提供（`_pool_rows` 同源），
   // 现价/涨幅用 10s 行情，其余列与扫描表共用同一渲染器。
   const _qmap = {};
@@ -15725,6 +15728,13 @@ function renderOB(ob) {
         "日线不足 20 根或未预热 —— 显示 — 而不当作「未站上」",
         s.ma20_daily ? `MA20=${s.ma20_daily}，现价=${_px}` : "")}
       <td class="num" data-obcode="${esc(s.code)}">${fmt(_px, 2)}<div style="font-size:10px">${pctHtml(_chg, "实时涨幅（随行情每 10s 刷新）")}</div></td>
+      <td class="num" title="持仓市值（数量×现价）/ 总资金（现有总资金=持仓市值+可用现金）。占比 > 20% 彩色加粗（仓位集中提示）">${(() => {
+        if (!s.qty || !s.price) return "—";
+        const mv = s.qty * s.price;
+        const p = _totCap ? mv / _totCap * 100 : null;
+        const pctTxt = p == null ? "—" : (p > 20 ? `<b style="color:#d4af37;font-weight:800">${p.toFixed(1)}%</b>` : `${p.toFixed(1)}%`);
+        return `${pctTxt}<div style="font-size:10px" class="cell-dim">${fmt(mv, 0)}</div>`;
+      })()}</td>
       <td style="text-align:center">${boxMet ? '<span class="badge signal">🚀突破</span>' : '<span class="off">—</span>'}</td>
       <td style="max-width:200px;line-height:1.7">${(s.tags || []).map(t => tagBadge(t)).join(" ") || '<span class="cell-dim">—</span>'}</td>
       ${maReclaimCellHtml(s.ma_reclaim)}
@@ -15757,6 +15767,7 @@ function renderOB(ob) {
         <th title="日线三态（描述状态，紧挨得分/通过便于对照）：多头=MA60 近20个交易日上涨>3%；空头=MA60 近20日下跌>3%；震荡=其余（60日线走平）。仅作状态描述，不是买卖信号">日线阶段</th>
         <th title="是否站上 20 日线（观察列，不驱动判定）。口径与「建仓信号扫描」/「选股猎手」同款：收盘价 > 20 日简单均线">20日线<br><span style="font-size:9px;opacity:.6">观察</span></th>
         <th class="num" title="实时价 + 实时涨幅（随行情每 10s 刷新）。取不到显示 — 而不是 0.00%">价<br><span style="font-size:9px;opacity:.6">涨幅</span></th>
+        <th class="num" title="持仓市值（数量×现价）/ 总资金（现有总资金=持仓市值+可用现金）">占总资金<br><span style="font-size:9px;opacity:.6">%</span></th>
         <th title="突破箱体=第一优先级（与建仓信号扫描同源）">突破</th>
         <th title="与建仓扫描同口径（通道/箱体/筑底顶/背离/超买/破均线）">技术标签</th>
         <th title="**当日**刚站上 5/10/20/30/60 日线的**时刻**（与「建仓信号扫描」「异常监控池」同源同渲染）">均线突破<br><span style="font-size:9px;opacity:.6">当日·时刻</span></th>
@@ -15772,6 +15783,10 @@ function renderOB(ob) {
         <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
         <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
       </tr></thead><tbody>${rows}</tbody></table>
+      <div style="margin-top:6px;font-size:12px;line-height:1.8">
+        总持仓市值 <b>${fmt(_totMv, 0)}</b> / 总资金 <b>${fmt(_totCap, 0)}</b>　=　<b style="color:var(--accent, #d4af37)">${_totCap ? (_totMv / _totCap * 100).toFixed(1) + "%" : "—"}</b>
+        <span class="cell-dim" style="font-size:11px">（总资金 = 现有总资金 = 持仓市值 + 可用现金）</span>
+      </div>
       <div class="cell-dim" style="font-size:10px;margin-top:4px">口径(2026-10-09)：判定=30min顶部/底背离特征综合（依据 t_io/validation/m30_top 981只×540日离线验证）· 趋势=30min三层状态机 · <b>20日线</b>=收盘价 vs 20 日简单均线（2026-10-14 新增，与建仓表/猎手表同口径；**观察列，不驱动判定**）· 双击行看K线</div>
     </div>`;
 }
