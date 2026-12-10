@@ -1,38 +1,6 @@
 {
-  "updated_at": "2026-12-09 14:51:03",
+  "updated_at": "2026-12-10 14:51:14",
   "open": {
-    "300892": {
-      "entry_date": "2026-12-03",
-      "entry_price": 20.7932,
-      "qty": 4700,
-      "dev20": -0.021678,
-      "gap": 0.09429020429544277,
-      "board": "大消费",
-      "temp": 70.1,
-      "days_held": 4,
-      "last_check_date": "2026-12-09",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-09"
-      }
-    },
-    "002633": {
-      "entry_date": "2026-12-03",
-      "entry_price": 12.87,
-      "qty": 400,
-      "dev20": -0.058842,
-      "gap": 0.056650246305418595,
-      "board": "机器人",
-      "temp": 70.1,
-      "days_held": 4,
-      "last_check_date": "2026-12-09",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-09"
-      }
-    },
     "000681": {
       "entry_date": "2026-12-04",
       "entry_price": 14.9108,
@@ -41,12 +9,12 @@
       "gap": 0.04771929824561405,
       "board": "华为产业链",
       "temp": 78.4,
-      "days_held": 3,
-      "last_check_date": "2026-12-09",
+      "days_held": 4,
+      "last_check_date": "2026-12-10",
       "days_held_calendar_fixed": {
-        "from": 2,
-        "to": 3,
-        "date": "2026-12-09"
+        "from": 3,
+        "to": 4,
+        "date": "2026-12-10"
       }
     },
     "301117": {
@@ -57,12 +25,12 @@
       "gap": 0.02581261950286806,
       "board": "网络安全",
       "temp": 78.4,
-      "days_held": 3,
-      "last_check_date": "2026-12-09",
+      "days_held": 4,
+      "last_check_date": "2026-12-10",
       "days_held_calendar_fixed": {
-        "from": 2,
-        "to": 3,
-        "date": "2026-12-09"
+        "from": 3,
+        "to": 4,
+        "date": "2026-12-10"
       }
     },
     "300300": {
@@ -73,8 +41,13 @@
       "gap": 0.07701711491442542,
       "board": "AI应用",
       "temp": 48.0,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-10",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-10"
+      }
     },
     "605299": {
       "entry_date": "2026-12-09",
@@ -84,6 +57,22 @@
       "gap": 0.04287245444801724,
       "board": "大消费",
       "temp": 48.0,
+      "days_held": 1,
+      "last_check_date": "2026-12-10",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-10"
+      }
+    },
+    "689009": {
+      "entry_date": "2026-12-10",
+      "entry_price": 33.5415,
+      "qty": 2700,
+      "dev20": -0.035509,
+      "gap": 0.07877813504823128,
+      "board": "汽车",
+      "temp": 58.5,
       "days_held": 0,
       "last_check_date": null
     }
@@ -972,6 +961,66 @@
       "exit_qty": 200,
       "exit_reason": "horizon_expired",
       "exit_fee": 5.0,
+      "closed_by": "fill_event"
+    },
+    "002633": {
+      "entry_date": "2026-12-03",
+      "entry_price": 12.87,
+      "qty": 400,
+      "dev20": -0.058842,
+      "gap": 0.056650246305418595,
+      "board": "机器人",
+      "temp": 70.1,
+      "days_held": 5,
+      "last_check_date": "2026-12-10",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-10"
+      },
+      "exit_date": "2026-12-10",
+      "exit_price": 12.600000381469727,
+      "exit_qty": 400,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 6.0984002689331795,
+      "closed_by": "fill_event"
+    },
+    "300892": {
+      "entry_date": "2026-12-03",
+      "entry_price": 20.7932,
+      "qty": 100,
+      "dev20": -0.021678,
+      "gap": 0.09429020429544277,
+      "board": "大消费",
+      "temp": 70.1,
+      "days_held": 5,
+      "last_check_date": "2026-12-10",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-10"
+      },
+      "partial_exits": [
+        {
+          "date": "2026-12-10",
+          "qty": 2700,
+          "price": 21.860000610351562,
+          "fee": 0.0,
+          "reason": "horizon_expired"
+        },
+        {
+          "date": "2026-12-10",
+          "qty": 1900,
+          "price": 21.855870081030805,
+          "fee": 0.0,
+          "reason": "horizon_expired"
+        }
+      ],
+      "exit_date": "2026-12-10",
+      "exit_price": 21.85553242297883,
+      "exit_qty": 100,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 124.29241460764892,
       "closed_by": "fill_event"
     }
   },
