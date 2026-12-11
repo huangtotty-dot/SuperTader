@@ -6378,8 +6378,9 @@ function tierBadge(t, isStatic, reason) {
 /* 整行凸起（2026-12-11 owner）：龙头/中军**整行**外阴影凸起 + 白描边，一眼挑出。
    表格是 border-collapse:separate（.h-table），tr 的外阴影能正常渲染。 */
 function tierRowStyle(t) {
-  if (t === "龙头") return "box-shadow:0 6px 18px rgba(0,0,0,.7),0 0 0 2px rgba(255,255,255,.65);";
-  if (t === "中军") return "box-shadow:0 3px 10px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.4);";
+  // 柔和凸起：小 blur + 低透明度，去掉刺眼的白描边（2026-12-11 owner 反馈「头晕」）
+  if (t === "龙头") return "box-shadow:0 2px 6px rgba(0,0,0,.35);";
+  if (t === "中军") return "box-shadow:0 1px 3px rgba(0,0,0,.2);";
   return "";
 }
 
