@@ -159,13 +159,16 @@ def write_fill(time_str: str, code: str, side: str, qty: int, price: float,
                fill_vwap: Optional[float] = None, slippage: Optional[float] = None,
                reference_price: Optional[float] = None,
                broker_order_price: Optional[float] = None,
-               order_price_kind: Optional[str] = None):
+               order_price_kind: Optional[str] = None,
+               pos_after_source: Optional[str] = None, pos_before: Optional[int] = None):
     """全部成交事件；真实成交价量费原样落盘，审计价与滑点基准分栏。
 
     `reference_price` 是策略下单意向价，也是**唯一**滑点基准；
     `broker_order_price` 是柜台 `Order.price`（市价单通常为涨跌停保护价），绝不参与滑点。
     旧 `order_price` 仅保留为 broker_order_price 的 deprecated alias。缺任一真实基准时
     slippage 落 null，不用柜台保护价、策略参考价以外的字段推导或编造。
+    `pos_after_source`/`pos_before` 为可选追加字段，旧调用保持兼容；本地基线未知时
+    调用方必须显式传 ``pos_after=None``，不得把缺失基数伪造成 0。
     """
     _amount = float(price or 0) * int(qty or 0)
     if fee_rate is None and fee and _amount > 0:
@@ -185,6 +188,8 @@ def write_fill(time_str: str, code: str, side: str, qty: int, price: float,
         "price": price,
         "order_id": str(order_id),
         "pos_after": pos_after,
+        "pos_after_source": pos_after_source,
+        "pos_before": pos_before,
         "fee": fee,
         "fee_source": fee_source,
         "fee_rate": fee_rate,

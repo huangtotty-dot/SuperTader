@@ -34,8 +34,10 @@ class TestFillOverlay(unittest.TestCase):
         self.tmp.cleanup()
 
     def _ev(self, yyyymmdd, fills):
+        # 旧精简 fixture 明确声明 GM 绝对真源；生产 local_derived 必须带链字段并校验。
         _w(os.path.join(self.tmp.name, f"events_{yyyymmdd}.jsonl"),
-           [{"event": "fill", "code": c, "pos_after": q} for c, q in fills])
+           [{"event": "fill", "code": c, "pos_after": q,
+             "pos_after_source": "gm_absolute"} for c, q in fills])
 
     def test_missing_position_added(self):
         self._ev("20261012", [("600584", 0), ("605198", 1800), ("688003", 1700)])

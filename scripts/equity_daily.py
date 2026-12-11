@@ -474,60 +474,187 @@ def find_prev_equity(date: str):
     return None, None
 
 
-def _apply_fill_overlay(date: str, positions: dict):
-    """fill 回报覆盖 heartbeat 台账（就地修改 positions）。返回 (overlay_notes, ev_name)。
+def _overlay_qty(value):
+    """非负整数数量；None/负数/小数/NaN 均不是有效持仓或成交数量。"""
+    import math
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        qty = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return qty if math.isfinite(number) and number == qty and qty >= 0 else None
 
-    依据（2026-09-30 复盘实证）：heartbeat positions 是引擎台账，ALIGN 卖出曾不扣减
-    （d97cdf0 前的 bug）⇒ 台账残影压住账户真值；fill 事件的 pos_after 来自 GM 成交回报，
-    是真值 ⇒ 以末笔 fill 覆盖。
-    P0(2026-10-13 实证)：台账还会**丢新票**——10-12 早盘买入 605198×1800/688003×1700，
-    全天 heartbeat positions={}（同 09-09 丢 588170 一类，现金流水与 fill 完全吻合）。
-    两处加固：
-      ① 覆盖对象从「仅台账已有票」扩到「fill 证实但台账缺失的票补入」；
-      ② events 取 ≤date 全部文件按时间序合并「逐票末笔 fill」（10-13 实证：当日 events
-         只有 risk 记录零 fill，持仓只经 fill 变动 ⇒ 逐票最近一次 fill 的 pos_after
-         仍是该票真值；10-13 的持仓真值即 10-12 末笔 fill 状态）。
+
+def _overlay_fill_time(event):
+    """成交发生时间优先于落盘 _ts，用于识别后到的旧事件；无法解析返回 None。"""
+    raw = event.get("time")
+    if raw:
+        try:
+            dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+            return dt.timestamp()
+        except (TypeError, ValueError, OverflowError):
+            pass
+    ts = event.get("_ts")
+    return float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+
+
+def _overlay_fill_side(event):
+    side = event.get("side")
+    if side in (1, "1"):
+        return "BUY"
+    if side in (2, "2"):
+        return "SELL"
+    side = str(side or "").upper()
+    return side if side in ("BUY", "SELL") else None
+
+
+def _apply_fill_overlay(date: str, positions: dict, heartbeat_at=None):
+    """在严格限定场景用 fill 修补 heartbeat（就地修改），返回 ``(notes, ev_name)``。
+
+    ``heartbeat_at`` 是快照实际时间：有合法 qty 的 heartbeat 新于或同于 fill 时，
+    包括 ``gm_absolute`` 在内的旧成交都不得反向覆盖它。缺时间的直接旧调用保持
+    历史 gm_absolute 兼容语义；生产 compute 必须传入快照时间。
+
+    * heartbeat 中某票有合法 qty 时优先；普通 ``local_derived`` 不得覆盖它。
+    * heartbeat 缺票时，显式 ``gm_absolute`` 可补入；本地推导事件必须有
+      ``pos_before/side/qty``，且满足 BUY=prev+qty、SELL=prev-qty，并与前一笔链接。
+    * 显式 ``gm_absolute`` 的旧精简事件保留绝对真源兼容（含 pos_after=0 清仓）；
+      一旦它带有完整链字段，也同样接受连续性校验。
+    * order_id+side+qty 识别重复；不同 order_id 不去重。迟到旧事件不回滚新状态。
+    * 任一数量断层使该票本地链 fail-closed，留 ``fill_pos_after_discontinuous``，
+      绝不覆盖 heartbeat，也不从 0 或成交额虚构持仓。
     """
     _ev_day = date.replace("-", "")
     _ev_fps = sorted(fp for fp in glob.glob(os.path.join(_BRIDGE_DIR, "events_*.jsonl"))
                      if os.path.basename(fp)[len("events_"):-len(".jsonl")] <= _ev_day)
-    last_fill = {}   # code → (pos_after, src_file)：逐票最近一次 fill（后文件覆盖先文件）
+    fills = {}
     for ev_fp in _ev_fps:
+        src = os.path.basename(ev_fp)
         try:
             with open(ev_fp, encoding="utf-8") as f:
-                for line in f:
+                for line_no, line in enumerate(f, 1):
                     try:
                         e = json.loads(line)
                     except Exception:
                         continue
-                    if e.get("event") == "fill" and e.get("pos_after") is not None:
-                        last_fill[str(e.get("code"))] = (int(e.get("pos_after")),
-                                                         os.path.basename(ev_fp))
+                    code = str(e.get("code") or "")
+                    if e.get("event") != "fill" or not code:
+                        continue
+                    fills.setdefault(code, []).append((e, src, line_no))
         except Exception:
             continue
+
     overlay = []
     src_name = None
-    for c, (pa, src) in last_fill.items():
+    for code, events in fills.items():
+        candidate = None
+        candidate_src = None
+        chain_qty = None
+        broken = False
+        latest_time = None
+        seen = {}
+
+        def _reject(reason):
+            nonlocal candidate, candidate_src, chain_qty, broken
+            broken = True
+            candidate = None
+            candidate_src = None
+            chain_qty = None
+            overlay.append(f"{code}:fill_pos_after_discontinuous({reason})")
+
+        for e, src, line_no in events:
+            event_time = _overlay_fill_time(e)
+            if event_time is not None and latest_time is not None and event_time < latest_time:
+                overlay.append(f"{code}:fill_stale_event_ignored({src}#{line_no})")
+                continue
+            if event_time is not None:
+                latest_time = max(latest_time, event_time) if latest_time is not None else event_time
+
+            side = _overlay_fill_side(e)
+            qty = _overlay_qty(e.get("qty"))
+            pos_before = _overlay_qty(e.get("pos_before"))
+            pos_after = _overlay_qty(e.get("pos_after"))
+            source = str(e.get("pos_after_source") or e.get("source") or "").strip().lower()
+            order_id = str(e.get("order_id") or "")
+            signature = (side, qty, pos_before, pos_after, source, e.get("price"), e.get("time"))
+            dedup_key = None
+            if order_id:
+                dedup_key = ("order_id", order_id, side, qty)
+            elif event_time is not None:
+                dedup_key = ("no_order_id", side, qty, event_time, pos_before, pos_after)
+            if dedup_key is not None and dedup_key in seen:
+                if seen[dedup_key] == signature:
+                    continue  # 同事件重复落盘/回调，不重复应用
+                _reject(f"conflicting_duplicate:{order_id or src}")
+                continue
+            if dedup_key is not None:
+                seen[dedup_key] = signature
+
+            if pos_after is None:
+                _reject("missing_or_invalid_pos_after")
+                continue
+
+            has_chain_fields = side is not None and qty is not None and qty > 0 and pos_before is not None
+            if has_chain_fields:
+                expected = pos_before + qty if side == "BUY" else pos_before - qty
+                if expected < 0 or pos_after != expected:
+                    _reject(f"side_qty_mismatch:{src}#{line_no}")
+                    continue
+                if not broken and chain_qty is not None and pos_before != chain_qty:
+                    _reject(f"chain_break:{chain_qty}!={pos_before}")
+                    continue
+            elif source != "gm_absolute":
+                _reject("untrusted_or_missing_chain_fields")
+                continue
+            elif broken:
+                # 显式 GM 绝对快照可在断层后重新定锚；本地推导值不可。
+                broken = False
+
+            if source != "gm_absolute" and broken:
+                _reject("chain_already_broken")
+                continue
+            candidate = e
+            candidate_src = src
+            chain_qty = pos_after
+            broken = False
+
+        if candidate is None:
+            if broken:
+                # 下游必须区分“合法空/已清仓”和“该票数量仍无法证明”。
+                overlay.append(f"{code}:fill_pos_after_unresolved")
+            continue
+        pa = _overlay_qty(candidate.get("pos_after"))
+        source = str(candidate.get("pos_after_source") or candidate.get("source") or "").lower()
         hit = None
         for gs in list(positions.keys()):
-            if str(gs).split(".")[-1].split("_")[0] == c:
+            if str(gs).split(".")[-1].split("_")[0] == code:
                 hit = gs
                 break
-        if hit is None:
-            if pa > 0:  # fill 证实持仓但台账缺失 → 补入（丢票修复，qty 是唯一被消费字段）
-                mkt = "SHSE" if c[0] in "56" else "SZSE"
-                positions[f"{mkt}.{c}"] = {"qty": pa, "cost": 0.0}
-                overlay.append(f"{c}:台账缺失→补入{pa}")
-                src_name = max(src_name, src) if src_name else src
+        if hit is not None:
+            hb_qty = _overlay_qty((positions[hit] or {}).get("qty"))
+            candidate_at = _overlay_fill_time(candidate)
+            heartbeat_covers_fill = heartbeat_at is not None and (
+                candidate_at is None or candidate_at <= heartbeat_at)
+            if hb_qty is not None and (source != "gm_absolute" or heartbeat_covers_fill):
+                if pa != hb_qty or source == "gm_absolute":
+                    overlay.append(f"{code}:heartbeat_qty_priority({hb_qty},fill={pa})")
+                continue
+            old = hb_qty
+            if pa != old:
+                overlay.append(f"{code}:{old}→{pa}(gm_absolute)")
+                src_name = max(src_name, candidate_src) if src_name else candidate_src
+                if pa > 0:
+                    positions[hit] = {**(positions[hit] or {}), "qty": pa}
+                else:
+                    positions.pop(hit, None)
             continue
-        old = int((positions[hit] or {}).get("qty") or 0)
-        if pa != old:
-            overlay.append(f"{c}:{old}→{pa}")
-            src_name = max(src_name, src) if src_name else src
-            if pa > 0:
-                positions[hit] = {**(positions[hit] or {}), "qty": pa}
-            else:
-                positions.pop(hit, None)
+        if pa > 0:
+            mkt = "SHSE" if code[0] in "56" else "SZSE"
+            positions[f"{mkt}.{code}"] = {"qty": pa, "cost": 0.0}
+            overlay.append(f"{code}:台账缺失→补入{pa}")
+            src_name = max(src_name, candidate_src) if src_name else candidate_src
     return overlay, src_name
 
 
@@ -608,12 +735,16 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
     hb = heartbeat_tail(date)
     cash, market_value, partial_market_value = None, None, None
     missing_prices = []
+    unresolved_positions = []
     if hb is None:
         notes.append(f"无heartbeat_{date}.jsonl(仿真口径主数据源缺失)→equity/account_ret/alpha置null,不硬算")
+        notes.append("fill_overlay_skipped=heartbeat_missing；不以成交事件凭空生成EOD持仓")
     else:
         _raw_pos = hb.get("positions", None)
         pos_field_missing = _raw_pos is None
-        positions = _raw_pos or {}
+        pos_field_invalid = not pos_field_missing and not isinstance(_raw_pos, dict)
+        positions = ({k: (dict(v) if isinstance(v, dict) else v) for k, v in _raw_pos.items()}
+                     if isinstance(_raw_pos, dict) else {})
         raw_cash = hb.get("cash")
         cash = float(raw_cash) if isinstance(raw_cash, (int, float)) else None
         if cash is not None:
@@ -622,11 +753,24 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
                 cash += _unfreeze
                 notes.append(f"收盘后拒单解冻回补{len(_unfreeze_parts)}笔合计{_unfreeze:.2f}"
                              f"({','.join(_unfreeze_parts)})→cash已含解冻")
-        _overlay, _ev_name = _apply_fill_overlay(date, positions)
-        if _overlay:
-            notes.append(f"fill回报覆盖heartbeat台账({_ev_name}):{','.join(_overlay)}")
-        if pos_field_missing:
-            notes.append("heartbeat末行无positions字段(数据源故障)→equity/account_ret/alpha置null,杜绝现金流静默错误")
+        if not pos_field_missing and not pos_field_invalid:
+            _overlay, _ev_name = _apply_fill_overlay(
+                date, positions, heartbeat_at=_overlay_fill_time(hb))
+            if _overlay:
+                notes.append(f"fill回报overlay(heartbeat有效qty优先;{_ev_name}):{','.join(_overlay)}")
+            proven_codes = {str(gs).split(".")[-1].split("_")[0]
+                            for gs, p in positions.items()
+                            if isinstance(p, dict) and _overlay_qty(p.get("qty")) is not None}
+            unresolved_positions = sorted({
+                str(note).split(":", 1)[0] for note in _overlay
+                if ":fill_pos_after_unresolved" in str(note)
+            } - proven_codes)
+        if pos_field_missing or pos_field_invalid:
+            notes.append("heartbeat末行positions缺失/非dict(数据源故障)→fill_overlay_skipped，"
+                         "equity/account_ret/alpha置null，杜绝现金流静默错误")
+        elif not positions and unresolved_positions:
+            notes.append(f"持仓数量链未决{len(unresolved_positions)}只:{','.join(unresolved_positions)}；"
+                         "无法证明的空positions不得按全仓现金，equity/account_ret/alpha置null")
         elif not positions:
             market_value = 0.0
             notes.append("positions={}→合法空仓态(全仓现金)，市值=0，equity=cash")
@@ -665,13 +809,19 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
             missing_prices += a_missing
             missing_prices = sorted(set(missing_prices))
             via_s = ",".join(f"{k}×{v}" for k, v in sorted(via_n.items()))
-            if missing_prices:
+            if missing_prices or unresolved_positions:
                 partial_market_value = mv
                 market_value = None
-                notes.append(
-                    f"持仓缺合法EOD价{len(missing_prices)}只:{','.join(missing_prices[:8])}；"
-                    f"正式market_value/equity/account_ret/alpha置null，"
-                    f"partial_market_value={mv:.2f}仅供诊断")
+                if missing_prices:
+                    notes.append(
+                        f"持仓缺合法EOD价{len(missing_prices)}只:{','.join(missing_prices[:8])}；"
+                        f"正式market_value/equity/account_ret/alpha置null，"
+                        f"partial_market_value={mv:.2f}仅供诊断")
+                if unresolved_positions:
+                    notes.append(
+                        f"持仓数量链未决{len(unresolved_positions)}只:{','.join(unresolved_positions)}；"
+                        f"正式market_value/equity/account_ret/alpha置null，"
+                        f"partial_market_value={mv:.2f}仅供诊断")
             else:
                 market_value = mv
                 notes.append(f"市值=heartbeat尾行{n}只×EOD收盘({via_s})")
@@ -701,8 +851,9 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
 
     t0, t0_cnt = t0_realized(date)
     notes.append(f"t0_realized={'无记录' if t0_cnt == 0 else f'{t0:.2f}({t0_cnt}条审计)'}")
-    data_status = ("partial_position_valuation" if missing_prices
-                   else ("complete" if equity is not None else "unavailable"))
+    data_status = ("position_truth_unavailable" if unresolved_positions
+                   else ("partial_position_valuation" if missing_prices
+                         else ("complete" if equity is not None else "unavailable")))
     return {
         "date": date,
         "data_status": data_status,
@@ -712,6 +863,7 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
         "partial_market_value": (round(partial_market_value, 2)
                                  if partial_market_value is not None else None),
         "missing_prices": missing_prices,
+        "unresolved_positions": unresolved_positions,
         "prev_equity": prev_equity,
         "account_ret": account_ret,
         "benchmark_ret": benchmark_ret,

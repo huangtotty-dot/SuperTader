@@ -182,7 +182,11 @@ def _latest_close(root, code):
 
 
 def build_date(date, root=ROOT, out_dir=None):
-    """构建单个交易日的影子记录；返回 (payload, status)。"""
+    """构建单个交易日的影子记录；返回 (payload, status)。
+
+    有持仓行但入场价缺失/非法时整日 fail-closed，不能把被静默丢弃后的子集
+    冒充正式样本。无持仓是合法空样本，与缺价严格分状态。
+    """
     probe = _load_json(os.path.join(_book_dir(root), "preplace_probe_%s.json" % date))
     if not probe:
         return None, "probe_missing"
@@ -190,9 +194,18 @@ def build_date(date, root=ROOT, out_dir=None):
         return None, "probe_not_final"
     rows = probe.get("rows") or []
     if not rows:
-        payload = {"date": date, "generated_at": _now(), "positions": [], "note": "no_positions"}
+        payload = {"date": date, "generated_at": _now(), "positions": [],
+                   "note": "no_positions", "build_status": "no_positions"}
         _write_atomic(os.path.join(out_dir or _shadow_dir(root), "%s.json" % date), payload)
         return payload, "ok"
+
+    for row in rows:
+        try:
+            entry = float(row.get("entry_price"))
+        except (TypeError, ValueError, OverflowError):
+            return None, "price_missing"
+        if not (entry > 0 and abs(entry) != float("inf")):
+            return None, "price_missing"
 
     meta = _load_book_meta(root)
     sells = _load_sells(root)
@@ -202,12 +215,7 @@ def build_date(date, root=ROOT, out_dir=None):
     for r in rows:
         code = str(r.get("code"))
         ed = str(r.get("entry_date"))
-        try:
-            entry = float(r.get("entry_price"))
-        except (TypeError, ValueError):
-            continue
-        if entry <= 0:
-            continue
+        entry = float(r.get("entry_price"))
         rec = meta.get((code, ed), {})
         temp = rec.get("temp")
         tp = layered(temp)
@@ -344,19 +352,121 @@ def build_summary(root=ROOT, out_dir=None):
     return summary
 
 
+def _probe_for_date(date, root):
+    return _load_json(os.path.join(_book_dir(root), "preplace_probe_%s.json" % date))
+
+
+def _verify_built_shadow(date, payload, root, out_dir):
+    """构建后必须读回正式文件；返回值只描述本次构建，不接受陈旧文件冒充。"""
+    path = os.path.join(out_dir or _shadow_dir(root), "%s.json" % date)
+    saved = _load_json(path)
+    if not isinstance(saved, dict):
+        return "osc_exit_shadow_missing"
+    if saved.get("date") != str(date) or saved.get("generated_at") != (payload or {}).get("generated_at"):
+        return "osc_exit_shadow_missing"
+    expected = (payload or {}).get("positions") or []
+    actual = saved.get("positions")
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        return "osc_exit_shadow_missing"
+    if not expected and (payload or {}).get("note") == "no_positions":
+        return "no_positions"
+    return "ok"
+
+
 def refresh_window(today, root=ROOT, out_dir=None, start=WINDOW_START):
-    """重算 [start, today] 内所有已有 probe 的日期（幂等；不补造缺失日期）。"""
+    """重算窗口内已有 probe，并逐日返回 ok/missing/skipped 与具体状态。
+
+    不为没有 probe 的历史日期造样本；任何异常只影响对应日期，不再静默吞掉。
+    """
     today = str(today)
     dates = sorted({os.path.basename(f)[len("preplace_probe_"):-5]
                     for f in glob.glob(os.path.join(_book_dir(root), "preplace_probe_2026-*.json"))})
-    done = []
+    done, date_status = [], {}
     for d in dates:
         if d < start or d > today:
             continue
-        payload, st = build_date(d, root=root, out_dir=out_dir)
-        if st == "ok":
+        try:
+            payload, st = build_date(d, root=root, out_dir=out_dir)
+            if st == "ok":
+                st = _verify_built_shadow(d, payload, root, out_dir)
+            error = ""
+        except Exception as exc:
+            payload, st = None, "refresh_error"
+            error = "%s:%s" % (type(exc).__name__, str(exc)[:240])
+        state = "ok" if st in ("ok", "no_positions") else (
+            "missing" if st in ("osc_exit_shadow_missing", "refresh_error") else "skipped")
+        date_status[d] = {"date": d, "state": state, "status": st, "error": error}
+        if state == "ok":
             done.append(d)
     summary = build_summary(root=root, out_dir=out_dir)
-    return {"dates": len(done), "selected_dates": done,
+    return {"dates": len(done), "selected_dates": done, "date_status": date_status,
             "positions": summary.get("positions", {}).get("total", 0),
             "summary": summary}
+
+
+def safe_refresh_window(today, root=ROOT, out_dir=None, audit_dir=None,
+                        trigger="init_backfill", risk=None, start=WINDOW_START):
+    """统一安全刷新入口：构建、读回核验、结构化状态和可选风险告警。
+
+    `trigger` 是验收证据的一部分。init_backfill/eod_audit 的完成绝不能被调用方
+    记成 natural_bar；目标日只有 ok/no_positions 才返回 completed=True。
+    """
+    today = str(today)
+    if trigger not in ("natural_bar", "init_backfill", "eod_audit"):
+        raise ValueError("unknown_shadow_trigger:%s" % trigger)
+    # 只有盘中自然 bar 可以默认写正式自然样本；盘后补算必须留在各自旁路，
+    # 防止 init/EOD 重算覆盖自然 14:57/14:59 的原始观测。
+    if out_dir is None:
+        sample_dir = "shadow" if trigger == "natural_bar" else trigger
+        out_dir = os.path.join(root, "t_io", "validation", "osc_exit_high", sample_dir)
+    try:
+        refreshed = refresh_window(today, root=root, out_dir=out_dir, start=start)
+        error = ""
+    except Exception as exc:
+        refreshed = {"dates": 0, "selected_dates": [], "date_status": {},
+                     "positions": 0, "summary": {}}
+        error = "%s:%s" % (type(exc).__name__, str(exc)[:240])
+    statuses = dict(refreshed.get("date_status") or {})
+    if today not in statuses:
+        probe = _probe_for_date(today, root)
+        if not probe:
+            st = "probe_missing"
+        elif probe.get("phase") != "final":
+            st = "probe_not_final"
+        elif error:
+            st = "refresh_error"
+        else:
+            # final probe 存在、构建阶段却没有给出已核验文件：这是标准缺失告警。
+            st = "osc_exit_shadow_missing"
+        statuses[today] = {
+            "date": today,
+            "state": "skipped" if st in ("probe_missing", "probe_not_final") else "missing",
+            "status": st, "error": error}
+    target = dict(statuses[today])
+    completed = target.get("status") in ("ok", "no_positions")
+    ok = completed and not any(v.get("state") == "missing" for v in statuses.values())
+    report = {"schema_version": 1, "date": today, "trigger": trigger,
+              "generated_at": _now(), "ok": ok, "completed": completed,
+              "out_dir": out_dir, "target": target, "date_status": statuses,
+              "dates": refreshed.get("dates", 0),
+              "positions": refreshed.get("positions", 0),
+              "incident": "osc_exit_shadow:%s:%s" % (today, target.get("status")),
+              "error": error}
+    audit_dir = audit_dir or os.path.join(
+        root, "t_io", "validation", "osc_exit_high", "audit")
+    report["audit_path"] = os.path.join(audit_dir, "osc_exit_shadow_%s_%s.json" % (trigger, today))
+    _write_atomic(report["audit_path"], report)
+    if not completed and callable(risk):
+        detail = json.dumps({"incident": report["incident"], "date": today,
+                             "trigger": trigger, "status": target.get("status"),
+                             "error": target.get("error") or error,
+                             "audit_path": report["audit_path"]},
+                            ensure_ascii=False, sort_keys=True)
+        risk(str(target.get("status") or "osc_exit_shadow_missing"), detail)
+    return report
+
+
+def eod_audit(today, root=ROOT, out_dir=None, audit_dir=None, risk=None):
+    """盘后独立兜底；没有自然 bar 也能补算/告警，来源固定为 eod_audit。"""
+    return safe_refresh_window(today, root=root, out_dir=out_dir, audit_dir=audit_dir,
+                               trigger="eod_audit", risk=risk)

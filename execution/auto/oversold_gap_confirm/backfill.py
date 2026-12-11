@@ -636,6 +636,22 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
         log(f"[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {out['cash_release']}")
         return out
 
+    return _execute_confirmed_backfill(
+        gateway, date, budget_view, spares, prev_close, quotes, positions, cfg,
+        cash_free, committed, out, dry_run=dry_run, sleep_fn=sleep_fn,
+        log=log, book_dir=book_dir)
+
+
+def _execute_confirmed_backfill(gateway, date, budget_view, spares, prev_close, quotes,
+                                positions, cfg, cash_free, committed, out,
+                                dry_run=False, sleep_fn=None, log=print, book_dir=None):
+    """现金已确认后的预算/复检/BUY 共用段；normal 与 relay 必须走同一硬顶。"""
+    from . import executor as _ex
+    lot = int(cfg["min_lot"])
+    single = float(cfg["single_budget"])
+    daily = float(cfg["daily_budget"])
+    headroom = float(cfg["cash_headroom"])
+    sleep_fn = sleep_fn or time.sleep
     cash_budget, _single = budget_for_round(daily, single, committed, cash_free, headroom)
     out["cash_budget"] = round(cash_budget, 2)
     if cash_budget <= 0:
@@ -683,3 +699,177 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
     if not out["placed"]:
         out["note"] = out["note"] or "nothing_placed"
     return out
+
+
+def _relay_terminal_issues(fills, relay):
+    """恢复原撤单证明与最新 fills 逐项核对；任何变化都禁止重发候选。"""
+    issues = []
+    orders = list(relay.get("orders") or [])
+    terminals = list(relay.get("terminal_orders") or [])
+    if not orders or not terminals:
+        return [{"kind": "relay_terminal_proof_missing"}]
+    terminal_map = {}
+    for terminal in terminals:
+        key = (str(terminal.get("code") or ""), str(terminal.get("order_id") or ""))
+        if not all(key) or int(terminal.get("raw_status") or 0) != 5 \
+                or str(terminal.get("status") or "cancelled") != "cancelled":
+            issues.append({"kind": "relay_terminal_invalid", "code": key[0],
+                           "order_id": key[1]})
+            continue
+        if key in terminal_map:
+            issues.append({"kind": "relay_order_id_duplicate", "code": key[0],
+                           "order_id": key[1]})
+        terminal_map[key] = terminal
+    buys = list((fills or {}).get("buys") or [])
+    expected_total = 0.0
+    for order in orders:
+        code = str(order.get("code") or "")
+        oid = str(order.get("order_id") or "")
+        key = (code, oid)
+        if key not in terminal_map:
+            issues.append({"kind": "relay_order_terminal_mismatch", "code": code,
+                           "order_id": oid})
+            continue
+        matches = [r for r in buys if str(r.get("code") or "") == code
+                   and str(r.get("order_id") or r.get("id") or "") == oid]
+        if len(matches) != 1:
+            issues.append({"kind": "relay_order_unmatched" if not matches
+                           else "relay_order_ambiguous", "code": code, "order_id": oid})
+            continue
+        rec = matches[0]
+        terminal = terminal_map[key]
+        if str(rec.get("status") or "") != "cancelled":
+            issues.append({"kind": "relay_order_not_cancelled", "code": code,
+                           "order_id": oid, "status": rec.get("status")})
+            continue
+        if int(rec.get("qty_placed") or 0) != int(terminal.get("qty_placed") or 0) \
+                or int(rec.get("filled_qty") or 0) != int(terminal.get("filled_qty") or 0):
+            issues.append({"kind": "relay_order_qty_changed", "code": code,
+                           "order_id": oid})
+            continue
+        remaining = max(0, int(rec.get("qty_placed") or 0) - int(rec.get("filled_qty") or 0))
+        limit = _execution_limit(rec)
+        if remaining <= 0 or limit is None:
+            issues.append({"kind": "relay_release_bound_missing", "code": code,
+                           "order_id": oid})
+            continue
+        expected = remaining * float(limit)
+        try:
+            prior = float(order.get("expected"))
+        except (TypeError, ValueError, OverflowError):
+            prior = float("nan")
+        if not math.isfinite(prior) or abs(expected - prior) > 0.01:
+            issues.append({"kind": "relay_release_bound_changed", "code": code,
+                           "order_id": oid, "expected_now": expected,
+                           "expected_prior": order.get("expected")})
+            continue
+        expected_total += expected
+    try:
+        expected_prior = float(relay.get("expected"))
+    except (TypeError, ValueError, OverflowError):
+        expected_prior = float("nan")
+    if not math.isfinite(expected_prior) or expected_prior <= 0 \
+            or abs(expected_total - expected_prior) > 0.01:
+        issues.append({"kind": "relay_expected_mismatch", "expected_now": expected_total,
+                       "expected_prior": relay.get("expected")})
+    return issues
+
+
+def resume_cash_release_exec(gateway, date, fills, relay, spares, prev_close, quotes,
+                             positions=None, params=None, dry_run=False,
+                             sleep_fn=None, log=print, book_dir=None) -> dict:
+    """下一轮在 no_pending 前复检上一轮等待解冻的候选；绝不 cancel/回滚旧单。
+
+    调用方必须先把 day_state 持久为 executing。这里仅接受 waiting 的本地副本，
+    因而崩溃后磁盘 executing 不会被当成可重试授权。
+    """
+    import copy
+    from . import executor as _ex
+    cfg = {**_ex.DEFAULTS, **(params or {})}
+    # 续跑不得因后续配置调大而突破原轮上界。
+    for key in ("daily_budget", "single_budget"):
+        try:
+            cfg[key] = min(float(cfg[key]), float(relay.get(key)))
+        except (TypeError, ValueError, OverflowError):
+            cfg[key] = 0.0
+    sleep_fn = sleep_fn or time.sleep
+    out = {"date": str(date),
+           "cancel": {"released": [], "filled": [], "unconfirmed": [], "failed": [],
+                      "terminal_orders": [], "released_orders": [], "relay_no_cancel": True},
+           "committed": {}, "reserved": {}, "cash_budget": 0.0, "placed": [],
+           "skipped": [], "released": [], "note": "", "budget_bound_breaches": [],
+           "relay": {"resumed": True, "no_cancel": True,
+                     "source_round": relay.get("source_round")},
+           "cash_release": {"baseline": relay.get("baseline"),
+                            "expected": relay.get("expected"), "required": relay.get("required"),
+                            "orders": copy.deepcopy(relay.get("orders") or []),
+                            "poll_attempts": 0, "polls": [], "confirmed": False,
+                            "available": None, "source": None, "read_errors": [],
+                            "error": "", "recovered_from_round": relay.get("source_round")}}
+    if str(relay.get("date")) != str(date) or str(relay.get("status")) != "waiting" \
+            or int(relay.get("version") or 0) != 1 or int(relay.get("attempt_count") or 0) >= 1:
+        out["note"] = "relay_not_resumable"
+        return out
+    if pending_from_fills(fills):
+        out["note"] = "relay_pending_not_empty"
+        return out
+    issues = _relay_terminal_issues(fills, relay)
+    budget_view = copy.deepcopy(fills or {"buys": []})
+    bound_issues = issues + _ex._budget_bound_issues(budget_view, prev_close)
+    try:
+        committed = committed_notional(budget_view)
+        out["committed"] = committed
+        out["reserved"] = reserved_notional(budget_view)
+    except (TypeError, ValueError) as exc:
+        bound_issues.append({"kind": "missing_execution_limit", "error": str(exc)})
+        committed = {}
+    out["budget_bound_breaches"] = list(bound_issues)
+    if bound_issues:
+        out["note"] = "relay_terminal_or_budget_unproved"
+        return out
+    try:
+        baseline = float(relay.get("baseline"))
+        expected = float(relay.get("expected"))
+        required = float(relay.get("required"))
+        if not all(math.isfinite(v) and v >= 0 for v in (baseline, expected, required)) \
+                or expected <= 0 or abs(required - baseline - expected) > 0.01:
+            raise ValueError("invalid_relay_cash_target")
+    except (TypeError, ValueError, OverflowError) as exc:
+        out["note"] = "relay_cash_target_invalid"
+        out["cash_release"]["error"] = str(exc)
+        return out
+
+    cash_free = 0.0
+    rounds = max(1, int(cfg.get("cash_release_poll_rounds", 3)))
+    pause = max(0.0, float(cfg.get("cash_release_poll_sleep_sec", 2.0)))
+    for attempt in range(1, rounds + 1):
+        poll = {"attempt": attempt, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "available": None, "snapshot_at": None, "source": None,
+                "required": required, "confirmed": False, "error": ""}
+        out["cash_release"]["poll_attempts"] = attempt
+        try:
+            current = _read_cash_snapshot(gateway)
+            cash_free = float(current["available"])
+            poll.update(time=current.get("observed_at") or poll["time"],
+                        available=cash_free, snapshot_at=current.get("snapshot_at"),
+                        source=current.get("source"),
+                        confirmed=bool(cash_free >= required - 0.01))
+            out["cash_release"].update(available=cash_free, source=current.get("source"),
+                                       confirmed=poll["confirmed"])
+        except Exception as exc:
+            poll["error"] = "%s:%s" % (type(exc).__name__, exc)
+            out["cash_release"]["read_errors"].append(str(poll["error"]))
+        out["cash_release"]["polls"].append(poll)
+        if poll["confirmed"]:
+            break
+        if attempt < rounds:
+            sleep_fn(pause)
+    if not out["cash_release"]["confirmed"]:
+        out["note"] = "cash_release_unconfirmed"
+        out["cash_release"]["error"] = "available=%s required=%.6f" % (
+            out["cash_release"]["available"], required)
+        return out
+    return _execute_confirmed_backfill(
+        gateway, date, budget_view, spares, prev_close, quotes, positions, cfg,
+        cash_free, committed, out, dry_run=dry_run, sleep_fn=sleep_fn,
+        log=log, book_dir=book_dir)

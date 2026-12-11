@@ -222,6 +222,13 @@ class TestGmMainStrategyLifecycle(unittest.TestCase):
             self.assertIsInstance(row.get("pid"), int)
             self.assertIn(row.get("mode"), (1, 2))
 
+    def test_init_shadow_refresh_is_only_offline_init_backfill(self):
+        rows = self.r.get("shadow_refresh_calls") or []
+        self.assertTrue(rows, "每次 init 都应经过统一 S0 读回核验入口")
+        self.assertTrue(all(row.get("trigger") == "init_backfill" for row in rows))
+        self.assertFalse(any(row.get("trigger") == "natural_bar" for row in rows),
+                         "init 不得冒充自然 14:57/14:59 在线样本")
+
     def test_exit_paths_are_explicit_and_deduplicated_per_run(self):
         rows = self.r.get("strategy_exit_audits") or []
         by_run = {}
@@ -279,7 +286,11 @@ class TestSellTerminalPartialRollback(unittest.TestCase):
                               "gm_main_sell_terminal_rollback_driver.py")
         env = dict(os.environ, SMOKE_ROOT=_ROOT, PYTHONIOENCODING="utf-8")
         env.pop("PYTHONPATH", None)
-        proc = subprocess.run([sys.executable, driver], capture_output=True,
+        # 单元回归不得刷新仓库内带时间戳的证据基线；手工审计仍可显式选择正式输出目录。
+        cls._evidence_tmp = tempfile.TemporaryDirectory(prefix="w45_sell_terminal_evidence_")
+        cls.addClassCleanup(cls._evidence_tmp.cleanup)
+        proc = subprocess.run([sys.executable, driver,
+                               "--output-dir", cls._evidence_tmp.name], capture_output=True,
                               text=True, encoding="utf-8", errors="replace",
                               env=env, timeout=120)
         line = next((ln for ln in proc.stdout.splitlines() if ln.startswith("RESULT ")), None)

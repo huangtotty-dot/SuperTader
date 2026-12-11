@@ -565,14 +565,71 @@ def _audit_strategy_exit(exit_path, context=None) -> bool:
     return True
 
 
-def _reconcile_positions_at_init(context):
-    """F1: 启动全量持仓对账（2026-07-28 日复盘 P0）
+def _recovered_position_record(p):
+    """把一条 GM position 转为本地台账；查询/字段异常向上抛，绝不静默当空仓。"""
+    vol = int(getattr(p, "volume", 0) or 0)
+    sym = str(getattr(p, "symbol", "") or "")
+    if vol < 0:
+        raise ValueError(f"negative position volume: {sym} {vol}")
+    if vol == 0:
+        return sym, None
+    if not sym:
+        raise ValueError("position with positive volume has no symbol")
+    code = _raw_code(sym)
+    cost = float(getattr(p, "vwap", 0) or 0)
+    available = int(getattr(p, "available", 0) or 0)
+    name = str(getattr(p, "name", "") or STOCK_NAMES.get(code, code))
+    return sym, {"name": name, "qty": vol, "available": available,
+                 "t_qty": vol, "cost": cost, "type": "stock", "pre_close": cost}
 
-    历史事故：重启后内存台账为空，已持仓标的被重发底仓单（2026-07-28 600481 三轮重复建仓
-    至 5600 股）。旧引擎已删（不再有底仓单），但**台账仍需启动灌满**——心跳
-    （`_get_holding` → `manual_position`）与收盘回写（`_writeback_holdings`）都读它。
-    本函数在 init 末尾执行：逐票查询 account().positions()，有持仓则灌入
-    executed_orders/manual_position，每票写 reconcile_init 审计事件。仅 MODE_LIVE 执行。
+
+def _store_recovered_position(context, sym, rec):
+    context.executed_orders[sym] = dict(rec)
+    context.manual_position[sym] = dict(rec)
+    # 只有新的 GM 快照才能解除此前的未知基线；普通本地累计不得解除。
+    unknown = getattr(context, "_position_baseline_unknown_symbols", None)
+    if unknown is not None:
+        unknown.discard(sym)
+    _audit_write({"event": "reconcile_init", "code": _raw_code(sym),
+                  "name": rec["name"], "qty": rec["qty"],
+                  "available": rec["available"], "cost": rec["cost"],
+                  "source": "gm_positions", "time": str(datetime.now())})
+    print(f"[INIT] {_raw_code(sym)} {rec['name']} 持仓对账: "
+          f"{rec['qty']}股 可用{rec['available']} 成本{rec['cost']:.2f}")
+
+
+def _position_baseline_qty(context, symbol):
+    """返回可信本地成交前数量；基线未知返回 None，禁止把缺失字典当 0。
+
+    一旦某票成交暴露基线未知，该标记优先于任何旧本地台账，直到新 GM 快照
+    重新定锚。全账户查询成功后，未出现的新票才是已知零仓；degraded 逐票
+    回退只证明查询成功的池内 symbol。非 LIVE 的空台账是明确回测初始状态。
+    """
+    if symbol in (getattr(context, "_position_baseline_unknown_symbols", None) or set()):
+        return None
+    local = (getattr(context, "executed_orders", None) or {}).get(symbol)
+    if isinstance(local, dict) and not local.get("baseline_unknown"):
+        try:
+            qty = int(local.get("qty", 0))
+            if qty >= 0:
+                return qty
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if getattr(context, "_position_baseline_complete", False):
+        return 0
+    if symbol in (getattr(context, "_position_baseline_symbols", None) or set()):
+        return 0
+    if getattr(context, "mode", None) != MODE_LIVE:
+        return 0
+    return None
+
+
+def _reconcile_positions_at_init(context):
+    """启动时以一次全账户 ``positions()`` 恢复真实持仓（含动态 OSC/池外票）。
+
+    成功返回 ``[]`` 才是已知空仓；异常、``None`` 或字段非法均为基线未知。
+    全量失败时保留旧逐票查询作为显式 degraded 回退，只把查询成功的池内
+    symbol 标为已知，绝不伪称全量恢复成功。仅 MODE_LIVE 执行。
     """
     try:
         _is_live = context.mode == MODE_LIVE
@@ -580,33 +637,60 @@ def _reconcile_positions_at_init(context):
         _is_live = False
     if not _is_live:
         return
+    context._position_baseline_complete = False
+    context._position_baseline_symbols = set()
+    context._position_baseline_status = "unknown"
+    try:
+        poss = _sdk_call("positions_recover_all", lambda: context.account().positions())
+        if poss is None:
+            raise RuntimeError("positions() returned None; empty baseline is unknown")
+        recovered = {}
+        for p in list(poss):
+            sym, rec = _recovered_position_record(p)
+            if rec is not None:
+                recovered[sym] = rec
+        for sym, rec in recovered.items():
+            _store_recovered_position(context, sym, rec)
+        context._position_baseline_complete = True
+        context._position_baseline_status = "ok"
+        # 全量成功（包括成功空列表）重新证明所有 symbol，清除旧的未知标记。
+        context._position_baseline_unknown_symbols = set()
+        _audit_write({"event": "reconcile_init_complete", "source": "gm_positions_all",
+                      "positions": len(recovered), "time": str(datetime.now())})
+        print(f"[INIT] 全账户持仓恢复成功: {len(recovered)} 只（含池外）")
+        return
+    except Exception as e:
+        context._position_baseline_status = "degraded"
+        print(f"[INIT] ⚠️ 全账户持仓查询失败，进入逐票 degraded 回退（池外基线未知）: {e}")
+        _audit_write({"event": "reconcile_init_full_failed", "error": str(e),
+                      "baseline": "unknown", "time": str(datetime.now())})
+
+    known_symbols = set()
+    errors = {}
     for code, sym in STOCKS.items():
         try:
-            pos = _sdk_call("positions_recover", lambda: context.account().positions(symbol=sym, side=PositionSide_Long))
-            if not pos or len(pos) == 0:
+            pos = _sdk_call("positions_recover",
+                            lambda sym=sym: context.account().positions(
+                                symbol=sym, side=PositionSide_Long))
+            if pos is None:
+                raise RuntimeError("positions(symbol) returned None")
+            pos = list(pos)
+            known_symbols.add(sym)  # 成功返回空列表 = 该票已知零仓
+            if not pos:
                 continue
-            p = pos[0]
-            vol = int(p.volume)
-            if vol <= 0:
-                continue
-            _cost = float(p.vwap or 0)
-            context.executed_orders[sym] = {
-                "name": STOCK_NAMES.get(code, code),
-                "qty": vol,
-                "available": int(p.available),
-                "t_qty": vol,
-                "cost": _cost,
-                "type": "stock",
-                "pre_close": _cost,
-            }
-            context.manual_position[sym] = dict(context.executed_orders[sym])
-            _audit_write({"event": "reconcile_init", "code": code, "qty": vol,
-                          "available": int(p.available), "cost": _cost,
-                          "time": str(datetime.now())})
-            print(f"[INIT] {code} {STOCK_NAMES.get(code, code)} 持仓对账: "
-                  f"{vol}股 可用{int(p.available)} 成本{_cost:.2f}")
+            _sym, rec = _recovered_position_record(pos[0])
+            if rec is not None:
+                _store_recovered_position(context, sym, rec)
         except Exception as e:
-            print(f"[INIT] {code} 持仓对账失败: {e}")
+            errors[sym] = str(e)
+            print(f"[INIT] {code} 持仓对账失败（该票基线未知）: {e}")
+    context._position_baseline_symbols = known_symbols
+    unknown = getattr(context, "_position_baseline_unknown_symbols", None)
+    if unknown is not None:
+        unknown.difference_update(known_symbols)
+    _audit_write({"event": "reconcile_init_degraded", "known_symbols": len(known_symbols),
+                  "failed_symbols": sorted(errors), "out_of_pool_baseline": "unknown",
+                  "time": str(datetime.now())})
 
 
 def _append_index_forming(idx_df, gm_symbol="SHSE.000001"):
@@ -765,17 +849,17 @@ def init(context):
             osc.prescreen_init(OSC_RT)
     except Exception as _pse:
         print(f"[init] ⚠️ P0-3 init 预筛异常（不阻止启动，09:31 钩子兜底）: {_pse}")
-    # 卖侧影子日检（§10.6，2026-12-05）：点「运行策略」即自动累计，不再依赖手工跑脚本。
-    # 启动时幂等补算一次（覆盖收盘后才启动、14:59 钩子当天不会再触发的情况）；
-    # 只读账本/行情、只写 t_io/validation/osc_exit_high/shadow/，不调 gateway、不下单。
+    # 卖侧影子日检：启动补算与自然 bar 严格分来源；统一 wrapper 负责读回核验、
+    # 标准缺失告警和审计。init_backfill 不得置 natural_bar 完成态，也不调 gateway/下单。
     if context.mode == MODE_LIVE:
         _shadow_today = datetime.now().strftime("%Y-%m-%d")
         if _shadow_today >= "2026-12-07":       # 预注册窗口前不产生任何留痕
             try:
-                from core.osc_exit_shadow import refresh_window as _shadow_refresh
-                _sr = _shadow_refresh(_shadow_today)
-                print(f"[init] OSC 卖侧影子日检：{_sr.get('dates', 0)} 个日期 / "
-                      f"{_sr.get('positions', 0)} 笔持仓（只读）")
+                _sr = osc.hooks.run_exit_shadow_refresh(
+                    OSC_RT, _shadow_today, trigger="init_backfill", now=datetime.now())
+                print(f"[init] OSC 卖侧影子补算：{_sr.get('dates', 0)} 个日期 / "
+                      f"{_sr.get('positions', 0)} 笔持仓 / "
+                      f"target={(_sr.get('target') or {}).get('status')}（只读）")
             except Exception as _sre:
                 print(f"[init] OSC 卖侧影子日检跳过（不影响启动）: {_sre}")
     context.executed_orders = {}
@@ -1481,10 +1565,16 @@ def on_order_status(context, order):
             print(f"[fill] 重复成交已跳过 {code} {_side} {volume}@{price}")
             return
         _done.add(_fk)
-        # O-06(2026-08-11 复盘①轻)：台账在本回调内尚未更新（更新在下方），
-        # SELL 分支直接读台账得到的是成交前持仓（0811 实战：卖 200 后 pos_after 仍报 1400）。
-        _pre_qty = int(context.executed_orders.get(symbol, {}).get("qty", 0))
-        _pos_after = max(0, _pre_qty - volume) if _side == "SELL" else _pre_qty + volume
+        # O-06：成交前台账决定 pos_after；Stage29.2 起缺失基线不再是 0。
+        # 只有已知本地数量才标 local_derived，未知/超卖矛盾均写 None，绝不伪造 0+qty。
+        _pre_qty = _position_baseline_qty(context, symbol)
+        _pos_after = None
+        if _pre_qty is not None:
+            _pos_after = (_pre_qty - int(volume or 0)) if _side == "SELL" \
+                else (_pre_qty + int(volume or 0))
+            if _pos_after < 0:
+                _pos_after = None
+        _pos_after_source = "local_derived" if _pos_after is not None else "unknown"
         try:
             # F-9/Q-20260911: 优先 gm 实收 filled_commission，缺失回退费率估算并标 fee_source
             _gm_fee = order.get("filled_commission")
@@ -1502,6 +1592,7 @@ def on_order_status(context, order):
                                  or _recon.get("order_price_kind") or None)
             write_fill(str(datetime.now()), _raw_code(symbol), _side, volume, price,
                        order_id=_event_oid, pos_after=_pos_after,
+                       pos_before=_pre_qty, pos_after_source=_pos_after_source,
                        fee=_fee, fee_source=_fsrc,
                        order_price=(order.get("price") or None),
                        broker_order_price=(order.get("price") or None),
@@ -1511,11 +1602,22 @@ def on_order_status(context, order):
         except Exception:
             _swallow("exec.gm_main.on_order_status")  # 原静默吞点：计数化（P1-6 三批），行为等价
         _pending_recon_close(context, symbol, order_id=_event_oid, side=_side)
-        if side == 1:  # 买入
-            old = context.executed_orders.get(symbol, {"qty": 0, "available": 0, "cost": price})
-            old_qty = int(old.get("qty", 0))
+        if _pos_after is None:
+            # OSC 独立账本仍按真实成交回报回填；通用持仓台账不在未知基数上累加。
+            _unknown = getattr(context, "_position_baseline_unknown_symbols", None)
+            if _unknown is None:
+                context._position_baseline_unknown_symbols = set()
+                _unknown = context._position_baseline_unknown_symbols
+            _unknown.add(symbol)
+            _audit_write({"event": "fill_position_baseline_unknown", "code": code,
+                          "side": _side, "qty": int(volume or 0), "pos_after": None,
+                          "time": str(getattr(context, "now", None) or datetime.now())})
+            print(f"[fill] ⚠️ {code} 本地持仓基线未知/数量矛盾，pos_after=null，不按0累加")
+        elif side == 1:  # 买入
+            old = context.executed_orders.get(symbol, {"available": 0, "cost": price})
+            old_qty = _pre_qty
             old_cost = float(old.get("cost", price))
-            new_qty = old_qty + volume
+            new_qty = _pos_after
             new_cost = (old_cost * old_qty + price * volume) / new_qty if new_qty > 0 else price
             context.executed_orders[symbol] = {
                 "name": STOCK_NAMES.get(code, code),
@@ -1528,10 +1630,9 @@ def on_order_status(context, order):
                 "pre_close": price,
             }
         elif side == 2:  # 卖出
-            old = context.executed_orders.get(symbol, {"qty": 0, "available": 0})
-            old_qty = int(old.get("qty", 0))
+            old = context.executed_orders.get(symbol, {"available": 0})
             old_cost = old.get("cost", price)
-            new_qty = max(0, old_qty - volume)
+            new_qty = _pos_after
             # cost 保持不变（买入成本），不覆写为卖出价
             context.executed_orders[symbol] = {
                 "name": STOCK_NAMES.get(code, code),

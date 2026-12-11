@@ -56,6 +56,14 @@ class TestEodResearchChain(unittest.TestCase):
             calls.append("h6_shadow_plan")
             return {"status": "ready", "as_of": day, "production_gate": False}
 
+        def exit_eod(day, root):
+            calls.append("osc_exit_eod_audit")
+            return {"completed": True, "trigger": "eod_audit", "target": {"status": "ok"}}
+
+        def regime_eod(day, root):
+            calls.append("osc_decision_regime_eod")
+            return {"status": "appended", "record": {"gate_enabled": True}}
+
         def hypothesis(day, root):
             calls.append("hypothesis")
             return {"status": "ready", "target_status": "ready", "as_of": day}
@@ -63,14 +71,45 @@ class TestEodResearchChain(unittest.TestCase):
         report = Chain.run_after_breadth(
             self.day, {"status": "ready"}, self.root,
             composite_runner=composite, hypothesis_runner=hypothesis,
-            shadow_runner=shadow)
-        self.assertEqual(calls, ["composite", "h6_shadow_plan", "hypothesis"])
+            shadow_runner=shadow, osc_exit_eod_runner=exit_eod,
+            osc_regime_eod_runner=regime_eod)
+        self.assertEqual(calls, ["composite", "h6_shadow_plan", "osc_exit_eod_audit",
+                                 "osc_decision_regime_eod", "hypothesis"])
         self.assertEqual(report["status"], "succeeded")
         self.assertEqual(report["data_status"], "ready")
         self.assertEqual(report["steps"][-1]["name"], "sector_ingest")
         self.assertEqual(report["steps"][-1]["status"], "not_requested")
+        self.assertIn("osc_exit_eod_audit", report["sequence"])
+        self.assertIn("osc_decision_regime_eod", report["sequence"])
         latest = json.loads((self.root / Chain.OUT_REL / "latest.json").read_text(encoding="utf-8"))
         self.assertEqual(latest["as_of"], self.day)
+
+    def test_new_eod_sidecars_are_failure_isolated_and_na_does_not_pass_as_success(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis,
+            shadow_runner=mock.Mock(return_value={"status": "no_action"}),
+            osc_exit_eod_runner=mock.Mock(side_effect=RuntimeError("offline S0 failure")),
+            osc_regime_eod_runner=mock.Mock(return_value={"status": "premarket_missing"}))
+        self.assertEqual(report["status"], "succeeded")
+        self.assertNotIn("error", report)
+        hypothesis.assert_called_once()
+        steps = {step["name"]: step for step in report["steps"]}
+        self.assertEqual(steps["osc_exit_eod_audit"]["status"], "failed")
+        self.assertEqual(steps["osc_decision_regime_eod"]["status"], "premarket_missing")
+
+    def test_osc_exit_eod_defaults_to_isolated_sidecar(self):
+        with mock.patch("core.osc_exit_shadow.eod_audit",
+                        return_value={"completed": True}) as eod:
+            result = Chain._osc_exit_eod(self.day, self.root)
+        self.assertTrue(result["completed"])
+        expected = self.root / "t_io" / "validation" / "osc_exit_high" / "eod_audit"
+        eod.assert_called_once_with(self.day, root=str(self.root), out_dir=str(expected))
+        self.assertNotEqual(Path(eod.call_args.kwargs["out_dir"]),
+                            expected.parent / "shadow")
 
     def test_shadow_no_action_keeps_original_chain_success(self):
         self._breadth()
@@ -113,14 +152,19 @@ class TestEodResearchChain(unittest.TestCase):
         composite = mock.Mock(side_effect=RuntimeError("composite failed"))
         shadow = mock.Mock()
         hypothesis = mock.Mock()
+        exit_eod = mock.Mock()
+        regime_eod = mock.Mock()
         report = Chain.run_after_breadth(
             self.day, {"status": "ready"}, self.root,
             composite_runner=composite, shadow_runner=shadow,
-            hypothesis_runner=hypothesis)
+            hypothesis_runner=hypothesis, osc_exit_eod_runner=exit_eod,
+            osc_regime_eod_runner=regime_eod)
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["error"], "composite_failed")
         shadow.assert_not_called()
         hypothesis.assert_not_called()
+        exit_eod.assert_not_called()
+        regime_eod.assert_not_called()
         self.assertFalse((self.root / "t_io" / "validation" /
                           "h6_postpeak_shadow" / "plans").exists())
 
@@ -129,15 +173,20 @@ class TestEodResearchChain(unittest.TestCase):
         composite = mock.Mock()
         hypothesis = mock.Mock()
         shadow = mock.Mock()
+        exit_eod = mock.Mock()
+        regime_eod = mock.Mock()
         report = Chain.run_after_breadth(
             self.day, {"status": "ready"}, self.root,
             composite_runner=composite, hypothesis_runner=hypothesis,
-            shadow_runner=shadow)
+            shadow_runner=shadow, osc_exit_eod_runner=exit_eod,
+            osc_regime_eod_runner=regime_eod)
         self.assertEqual(report["status"], "blocked_stale")
         self.assertEqual(report["error"], "breadth_not_fresh")
         composite.assert_not_called()
         shadow.assert_not_called()
         hypothesis.assert_not_called()
+        exit_eod.assert_not_called()
+        regime_eod.assert_not_called()
 
     def test_target_na_is_partial_and_never_backfilled(self):
         self._breadth()

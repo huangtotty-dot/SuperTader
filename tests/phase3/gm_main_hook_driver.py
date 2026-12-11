@@ -89,6 +89,19 @@ setattr(GM, "_writeback_holdings", lambda *a, **k: calls.append("_writeback_hold
 # P0-3（2026-10-26）：init 阶段的盘前预筛主路径置 no-op——本驱动只验「闸 + 定序」，
 # 不能让它在 init 里真跑全市场批量取数；prescreen_init 自身行为由 test_osc_prescreen_init 覆盖。
 OSC.prescreen_init = lambda *a, **k: False
+# Stage 29：init 的 S0 补算只验调用时点，不允许测试读写正式 shadow 目录。
+shadow_refresh_calls = []
+
+
+def _offline_shadow_refresh(*args, **kwargs):
+    shadow_refresh_calls.append({"trigger": kwargs.get("trigger"),
+                                 "args": len(args), "kwargs": sorted(kwargs)})
+    return {"completed": True, "ok": True, "trigger": kwargs.get("trigger"),
+            "target": {"status": "offline_stub"}, "incident": "offline_test",
+            "audit_path": os.path.join(TMP, "s0_init_backfill.json")}
+
+
+OSC.hooks.run_exit_shadow_refresh = _offline_shadow_refresh
 
 
 class _Pos(object):
@@ -126,7 +139,8 @@ def run_at(hh, mm, ctx, day=12):
     return calls[n0:]
 
 
-out = {"stock_n": len(GM.STOCKS), "cases": {}}
+out = {"stock_n": len(GM.STOCKS), "cases": {},
+       "shadow_refresh_calls": shadow_refresh_calls}
 live = FakeCtx(GM.MODE_LIVE)
 GM.init(live)
 for label, hh, mm, day in [

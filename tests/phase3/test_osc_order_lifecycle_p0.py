@@ -254,27 +254,37 @@ class TestHooksFillsTruthAndRestart(unittest.TestCase):
         self.tmp.cleanup()
         hooks.reset_day(DATE)
 
+    @staticmethod
+    def _context():
+        market = valid_regime_ctx(DATE, "SHSE.000001", "range")
+        return type("_Ctx", (), {
+            "last_index_regime": "range", "last_index_regime_ctx": market,
+            "board_regime": {"SHSE.000001": "range"},
+            "board_regime_ctx": {"SHSE.000001": market}})()
+
     def _seed(self, rec, gateway, spare=False, stale_pending=None):
         fills = {"date": DATE, "mode": "live", "picks": [], "buys": [rec], "summary": {}}
         _write_json(self.dir, "fills_%s.json" % DATE, fills)
         pending = backfill.pending_from_fills(fills) if stale_pending is None else stale_pending
+        now = dt.datetime(2026, 10, 30, 10, 8)
         hooks._STATE.update({
             "date": DATE, "buy_done": True, "fills": fills, "pending": pending,
             "spares": ([{"code": "600002", "gap": 0.04, "board": "半导体", "price": 10.0}]
                        if spare else []),
             "candidates": {"600001": {"prev_close": 9.0}, "600002": {"prev_close": 9.0}},
             "done_codes": {"600001"}, "backfill": {},
+            "board_gate": {"version": 2, "date": DATE, "stage": "initial", "round": None,
+                           "filter_complete": False,
+                           "input_proof": hooks._regime_input_proof(self._context(), now),
+                           "blocked_codes": []},
+            "board_gate_unproved": False, "board_gate_persist_failed": False,
         })
         hooks.save_day_state(_FakeRT(self.dir, gateway), DATE)
         return _FakeRT(self.dir, gateway)
 
     def _run(self, rt):
-        context = type("_Ctx", (), {
-            "last_index_regime": "range",
-            "board_regime": {"SHSE.000001": "range"},
-            "board_regime_ctx": {"SHSE.000001": valid_regime_ctx(
-                DATE, "SHSE.000001", "range")}})()
-        return hooks.try_backfill(rt, context, dt.datetime(2026, 10, 30, 10, 8), DATE, 0)
+        return hooks.try_backfill(rt, self._context(),
+                                  dt.datetime(2026, 10, 30, 10, 8), DATE, 0)
 
     def test_latest_filled_fills_clears_stale_pending_before_any_cancel(self):
         rec = _buy("600001", status="filled_by_event", filled=100, filled_price=10.5)

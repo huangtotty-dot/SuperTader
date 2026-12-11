@@ -14,6 +14,7 @@ gm_bridge/watcher.py — 事件桥监听进程（去重/限流/心跳监控/旁�
 
 import hashlib
 import json
+import math
 import os
 import sys
 import threading
@@ -651,6 +652,110 @@ def _push_osc_buy_data(rec: dict) -> bool:
     return True
 
 
+def _stable_notification_id(prefix, identity):
+    canonical = json.dumps(identity, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), default=str)
+    return prefix + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _push_order_terminal(rec: dict) -> bool:
+    """只通知 writer 明确的 status=5/12 终态；PendingCancel(6) 绝不是已撤单。"""
+    try:
+        raw_status = int(rec.get("raw_status"))
+    except (TypeError, ValueError):
+        return False
+    terminal = str(rec.get("terminal") or "")
+    if (raw_status, terminal) not in ((5, "cancelled"), (12, "expired")):
+        return False
+    code = str(rec.get("code") or "")
+    order_id = str(rec.get("order_id") or "")
+    message_id = _stable_notification_id("gm_order_terminal_", {
+        k: rec.get(k, "") for k in
+        ("event", "time", "code", "side", "qty", "order_id", "terminal", "raw_status")})
+    event_type = "order_terminal|" + message_id  # 每委托独立节流，互不吞通知。
+    if _fill_already_sent(message_id) or _fill_deadletter_pending(message_id):
+        _seen_signals.add(message_id)
+        return False
+    if not _should_push(event_type, message_id):
+        return False
+    side_cn = "买入" if rec.get("side") == "BUY" else "卖出"
+    title = ("🟧 委托已撤单" if raw_status == 5 else "🟧 委托已过期") + " — " + _stock_label(code)
+    content = (f"{side_cn}委托 {rec.get('qty', 0)}股｜order_id: {order_id or 'NA'}\n"
+               f"柜台终态: status={raw_status} {terminal}\n"
+               f"柜台原文: {rec.get('detail') or '无'}")
+    if not _push(title, content, "orange", message_id=message_id):
+        return False
+    _mark_pushed(event_type, message_id)
+    return True
+
+
+def _push_osc_cash_release(rec: dict) -> bool:
+    """撤单资金未恢复/延迟恢复专用卡；incident 与 message_id 跨重启稳定。"""
+    kind = str(rec.get("kind") or "")
+    if kind not in ("osc_cash_release_unconfirmed", "osc_cash_release_recovered"):
+        return False
+    try:
+        payload = json.loads(rec.get("detail") or "{}")
+        if not isinstance(payload, dict):
+            payload = {}
+    except (TypeError, ValueError):
+        payload = {}
+    incident = str(payload.get("incident") or
+                   "osc_cash_release:%s" % str(rec.get("time") or "unknown"))
+    message_id = _stable_notification_id(
+        "gm_osc_cash_release_", {"kind": kind, "incident": incident})
+    event_type = kind + "|" + incident
+    dedup_key = kind + "|" + incident
+    if _fill_already_sent(message_id) or _fill_deadletter_pending(message_id):
+        _seen_signals.add(dedup_key)
+        return False
+    if not _should_push(event_type, dedup_key):
+        return False
+
+    def _num(key):
+        value = payload.get(key)
+        try:
+            return "NA" if value is None else "%.6f" % float(value)
+        except (TypeError, ValueError, OverflowError):
+            return "NA"
+
+    recovered = kind == "osc_cash_release_recovered"
+    title = ("✅ OSC撤单资金已恢复｜掘金模拟盘" if recovered
+             else "🚨 OSC撤单资金恢复未确认｜掘金模拟盘")
+    content = (
+        f"incident：{incident}\n"
+        f"来源轮次：{payload.get('source_round', 'NA')}｜状态：{payload.get('status', 'NA')}\n"
+        f"真实可用：{_num('available')} 元｜恢复门槛：{_num('required')} 元\n"
+        f"预期解冻（仅核验，绝不计入现金）：{_num('expected')} 元\n"
+        f"本轮候补委托数：{payload.get('buys_placed', 0)}\n"
+        "说明：现金恢复不等于候选必然买入；未确认时继续零新 BUY。"
+    )
+    if not _push(title, content, "green" if recovered else "red", message_id=message_id):
+        return False
+    _mark_pushed(event_type, dedup_key)
+    return True
+
+
+def _fill_position_text(rec: dict) -> str:
+    """成交持仓文案严格区分 GM 真源、本地推导与未知，绝不伪造 0/None 股。"""
+    value = rec.get("pos_after")
+    if value is None:
+        return "成交后持仓: 待 heartbeat 确认"
+    try:
+        number = float(value)
+        if not math.isfinite(number):
+            return "成交后持仓: 待 heartbeat 确认"
+        qty = str(int(number)) if number.is_integer() else ("%g" % number)
+    except (TypeError, ValueError, OverflowError):
+        return "成交后持仓: 待 heartbeat 确认"
+    source = str(rec.get("pos_after_source") or "")
+    if source == "gm_absolute":
+        return f"成交后持仓(GM账户口径): {qty}股"
+    if source == "local_derived":
+        return f"本地成交后持仓: {qty}股（待 heartbeat 复核）"
+    return f"本地成交后持仓(旧事件口径): {qty}股（待 heartbeat 复核）"
+
+
 # ── 事件处理 ──
 def handle_event(rec: dict):
     event = rec.get("event", "")
@@ -677,7 +782,7 @@ def handle_event(rec: dict):
             if _push(
                     f"{emoji} 成交 — {label}",
                     f"{side_cn} {rec.get('qty',0)}股 @ {rec.get('price',0):.2f} | "
-                    f"成交后持仓: {rec.get('pos_after', '?')}股",
+                    f"{_fill_position_text(rec)}",
                     "green", message_id=message_id):
                 _mark_pushed("fill", dk, code)  # S-2: 发送成功才写防重
 
@@ -690,8 +795,13 @@ def handle_event(rec: dict):
             "red"
         )
 
+    elif event == "order_terminal":
+        return _push_order_terminal(rec)
+
     elif event == "risk":
         kind = rec.get("kind", "")
+        if kind in ("osc_cash_release_unconfirmed", "osc_cash_release_recovered"):
+            return _push_osc_cash_release(rec)
         if kind in ("osc_buy_data_failure", "osc_buy_data_recovered"):
             return _push_osc_buy_data(rec)
         if kind == "kill_switch":

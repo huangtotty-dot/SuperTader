@@ -297,6 +297,44 @@ class TestFillRestartIdempotency(_FeishuTempBase):
         self.assertTrue(feishu.was_message_delivered(watcher._fill_message_id(rec)))
 
 
+class TestFillPositionNotificationTruth(unittest.TestCase):
+    """Stage29：通知不得把缺失/本地推导的持仓冒充 GM 账户真源。"""
+
+    def test_local_derived_position_is_explicitly_labelled(self):
+        rec = {"pos_after": 900, "pos_after_source": "local_derived"}
+        text = watcher._fill_position_text(rec)
+        self.assertIn("本地成交后持仓", text)
+        self.assertIn("900股", text)
+        self.assertIn("heartbeat", text)
+
+    def test_unknown_position_waits_for_heartbeat_not_zero_or_none(self):
+        for rec in ({"pos_after": None, "pos_after_source": "baseline_unknown"},
+                    {"pos_after": None}, {}):
+            with self.subTest(rec=rec):
+                text = watcher._fill_position_text(rec)
+                self.assertIn("待 heartbeat 确认", text)
+                self.assertNotIn("None股", text)
+                self.assertNotIn("0股", text)
+
+    def test_legacy_numeric_position_is_not_promoted_to_gm_truth(self):
+        text = watcher._fill_position_text({"pos_after": 700})
+        self.assertIn("本地", text)
+        self.assertIn("700股", text)
+        self.assertIn("heartbeat", text)
+
+    def test_gm_absolute_and_nonfinite_values_have_distinct_truth_labels(self):
+        gm = watcher._fill_position_text({"pos_after": 900,
+                                          "pos_after_source": "gm_absolute"})
+        self.assertIn("GM账户口径", gm)
+        self.assertIn("900股", gm)
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                text = watcher._fill_position_text({"pos_after": value,
+                                                    "pos_after_source": "gm_absolute"})
+                self.assertIn("待 heartbeat 确认", text)
+                self.assertNotIn("GM账户口径", text)
+
+
 class TestWatcherAutomaticResend(unittest.TestCase):
     def setUp(self):
         self._reset_state()

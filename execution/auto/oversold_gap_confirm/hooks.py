@@ -77,10 +77,12 @@ _STATE = {"date": None, "prepare": False, "buy": False, "sell": False,
           "prepare_skip_logged": False,  # 09:31 钩子「跳过」日志只打一行（不刷屏）
           # 预挂目标限价 S0 影子探测（2026-10-19，只记录不下单）
           "probe_plan": False, "probe_final": False,
-          # 卖侧 A/B/C 影子日检（§10.6，2026-12-05）：14:59 每日一次
-          "exit_shadow": False,
+          # 卖侧 A/B/C 影子日检：14:57 起自然 bar 有界尝试，核验成功才完成。
+          "exit_shadow": False, "exit_shadow_attempts": 0, "exit_shadow_status": {},
           # W49：卖前真实基线、已确认净回款、固定 10:00 快照与跨 bar 接力。
           "morning_cash": {}, "cash_relay": {},
+          # W50：撤单解冻延迟后的下一轮复检；与早盘卖款 cash_relay 严格分离。
+          "cash_release_relay": {},
           }
 
 
@@ -100,8 +102,9 @@ def reset_day(today, preserve_prescreen: bool = False) -> None:
                   prepare_via=None, prepare_skip_logged=False,
                   sell_retries=0, morning_retries=0,
                   probe_plan=False, probe_final=False, exit_shadow=False,
+                  exit_shadow_attempts=0, exit_shadow_status={},
                   morning_sell_proceeds=0.0, cash_before_morning_sell=None,
-                  morning_cash={}, cash_relay={})
+                  morning_cash={}, cash_relay={}, cash_release_relay={})
     if _keep is not None:
         _STATE.update(_keep)
 
@@ -167,6 +170,7 @@ def save_day_state(rt, date) -> bool:
                        "morning_done": bool(_STATE.get("morning")),
                        "morning_cash": _STATE.get("morning_cash") or {},
                        "cash_relay": _STATE.get("cash_relay") or {},
+                       "cash_release_relay": _STATE.get("cash_release_relay") or {},
                        "pending": _STATE.get("pending") or [],
                        "spares": _STATE.get("spares") or [],
                        "done_codes": sorted(_STATE.get("done_codes") or []),
@@ -202,6 +206,7 @@ def load_day_state(rt, date, force=False) -> bool:
         _STATE["morning"] = bool(_STATE.get("morning") or d.get("morning_done"))
         _STATE["morning_cash"] = dict(d.get("morning_cash") or {})
         _STATE["cash_relay"] = dict(d.get("cash_relay") or {})
+        _STATE["cash_release_relay"] = dict(d.get("cash_release_relay") or {})
         _cash = _STATE["morning_cash"]
         _STATE["cash_before_morning_sell"] = _cash.get("baseline_available")
         _STATE["morning_sell_proceeds"] = float(
@@ -807,6 +812,34 @@ def _regime_input_proof(context, now) -> dict:
             "boards": {str(k): _part(v) for k, v in sorted(boards.items())}}
 
 
+def _record_premarket_regime_sidecar(rt, context, now, today):
+    """第一次拿到真实 GM regime context 即留旁路记录；失败绝不阻断交易。"""
+    key = (os.path.abspath(str(rt.book_dir)), str(today))
+    if _STATE.get("regime_sidecar_premarket_key") == key:
+        return None
+    market = getattr(context, "last_index_regime_ctx", None)
+    if not isinstance(market, dict) or not market:
+        return None
+    # 每日本目录最多尝试一次，避免坏盘在每根 60s bar 上重复写/刷日志。
+    _STATE["regime_sidecar_premarket_key"] = key
+    try:
+        from .regime_sidecar import record_premarket
+        result = record_premarket(
+            rt.book_dir, str(today), _regime_input_proof(context, now),
+            gate_enabled=_param_flag(rt, "osc_regime_gate_enabled", False), now=now)
+        if result.get("status") not in ("appended", "duplicate_ok"):
+            rt.log("[OSC] ⚠️ 盘前 regime sidecar 未追加（不阻断）: %s"
+                   % result.get("status"))
+        return result
+    except Exception as exc:
+        try:
+            rt.log("[OSC] ⚠️ 盘前 regime sidecar 异常（不阻断）: %s:%s"
+                   % (type(exc).__name__, exc))
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.regime_sidecar")
+        return {"status": "write_failed", "error": str(exc)[:200]}
+
+
 def _board_buy_candidates(context, codes, now) -> dict:
     """按个股所属板裁剪买侧执行候选；缺/错轮/旧输入上下文均逐票 fail-closed。"""
     try:
@@ -1396,6 +1429,74 @@ def _backfill_lifecycle(rt, now, round_idx, status, **fields) -> None:
               **fields})
 
 
+def _cash_release_incident(date, round_idx, cash_release):
+    ids = sorted(str(o.get("order_id")) for o in (cash_release or {}).get("orders") or []
+                 if o.get("order_id"))
+    return "osc_cash_release:%s:r%d:%s" % (
+        str(date), int(round_idx) + 1, ",".join(ids) or "no-order-id")
+
+
+def _build_cash_release_relay(now, round_idx, res, spares, prev_close, params,
+                              input_proof):
+    """只保存本轮已确认 status=5、仍需等待解冻且订单 ID 完整的恢复上下文。"""
+    res = res or {}
+    cash = dict(res.get("cash_release") or {})
+    cancel = dict(res.get("cancel") or {})
+    orders = list(cash.get("orders") or [])
+    terminals = list(cancel.get("released_orders") or [])
+    try:
+        expected = float(cash.get("expected"))
+    except (TypeError, ValueError, OverflowError):
+        expected = 0.0
+    if res.get("note") != "cash_release_unconfirmed" or expected <= 0 \
+            or not orders or not terminals or res.get("budget_bound_breaches"):
+        return {}
+    if any(not str(o.get("order_id") or "") for o in orders + terminals):
+        return {}
+    incident = _cash_release_incident(now.date(), round_idx, cash)
+    return {"version": 1, "date": str(now.date()), "status": "waiting",
+            "source_round": int(round_idx), "expires_round": int(round_idx) + 1,
+            "attempt_count": 0, "created_at": str(now), "last_attempt_at": None,
+            "incident": incident, "baseline": cash.get("baseline"),
+            "expected": cash.get("expected"), "required": cash.get("required"),
+            "orders": [dict(o) for o in orders],
+            "terminal_orders": [dict(t) for t in terminals],
+            "spares": [dict(s) for s in (spares or [])],
+            "prev_close": dict(prev_close or {}),
+            "daily_budget": float(params.get("daily_budget") or 0),
+            "single_budget": float(params.get("single_budget") or 0),
+            "input_proof": input_proof, "history": []}
+
+
+def _relay_for_round(relay, date, round_idx):
+    relay = dict(relay or {})
+    if str(relay.get("date") or "") != str(date) \
+            or str(relay.get("status") or "") != "waiting" \
+            or int(relay.get("version") or 0) != 1 \
+            or int(relay.get("attempt_count") or 0) != 0 \
+            or int(relay.get("source_round") or 0) != int(round_idx) - 1 \
+            or int(relay.get("expires_round") or -1) != int(round_idx):
+        return {}
+    return relay
+
+
+def _emit_cash_release_risk(rt, now, kind, relay, res):
+    cash = (res or {}).get("cash_release") or {}
+    detail = {"incident": (relay or {}).get("incident"),
+              "date": str(now.date()), "source_round": (relay or {}).get("source_round"),
+              "status": (relay or {}).get("status"), "note": (res or {}).get("note"),
+              "available": cash.get("available"), "required": cash.get("required"),
+              "expected": cash.get("expected"), "confirmed": cash.get("confirmed"),
+              "buys_placed": len((res or {}).get("placed") or []),
+              "message": "现金恢复只证明可用资金门槛；不代表必然发生候补买入"}
+    # 审计 round 由调用处的 osc_backfill 记录为准，避免把 source_round 误写成当前轮。
+    detail.pop("round", None)
+    try:
+        rt.risk(str(now), kind, json.dumps(detail, ensure_ascii=False, sort_keys=True), code="")
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.hooks.cash_release.risk")
+
+
 def try_backfill(rt, context, now, today, round_idx) -> int:
     """补单入口：统一触发/启始/失败状态；关闭总闸时保持完全无审计的旧行为。"""
     if not bool(rt.param("osc_backfill_enabled", False)):
@@ -1434,7 +1535,7 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         rt.audit({"event": "osc_backfill_skip", "reason": "index_regime_uni_down",
                   "regime": "uni_down", "round": int(round_idx), "time": str(now)})
         return 0
-    load_day_state(rt, str(now.date()))
+    load_day_state(rt, str(now.date()), force=True)
     if _STATE.get("board_gate_persist_failed"):
         return _backfill_gate_abort(
             rt, now, round_idx, "board_gate_persist_failed",
@@ -1458,13 +1559,34 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         if _recon.get("day_state") is not None:
             save_day_state(rt, str(now.date()))
     _pend = list(_STATE.get("pending") or [])
-    if not _pend:
-        _backfill_lifecycle(rt, now, round_idx, "noop", reason="no_pending")
-        return 0                              # 首轮全成 / 无挂单 ⇒ 只留审计，不写日志刷屏
-    # 候补按 done_codes 与当日持久化 tombstone 剪枝；已拦代码不得因后续 range 复活。
+    _relay_state = dict(_STATE.get("cash_release_relay") or {})
+    _relay = _relay_for_round(_relay_state, str(now.date()), round_idx) if not _pend else {}
+    if not _pend and str(_relay_state.get("status") or "") == "executing":
+        return _backfill_gate_abort(
+            rt, now, round_idx, "cash_release_relay_execution_unknown",
+            "上一轮现金恢复在 executing 后中断，委托结果未知；禁止重发候补")
+    if not _pend and not _relay:
+        if str(_relay_state.get("status") or "") == "waiting" \
+                and int(_relay_state.get("expires_round") or 0) <= int(round_idx):
+            _relay_state.update(status="expired", reason="relay_window_expired")
+            _STATE["cash_release_relay"] = _relay_state
+            save_day_state(rt, str(now.date()))
+            _backfill_lifecycle(rt, now, round_idx, "noop",
+                                reason="cash_release_relay_expired")
+        else:
+            _backfill_lifecycle(rt, now, round_idx, "noop", reason="no_pending")
+        return 0
+    if _relay and now.time() >= backfill_deadline(rt):
+        _relay.update(status="expired", reason="backfill_deadline")
+        _STATE["cash_release_relay"] = _relay
+        save_day_state(rt, str(now.date()))
+        _backfill_lifecycle(rt, now, round_idx, "noop", reason="cash_release_relay_deadline")
+        return 0
+    # 候补按 done_codes 与当日持久化 tombstone 剪枝；relay 只含上一轮原候选。
     _done0 = set(_STATE.get("done_codes") or ())
     _tombstones = set(_STATE.get("board_gate_blocked_codes") or ())
-    _spares = [s for s in (_STATE.get("spares") or [])
+    _spare_source = _relay.get("spares") if _relay else _STATE.get("spares")
+    _spares = [s for s in (_spare_source or [])
                if str(s.get("code")) not in _done0
                and str(s.get("code")) not in _tombstones]
     # 先持久化 filtering：若过滤完成后的保存失败，重启能看到“开始但未完成”而非首轮 initial。
@@ -1503,14 +1625,19 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
             "分板过滤结果/tombstone 落盘失败，本轮硬停（不取行情、不撤单、不开新仓）")
     _STATE["board_gate_persist_failed"] = False
     _fills = _STATE.get("fills") or {}
-    if not _spares:
+    if not _spares and not _relay:
         rt.log(f"[OSC] 补单第{int(round_idx) + 1}轮：有 {len(_pend)} 只未成交但**候补已耗尽** "
                f"⇒ 只撤单不再开仓")
     _codes = [p["code"] for p in _pend] + [s["code"] for s in _spares]
-    _pc = prescreen.split_into_prev_close_ma20(_STATE.get("candidates") or {})[0]
-    _quotes = fetch_current_snapshot(rt, _codes, now)
-    if not _quotes:
-        rt.log(f"[OSC] 补单第{int(round_idx) + 1}轮：取数失败 ⇒ 本轮放弃（挂单保持不动）")
+    _pc = (dict(_relay.get("prev_close") or {}) if _relay else
+           prescreen.split_into_prev_close_ma20(_STATE.get("candidates") or {})[0])
+    _quotes = fetch_current_snapshot(rt, _codes, now) if _codes else {}
+    if not _quotes and _codes:
+        if _relay:
+            _relay.update(status="expired", reason="no_quotes", last_attempt_at=str(now))
+            _STATE["cash_release_relay"] = _relay
+            save_day_state(rt, str(now.date()))
+        rt.log(f"[OSC] 补单第{int(round_idx) + 1}轮：取数失败 ⇒ 本轮放弃（不撤单、不开新仓）")
         rt.audit({"event": "osc_backfill_skip", "reason": "no_quotes",
                   "round": int(round_idx), "time": str(now)})
         return 0
@@ -1524,11 +1651,48 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         "cash_release_poll_rounds": int(rt.param("osc_cash_release_poll_rounds", 3)),
         "cash_release_poll_sleep_sec": float(rt.param("osc_cash_release_poll_sleep_sec", 2.0)),
     }
-    # 执行异常交外层统一写 failed；外层仍按原行为吞回主循环，且不下新 BUY。
-    _res = backfill.run_backfill_exec(
-        rt.gateway(context), str(now.date()), _fills, _pend, _spares, _pc, _quotes,
-        positions=None, params=_params, dry_run=False,
-        sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
+    _cash_notice = None
+    if _relay:
+        # 崩溃闭环防线：磁盘 executing 永不再作为重发授权；仅本地 waiting 副本进函数。
+        _attempt = dict(_relay, status="waiting", attempt_count=0)
+        _executing = dict(_relay, status="executing", attempt_count=1,
+                          last_attempt_at=str(now))
+        _STATE["cash_release_relay"] = _executing
+        if not save_day_state(rt, str(now.date())):
+            return _backfill_gate_abort(
+                rt, now, round_idx, "cash_release_relay_persist_failed",
+                "恢复 executing 未能落盘，禁止调用现金恢复 BUY")
+        _res = backfill.resume_cash_release_exec(
+            rt.gateway(context), str(now.date()), _fills, _attempt, _spares, _pc, _quotes,
+            positions=None, params=_params, dry_run=False,
+            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
+        _history = list(_relay.get("history") or [])
+        _history.append({"time": str(now), "round": int(round_idx),
+                         "confirmed": (_res.get("cash_release") or {}).get("confirmed"),
+                         "available": (_res.get("cash_release") or {}).get("available"),
+                         "required": (_res.get("cash_release") or {}).get("required"),
+                         "placed": len(_res.get("placed") or []), "note": _res.get("note")})
+        _relay = dict(_relay, status=("done" if (_res.get("cash_release") or {}).get("confirmed")
+                                      else "expired"),
+                      reason=_res.get("note"), attempt_count=1, last_attempt_at=str(now),
+                      history=_history[-4:])
+        _STATE["cash_release_relay"] = _relay
+        _cash_notice = _relay
+    else:
+        # 执行异常交外层统一写 failed；外层仍按原行为吞回主循环，且不下新 BUY。
+        _res = backfill.run_backfill_exec(
+            rt.gateway(context), str(now.date()), _fills, _pend, _spares, _pc, _quotes,
+            positions=None, params=_params, dry_run=False,
+            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
+        _new_relay = _build_cash_release_relay(
+            now, round_idx, _res, _spares, _pc, _params, _input_proof)
+        if _new_relay:
+            _STATE["cash_release_relay"] = _new_relay
+            _cash_notice = _new_relay
+        elif _res.get("note") == "cash_release_unconfirmed":
+            _cash_notice = {"incident": _cash_release_incident(
+                now.date(), round_idx, _res.get("cash_release") or {}),
+                "source_round": int(round_idx), "status": "unconfirmed"}
 
     _cr = _res.get("cancel") or {}
     _placed = _res.get("placed") or []
@@ -1543,6 +1707,9 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
               "released": _cr.get("released"), "unconfirmed": _cr.get("unconfirmed"),
               "failed": _cr.get("failed"), "cash_budget": _res.get("cash_budget"),
               "cash_release": _res.get("cash_release") or {},
+              "cash_release_relay": {"status": (_STATE.get("cash_release_relay") or {}).get("status"),
+                                     "incident": (_STATE.get("cash_release_relay") or {}).get("incident"),
+                                     "resumed": bool((_res.get("relay") or {}).get("resumed"))},
               "placed": [{"code": p["code"], "qty": p["qty"], "status": p["status"]}
                          for p in _placed],
               "skipped": _res.get("skipped"), "note": _res.get("note"),
@@ -1586,7 +1753,9 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
     # ② 顺移买入**并入持仓账本**——不并的话，顺移买到的票 14:50 止损/次日早盘冲高卖
     #    根本看不见（卖侧真源 = positions.json）⇒ 孤儿持仓。纪律与首轮一致：
     #    「挂单即入账 + 每次卖前按账户夹紧」（executor.reconcile_book）。
-    _shift_from = list(_cr.get("released") or [])
+    _shift_from = ([str(o.get("code")) for o in (_relay.get("orders") or []) if o.get("code")]
+                   if (_res.get("relay") or {}).get("resumed")
+                   else list(_cr.get("released") or []))
     _gap_of = {str(s.get("code")): s.get("gap") for s in _spares}
     _recs = None
     try:
@@ -1598,8 +1767,9 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         rt.log(f"[OSC] ⚠️ 补单轮 fills 留痕失败（不阻断）: {_e}")
     if _recs:
         try:
-            _pc_all, _ma_all = prescreen.split_into_prev_close_ma20(
-                _STATE.get("candidates") or {})
+            _pc_all, _ma_all = ((_pc, {}) if (_res.get("relay") or {}).get("resumed") else
+                                prescreen.split_into_prev_close_ma20(
+                                    _STATE.get("candidates") or {}))
             _picks_like = [{"code": str(s.get("code")), "board": s.get("board", "")}
                            for s in _spares]
             executor.register_buys_to_book(rt.book_dir, str(now.date()), _recs,
@@ -1641,7 +1811,22 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         unconfirmed_count=len(_cr.get("unconfirmed") or []),
         failed_count=len(_cr.get("failed") or []),
         pending_after=len(_STATE.get("pending") or []),
+        cash_release_relay_status=(_STATE.get("cash_release_relay") or {}).get("status"),
         note=_res.get("note") or "", state_saved=_state_saved)
+    if _cash_notice:
+        if not _state_saved:
+            try:
+                rt.risk(str(now), "osc_cash_release_relay_persist_failed",
+                        json.dumps({"incident": _cash_notice.get("incident"),
+                                    "date": str(now.date()), "state_saved": False},
+                                   ensure_ascii=False, sort_keys=True), code="")
+            except Exception:
+                _swallow("exec.oversold_gap_confirm.hooks.cash_release.persist")
+        elif (_res.get("relay") or {}).get("resumed") \
+                and (_res.get("cash_release") or {}).get("confirmed"):
+            _emit_cash_release_risk(rt, now, "osc_cash_release_recovered", _cash_notice, _res)
+        elif _res.get("note") == "cash_release_unconfirmed":
+            _emit_cash_release_risk(rt, now, "osc_cash_release_unconfirmed", _cash_notice, _res)
     return len(_placed)
 
 
@@ -2123,11 +2308,83 @@ def run_h6_postpeak_shadow(rt, context, now, today) -> dict:
 
 # ════════════════════════ 分发（宿主唯一入口）════════════════════════
 
+EXIT_SHADOW_RETRY_MAX = 3
+
+
+def exit_shadow_time(rt):
+    """自然 bar 可能止于 14:57/14:58，不再把 14:59 当作独立定时器。"""
+    try:
+        value = int(rt.param("osc_exit_shadow_time_hhmm", 1457))
+    except (TypeError, ValueError):
+        value = 1457
+    return dtime(value // 100, value % 100)
+
+
+def _root_from_book_dir(book_dir):
+    # <root>/t_io/state/weak_strong_book → <root>
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(str(book_dir)))))
+
+
+def run_exit_shadow_refresh(rt, today, trigger="natural_bar", now=None,
+                            root=None, out_dir=None, audit_dir=None):
+    """统一 S0 wrapper；仅 natural_bar 核验成功可置内存完成态。"""
+    from core.osc_exit_shadow import safe_refresh_window
+    today = str(today)
+    now = now or _dt.datetime.now()
+    root = root or _root_from_book_dir(rt.book_dir)
+
+    def _risk(kind, detail):
+        try:
+            rt.risk(str(now), kind, detail, code="")
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.exit_shadow.risk")
+
+    if trigger == "natural_bar":
+        _STATE["exit_shadow_attempts"] = int(_STATE.get("exit_shadow_attempts") or 0) + 1
+    try:
+        report = safe_refresh_window(today, root=root, out_dir=out_dir,
+                                     audit_dir=audit_dir, trigger=trigger, risk=_risk)
+    except Exception as exc:
+        report = {"date": today, "trigger": trigger, "completed": False, "ok": False,
+                  "target": {"status": "refresh_error", "state": "missing",
+                             "error": "%s:%s" % (type(exc).__name__, exc)},
+                  "incident": "osc_exit_shadow:%s:refresh_error" % today}
+        _risk("refresh_error", json.dumps({
+            "incident": report["incident"], "date": today, "trigger": trigger,
+            "error": report["target"]["error"]}, ensure_ascii=False, sort_keys=True))
+    _STATE["exit_shadow_status"] = dict(report)
+    completed = bool(report.get("completed"))
+    if trigger == "natural_bar" and completed:
+        _STATE["exit_shadow"] = True
+    try:
+        rt.audit({"event": "osc_exit_shadow_refresh", "date": today, "trigger": trigger,
+                  "completed": completed, "ok": report.get("ok"),
+                  "status": (report.get("target") or {}).get("status"),
+                  "incident": report.get("incident"),
+                  "audit_path": report.get("audit_path"), "time": str(now)})
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.hooks.exit_shadow.audit")
+    if trigger == "natural_bar" and not completed \
+            and int(_STATE.get("exit_shadow_attempts") or 0) >= EXIT_SHADOW_RETRY_MAX:
+        _risk("osc_exit_shadow_retry_exhausted", json.dumps({
+            "incident": "osc_exit_shadow:%s:retry_exhausted" % today,
+            "date": today, "trigger": trigger,
+            "attempts": int(_STATE.get("exit_shadow_attempts") or 0),
+            "last_status": (report.get("target") or {}).get("status")},
+            ensure_ascii=False, sort_keys=True))
+    rt.log("[OSC] 卖侧影子刷新 trigger=%s status=%s completed=%s（只读，不影响交易）" % (
+        trigger, (report.get("target") or {}).get("status"), completed))
+    return report
+
+
 def on_bar(rt, context, now, today, t) -> None:
     """四个钩子的时间窗 + 每日一次 + 模式闸。异常一律吞掉（不阻断主循环）。"""
     if not enabled(rt):
         return
     live = rt.is_live(context)
+    # 首次真实 regime context 到达即记盘前旁路；迟到启动也在买前接缝留痕。
+    if live and t >= dtime(9, 31):
+        _record_premarket_regime_sidecar(rt, context, now, today)
     # 09:31 盘前预筛（候选要先于 10:00 备好）
     # P0-3（2026-10-26）：主路径已前移到 init（`prescreen_init`，由宿主 gm_main.init 调）。
     # 本钩子保留为**兜底**：`prepare` 未置位（init 未跑/失败，或进程盘中重启且当日无结果）
@@ -2278,21 +2535,16 @@ def on_bar(rt, context, now, today, t) -> None:
                 rt.log(f"[OSC] 14:50 卖侧失败（第 {_sr + 1} 次，下一根 bar 重试，"
                        f"不阻断主循环）: {_e}")
 
-    # ── 14:59 卖侧 A/B/C 影子日检（§10.6，2026-12-05）────────────────────────
-    # owner 点「运行策略」后自动累计，不再依赖手工跑脚本。取 14:59 是因为：
-    # 14:50 卖侧与 14:58 重试时限已过，且 on_bar 在 15:00 后 return——这是最后一个可用节拍。
-    # 只读账本/行情、只写 t_io/validation/osc_exit_high/shadow/；不调 gateway、不下单。
-    # 失败只记日志，绝不阻断主循环（研究留痕不应影响交易）。
-    if live and t >= dtime(14, 59) and not _STATE.get("exit_shadow"):
-        _STATE["exit_shadow"] = True
-        if str(today) >= "2026-12-07":          # 预注册窗口前不产生任何留痕
-            try:
-                from core.osc_exit_shadow import refresh_window as _shadow_refresh
-                _sr = _shadow_refresh(str(today))
-                rt.log(f"[OSC] 卖侧影子日检已刷新：{_sr.get('dates', 0)} 个日期 / "
-                       f"{_sr.get('positions', 0)} 笔持仓（只读，不影响交易）")
-            except Exception as _e:
-                rt.log(f"[OSC] 卖侧影子日检失败（不影响交易）: {_e}")
+    # ── 14:57 起卖侧 A/B/C 影子日检：自然 bar 不是独立定时器 ─────────────────
+    # 成功才置完成；失败可在后续自然 bar 有界重试。盘后无 bar 时由独立 EOD CLI 兜底。
+    if (live and str(today) >= "2026-12-07" and t >= exit_shadow_time(rt)
+            and not _STATE.get("exit_shadow")
+            and int(_STATE.get("exit_shadow_attempts") or 0) < EXIT_SHADOW_RETRY_MAX):
+        try:
+            run_exit_shadow_refresh(rt, str(today), trigger="natural_bar", now=now)
+        except Exception as _e:
+            # wrapper 自身已尽量留风险；这里只隔离研究异常，绝不改变交易标记。
+            rt.log(f"[OSC] 卖侧影子日检异常（不影响交易）: {_e}")
 
     # ── 周期心跳（每 30 分钟一格）────────────────────────────────────────────
     # 为什么要有：四个钩子都是"每日一次"，盘前 09:31 到 10:00、10:00 到 14:50 之间**一行日志都没有**

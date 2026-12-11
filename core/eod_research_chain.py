@@ -139,6 +139,21 @@ def _sector_ingest(as_of: str, root: Path, recap_file: str, apply_board: bool):
             "source": str(source), "stdout_tail": (proc.stdout or "")[-500:]}
 
 
+def _osc_exit_eod(as_of: str, root: Path):
+    """S0 盘后旁路补算；绝不覆盖 natural_bar 的正式自然样本。"""
+    from core import osc_exit_shadow as shadow
+    out_dir = root / "t_io" / "validation" / "osc_exit_high" / "eod_audit"
+    return shadow.eod_audit(as_of, root=str(root), out_dir=str(out_dir))
+
+
+def _osc_regime_eod(as_of: str, root: Path):
+    """只读本地指数缓存，并继承同日真实 premarket 的 gate_enabled。"""
+    from scripts import osc_decision_regime as regime
+    return regime.run_eod(
+        as_of, book_dir=str(root / "t_io" / "state" / "weak_strong_book"),
+        gate_enabled=None, root=str(root))
+
+
 def _persist_report(root: Path, report: dict) -> None:
     from scripts.ops.rebuild_composite_temp import atomic_json
     out_dir = root / OUT_REL
@@ -148,14 +163,16 @@ def _persist_report(root: Path, report: dict) -> None:
 
 def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       composite_runner=None, hypothesis_runner=None,
-                      recap_file=None, apply_board=False, shadow_runner=None) -> dict:
+                      recap_file=None, apply_board=False, shadow_runner=None,
+                      osc_exit_eod_runner=None, osc_regime_eod_runner=None) -> dict:
     """执行固定顺序链；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。"""
     root = Path(root)
     day = str(as_of or "")[:10]
     report = {"schema": 1, "as_of": day, "started_at": _now(),
               "status": "running", "steps": [],
               "sequence": ["eod_cache", "breadth", "composite", "h6_shadow_plan",
-                           "osc_accel_shadow", "hypothesis", "sector_ingest"]}
+                           "osc_accel_shadow", "osc_exit_eod_audit",
+                           "osc_decision_regime_eod", "hypothesis", "sector_ingest"]}
     steps = report["steps"]
 
     def finish(status):
@@ -207,6 +224,22 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
         steps.append({"name": "osc_accel_shadow", "status": "failed", "at": _now(),
                       "error": f"{type(e).__name__}: {str(e)[:500]}",
                       "detail": "涨停家数加速影子失败仅留痕，继续 hypothesis；不触交易/通知"})
+
+    # S0 与 decision regime 均为盘后只读旁路；缺数/拒绝只留痕，不改主链状态。
+    for name, runner, default_runner in (
+            ("osc_exit_eod_audit", osc_exit_eod_runner, _osc_exit_eod),
+            ("osc_decision_regime_eod", osc_regime_eod_runner, _osc_regime_eod)):
+        try:
+            result = (runner or default_runner)(day, root)
+            status = str((result or {}).get("status") or "")
+            if not status:
+                status = "succeeded" if (result or {}).get("completed") else "no_action"
+            steps.append({"name": name, "status": status,
+                          "at": _now(), "detail": result})
+        except Exception as e:
+            steps.append({"name": name, "status": "failed", "at": _now(),
+                          "error": f"{type(e).__name__}: {str(e)[:500]}",
+                          "detail": "只读旁路失败仅留痕；不触交易/通知，不改主链结论"})
 
     try:
         hyp = (hypothesis_runner or _hypothesis)(day, root)
