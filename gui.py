@@ -2854,6 +2854,10 @@ def _calc_ma_and_indicators(d):
     d["macd_hist"] = (d["dif"] - d["dea"]) * 2
     from analysis.indicators import wilder_rsi as _wilder_rsi
     d["rsi"] = _wilder_rsi(d["close"], 14)
+    # 2026-12-11 owner：K 线图 RSI 也要 6/12/24 三周期（与多窗口一致）
+    d["rsi6"] = _wilder_rsi(d["close"], 6)
+    d["rsi12"] = _wilder_rsi(d["close"], 12)
+    d["rsi24"] = _wilder_rsi(d["close"], 24)
     d["boll_mid"] = d["close"].rolling(20).mean()
     d["boll_std"] = d["close"].rolling(20).std()
     d["boll_up"] = d["boll_mid"] + 2 * d["boll_std"]
@@ -3090,6 +3094,10 @@ def _to_series(d, intraday=False):
                  "dea": [round(x, 3) if not pd.isna(x) else None for x in d["dea"]],
                  "hist": [round(x, 3) if not pd.isna(x) else None for x in d["macd_hist"]]},
         "rsi": [round(x, 1) if not pd.isna(x) else None for x in d["rsi"]],
+        # 2026-12-11 owner：K 线图 RSI 也要 6/12/24 三周期（与多窗口一致）
+        "rsi6": [round(x, 1) if not pd.isna(x) else None for x in d["rsi6"]],
+        "rsi12": [round(x, 1) if not pd.isna(x) else None for x in d["rsi12"]],
+        "rsi24": [round(x, 1) if not pd.isna(x) else None for x in d["rsi24"]],
         "boll": {"mid": [round(x, 3) if not pd.isna(x) else None for x in d["boll_mid"]],
                  "up": [round(x, 3) if not pd.isna(x) else None for x in d["boll_up"]],
                  "dn": [round(x, 3) if not pd.isna(x) else None for x in d["boll_dn"]]},

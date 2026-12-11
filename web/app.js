@@ -12727,11 +12727,19 @@ function renderStockChart(applyZoom = true) {
             lineStyle: { color: "#ff6b62", type: "dashed", width: 1, opacity: .85 },
           }] : []),
         ] } },
-      // RSI 窗口（2026-12-06：同花顺 RSI6 黄 / RSI12 绿 / RSI24 蓝；单图只有一条 ⇒ 取 RSI6 黄）
-      { name: "RSI", type: "line", data: period.rsi, xAxisIndex: 3, yAxisIndex: 3,
+      // RSI 6/12/24（2026-12-11 owner：与多窗口一致，三周期 + 超买超卖色带）
+      { name: "RSI6", type: "line", data: period.rsi6 || period.rsi, xAxisIndex: 3, yAxisIndex: 3,
         symbol: "none", lineStyle: { color: "#ffd000", width: 1 },
-        markLine: { symbol: "none", data: [{ yAxis: 30, lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed" } },
-          { yAxis: 70, lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed" } }] } },
+        markArea: { silent: true, data: [
+          [{ yAxis: 0, itemStyle: { color: "rgba(63,185,80,.08)" } }, { yAxis: 20 }],
+          [{ yAxis: 75, itemStyle: { color: "rgba(248,81,73,.08)" } }, { yAxis: 100 }],
+        ] },
+        markLine: { symbol: "none", data: [{ yAxis: 20, lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed" } },
+          { yAxis: 75, lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed" } }] } },
+      { name: "RSI12", type: "line", data: period.rsi12 || [], xAxisIndex: 3, yAxisIndex: 3,
+        symbol: "none", lineStyle: { color: "#0acc5a", width: 1 } },
+      { name: "RSI24", type: "line", data: period.rsi24 || [], xAxisIndex: 3, yAxisIndex: 3,
+        symbol: "none", lineStyle: { color: "#2b8ed6", width: 1 } },
     ],
   };
 
@@ -19396,10 +19404,10 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     // 开着「密集区」时右侧留白 6→52，多出的 46px 放量价分布直方图（四窗必须同值对齐）
     // 2026-11-30 owner：「成交额与昨日对比不够清晰」⇒ 成交量窗 16%→21%（主图 37%），
     // 并给「累计量差」加亮色主线 + 末端标注（较昨日 ±X 万/亿）+ 零轴。
-    grid: [{ left: 40, right: _mwVpRight, top: 3, height: "37%" },
-           { left: 40, right: _mwVpRight, top: "42%", height: "21%" },
-           { left: 40, right: _mwVpRight, top: "65%", height: "12%" },
-           { left: 40, right: _mwVpRight, top: "79%", height: "12%" }],
+    grid: [{ left: 40, right: _mwVpRight, top: 3, height: "32%" },
+           { left: 40, right: _mwVpRight, top: "37%", height: "19%" },
+           { left: 40, right: _mwVpRight, top: "58%", height: "10%" },
+           { left: 40, right: _mwVpRight, top: "70%", height: "18%" }],
     xAxis: [
       { type: "category", data: dates, axisLine: { lineStyle: { color: "#3c3d42" } },
         axisLabel: { show: false } },
@@ -19545,10 +19553,15 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         { name: "RSI6", type: "line", xAxisIndex: 3, yAxisIndex: 3, data: s.rsi.rsi6 || [],
           symbol: "none", connectNulls: true, z: 3,
           lineStyle: { width: 1.1, color: "#ffd000" },
+          // 2026-12-11 owner：RSI<20 超卖（绿带）/ RSI>75 超买（红带），一眼看出超买超卖
+          markArea: { silent: true, data: [
+            [{ yAxis: 0, itemStyle: { color: "rgba(63,185,80,.10)" } }, { yAxis: 20 }],
+            [{ yAxis: 75, itemStyle: { color: "rgba(248,81,73,.10)" } }, { yAxis: 100 }],
+          ] },
           markLine: { silent: true, symbol: "none", data: [
-            { yAxis: 30, label: { show: false },
+            { yAxis: 20, label: { show: false },
               lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed", width: 1 } },
-            { yAxis: 70, label: { show: false },
+            { yAxis: 75, label: { show: false },
               lineStyle: { color: "rgba(139,148,158,.4)", type: "dashed", width: 1 } },
             ..._daySep,
           ] } },
