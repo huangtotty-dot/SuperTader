@@ -803,6 +803,8 @@ function _applyQuotesPayload(q, skipPb) {
   }
   // 持仓体检表「现价」列同款：OB 表 45~60s 才整体重拉，现价用 10s quotes 就地叠加
   applyQuotesToOB();
+  // 各表技术标签「破5日线」徽章 10s 实时切换（2026-12-11 owner：各表破线变红盘中不及时）
+  applyMa5Badges();
   // 风向标「价/涨幅」列：面板就绪后自身轮询降到 60s，挂在 10s live 轮询上才能 ~15s 刷新
   // （内部有 tab 可见性 + 15s TTL + 单飞闸，不在该页/在飞中都是零成本）
   loadBeaconQuotes();
@@ -968,7 +970,7 @@ function beaconRowHtml(s, labels) {
     : (_reach ? `<b>${_sc}</b>` : `<b>${_sc}</b><span class="cell-dim" style="font-size:10px">/${_ceil}🔒</span>`);
   const _met = (s.build_met != null) ? `${s.build_met}/3` : "—";
   const tagsTxt = (s.tags && s.tags.length)
-    ? s.tags.map(t => tagBadge(t)).join(" ")
+    ? s.tags.filter(t => (t.label || "") !== "破5日线").map(t => tagBadge(t)).join(" ")
     : '<span class="cell-dim" style="font-size:10px" title="技术标签后台批算，约 10~20s 自填">⏳ 标签</span>';
   const _mv = s.m30_verdict || {};
   const _MVCLS = { high: "badge signal", watch: "badge approach", bull: "badge bear" };
@@ -996,7 +998,7 @@ function beaconRowHtml(s, labels) {
       wmTxt = '<span class="wm-chip" title="周线 MACD：绿柱（未翻红）">周绿</span>';
     }
   }
-  return `<tr class="h-expand-row" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
+  return `<tr class="h-expand-row" data-ma5sum="${s.build_ma5_prev4_sum ?? ''}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
     <td>${mktNameHtml(s.name, s.code)} <span class="mono cell-dim">${esc(s.code)}</span>${wmTxt}</td>
     <td class="num h-mktcap" data-hcode="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）">${hunterMktcapHtml(null)}</td>
     <td style="text-align:center">${tierBadge(s.tier, s.tier_static, s.tier_reason)}</td>
@@ -1006,7 +1008,7 @@ function beaconRowHtml(s, labels) {
     ${dayStageCellHtml(s.structure)}
     ${ma20FlagCellHtml(s.build_above_ma20)}
     <td class="num h-price" data-hcode="${esc(s.code)}" title="实时价/涨幅（10s 刷新）；未取到显示 ⏳ 而不是 0.00%">${hunterPriceHtml(null)}</td>
-    <td class="h-tags" style="max-width:200px;line-height:1.7">${tagsTxt}</td>
+    <td class="h-tags" style="max-width:200px;line-height:1.7">${tagsTxt}<span data-ma5badge="${esc(s.code)}"></span></td>
     ${condCellHtml(s.build_conds, labels, s.build_verdict === "insufficient_data", s.build_veto)}
     <td style="text-align:center">${ma5StreakHtml(s.ma5_streak)}</td>
     <td style="text-align:center">${ma5PrevHtml(s.ma5_streak_prev)}</td>
@@ -1155,7 +1157,7 @@ function renderMarketBeacon(d) {
           <span class="bk-arrow" id="beaconArrow_${i}">${_open ? "▾" : "▸"}</span>
           <span class="beacon-rank" title="${_isIdx ? "指数成分卡（不参与板块排名）" : "板块排名（与选股猎手同一天、同一均分口径）"}">${_isIdx ? "📊" : (i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1)}</span>
           <b class="beacon-name">${esc(sec.name)}</b>
-          <span class="beacon-score" title="${_isIdx ? "成分股当日平均涨幅（%）" : "板块均分（与选股猎手同口径）"}">${fmt(sec.avg, 2)}</span>
+          <span class="beacon-score" title="${_isIdx ? "成分股当日平均涨幅（%）" : "板块实时均涨跌（盘中按成分股实时涨跌均值，随行情刷新；盘后回落每日均分）"}">${sec.rt_avg != null ? fmt(sec.rt_avg, 2) : fmt(sec.avg, 2)}</span>
         </div>
         <div class="beacon-meta">
           ${_isIdx
@@ -6394,6 +6396,15 @@ function applyQuotesToPB(pb) {
     if (q.price != null) r.price = q.price;
     r.change_pct = q.pct;
     if (q.mktcap != null) r.mktcap = q.mktcap;      // 市值列（2026-10-22）
+    // 破5日线实时重算（2026-12-11 owner：盘中变红不及时）：MA5=(sum4+现价)/5，
+    // 写回 timing_features.above_ma5 ⇒ renderPB 整行底色随实时价即时切换。
+    const _s4 = r.build_ma5_prev4_sum;
+    if (_s4 != null && isFinite(Number(_s4)) && Number(_s4) > 0 && q.price != null) {
+      const _ma5 = (Number(_s4) + q.price) / 5;
+      const _tf = Object.assign({}, r.timing_features || {});
+      _tf.above_ma5 = q.price > _ma5;
+      r.timing_features = _tf;
+    }
   });
   return pb;
 }
@@ -6423,6 +6434,44 @@ function applyQuotesToOB() {
   document.querySelectorAll("#obBody td[data-obmkt]").forEach(td => {
     const mc = mcMap[String(td.getAttribute("data-obmkt") || "").split("_")[0]];
     if (mc != null) td.innerHTML = hunterMktcapHtml({ mktcap: mc });
+  });
+  // 破5日线实时切换（2026-12-11 owner：盘中变红不及时 → 10s 用实时价重算 MA5，随现价即时变红/复原）
+  document.querySelectorAll("#obBody tr[data-obrow]").forEach(tr => {
+    const c = String(tr.getAttribute("data-obrow") || "").split("_")[0];
+    const sum4 = parseFloat(tr.getAttribute("data-ma5sum") || "NaN");
+    const px = pxMap[c];
+    if (!isFinite(sum4) || sum4 <= 0 || px == null) return;
+    const ma5 = (sum4 + px) / 5;
+    const broke = px < ma5;
+    tr.style.background = broke ? "rgba(248,81,73,.10)" : "";
+    const badge = tr.querySelector("span[data-obma5]");
+    if (badge) {
+      badge.innerHTML = broke
+        ? `<span class="badge t-short" title="【日线口径】今收 < 日线5日均线（破五日线只卖不买）。实测：现价 ${fmt(px, 3)} < 日线均线 ${fmt(ma5, 3)}">⚠️破5日线</span>`
+        : "";
+    }
+  });
+}
+
+/* 破5日线徽章实时（2026-12-11 owner：各表技术标签「破5日线」盘中变红不及时）：
+   遍历所有 `span[data-ma5badge]`（各表技术标签列里的空容器），用所在行的 `data-ma5sum`
+   （近4根收盘之和）+ state.quotes 实时价重算 MA5，破线填红徽章、站上清空。 */
+function applyMa5Badges() {
+  const qs = state.quotes || [];
+  if (!qs.length) return;
+  const pxMap = {};
+  qs.forEach(x => { const c = String(x.code || "").split("_")[0]; if (x.price != null) pxMap[c] = x.price; });
+  document.querySelectorAll("span[data-ma5badge]").forEach(badge => {
+    const tr = badge.closest("tr");
+    if (!tr) return;
+    const c = String(badge.getAttribute("data-ma5badge") || "").split("_")[0];
+    const s4 = parseFloat(tr.getAttribute("data-ma5sum") || "NaN");
+    const px = pxMap[c];
+    if (!isFinite(s4) || s4 <= 0 || px == null) return;
+    const ma5 = (s4 + px) / 5;
+    badge.innerHTML = px < ma5
+      ? `<span class="badge t-short" title="【日线口径】今收 < 日线5日均线（破五日线只卖不买）。实测：现价 ${fmt(px, 3)} < 日线均线 ${fmt(ma5, 3)}">⚠️破5日线</span>`
+      : "";
   });
 }
 
@@ -6682,7 +6731,7 @@ function renderAbnormalPool(d) {
     // 技术标签（2026-10-23 owner：异常监控池也要有）——与建仓表**同一个渲染器** `tagBadge`。
     // 后端冷启动返空（后台批算中）⇒ 显示 ⏳，15s 轮询自填。
     const tagsTxt = (r.tags && r.tags.length)
-      ? r.tags.map(t => tagBadge(t)).join(" ")
+      ? r.tags.filter(t => (t.label || "") !== "破5日线").map(t => tagBadge(t)).join(" ")
       : '<span class="cell-dim" style="font-size:10px" title="技术标签后台批算，约 10~20s 自填">⏳ 标签</span>';
     // 整行底色：与建仓信号扫描**同一条规则**（2026-10-19 owner）：站上 5 日线=绿 / 其它=红，
     // 无 MA5 特征（缓存不足）不着色 —— 别把"无数据"画成"破位"。
@@ -6696,7 +6745,7 @@ function renderAbnormalPool(d) {
     const rowBg = _rebound ? "background:rgba(240,185,11,.10);"
       : (_above5 === true) ? "background:rgba(63,185,80,.10);"
       : (_above5 === false) ? "background:rgba(248,81,73,.12);" : "";
-    return `<tr data-abnrow="${esc(r.code)}" data-abnname="${esc(r.name)}" data-abndate="${esc(dk)}" ondblclick="openStockChart('${esc(r.code)}','${esc(r.name)}')" style="cursor:pointer;${rowBg}"
+    return `<tr data-abnrow="${esc(r.code)}" data-abnname="${esc(r.name)}" data-abndate="${esc(dk)}" data-ma5sum="${r.build_ma5_prev4_sum ?? ''}" ondblclick="openStockChart('${esc(r.code)}','${esc(r.name)}')" style="cursor:pointer;${rowBg}"
         title="双击看K线${r.added_at ? " · 加入于 " + esc(r.added_at) : ""}">
       <td>${focusStarHtml(r.code || "")}${esc(r.name || "")} <span class="mono cell-dim">${esc(r.code || "")}</span>${limitBoardBadge(r.limit_board, r.limit_date)}</td>
       <td style="text-align:center">${phaseBadge(r.limitup_phase)}</td>
@@ -6707,7 +6756,7 @@ function renderAbnormalPool(d) {
       ${ma20FlagCellHtml(r.build_above_ma20, "无该特征（本地日线缓存不足或尚未预热）")}
       <td class="num" data-abncode="${esc(r.code)}" data-kind="px">${hunterPriceHtml(null)}</td>
       <td class="num" data-abncode="${esc(r.code)}" data-kind="mc">${hunterMktcapHtml(null)}</td>
-      <td style="max-width:220px;line-height:1.7">${tagsTxt}</td>
+      <td style="max-width:220px;line-height:1.7">${tagsTxt}<span data-ma5badge="${esc(r.code)}"></span></td>
       ${maReclaimCellHtml(r.ma_reclaim)}
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起；跌破即归零）。盘中当日那根用实时价">${ma5StreakHtml(r.ma5_streak)}</td>
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5prev" style="text-align:center" title="上一轮连续站上 5 日线的总天数">${ma5PrevHtml(r.ma5_streak_prev)}</td>
@@ -6845,6 +6894,19 @@ async function _patchPoolQuotes(rows, sel) {
       const q = qm[c];
       if (!q) return;
       td.innerHTML = kind === "px" ? hunterPriceHtml(q) : hunterMktcapHtml(q);
+    });
+    // 破5日线实时（2026-12-11 owner：盘中变红不及时）：MA5=(sum4+现价)/5，切换整行底色。
+    // 反包高亮优先，不动；无 ma5_prev4_sum（缓存不足）也不动。
+    document.querySelectorAll(`${sel} tr[data-abnrow]`).forEach(tr => {
+      const c = String(tr.getAttribute("data-abnrow") || "").split("_")[0];
+      const row = (rows || []).find(r => String(r.code) === c);
+      const s4 = row && row.build_ma5_prev4_sum;
+      const q = qm[c];
+      if (s4 == null || !q || q.price == null) return;
+      const _rb = !!(row.limitup_phase && row.limitup_phase.phase === "反包");
+      if (_rb) return;
+      const _ma5 = (Number(s4) + q.price) / 5;
+      tr.style.background = q.price < _ma5 ? "rgba(248,81,73,.12)" : "rgba(63,185,80,.10)";
     });
   } catch (e) { /* 取不到就保持 ⏳，不刷成 0 */ }
 }
@@ -7229,7 +7291,7 @@ function renderShelterPool(d) {
     // 技术标签（2026-10-23 owner：异常监控池也要有）——与建仓表**同一个渲染器** `tagBadge`。
     // 后端冷启动返空（后台批算中）⇒ 显示 ⏳，15s 轮询自填。
     const tagsTxt = (r.tags && r.tags.length)
-      ? r.tags.map(t => tagBadge(t)).join(" ")
+      ? r.tags.filter(t => (t.label || "") !== "破5日线").map(t => tagBadge(t)).join(" ")
       : '<span class="cell-dim" style="font-size:10px" title="技术标签后台批算，约 10~20s 自填">⏳ 标签</span>';
     // 整行底色：与建仓信号扫描**同一条规则**（2026-10-19 owner）：站上 5 日线=绿 / 其它=红，
     // 无 MA5 特征（缓存不足）不着色 —— 别把"无数据"画成"破位"。
@@ -7240,7 +7302,7 @@ function renderShelterPool(d) {
     const _above5 = (typeof _mr5 === "boolean") ? _mr5 : (r.timing_features || {}).above_ma5;
     const rowBg = (_above5 === true) ? "background:rgba(63,185,80,.10);"
       : (_above5 === false) ? "background:rgba(248,81,73,.12);" : "";
-    return `<tr ondblclick="openStockChart('${esc(r.code)}','${esc(r.name)}')" style="cursor:pointer;${rowBg}"
+    return `<tr data-ma5sum="${r.build_ma5_prev4_sum ?? ''}" ondblclick="openStockChart('${esc(r.code)}','${esc(r.name)}')" style="cursor:pointer;${rowBg}"
         title="双击看K线${r.added_at ? " · 加入于 " + esc(r.added_at) : ""}">
       <td>${focusStarHtml(r.code || "")}${esc(r.name || "")} <span class="mono cell-dim">${esc(r.code || "")}</span>${limitBoardBadge(r.limit_board, r.limit_date)}</td>
       <td>${verdictBadge(r.verdict)}</td>
@@ -7250,7 +7312,7 @@ function renderShelterPool(d) {
       ${ma20FlagCellHtml(r.build_above_ma20, "无该特征（本地日线缓存不足或尚未预热）")}
       <td class="num" data-abncode="${esc(r.code)}" data-kind="px">${hunterPriceHtml(null)}</td>
       <td class="num" data-abncode="${esc(r.code)}" data-kind="mc">${hunterMktcapHtml(null)}</td>
-      <td style="max-width:220px;line-height:1.7">${tagsTxt}</td>
+      <td style="max-width:220px;line-height:1.7">${tagsTxt}<span data-ma5badge="${esc(r.code)}"></span></td>
       ${maReclaimCellHtml(r.ma_reclaim)}
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起；跌破即归零）。盘中当日那根用实时价">${ma5StreakHtml(r.ma5_streak)}</td>
       <td class="num" data-abncode="${esc(r.code)}" data-kind="ma5prev" style="text-align:center" title="上一轮连续站上 5 日线的总天数">${ma5PrevHtml(r.ma5_streak_prev)}</td>
@@ -7414,7 +7476,7 @@ function renderPB(pb) {
     const scanTimeTxt = r.scan_time ? String(r.scan_time).slice(11, 19) : "";
     const staleBadge = isStale ? ` <span class="badge nodata">陈旧</span>` : "";
     const tagsTxt = r.tags && r.tags.length
-      ? r.tags.map(t => tagBadge(t)).join(" ")
+      ? r.tags.filter(t => (t.label || "") !== "破5日线").map(t => tagBadge(t)).join(" ")
       : '<span class="cell-dim" style="font-size:10px">…</span>';
     // W33 A1: 通道徽章 + 择时状态
     const chTxt = r.channel === "both" ? "🧊🚀" : r.channel === "iceberg" ? "🧊" : r.channel === "breakout" ? "🚀" : "";
@@ -7517,7 +7579,7 @@ function renderPB(pb) {
     // 渲染与持仓体检/猎手板块**共用** `structCellHtml`（同一真源、同一外观）。
     const stCell = structCellHtml(r.structure);
     return `
-      <tr id="pb-row-${esc(r.code || '')}" ondblclick="openStockChart('${esc(r.code||'')}','${esc(r.name||r.code||'')}')" style="cursor:pointer;${_scoreBg}${isStale ? "opacity:.45;" : ""}" title="双击看K线${isStale ? "（数据陈旧，距今超过10分钟）" : ""}">
+      <tr id="pb-row-${esc(r.code || '')}" data-ma5sum="${r.build_ma5_prev4_sum ?? ''}" ondblclick="openStockChart('${esc(r.code||'')}','${esc(r.name||r.code||'')}')" style="cursor:pointer;${_scoreBg}${isStale ? "opacity:.45;" : ""}" title="双击看K线${isStale ? "（数据陈旧，距今超过10分钟）" : ""}">
         <td>${focusStarHtml(r.code || "")}${esc(r.name || "")} <span class="mono cell-dim">${esc(r.code || "")}</span>
           ${monitorBadge}${chBadge}${apBadge}${icBadge}${vetoBadge}${r.in_holdings ? `<span class="badge hold" title="${r.manual_added ? "手动加入的持仓票：按 2026-11-17 规则放行显示，可在这里看补仓/加仓信号" : "持仓票"}">持仓${r.held_qty ? " " + r.held_qty + "股" : ""}</span>` : ""}${errTxt}${blockLine}</td>
         <td style="text-align:center">${poolBadge}</td>
@@ -7528,7 +7590,7 @@ function renderPB(pb) {
         ${ma20FlagCellHtml(_tf.above_ma20)}
         <td class="num">${fmt(r.price)}<div style="font-size:10px">${pctHtml(r.change_pct, "实时涨幅（随行情每 10s 刷新）")}</div></td>
         <td style="text-align:center">${boxStr}</td>
-        <td style="max-width:220px;line-height:1.7">${tagsTxt}</td>
+        <td style="max-width:220px;line-height:1.7">${tagsTxt}<span data-ma5badge="${esc(r.code)}"></span></td>
         ${maReclaimCellHtml(r.ma_reclaim)}
         ${condCellHtml(conds, condLabels, isNoData, (r.timing || {}).veto)}
         ${mvCell}
@@ -13327,6 +13389,17 @@ function _applyHunterQuotes() {
       n += _set(td, ma5PrevBreakHtml(hunterStreakBreakLive[c]));
     }
   });
+  // 破5日线实时（2026-12-11 owner：盘中变红不及时）：MA5=(sum4+现价)/5，切换整行底色。
+  // 无 ma5_prev4_sum（缓存不足）不动；mark-red（红名单）行的红底优先，也不动。
+  el.querySelectorAll(".h-expand-row[data-ma5sum]").forEach(row => {
+    const c = String(row.getAttribute("data-hcode") || "").split("_")[0];
+    const s4 = parseFloat(row.getAttribute("data-ma5sum") || "NaN");
+    const q = hunterQuoteCache[c];
+    if (!isFinite(s4) || s4 <= 0 || !q || q.price == null) return;
+    if (row.classList.contains("mark-red")) return;
+    const _ma5 = (s4 + q.price) / 5;
+    row.style.background = q.price < _ma5 ? "rgba(248,81,73,.12)" : "rgba(63,185,80,.10)";
+  });
   return n;   // 返回命中/变更格数 ⇒ 诊断能分辨"没拿到值"与"没命中 DOM"
 }
 
@@ -14843,7 +14916,10 @@ function renderHunter(h) {
       "化工": new Set(["能源化工", "精细化工", "高分子材料", "涂料与电子化学品"]),
       "医药": new Set(["创新药与生物制药", "中药", "CXO与生命科学上游",
                      "医疗器械与诊断", "医药商业与服务"]),
-      "大消费": new Set(["食品饮料", "家电", "商贸零售", "服装化妆品", "教育传媒"]),
+      "大消费": new Set(["白酒", "饮料与乳制品", "食品加工与调味品", "休闲食品与烘焙",
+                          "预制菜与保健食品", "免税", "跨境电商", "百货与连锁", "批发与供应链",
+                          "文化用品与农批", "服装", "化妆品", "白电", "小家电", "厨电", "家电零部件",
+                          "教育传媒", "旅游酒店", "宠物经济", "冰雪经济"]),
       "轻工制造": new Set(["造纸包装", "家居家具"]),
       "数据要素": new Set(["数据基础设施", "行业数据", "数据运营与确权", "网络可视化监管"]),
       "AI应用": new Set(["AI内容", "AI企业服务", "AI视觉"]),
@@ -14956,7 +15032,7 @@ function renderHunter(h) {
       const _sc = (s.build_score != null) ? s.build_score : null;
       const _metTxt = (s.build_met != null) ? `${s.build_met}/3` : (_pend ? UPDATING_HTML : "—");
       const tagsTxt = s.tags && s.tags.length
-        ? s.tags.map(t => tagBadge(t)).join(" ")
+        ? s.tags.filter(t => (t.label || "") !== "破5日线").map(t => tagBadge(t)).join(" ")
         : `<span class="cell-dim" style="font-size:11px" title="技术标签按板块后台批量计算（约 30~60 秒），完成后自动填上">⏳ 标签</span>`;
       // 2026-10-20 owner：选股猎手个股行也按 5 日线着色。
       // 2026-10-26 owner：「在选股猎手中如果破5日线，应该和其它的例如建仓信号扫描一样显示红色」
@@ -15027,7 +15103,7 @@ function renderHunter(h) {
         const desc = gkDesc(c);
         return `<span title="${esc(_layersTxt(c) + " ｜ " + c + (desc ? "：" + desc : ""))}">${esc(_layersTxt(c))}</span>`;
       }).join("、")}${_otherConcepts.length > _shownOthers.length ? ` +${_otherConcepts.length - _shownOthers.length}` : ""}</div>` : "";
-      return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" data-l3g="${esc(s._l3g || "")}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
+      return `<tr class="h-expand-row${isRedMarked(s.code) ? " mark-red" : ""}" data-hcode="${esc(s.code)}" data-ma5sum="${s.build_ma5_prev4_sum ?? ''}" data-l3g="${esc(s._l3g || "")}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
         <td class="mono cell-dim" title="双击看技术分析">${esc(s.code)}</td>
         <td title="双击看技术分析">${focusStarHtml(s.code)}<span class="stock-name">${esc(s.name)}</span>${(() => {
           const tv = tagVerdicts[s.code];
@@ -15058,7 +15134,7 @@ function renderHunter(h) {
                         <td class="num h-price" data-hcode="${esc(s.code)}" title="**实时**价/涨幅（展开时取、10s 刷新）。⚠️ 刻意不显示扫描时的旧值：扫描可能隔了几天，旧涨幅会严重误导（实测 300821 旧值 +20.01% vs 实时 +5.83%）">${hunterPriceHtml(null)}</td>
         <!-- 2026-12-01 owner：「选股猎手 点开个股增加一列 昨日涨幅」 -->
         <td class="num h-prev" title="昨日涨幅：目标日**前一交易日**的日涨跌幅（收盘 / 前一日收盘 − 1）。来自本地日线缓存（非实时），无数据显示 —">${pctHtml(s.build_prev_pct)}</td>
-        <td class="h-tags">${tagsTxt}</td>
+        <td class="h-tags">${tagsTxt}<span data-ma5badge="${esc(s.code)}"></span></td>
         <td class="num h-ma5streak" data-hcode="${esc(s.code)}" style="text-align:center" title="连续站上 5 日线的天数（从第一次站上算起）。盘中当日那根用实时价（随 10s 行情刷新）">${ma5StreakHtml((s.code in hunterStreakLive) ? hunterStreakLive[s.code] : (hunterStreakCache[category] || {})[s.code])}</td>
         <td class="num h-ma5prev" data-hcode="${esc(s.code)}" style="text-align:center" title="上一轮连续站上 5 日线的总天数">${ma5PrevHtml((s.code in hunterStreakPrevLive) ? hunterStreakPrevLive[s.code] : ((hunterStreakPrevCache[category] || {})[s.code] ?? s.ma5_streak_prev))}</td>
         <td class="num h-ma5break" data-hcode="${esc(s.code)}" style="text-align:center" title="当前已连续跌破 5 日线的天数">${ma5CurBreakHtml((s.code in hunterStreakCurBreakLive) ? hunterStreakCurBreakLive[s.code] : ((hunterStreakCurBreakCache[category] || {})[s.code] ?? s.ma5_streak_break))}</td>
@@ -15725,7 +15801,7 @@ function renderOB(ob) {
       : `<span class="badge" style="background:#3a3a3a;color:#bbb" title="人工池（superTrader manual 侧管理）">人工</span>`;
     const _score = (sc.composite_score != null && !isNaN(Number(sc.composite_score)))
       ? Number(sc.composite_score) : null;
-    return `<tr ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')" style="cursor:pointer;${_obBg}" title="双击看K线">
+    return `<tr ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')" data-obrow="${esc(s.code)}" data-ma5sum="${s.ma5_prev4_sum ?? ''}" style="cursor:pointer;${_obBg}" title="双击看K线">
       <td>${focusStarHtml(s.code)}${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span> ${vCell}</td>
       <td style="text-align:center">${poolBadge}</td>
       <td class="num" data-obmkt="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）"><span class="cell-dim">—</span></td>
@@ -15742,7 +15818,7 @@ function renderOB(ob) {
         return `${pctTxt}<div style="font-size:10px" class="cell-dim">${fmt(mv, 0)}</div>`;
       })()}</td>
       <td style="text-align:center">${boxMet ? '<span class="badge signal">🚀突破</span>' : '<span class="off">—</span>'}</td>
-      <td style="max-width:200px;line-height:1.7">${(s.tags || []).map(t => tagBadge(t)).join(" ") || '<span class="cell-dim">—</span>'}</td>
+      <td style="max-width:200px;line-height:1.7">${(s.tags || []).filter(t => (t.label || "") !== "破5日线").map(t => tagBadge(t)).join(" ")}<span data-obma5="${esc(s.code)}"></span></td>
       ${maReclaimCellHtml(s.ma_reclaim)}
       ${condCellHtml(conds, _condLabels, isNoData, (sc.timing || {}).veto)}
       <td style="text-align:center">${ma5StreakHtml(s.ma5_streak)}</td>

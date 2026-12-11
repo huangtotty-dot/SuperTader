@@ -301,7 +301,10 @@ HIER_L2 = {
              "神经康复与调控", "算法平台与内容应用", "临床科研与产业配套"},
     "医药": {"创新药与生物制药", "中药", "CXO与生命科学上游",
            "医疗器械与诊断", "医药商业与服务"},
-    "大消费": {"食品饮料", "家电", "商贸零售", "服装化妆品", "教育传媒"},
+    "大消费": {"白酒", "饮料与乳制品", "食品加工与调味品", "休闲食品与烘焙",
+            "预制菜与保健食品", "免税", "跨境电商", "百货与连锁", "批发与供应链",
+            "文化用品与农批", "服装", "化妆品", "白电", "小家电", "厨电", "家电零部件",
+            "教育传媒", "旅游酒店", "宠物经济", "冰雪经济"},
     "轻工制造": {"造纸包装", "家居家具"},
     "数据要素": {"数据基础设施", "行业数据", "数据运营与确权", "网络可视化监管"},
     "AI应用": {"AI内容", "AI企业服务", "AI视觉"},
@@ -2541,9 +2544,10 @@ _BEACON_TAGS_KICK_MIN_INTERVAL = 120.0
 # 成分股 涨幅/成交额 的 mtime 缓存（见 load_market_beacon 内 _daily_stats 的注释）
 _BEACON_STATS: dict = {}
 # 风向标全市场批量快照的内存缓存（2026-12-07）：骨架每 90s 重算一次，若每次都
-# `quote_bus.get_quotes(5000+)` 会把总线共享档来回淘汰。120s 内直接复用上一批。
+# `quote_bus.get_quotes(5000+)` 会把总线共享档来回淘汰。原 120s 复用，但板块实时均涨跌
+# （rt_avg，2026-12-11 owner 要实时排名）跟着这批涨跌走 ⇒ 降到 60s 让排名 1 分钟内跟上。
 _BEACON_QUOTE_MEM: dict = {"ts": 0.0, "stats": {}}
-_BEACON_QUOTE_MEM_TTL = 120.0
+_BEACON_QUOTE_MEM_TTL = 60.0
 # 猎手最近一轮结果里的 build_* 字段缓存：风向标重列 ~1000 行逐只重算 conformance
 # 要 1~3 分钟（且 120s TTL 跑完即过期）。猎手每 30min 已把这些字段算好落盘，直接复用；
 # 只有不在结果里的票才现算。键 = 文件 mtime，猎手一跑自动失效。
@@ -8978,6 +8982,9 @@ class Api:
                 # 仓位结构（2026-10-11）：与建仓表**同一真源**（`_pb_struct_get` 只读缓存，
                 # 主线程零计算零网络）。是**结构参考、不是买卖信号**（见 core/position_structure.py）。
                 "structure": self._pb_struct_get(base_code),
+                # 破5日线实时重算分子（近 4 根收盘之和，不含当日实时价）：前端 10s 用实时价
+                # 重算 MA5=(sum4+现价)/5，让「破5日线」标签/行底色盘中及时切换（2026-12-11 owner）。
+                "ma5_prev4_sum": round(sum(closes[-5:-1]), 4) if len(closes) >= 5 else None,
             })
         # 总资金（现有总资金 = 持仓市值 + 可用现金），供前端「占总资金%」列与汇总（2026-12-09 owner）
         _tot_mv = sum(float(s.get("qty") or 0) * float(s.get("price") or 0)
@@ -12403,6 +12410,7 @@ class Api:
                         "veto": list(_dec["veto"]), "above_ma5": _f.get("above_ma5"),
                         "above_ma20": _f.get("above_ma20"),
                         "price": _f.get("price"),
+                        "ma5_prev4_sum": _f.get("ma5_prev4_sum"),
                         # 日线阶段：**本函数已算出**（features_from_daily 的副产品）⇒ 白给，零额外取数。
                         # 2026-11-04 改三态（多头/震荡/空头，显示列）；得分里的阶段项是另一个字段
                         # stage4_code（旧四阶段），刻意不在这张表里显示。
@@ -13457,9 +13465,14 @@ class Api:
             if not reps:
                 continue                                  # 该板块无分层 ⇒ 如实不显示（不硬凑）
             reps.sort(key=lambda m: (m["tier"] != "龙头", -(m.get("amount") or 0)))
+            _rt = [m.get("change_pct") for m in ms if m.get("change_pct") is not None]
             sectors.append({"name": name, "avg": x.get("平均分"), "limitup": x.get("涨停数"),
-                            "members": len(_pool), "rows": reps})
+                            "members": len(_pool), "rows": reps,
+                            "rt_avg": round(sum(_rt) / len(_rt), 2) if _rt else None})
             all_codes += [m["code"] for m in reps]
+        # 2026-12-11 owner：「板块排名没有根据最新状态实时排名」——盘中按**实时均涨跌**(rt_avg)
+        # 降序重排概念板块（沪深300 index 卡在下方单独追加、固定排最后，不参与重排）。
+        sectors.sort(key=lambda s: -(s.get("rt_avg") if s.get("rt_avg") is not None else -999))
         # ── 2026-12-06 owner：「市场风向标中补充沪深300中的全部成分股」──
         # 单独一张卡，**排在最后**：不参与前 10 名配色、也不会挤乱「前3名易主」的变化告警。
         # 行**不按龙头/中军过滤**（owner 要全部成分），tier 仍算出来只用于配色。
@@ -18203,6 +18216,7 @@ class Api:
                     "build_met": int(k.get("met") or 0) if k else None,
                     "build_above_ma20": k.get("above_ma20"),
                     "build_above_ma5": k.get("above_ma5"),
+                    "build_ma5_prev4_sum": k.get("ma5_prev4_sum"),
                     "build_reason": k.get("reason") or "",
                     "pool": "manual",
                     "in_holdings": False,

@@ -162,6 +162,9 @@ def features_from_daily(df: pd.DataFrame, date_str: str) -> dict:
         "rsi": round(_rsi, 1),
         "ma5": round(ma5, 3),
         "above_ma5": bool(price > ma5),
+        # 破5日线实时重算分子（近4根收盘之和，不含当日实时价）：前端 10s 用实时价重算
+        # MA5=(sum4+现价)/5，让各表「破5日线」标签/行底色盘中及时切换（2026-12-11 owner）。
+        "ma5_prev4_sum": round(float(c.iloc[-5:-1].sum()), 4) if len(c) >= 5 else None,
         # 2026-10-14：**纯新增**（不参与任何打分）—— GUI「20日线观察」列用。
         # 得分里的 −70 扣分仍走 above_ma5（owner 决定保留），两者**刻意不联动**。
         "above_ma20": bool(price > ma20),
