@@ -724,3 +724,10 @@
 - **事故披露**：本轮一次非自然 `init_backfill` 于 18:25:50 覆盖 S0 正式自然目录，五个自然逐日文件原字节不可恢复。六份受影响文件已原字节隔离到 `t_io/validation/stage29_s0_quarantine/`，manifest 留痕；独立审计只保留旧 summary 快照。自然与补算来源现已分目录，隔离后 init_backfill 复跑未再生成正式自然文件；S0/H6 自然在线样本仍须等待后续交易日。
 - 最终同一次 14 模块组合测试为 **236 项 OK**；`python scripts/run_regression.py --fast` 为 **83 条、失败/错误 0、基线外新增 0**；`git diff --check` 无空白错误。测试证据文件已按 HEAD 原字节恢复，236 不与此前分组测试重复累加。
 - 报告：`doc/solutions/2026-12-11_W50两项离线研究.md`、`doc/solutions/2026-12-11_W50五项工程修复.md`；安全验收：`t_io/validation/stage29_qc.json`。真实飞书客户端、真实 GM 场景、自然 S0 和 H6 前向样本尚待后续在线验收；未真实下单、未真实推送、未提交或上传 Git，实盘 NO_GO 不变。
+
+### Stage 29.7 — owner 授权 H6 双臂受控恢复（2026-12-11 19:25）
+
+- owner 明确接受首次冲突 expected/actual 未保留所形成的证据断层，授权按现存自洽计划逐臂恢复，不补造锁定期样本。primary 于 19:26:25、reference 于 19:26:37 均实际 `status=recovered`。
+- 两臂读回均为 `locked=false / lock_reason=null / production_gate=false`；positions/actions 保持空对象，其他策略字段未改。primary 新 SHA256 为 `42d2ad6fe58b034ed6bd2284c306d6f9d9e8be1cbede2b91a062d512b5e110e0`，reference 为 `ab4c056f80fdcebf49893101b1ba0db048a34945c1459e489a2c1670f240058f`。
+- 原状态备份、manifest 与恢复报告位于 `t_io/validation/h6_postpeak_recovery/`；独立复核备份 SHA 与恢复前一致、当前 SHA 与报告一致。首次冲突根因仍未确定，不能宣称已证明误锁；有效前向动作仍为 0，等待自然 EOD 与真实首棒。
+- Stage 29.6 的 H6 状态和 QC 哈希是 19:10 恢复前历史快照，不以新状态回写。此次未下单、未推送、未提交 Git，生产阈值与实盘 NO_GO 不变。
