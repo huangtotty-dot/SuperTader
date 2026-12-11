@@ -1,38 +1,6 @@
 {
-  "updated_at": "2026-12-10 14:51:14",
+  "updated_at": "2026-12-11 14:50:07",
   "open": {
-    "000681": {
-      "entry_date": "2026-12-04",
-      "entry_price": 14.9108,
-      "qty": 6300,
-      "dev20": -0.032291,
-      "gap": 0.04771929824561405,
-      "board": "华为产业链",
-      "temp": 78.4,
-      "days_held": 4,
-      "last_check_date": "2026-12-10",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-10"
-      }
-    },
-    "301117": {
-      "entry_date": "2026-12-04",
-      "entry_price": 10.71,
-      "qty": 400,
-      "dev20": -0.048312,
-      "gap": 0.02581261950286806,
-      "board": "网络安全",
-      "temp": 78.4,
-      "days_held": 4,
-      "last_check_date": "2026-12-10",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-10"
-      }
-    },
     "300300": {
       "entry_date": "2026-12-09",
       "entry_price": 8.76,
@@ -41,38 +9,49 @@
       "gap": 0.07701711491442542,
       "board": "AI应用",
       "temp": 48.0,
-      "days_held": 1,
-      "last_check_date": "2026-12-10",
+      "days_held": 2,
+      "last_check_date": "2026-12-11",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-10"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-11"
       }
     },
     "605299": {
       "entry_date": "2026-12-09",
-      "entry_price": 9.72,
-      "qty": 200,
+      "entry_price": 9.9611,
+      "qty": 900,
       "dev20": -0.05308,
       "gap": 0.04287245444801724,
       "board": "大消费",
       "temp": 48.0,
-      "days_held": 1,
-      "last_check_date": "2026-12-10",
+      "days_held": 2,
+      "last_check_date": "2026-12-11",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-10"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-11"
       }
     },
-    "689009": {
-      "entry_date": "2026-12-10",
-      "entry_price": 33.5415,
-      "qty": 2700,
-      "dev20": -0.035509,
-      "gap": 0.07877813504823128,
-      "board": "汽车",
-      "temp": 58.5,
+    "603908": {
+      "entry_date": "2026-12-11",
+      "entry_price": 16.05,
+      "qty": 6200,
+      "dev20": -0.049023,
+      "gap": 0.08153638814016184,
+      "board": "大消费",
+      "temp": 64.2,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "002327": {
+      "entry_date": "2026-12-11",
+      "entry_price": 5.67,
+      "qty": 17600,
+      "dev20": -0.015009,
+      "gap": 0.08000000000000007,
+      "board": "大消费",
+      "temp": 64.2,
       "days_held": 0,
       "last_check_date": null
     }
@@ -1021,6 +1000,67 @@
       "exit_qty": 100,
       "exit_reason": "horizon_expired",
       "exit_fee": 124.29241460764892,
+      "closed_by": "fill_event"
+    },
+    "689009": {
+      "entry_date": "2026-12-10",
+      "entry_price": 33.5415,
+      "qty": 2700,
+      "dev20": -0.035509,
+      "gap": 0.07877813504823128,
+      "board": "汽车",
+      "temp": 58.5,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-11",
+      "exit_price": 35.16999816894531,
+      "exit_qty": 2700,
+      "exit_reason": "pop_sell",
+      "exit_fee": 114.90038560628105,
+      "closed_by": "fill_event"
+    },
+    "000681": {
+      "entry_date": "2026-12-04",
+      "entry_price": 14.9108,
+      "qty": 6300,
+      "dev20": -0.032291,
+      "gap": 0.04771929824561405,
+      "board": "华为产业链",
+      "temp": 78.4,
+      "days_held": 5,
+      "last_check_date": "2026-12-11",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-11"
+      },
+      "exit_date": "2026-12-11",
+      "exit_price": 14.300000190734863,
+      "exit_qty": 6300,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 109.00890296086708,
+      "closed_by": "fill_event"
+    },
+    "301117": {
+      "entry_date": "2026-12-04",
+      "entry_price": 10.71,
+      "qty": 400,
+      "dev20": -0.048312,
+      "gap": 0.02581261950286806,
+      "board": "网络安全",
+      "temp": 78.4,
+      "days_held": 5,
+      "last_check_date": "2026-12-11",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-11"
+      },
+      "exit_date": "2026-12-11",
+      "exit_price": 10.3100004196167,
+      "exit_qty": 400,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 5.0,
       "closed_by": "fill_event"
     }
   },
