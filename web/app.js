@@ -6368,15 +6368,17 @@ function tierBadge(t, isStatic, reason) {
   const tip = isStatic
     ? `【研究定性·${t}】${reason ? reason + "。" : ""}${TIER_STATIC_TIP}`
     : `【${t}】${TIER_TIP}`;
-  if (t === "龙头") return `<span style="display:inline-block;padding:1px 8px;border-radius:10px;background:rgba(248,81,73,.22);border:1px solid #f85149;color:#ff9d95;font-weight:700;font-size:11px;letter-spacing:1px" title="${esc(tip)}">${st}龙头</span>`;
-  if (t === "中军") return `<span style="display:inline-block;padding:1px 8px;border-radius:10px;background:rgba(88,166,255,.20);border:1px solid #58a6ff;color:#9ecbff;font-weight:700;font-size:11px;letter-spacing:1px" title="${esc(tip)}">${st}中军</span>`;
+  // 2026-12-11 owner：龙头/中军不用颜色区分，改用「凸起 + 符号」（▲龙头 / ●中军）醒目。
+  if (t === "龙头") return `<span style="display:inline-block;padding:2px 9px;border-radius:6px;background:rgba(255,255,255,.14);box-shadow:0 2px 7px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.75);color:#fff;font-weight:800;font-size:11px;letter-spacing:1px" title="${esc(tip)}">${st}▲龙头</span>`;
+  if (t === "中军") return `<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:rgba(255,255,255,.08);box-shadow:0 1px 4px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.4);color:#e8e8e8;font-weight:700;font-size:11px;letter-spacing:1px" title="${esc(tip)}">${st}●中军</span>`;
   if (t === "杂毛") return `<span style="display:inline-block;padding:1px 7px;border-radius:10px;background:rgba(139,148,158,.13);color:#8b949e;font-size:10px" title="${esc(tip)}">杂毛</span>`;
   return '<span class="cell-dim">—</span>';
 }
-/* 整行强调：龙头/中军用左侧色条 + 淡底色 —— 扫一列股票时能一眼挑出来 */
+/* 整行强调：龙头/中军改用「凸起阴影」醒目（不用颜色色条/底色）——
+   龙头=强凸起 + 白描边，中军=弱凸起。扫一列股票时能一眼挑出来。 */
 function tierRowStyle(t) {
-  if (t === "龙头") return "box-shadow:inset 4px 0 0 #f85149;background:rgba(248,81,73,.10);";
-  if (t === "中军") return "box-shadow:inset 3px 0 0 #58a6ff;background:rgba(88,166,255,.07);";
+  if (t === "龙头") return "box-shadow:0 3px 10px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.5);";
+  if (t === "中军") return "box-shadow:0 2px 6px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.28);";
   return "";
 }
 
