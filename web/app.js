@@ -6368,17 +6368,18 @@ function tierBadge(t, isStatic, reason) {
   const tip = isStatic
     ? `【研究定性·${t}】${reason ? reason + "。" : ""}${TIER_STATIC_TIP}`
     : `【${t}】${TIER_TIP}`;
-  // 2026-12-11 owner：龙头/中军不用颜色区分，改用「凸起 + 符号」（▲龙头 / ●中军）醒目。
-  if (t === "龙头") return `<span style="display:inline-block;padding:2px 9px;border-radius:6px;background:rgba(255,255,255,.14);box-shadow:0 2px 7px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.75);color:#fff;font-weight:800;font-size:11px;letter-spacing:1px" title="${esc(tip)}">${st}▲龙头</span>`;
-  if (t === "中军") return `<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:rgba(255,255,255,.08);box-shadow:0 1px 4px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.4);color:#e8e8e8;font-weight:700;font-size:11px;letter-spacing:1px" title="${esc(tip)}">${st}●中军</span>`;
+  // 2026-12-11 owner：龙头/中军不用颜色区分，改用符号（▲龙头 / ●中军）；
+  // 徽章只做「符号 + 加粗文字」，不搞凸起阴影（阴影会让字糊，醒目交给整行的凸起）。
+  if (t === "龙头") return `<span style="font-weight:800;font-size:12px;letter-spacing:1px;color:#f85149" title="${esc(tip)}">${st}▲龙头</span>`;
+  if (t === "中军") return `<span style="font-weight:700;font-size:12px;letter-spacing:1px;color:#f85149" title="${esc(tip)}">${st}●中军</span>`;
   if (t === "杂毛") return `<span style="display:inline-block;padding:1px 7px;border-radius:10px;background:rgba(139,148,158,.13);color:#8b949e;font-size:10px" title="${esc(tip)}">杂毛</span>`;
   return '<span class="cell-dim">—</span>';
 }
-/* 整行强调：龙头/中军改用「凸起阴影」醒目（不用颜色色条/底色）——
-   龙头=强凸起 + 白描边，中军=弱凸起。扫一列股票时能一眼挑出来。 */
+/* 整行凸起（2026-12-11 owner）：龙头/中军**整行**外阴影凸起 + 白描边，一眼挑出。
+   表格是 border-collapse:separate（.h-table），tr 的外阴影能正常渲染。 */
 function tierRowStyle(t) {
-  if (t === "龙头") return "box-shadow:0 3px 10px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.5);";
-  if (t === "中军") return "box-shadow:0 2px 6px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.28);";
+  if (t === "龙头") return "box-shadow:0 6px 18px rgba(0,0,0,.7),0 0 0 2px rgba(255,255,255,.65);";
+  if (t === "中军") return "box-shadow:0 3px 10px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.4);";
   return "";
 }
 
@@ -15045,9 +15046,11 @@ function renderHunter(h) {
       const _ab5 = s.build_above_ma5;
       const _ma5Bg = (_ab5 === true) ? "background:rgba(63,185,80,.10);"
         : (_ab5 === false) ? "background:rgba(248,81,73,.12);" : "";
-      const _rowBg = _ma5Bg || tierRowStyle(s.tier)
-        || ((_sc === 0) ? "background:rgba(248,81,73,.12);"
-          : (_sc !== null && _sc > 0) ? "background:rgba(63,185,80,.07);" : "");
+      // 龙头/中军的「整行凸起」与破5日线颜色背景**叠加**（原来 || 二选一，凸起会被颜色盖掉）
+      const _tierStyle = tierRowStyle(s.tier);
+      const _scoreBg = (_sc === 0) ? "background:rgba(248,81,73,.12);"
+        : (_sc !== null && _sc > 0) ? "background:rgba(63,185,80,.07);" : "";
+      const _rowBg = _ma5Bg + _tierStyle + ((_ma5Bg || _tierStyle) ? "" : _scoreBg);
       const _px = (s.build_price != null) ? fmt(s.build_price, 2) : "—";
       // 日线阶段：由后端 `_hunter_build_conformance` **白给**（它本就要算日线特征）⇒ 立即出、零额外取数。
       // 猎手池 5000+ 只，逐只出网取 30min/10min 要 ~1.5s/只（400 只 >5min），故本表**不挂**那两列。
