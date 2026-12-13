@@ -494,6 +494,46 @@ class TestEodPositionTruth(unittest.TestCase):
         self.assertEqual(out["data_status"], "position_truth_unavailable")
         self.assertIn("605299", out["unresolved_positions"])
 
+    def test_stale_historical_broken_fill_does_not_invalidate(self):
+        """12-11 事故根修：历史断链（最后一次 fill 早于当日）不得永久污染当日净值。"""
+        old = _fill(qty=100, before=0, after=100, time="2026-12-10 10:00:00", source=None)
+        old.pop("pos_before")  # 旧格式：缺 source、缺基数
+        self._events("20261210", [old])
+        self._heartbeat("2026-12-11", {
+            "event": "heartbeat", "cash": 0.0,
+            "positions": {"SHSE.600000": {"qty": 100, "cost": 9.0}}})
+        out = self._compute_mocked("2026-12-11")
+        self.assertEqual(out["data_status"], "complete")
+        self.assertEqual(out["market_value"], 100 * 10.24)
+        self.assertEqual(out["unresolved_positions"], [])
+
+    def test_same_day_sell_to_zero_broken_fill_is_consistent_clear(self):
+        """12-11 事故根修：当天 SELL 到 0 的断链与 heartbeat 清仓一致，不判未决。"""
+        sell = _fill(code="000681", side="SELL", qty=6300, before=0, after=0,
+                     time="2026-12-11 14:50:00", source=None)
+        sell.pop("pos_before")  # 旧格式：缺 source、缺基数（pos_after=0 本地推导）
+        self._events("20261211", [sell])
+        self._heartbeat("2026-12-11", {
+            "event": "heartbeat", "cash": 0.0,
+            "positions": {"SHSE.600000": {"qty": 100, "cost": 9.0}}})
+        out = self._compute_mocked("2026-12-11")
+        self.assertEqual(out["data_status"], "complete")
+        self.assertEqual(out["market_value"], 100 * 10.24)
+        self.assertEqual(out["unresolved_positions"], [])
+
+    def test_same_day_buy_broken_fill_still_invalidates(self):
+        """对照：当天 BUY 断链（heartbeat 漏报）仍须 fail-closed（隐藏持仓风险）。"""
+        buy = _fill(qty=700, before=0, after=700, time="2026-12-11 10:00:00", source=None)
+        buy.pop("pos_before")
+        self._events("20261211", [buy])
+        self._heartbeat("2026-12-11", {
+            "event": "heartbeat", "cash": 0.0,
+            "positions": {"SHSE.600000": {"qty": 100, "cost": 9.0}}})
+        out = self._compute_mocked("2026-12-11")
+        self.assertIsNone(out["equity"])
+        self.assertEqual(out["data_status"], "position_truth_unavailable")
+        self.assertIn("605299", out["unresolved_positions"])
+
 
 if __name__ == "__main__":
     unittest.main()

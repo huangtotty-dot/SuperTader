@@ -554,6 +554,9 @@ def _apply_fill_overlay(date: str, positions: dict, heartbeat_at=None):
         chain_qty = None
         broken = False
         latest_time = None
+        last_fill_day = None
+        last_side = None
+        last_pos_after = None
         seen = {}
 
         def _reject(reason):
@@ -571,11 +574,14 @@ def _apply_fill_overlay(date: str, positions: dict, heartbeat_at=None):
                 continue
             if event_time is not None:
                 latest_time = max(latest_time, event_time) if latest_time is not None else event_time
+            last_fill_day = src[len("events_"):-len(".jsonl")] if src.startswith("events_") else None
 
             side = _overlay_fill_side(e)
+            last_side = side
             qty = _overlay_qty(e.get("qty"))
             pos_before = _overlay_qty(e.get("pos_before"))
             pos_after = _overlay_qty(e.get("pos_after"))
+            last_pos_after = pos_after
             source = str(e.get("pos_after_source") or e.get("source") or "").strip().lower()
             order_id = str(e.get("order_id") or "")
             signature = (side, qty, pos_before, pos_after, source, e.get("price"), e.get("time"))
@@ -623,7 +629,17 @@ def _apply_fill_overlay(date: str, positions: dict, heartbeat_at=None):
         if candidate is None:
             if broken:
                 # 下游必须区分“合法空/已清仓”和“该票数量仍无法证明”。
-                overlay.append(f"{code}:fill_pos_after_unresolved")
+                # 2026-12-13 修复：只有「当天有 fill 且非 SELL 清仓」的断链才判未决（传染）。
+                # · 历史断链（最后一次 fill 早于当日）：旧格式事件（缺 pos_before/source）残留，
+                #   该票早已被后续 heartbeat 确认清仓，不得永久污染 unresolved → equity 持续
+                #   null（2026-12-11 59 只断链事故：其中 55 只最后一次 fill 早于当日）。
+                # · 当天 SELL 到 0 的断链：fill 与 heartbeat 都指向清仓（heartbeat 不再报该票），
+                #   一致，不判未决（000681/301117/689009 当天清仓，本地推导缺 source，但
+                #   heartbeat 已确认清仓）。
+                if last_fill_day == _ev_day and not (last_side == "SELL" and last_pos_after == 0):
+                    overlay.append(f"{code}:fill_pos_after_unresolved")
+                else:
+                    overlay.append(f"{code}:fill_pos_after_stale({last_fill_day},{last_side},{last_pos_after})")
             continue
         pa = _overlay_qty(candidate.get("pos_after"))
         source = str(candidate.get("pos_after_source") or candidate.get("source") or "").lower()
