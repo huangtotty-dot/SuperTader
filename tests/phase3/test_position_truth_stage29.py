@@ -10,6 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -253,7 +254,9 @@ class TestWriterCompatibility(unittest.TestCase):
             writer.write_fill("2026-12-11 10:01:00", "605299", "BUY", 700, 10.03,
                               order_id="new", pos_before=200, pos_after=900,
                               pos_after_source="local_derived")
-            fp = os.path.join(td, "events_20261211.jsonl")
+            # write_fill 的 events 文件按「当天」命名（_events_path 用 datetime.now()），
+            # 与 time_str（成交时刻，可为历史回放时间）无关——测试不得硬编码日期。
+            fp = os.path.join(td, f"events_{datetime.now().strftime('%Y%m%d')}.jsonl")
             with open(fp, encoding="utf-8") as f:
                 old, new = [json.loads(line) for line in f]
         self.assertIsNone(old["pos_after_source"])
