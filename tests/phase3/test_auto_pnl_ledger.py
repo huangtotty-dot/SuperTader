@@ -45,11 +45,12 @@ class TestAutoPnlLedger(unittest.TestCase):
         #    ⇒ 只 patch `_pb._DAILY_CACHE_DIR` **已不再生效**（会静默去读真实日线缓存，
         #    本用例用真实 600000 的价格 9.54 顶掉期望的 22.0）。两个都 patch。
         self._orig = (gui.BRIDGE_DIR, gui.STATE_DIR, _pb._DAILY_CACHE_DIR,
-                      gui._DAILY_KLINE_DIR)
+                      gui._DAILY_KLINE_DIR, gui.BASE)
         gui.BRIDGE_DIR = self.bridge
         gui.STATE_DIR = self.state
         _pb._DAILY_CACHE_DIR = self.daily
         gui._DAILY_KLINE_DIR = self.daily
+        gui.BASE = root   # 隔离 _compute_auto_pnl 读的真实 t_io/metrics/equity_daily（_met_dir=BASE/...）
         # 名称源
         (self.state / "holdings_auto.json").write_text(
             json.dumps({"600000": {"name": "测试甲"}, "000001": {"name": "测试乙"}}),
@@ -97,7 +98,7 @@ class TestAutoPnlLedger(unittest.TestCase):
 
     def tearDown(self):
         (gui.BRIDGE_DIR, gui.STATE_DIR, _pb._DAILY_CACHE_DIR,
-         gui._DAILY_KLINE_DIR) = self._orig
+         gui._DAILY_KLINE_DIR, gui.BASE) = self._orig
         gui._AUTO_PNL_CACHE.update({"ts": 0.0, "date": None, "data": None})
         self._tmp.cleanup()
 

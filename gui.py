@@ -16797,54 +16797,59 @@ class Api:
         daily = []
         prev_equity = None
         cum_realized = 0.0
-        for fp in sorted(BRIDGE_DIR.glob("heartbeat_*.jsonl")):
-            ds = fp.name[len("heartbeat_"):-len(".jsonl")]
-            hb = _tail_last_json_line(fp)
-            if not hb:
-                continue
+        # 2026-12-13 owner：起点提前到 08-31 —— 遍历 equity_daily 覆盖的完整日期范围，
+        # 而非只遍历 heartbeat（10-14 起）。08-31~10-13 无 heartbeat 文件，equity/cash/mv
+        # 直接取 equity_daily 官方口径；10-14 起 heartbeat 与 equity_daily 并存。
+        _days = sorted(set(_ed_map) | {
+            fp.name[len("heartbeat_"):-len(".jsonl")] for fp in BRIDGE_DIR.glob("heartbeat_*.jsonl")
+        })
+        for ds in _days:
+            _hb_fp = BRIDGE_DIR / f"heartbeat_{ds}.jsonl"
+            hb = _tail_last_json_line(_hb_fp) if _hb_fp.exists() else None
             mv = 0.0
             cost_tot = 0.0
-            for gk, p in (hb.get("positions") or {}).items():
-                if not isinstance(p, dict):
-                    continue
-                try:
-                    q = int(p.get("qty") or 0)
-                    cst = float(p.get("cost") or 0)
-                except Exception:
-                    continue
-                if q <= 0:
-                    continue
-                try:
-                    c6 = str(_to_int(str(gk))).split("_")[0]
-                except Exception:
-                    c6 = str(gk)
-                cost_tot += q * cst
-                mv += q * _close_on(c6, ds)
-            csh = hb.get("cash")
+            if hb:
+                for gk, p in (hb.get("positions") or {}).items():
+                    if not isinstance(p, dict):
+                        continue
+                    try:
+                        q = int(p.get("qty") or 0)
+                        cst = float(p.get("cost") or 0)
+                    except Exception:
+                        continue
+                    if q <= 0:
+                        continue
+                    try:
+                        c6 = str(_to_int(str(gk))).split("_")[0]
+                    except Exception:
+                        c6 = str(gk)
+                    cost_tot += q * cst
+                    mv += q * _close_on(c6, ds)
+            csh = hb.get("cash") if hb else None
             equity_hb = (float(csh) if isinstance(csh, (int, float)) else 0.0) + mv
             # ---- 官方口径优先：equity_daily 是收盘后经完整资金事件处理的净值 ----
             _ed = _ed_map.get(ds) or {}
             _ed_eq = _ed.get("equity")
-            equity = float(_ed_eq) if isinstance(_ed_eq, (int, float)) else equity_hb
+            equity = float(_ed_eq) if isinstance(_ed_eq, (int, float)) else (equity_hb if hb else None)
             _cash_ed = _ed.get("cash") if isinstance(_ed.get("cash"), (int, float)) else None
             _mv_ed = _ed.get("market_value") if isinstance(_ed.get("market_value"), (int, float)) else None
             cash_show = float(_cash_ed) if _cash_ed is not None else (float(csh) if isinstance(csh, (int, float)) else None)
             mv_show = float(_mv_ed) if _mv_ed is not None else mv
-            # 心跳口径与官方口径的偏差（拒单解冻/入金等资金事件的量）
-            hb_diff = round(equity_hb - equity, 2)
+            # 心跳口径与官方口径的偏差（拒单解冻/入金等资金事件的量）；无心跳日无偏差
+            hb_diff = round(equity_hb - equity, 2) if (hb and equity is not None) else 0.0
             # 累计已实现：把 ds（含）之前所有成交日的已实现全部算入（含无心跳的交易日）
             for d0 in _real_dates:
                 if d0 <= ds:
                     cum_realized += realized_by_date[d0]
             _real_dates = [d0 for d0 in _real_dates if d0 > ds]
-            day_pnl = round(equity - prev_equity, 2) if prev_equity is not None else None
+            day_pnl = round(equity - prev_equity, 2) if (prev_equity is not None and equity is not None) else None
             _flow = _ed.get("flow_adjust") if isinstance(_ed.get("flow_adjust"), (int, float)) else 0.0
             daily.append({
                 "date": ds,
                 "cash": round(cash_show, 2) if cash_show is not None else None,
                 "market_value": round(mv_show, 2),
                 "cost": round(cost_tot, 2),
-                "equity": round(equity, 2),
+                "equity": round(equity, 2) if equity is not None else None,
                 "unreal_pnl": round(mv_show - cost_tot, 2),
                 "day_pnl": day_pnl,
                 "realized_cum": round(cum_realized, 2),
@@ -16857,7 +16862,7 @@ class Api:
                 # 权益日间跳变 >15%（官方口径）⇒ 资金流动或记账异常，前端打标。
                 "suspect": bool(day_pnl is not None and prev_equity
                                 and abs(day_pnl) > 0.15 * abs(prev_equity)),
-                "suspect_flow": bool(abs(hb_diff) > 0.02 * abs(equity)),
+                "suspect_flow": bool(equity is not None and abs(hb_diff) > 0.02 * abs(equity)),
             })
             prev_equity = equity
         daily.sort(key=lambda r: r["date"])
