@@ -8104,6 +8104,10 @@ function renderAutoLedger(d) {
       series: [
         { name: "权益", type: "line", smooth: true, symbolSize: 5, data: daily.map(r => r.equity),
           lineStyle: { color: "#8ad4ff" }, itemStyle: { color: "#8ad4ff" },
+          areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: "rgba(138,212,255,.30)" },
+            { offset: 1, color: "rgba(138,212,255,.02)" },
+          ]) },
           markPoint: suspectIdx.length ? { symbol: "pin", symbolSize: 34,
             itemStyle: { color: "#ffb454" }, label: { formatter: "⚠", color: "#111" },
             data: suspectIdx.map(i => ({ coord: [dates[i], daily[i].equity], name: "资金流动" })) } : undefined,
