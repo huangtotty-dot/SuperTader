@@ -75,7 +75,7 @@ class AllCategoryQualityTest(unittest.TestCase):
         self.assertIn(("PCB", "PCB股权与产业投资"), self.pairs["300758"])
         self.assertNotIn(("PCB", "PCB上游材料（EX电子树脂）"), self.pairs["300758"])
         for code in ("688286", "688582"):
-            self.assertIn(("物理AI", "物理AI_传感器"), self.pairs[code])
+            self.assertIn(("物理AI", "传感器"), self.pairs[code])
             self.assertNotIn(("物理AI", "晶圆制造"), self.pairs[code])
         robot_bans = {"晶圆制造", "半导体设备", "专用设备", "通用设备", "自动化设备", "光学光电子", "其他电源设备Ⅱ"}
         for pairs in self.pairs.values():

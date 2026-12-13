@@ -29,13 +29,13 @@ class CategoryCleanupLibTest(unittest.TestCase):
         self.assertIn(("半导体", "半导体分销与供应链-授权分销与供应链"), cleaned)
 
     def test_03_rebuild_round_trip_preserves_exact_pairs(self):
-        expected = [("物理AI", "物理AI_传感器"),
+        expected = [("物理AI", "传感器"),
                     ("半导体", "芯片设计-传感器与MEMS"),
                     ("同花顺中特估100", "成分股")]
-        rec = {"code": "demo", "concept_reason": {"物理AI_传感器": "理由"}}
+        rec = {"code": "demo", "concept_reason": {"传感器": "理由"}}
         rebuild_record_pairs(rec, expected)
         self.assertEqual(expected, active_pairs(rec))
-        self.assertEqual("理由", rec["concept_reason"]["物理AI_传感器"])
+        self.assertEqual("理由", rec["concept_reason"]["传感器"])
 
     def test_04_metadata_cleanup_keeps_concept_used_by_another_board(self):
         before = [("板块甲", "共享概念"), ("板块乙", "共享概念")]
