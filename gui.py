@@ -4260,6 +4260,83 @@ _TAGS_ONE_CACHE: dict = {}
 _TAGS_ONE_TTL = 120.0
 _TAGS_ONE_MAX = 6000
 
+# ── 逐只标签**落盘缓存**（2026-12-14）──────────────────────────────────────
+# 背景：盘中重启 GUI 会丢掉 `_TAGS_ONE_CACHE` 全量内存缓存 ⇒ 猎手池 ~1000 只
+# 逐只 0.35s（30min 状态机 pandas）在 2 并发的预算下要连续压 ~3 分钟 GIL，
+# 实测 14:06 重启后 GUI 主线程反复冻结 12~48s（gui_freeze.log），多窗口看盘因此
+# 长时间不更新。`offline=True` 口径**不含当日 forming bar**，同一天内结果稳定
+# ⇒ 天然适合按天落盘。重启后直接读盘，冷启动从分钟级降到秒级。
+# 只落 offline=True（批量视图）结果；在线口径（含实时）不落盘，避免把瞬时值固化。
+# 键与内存缓存同源（含日线指纹）：缓存补了新 bar ⇒ 指纹变 ⇒ 旧条目自然失效。
+_TAGS_DISK_DIR = BASE / "t_io" / "cache" / "stock_tags"
+_TAGS_DISK = {"date": None, "mtime": None, "map": {}, "dirty": 0, "last_flush": 0.0}
+_TAGS_DISK_LOCK = threading.Lock()
+
+
+def _tags_disk_key(key) -> str:
+    code, offline, d, sig = key
+    s = "-" if not sig else f"{sig[0]}:{sig[1]}"
+    return f"{code}|{int(bool(offline))}|{d}|{s}"
+
+
+def _tags_disk_load(day: str) -> dict:
+    """当天标签落盘表（mtime 记忆化）；失败/缺失 → {}。"""
+    fp = _TAGS_DISK_DIR / f"{day}.json"
+    try:
+        mt = fp.stat().st_mtime_ns
+    except OSError:
+        return {}
+    with _TAGS_DISK_LOCK:
+        if _TAGS_DISK["date"] == day and _TAGS_DISK["mtime"] == mt and _TAGS_DISK["map"]:
+            return _TAGS_DISK["map"]
+    try:
+        m = json.loads(fp.read_text(encoding="utf-8"))
+        m = (m.get("items") if isinstance(m, dict) and "items" in m else m) or {}
+    except Exception:
+        return {}
+    if not isinstance(m, dict):
+        return {}
+    with _TAGS_DISK_LOCK:
+        _TAGS_DISK.update({"date": day, "mtime": mt, "map": m, "dirty": 0})
+    return m
+
+
+def _tags_disk_put(day: str, key, val) -> None:
+    """写一条（内存表 + 攒够 25 条或 10s 落一次盘）；永不抛。"""
+    ks = _tags_disk_key(key)
+    data = None
+    now = _time_mod.time()
+    with _TAGS_DISK_LOCK:
+        if _TAGS_DISK["date"] != day:
+            _TAGS_DISK.update({"date": day, "mtime": None, "map": {}, "dirty": 0})
+        m = _TAGS_DISK["map"]
+        m[ks] = {"t": now, "v": val}
+        _TAGS_DISK["dirty"] += 1
+        if (len(m) > 20000
+                or _TAGS_DISK["dirty"] >= 25
+                or (now - float(_TAGS_DISK.get("last_flush") or 0.0)) >= 10.0):
+            data = dict(m)
+            _TAGS_DISK["dirty"] = 0
+            _TAGS_DISK["last_flush"] = now
+    if data is None:
+        return
+    try:
+        _TAGS_DISK_DIR.mkdir(parents=True, exist_ok=True)
+        fp = _TAGS_DISK_DIR / f"{day}.json"
+        tmp = fp.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"schema": 1, "day": day, "items": data},
+                                  ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, fp)
+        # 只留今天的文件（昨天的已在重启前用不上；历史日查询走内存重算，不依赖这里）
+        for old in _TAGS_DISK_DIR.glob("*.json"):
+            if old.stem != day:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+    except Exception:
+        _swallow("gui._tags_disk_put")
+
 # 「得分相比上一交易日 ↑/↓」用的上一日得分表（2026-10-21）。
 # key = 日期字符串，value = (trace 文件 mtime, {code: score})。见 `Api._prev_day_score_map`。
 _PREV_SCORE_CACHE: dict = {}
@@ -14272,11 +14349,33 @@ class Api:
             _hit = _TAGS_ONE_CACHE.get(_ck)
         if _hit and (_now - _hit[0]) < _tags_ttl_now():
             return _hit[1]
+        # 2026-12-14：只有 offline=True（批量视图）才查/写落盘表——在线口径含实时语义，
+        # 落盘会把瞬时值固化。键含日线指纹，缓存补新 bar 后自然失效，不会读到旧标签。
+        _day = datetime.now().strftime("%Y-%m-%d")
+        if offline:
+            try:
+                _dm = _tags_disk_load(_day)
+                _de = _dm.get(_tags_disk_key(_ck))
+                if isinstance(_de, dict) and isinstance(_de.get("v"), dict):
+                    _v = _de["v"]
+                    with _TAGS_LOCK:
+                        if len(_TAGS_ONE_CACHE) > _TAGS_ONE_MAX:
+                            _TAGS_ONE_CACHE.clear()
+                        _TAGS_ONE_CACHE[_ck] = (_time_mod.time(), _v)
+                    return _v
+            except Exception:
+                _swallow("gui._stock_tags_one")   # 落盘读失败 → 照常重算
         _res = self._stock_tags_compute(code, offline, date)
         with _TAGS_LOCK:
             if len(_TAGS_ONE_CACHE) > _TAGS_ONE_MAX:
                 _TAGS_ONE_CACHE.clear()
             _TAGS_ONE_CACHE[_ck] = (_time_mod.time(), _res)
+        if offline:
+            try:
+                if isinstance(_res, dict):
+                    _tags_disk_put(_day, _ck, _res)
+            except Exception:
+                _swallow("gui._stock_tags_one")   # 落盘写失败不影响标签返回
         return _res
 
     def _stock_tags_compute(self, code, offline=False, date=None):
