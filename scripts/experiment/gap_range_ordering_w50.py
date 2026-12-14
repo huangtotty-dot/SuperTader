@@ -313,6 +313,28 @@ def data_as_of(name: str, explicit=None) -> str:
     return "no_embedded_as_of"
 
 
+def gate_sample(root: Path, date: str) -> tuple[dict, dict]:
+    """引擎 PIT 门控样本（2026-12-14 起由 hooks 在 10:00 落盘）→ ({code: bar}, meta)。
+
+    来源 = 引擎决策用的同一批 GM 1800s/ADJUST_PREV 棒，天然 PIT；比事后重建可靠。
+    缺文件/坏文件 → ({}, meta with exists=False)，绝不抛。
+    """
+    path = root / "t_io" / "validation" / "gate_samples" / f"{date}.json"
+    meta = {"source": str(path.relative_to(root)).replace("\\", "/"),
+            "file_exists": path.exists(), "saved_at": None, "bar_time": date + " 10:00:00"}
+    if not path.exists():
+        return {}, meta
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {}, meta
+    meta["saved_at"] = data.get("captured_at")
+    bars = data.get("bars") or {}
+    if not isinstance(bars, dict):
+        return {}, meta
+    return bars, meta
+
+
 def cached_1000(root: Path, code: str, date: str) -> tuple[dict | None, dict]:
     suffix = "SH" if code.startswith(("5", "6", "9")) else "SZ"
     path = root / "t_io" / "cache" / "tushare_mins" / f"{code}.{suffix}_30min.json"
@@ -440,12 +462,20 @@ def run_study(root: Path, out: Path) -> dict:
         bars_for_rank = {}
         relay_is_pit = (relay.get("date") == date and relay.get("status") == "done"
                         and str(relay.get("decision_time") or "").startswith(date + " 10:00"))
+        # 2026-12-14 起：引擎 10:00 PIT 门控样本是第二个合法排序源（与 cash_relay 同级）
+        gs_bars, gs_meta = gate_sample(root, date)
+        gs_is_pit = bool(gs_bars)
         for stock in ok_stocks:
             code = str(stock["code"])
-            source_bar, meta = (relay_bars.get(code), {
-                "source": f"t_io/state/weak_strong_book/day_state_{date}.json#cash_relay.bars",
-                "file_exists": True, "saved_at": relay.get("created_at"),
-                "bar_time": relay.get("decision_time")}) if relay_is_pit else cached_1000(root, code, date)
+            if relay_is_pit:
+                source_bar, meta = relay_bars.get(code), {
+                    "source": f"t_io/state/weak_strong_book/day_state_{date}.json#cash_relay.bars",
+                    "file_exists": True, "saved_at": relay.get("created_at"),
+                    "bar_time": relay.get("decision_time")}
+            elif gs_is_pit:
+                source_bar, meta = gs_bars.get(code), dict(gs_meta)
+            else:
+                source_bar, meta = cached_1000(root, code, date)
             good, why = valid_bar(source_bar)
             prev = prev_close.get(code)
             if prev is None or dec(prev or 0) <= 0:
@@ -458,6 +488,7 @@ def run_study(root: Path, out: Path) -> dict:
                     # Catalog 已记整个 day_state；此处不增加伪独立输入。
                     pass
                 else:
+                    # gate_samples 一天一个文件 → 多次 add 同一路径无副作用（dict 覆盖）。
                     p = root / meta["source"]
                     catalog.add(p, as_of=meta.get("saved_at") or date)
             else:
@@ -470,8 +501,9 @@ def run_study(root: Path, out: Path) -> dict:
                                    "detail": "该合格候选无有效独立原始 10:00 OHLCV；禁止子集排序"})
 
         complete = all(r["valid"] for r in coverage) and len(coverage) == len(ok_stocks) > 0
-        # 只有同一 PIT day_state 快照覆盖全池才作为当日排序源；缓存覆盖仅做缺口诊断。
-        ranking_source_complete = complete and relay_is_pit
+        # 只有同一 PIT 快照（day_state.cash_relay 或引擎 gate_samples）覆盖全池才作为
+        # 当日排序源；tushare 缓存覆盖仅做缺口诊断（事后重建不作 PIT 排序）。
+        ranking_source_complete = complete and (relay_is_pit or gs_is_pit)
         quality_days.append({
             "date": date, "pool_n": len(stocks), "qualified_n": len(ok_stocks),
             "original_reason_counts": dict(sorted(Counter(str(r.get("reason")) for r in stocks).items())),

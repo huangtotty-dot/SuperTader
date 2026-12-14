@@ -905,6 +905,63 @@ def _audit_board_buy_filter(rt, context, now, stage, result, round_idx=None) -> 
     rt.audit(rec)
 
 
+def gate_sample_path(book_dir, date: str):
+    """门控样本落盘路径：<base>/t_io/validation/gate_samples/{date}.json（纯函数，可测）。
+
+    只接受**绝对** book_dir：空串/None 时按 dirname 推导会得到相对路径，
+    `write_gate_sample` 就会在进程 CWD 下凭空建目录 —— 一律返回 None 拒绝。
+    """
+    try:
+        bd = str(book_dir or "")
+        if not bd or not os.path.isabs(bd):
+            return None
+        base = os.path.dirname(os.path.dirname(os.path.dirname(bd)))
+        return os.path.join(base, "t_io", "validation", "gate_samples", f"{date}.json")
+    except Exception:
+        return None
+
+
+def write_gate_sample(path, payload) -> bool:
+    """原子写门控样本（tmp + os.replace）。成功 True，失败 False（不抛）。"""
+    if not path:
+        return False
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def _persist_gate_sample(rt, now, bars, prev_close, ma20, board, regime, data_status):
+    """把本次 10:00 取到的**全池**棒与候选元数据落盘（研究用 PIT 样本，非交易产物）。
+
+    为什么可信：这些棒就是引擎决策用的同一批 GM history 行（1800s、ADJUST_PREV、
+    eob=10:00:00、八字段严格校验后才进 `bars`），来源与穿越顺序天然 PIT，
+    比事后从分钟缓存重建更可靠。只写 `t_io/validation/gate_samples/`。
+    """
+    date = str(now.date())
+    payload = {
+        "schema": 1,
+        "date": date,
+        "captured_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "source": "gm_history_1800s_adjust_prev_eob_1000",
+        "regime": regime,
+        "candidates": {
+            c: {"prev_close": (prev_close or {}).get(c),
+                "ma20": (ma20 or {}).get(c),
+                "board": (board or {}).get(c, "")}
+            for c in sorted(bars or {})
+        },
+        "bars": {c: dict(v or {}) for c, v in (bars or {}).items()},
+        "data_status": data_status or {},
+    }
+    return write_gate_sample(gate_sample_path(getattr(rt, "book_dir", ""), date), payload)
+
+
 def try_buy(rt, context, now) -> int:
     """10:00 超跌跳空确认买入（每日一次）。返回已下单腿数。fail-closed：候选/棒缺失当日不下单。"""
     _exec = executor
@@ -978,6 +1035,16 @@ def try_buy(rt, context, now) -> int:
         _write_buy_data_failure(rt, context, now, _data_status, _data_reason)
         return 0
     rt.audit({"event": "osc_buy_data", "time": str(now), "data_status": _data_status})
+    # P1（2026-12-14 owner）：全池 10:00 棒落盘为**门控样本**（gate_samples）。
+    # 背景：gap 升/降序预注册研究（scripts/experiment/gap_range_ordering_w50.py）长期
+    # `insufficient_data`——本地 tushare_mins 当日 10:00 覆盖只有个位数/全池。
+    # 引擎在 10:00 本就把全 ok 池的 10:00 棒取齐（八字段齐全、ADJUST_PREV），
+    # 这里原样落一个 JSON 即可让每个 range 日自动进样。纯写盘、fail-open、不上报。
+    try:
+        _persist_gate_sample(rt, now, _bars, _pc, _ma, _board,
+                             getattr(context, "last_index_regime", None), _data_status)
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.hooks.try_buy")   # 样本落盘失败绝不影响交易
     if _data_status.get("had_failure"):
         # 首轮或任一中途重试曾不完整/异常，但最终代码齐全且全部合法 ⇒ 恢复卡。
         _emit_buy_data_risk(rt, now, "osc_buy_data_recovered", _data_status,
