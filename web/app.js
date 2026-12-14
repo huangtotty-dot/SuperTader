@@ -17636,7 +17636,9 @@ function _renderImPane(code, name) {
   const _mf5 = ((_imData[code] || {}).ma5flag) || {};
   const _cMa5 = _mf5.state === "flat_turn_up" ? MA5_TURNUP_COLOR
     : _mf5.state === "flat" ? "#8b949e" : "#ffffff";
-  const _wMa5 = _mf5.state === "flat_turn_up" ? 1.9 : 1.1;
+  // 2026-12-14 owner：「加粗的状态很难看到K线的变化」——上翘不再加粗整条线（原 1.9px
+  // 亮色压住 K 线），线宽与普通均线一致（1.1），改为在**末端点一个 ▲ 标记**提示状态。
+  const _wMa5 = 1.1;
   /* 2026-11-26 owner 更正：「5/13/21 日均线要显示成**连续变化**的曲线」——
      不再按天断开，而是一条贯穿整个多日 x 轴的连续折线（每个交易日内取该日的日线 MA 值，
      跨日处直接连起来）；缺某天的值就沿用上一交易日的值（carry-forward），保证不断线。 */
@@ -17810,7 +17812,17 @@ function _renderImPane(code, name) {
       /* 日线均线 5/13/21（按天横线，不同颜色）——与多窗口日MA同色系 */
       { name: "日MA5", type: "line", sampling: "lttb", data: _dm5, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 4,
-        lineStyle: { width: _wMa5, color: _cMa5 } },
+        lineStyle: { width: _wMa5, color: _cMa5 },
+        // 走平上翘：只在**末端**点一个 ▲（不覆盖整条线/K线）
+        ...((() => {
+          if (_mf5.state !== "flat_turn_up") return {};
+          let _li = -1;
+          for (let i = _dm5.length - 1; i >= 0; i--) { if (_dm5[i] != null) { _li = i; break; } }
+          if (_li < 0) return {};
+          return { markPoint: { silent: true, symbol: "triangle", symbolSize: 9,
+            itemStyle: { color: MA5_TURNUP_COLOR }, label: { show: false },
+            data: [{ coord: [S.xs[_li], _dm5[_li]], name: "走平上翘" }] } };
+        })()) },
       { name: "日MA13", type: "line", sampling: "lttb", data: _dm13, xAxisIndex: 0, yAxisIndex: 0,
         symbol: "none", connectNulls: false, z: 3,
         lineStyle: { width: 1.1, color: "#ffd000" } },
@@ -17896,7 +17908,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261214a16", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261214a17", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -19060,8 +19072,10 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
      ⚠️ 绘制顺序见下方 `_lines`：MA5 最后画（压过 MA10/20、支撑压力、POC）。 */
   const _dmaLine = (y, color, txt, lab) => (y == null || !isFinite(y)) ? null : {
     yAxis: y,
-    lineStyle: { color, type: "solid", width: 2.2, opacity: 1,
-                 shadowColor: color, shadowBlur: 6 },
+    // 2026-12-14 owner：「加粗的状态很难看到K线的变化」——日线均线横线原先 2.2px+6px 光晕，
+    // 在 9 宫格里几乎盖住 K 线实体；收细到 1.5px、光晕降到 2，颜色/标签仍可辨识。
+    lineStyle: { color, type: "solid", width: 1.5, opacity: 1,
+                 shadowColor: color, shadowBlur: 2 },
     label: {
       show: !(lab && lab.showLabel === false),
       formatter: `${txt} ${Number(y).toFixed(2)}`,
