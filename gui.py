@@ -1079,7 +1079,8 @@ def _em_market_breadth():
     ⚠️ 只有 `ulist.np`（多标的）回这三列；`stock/get` 单标的对指数回的是 `-`。
     """
     try:
-        import requests
+        import random as _random   # 2026-12-14 修：此前缺这一行 → NameError 被外层 except
+        import requests             # 吞掉 → 永远落到韭研兜底 → 涨跌家数显示为空
         # 三腿 = 上证指数 + 深证综指 + 北证50（0.899050）——2026-11-21 实报「家数和东财页面
         # 对不上」：只算沪深会少掉北交所 270+ 只（当天 涨301/跌4961 vs 页面 313/5236）。
         # ⚠️ 东财对高频请求会直接断连（RemoteDisconnected）⇒ 这里 2 次重试 + 换 UA。
