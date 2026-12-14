@@ -10090,6 +10090,32 @@ class Api:
         _p = period if period in self._MW_PERIODS else "min5"
         if not isinstance(known_sigs, dict):
             known_sigs = {}
+        # 2026-12-14 owner：「多窗口价格更新太慢」——价格不再等 K 线帧（帧 TTL 4.6s ⇒
+        # 实际约 8s 才换一个数）。这里加**快速价格通道**：每拍只读 QuoteBus 共享档
+        # （`peek_quotes` 零网络，max_age 2.5s < 前端 4s 轮询 ⇒ 拍内去重、每拍都是新价），
+        # 缺失/过期的码由后台单飞批量 `get_quotes` 补（js_api 线程零网络，铁律②）。
+        # 指数不进 bus（裸码寻址会串到个股，见 _fetch_live_quote 注释）⇒ 指数仍用帧内报价。
+        _all_codes = [str(c).split("_")[0].strip() for c in (codes or [])[:12]]
+        _all_codes = [c for c in _all_codes if c]
+        _fast_q = {}
+        try:
+            from core.market_data.quote_bus import peek_quotes as _peek_q
+            _bus_codes = [c for c in _all_codes if not _index_code(c)]
+            if _bus_codes:
+                # 盘中：2.5s 新鲜窗（< 前端 4s 轮询 ⇒ 每拍都是新价）；盘外：300s
+                # （收盘价即可，且**不**起后台刷新，避免闭市后每 4s 空打一次腾讯）。
+                try:
+                    _in_sess = bool(_in_trading_session())
+                except Exception:
+                    _in_sess = False
+                _fast_q = _peek_q(_bus_codes, max_age_sec=(2.5 if _in_sess else 300.0)) or {}
+                if _in_sess:
+                    _miss_q = [c for c in _bus_codes
+                               if not (_fast_q.get(c) or {}).get("price")]
+                    if _miss_q:
+                        self._kick_mw_quote_refresh(_miss_q)
+        except Exception:
+            _fast_q = {}
         for c in (codes or [])[:12]:
             _c = str(c).split("_")[0].strip()
             if not _c:
@@ -10097,12 +10123,32 @@ class Api:
             try:
                 fr, st = self._mw_frame(_c, _p)
                 if not fr:
-                    # 首帧还在后台取（warming）也要带名称：手输的票第一拍就显示名称，别先闪代码
-                    items.append({"code": _c, "ok": False, "warming": True,
-                                  "name": self._instrument_name(_c)})
+                    # 首帧还在后台取（warming）也要带名称：手输的票第一拍就显示名称，别先闪代码。
+                    # 2026-12-14：价格走快速通道先给（首开窗口时价格不必等 K 线帧）。
+                    _wq = _fast_q.get(_c) or {}
+                    _witem = {"code": _c, "ok": False, "warming": True,
+                              "name": self._instrument_name(_c)}
+                    if _wq.get("price"):
+                        try:
+                            _witem["quote"] = {"price": round(float(_wq["price"]), 3),
+                                               "change_pct": round(float(_wq.get("pct") or 0.0), 2)}
+                        except (TypeError, ValueError):
+                            pass
+                    items.append(_witem)
                     continue
                 _at = lambda a: (a[-_tail:] if isinstance(a, list) else a)   # noqa: E731
-                _q = fr.get("quote") or {}
+                _q = dict(fr.get("quote") or {})
+                # 快速价格通道覆盖（只盖价格三列，其余字段沿用帧内快照）
+                _bq = _fast_q.get(_c) or {}
+                if _bq.get("price"):
+                    try:
+                        _q["price"] = round(float(_bq["price"]), 3)
+                        if _bq.get("pct") is not None:
+                            _q["change_pct"] = round(float(_bq["pct"]), 2)
+                        if _bq.get("pre_close"):
+                            _q["pre_close"] = _bq["pre_close"]
+                    except (TypeError, ValueError):
+                        pass
                 _item = {
                     "code": _c, "ok": bool(fr.get("dates")),
                     "stale": st == "stale",
@@ -10145,6 +10191,32 @@ class Api:
                 items.append({"code": _c, "ok": False,
                               "error": f"{type(e).__name__}: {str(e)[:60]}"})
         return {"items": items, "period": _p}
+
+    # 多窗口快速价格通道：后台单飞批量刷 QuoteBus（2026-12-14）。min 间隔 2s 防抖。
+    _MWQ_LOCK = threading.Lock()
+    _MWQ_RUN: dict = {"running": False, "ts": 0.0}
+
+    def _kick_mw_quote_refresh(self, codes):
+        """后台单飞批量刷 QuoteBus 共享档（js_api 线程零网络，铁律②）。"""
+        if not codes:
+            return
+        now = _time_mod.time()
+        with Api._MWQ_LOCK:
+            if Api._MWQ_RUN["running"] or (now - float(Api._MWQ_RUN.get("ts") or 0.0)) < 2.0:
+                return
+            Api._MWQ_RUN["running"] = True
+            Api._MWQ_RUN["ts"] = now
+
+        def _bg(_cs=list(codes)):
+            try:
+                from core.market_data.quote_bus import get_quotes as _gq
+                _gq(_cs, max_age_sec=0.0)      # 强制刷新这几只（批量一次快照）
+            except Exception:
+                _swallow("gui._kick_mw_quote_refresh")
+            finally:
+                with Api._MWQ_LOCK:
+                    Api._MWQ_RUN["running"] = False
+        threading.Thread(target=_bg, daemon=True, name="mw-quote-refresh").start()
 
     def _mw_trades(self, code, dates):
         """该 code 的成交行，**裁到九宫格窗口内**（只画最近 48 根 5 分 K）。
