@@ -17,8 +17,11 @@ from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 
 SCHEMA = "gap_range_ordering_w50.v1"
-SAMPLE_DATES = ("2026-12-08", "2026-12-10", "2026-12-11")
-OBSERVATION_END = "2026-12-11"
+SAMPLE_DATES = ("2026-12-08", "2026-12-10", "2026-12-11", "2026-12-14")
+# 2026-12-14 为前向增量样本（owner 当日要求补跑）：入样条件同冻结口径 =
+# 盘前 range ∧ gates 通过 ∧ 全候选池完整（prescreen full_market、decision funnel 齐全、
+# forming_bar_removed=True）。规则/阈值/敏感性档位一律未改，仅延长观察窗口。
+OBSERVATION_END = "2026-12-14"
 ARMS = ("gap_ascending", "gap_descending")
 TOP_N = 4
 BASELINE_MIN_GAP = 0.0
@@ -280,7 +283,9 @@ def temperature_evidence(catalog: InputCatalog, state: Path, date: str) -> tuple
         "2026-12-08": ["sells_morning_2026-12-09.json", "sells_close_2026-12-09.json"],
         "2026-12-10": ["sells_morning_2026-12-11.json", "sells_close_2026-12-11.json"],
         "2026-12-11": ["sells_close_2026-12-11.json"],
-    }[date]
+        # 2026-12-14 前向增量：当日入场 temp 由当日收盘卖侧 book_open 直接给出（同源生产快照）
+        "2026-12-14": ["sells_close_2026-12-14.json"],
+    }.get(date, [])
     temps, sources = set(), []
     for name in names:
         path = state / name
