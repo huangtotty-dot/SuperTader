@@ -8512,6 +8512,12 @@ function _chartLog(event, detail) {
      MA55 蓝 #2b8ed6 / MA89 紫 #8f6fda / MA144 淡紫 #a8b4e6 / MA233 橙红 #ff5c3c
    全部实线 1px（同花顺没有虚线均线；靠颜色区分，不靠线型）。 */
 const MA_COLORS = ["#ffffff", "#ffd000", "#ef39b2", "#16c060", "#2b8ed6", "#8f6fda", "#a8b4e6"];
+/* 日MA5「走平上翘」状态色（2026-11-26 起有；2026-12-14 owner：「上翘色和13日均线颜色
+   重复很难区分」——原金色 #f0b90b 与 MA13 黄 #ffd000 / 610 长线 #ffcc66 几乎同色，
+   改亮青 #00e5ff：与白色MA5、黄MA13、品红MA21、绿MA34、蓝MA55 均可区分，并保留
+   1.9px 加粗作第二重标识。**模块级常量**（多日分时图与多窗口日线标签共用，勿放函数内）。 */
+const MA5_TURNUP_COLOR = "#00e5ff";
+const MA5_TURNUP_BG = "rgba(0,229,255,.95)";
 /* K 线显示的均线周期（2026-11-20 owner：「均线用斐波那契数列 5 13 21 34 55 …」）。
    顺序 = 后端 `_CHART_MA_PERIODS`（gui.py）与 `_to_series()["ma"]` 的数组顺序。
    233 = 「年线」（青色虚线，替代原 365）；610 = 长线（金色点线，需 ≥610 根日线才出数）。
@@ -17625,9 +17631,10 @@ function _renderImPane(code, name) {
   const _imExtraAxes = [], _imExtraSeries = [];
   if (_ovAxis) _imExtraAxes.push(_ovAxis);
   if (_ovSeries.length) _imExtraSeries.push(..._ovSeries);
-  // 日MA5 的**线色**跟状态走（2026-11-26）：走平=灰、走平上翘=金、其它=蓝
+  // 日MA5 的**线色**跟状态走（2026-11-26）：走平=灰、走平上翘=青、其它=白。
+  // 颜色常量见模块级 MA5_TURNUP_COLOR（2026-12-14 金色与MA13撞色改青）。
   const _mf5 = ((_imData[code] || {}).ma5flag) || {};
-  const _cMa5 = _mf5.state === "flat_turn_up" ? "#f0b90b"
+  const _cMa5 = _mf5.state === "flat_turn_up" ? MA5_TURNUP_COLOR
     : _mf5.state === "flat" ? "#8b949e" : "#ffffff";
   const _wMa5 = _mf5.state === "flat_turn_up" ? 1.9 : 1.1;
   /* 2026-11-26 owner 更正：「5/13/21 日均线要显示成**连续变化**的曲线」——
@@ -17714,7 +17721,7 @@ function _renderImPane(code, name) {
               if (!v) return "";
               const f = x => (x == null ? "—" : Number(x).toFixed(2));
               const stTxt = _mf5.state === "flat_turn_up"
-                ? `<b style="color:#f0b90b">（5日线走平上翘：斜率 +${_mf5.slope1}%/日，振幅 ${_mf5.flat_range}%）</b>`
+                ? `<b style="color:${MA5_TURNUP_COLOR}">（5日线走平上翘：斜率 +${_mf5.slope1}%/日，振幅 ${_mf5.flat_range}%）</b>`
                 : _mf5.state === "flat"
                   ? `<span style="color:#8b949e">（5日线走平：振幅 ${_mf5.flat_range}%）</span>` : "";
               return `<br><span style="color:${_cMa5}">日MA5 ${f(v[0])}</span>${stTxt}　`
@@ -17889,7 +17896,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261213a15", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261214a16", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -19086,9 +19093,10 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   /* 2026-11-26 owner：「五洲新春 5 日线其实走平了，但线没有颜色变化」⇒
      日MA5 这条线的颜色/标签跟着状态走：走平=灰、走平上翘=金色、其它=蓝。 */
   const _mfSt = ((mf || {}).state) || "";
-  const _ma5Color = _mfSt === "flat_turn_up" ? "#f0b90b"
+  // 2026-12-14 owner：走平上翘与日MA13（黄 #ffd000）撞色 ⇒ 改亮青（同多日分时图口径）。
+  const _ma5Color = _mfSt === "flat_turn_up" ? MA5_TURNUP_COLOR
     : _mfSt === "flat" ? "#8b949e" : "#ffffff";
-  const _ma5Bg = _mfSt === "flat_turn_up" ? "rgba(240,185,11,.95)"
+  const _ma5Bg = _mfSt === "flat_turn_up" ? MA5_TURNUP_BG
     : _mfSt === "flat" ? "rgba(139,148,158,.95)" : "rgba(60,61,66,.95)";
   const _ma5Txt = _mfSt === "flat_turn_up" ? "日MA5·走平上翘"
     : _mfSt === "flat" ? "日MA5·走平" : "日MA5";
@@ -19642,10 +19650,11 @@ async function mwTick() {
           html += ` <span class="${bias5Color(_b5)}" style="font-size:10px;opacity:.9"`
             + ` title="${esc(bias5Tip(_b5))}">乖离${_b5 >= 0 ? "+" : ""}${_b5.toFixed(1)}%</span>`;
         }
-        // 日线 MA5「走平上翘」（2026-11-26 owner）：走平上翘=金色▲，仅走平=灰字
+        // 日线 MA5「走平上翘」（2026-11-26 owner）：走平上翘=亮青▲（2026-12-14 原金色与
+        // 日MA13 黄撞色，改青），仅走平=灰字
         const _mf = it.ma5flag || {};
         if (_mf.state === "flat_turn_up") {
-          html += ` <span style="color:#f0b90b;font-size:10px;font-weight:700"`
+          html += ` <span style="color:#00e5ff;font-size:10px;font-weight:700"`
             + ` title="5日线走平上翘：MA5 ${_mf.ma5}，今日斜率 +${_mf.slope1}%/日；前4日 MA5 振幅 ${_mf.flat_range}%（≤2%）">5日线走平上翘▲</span>`;
         } else if (_mf.state === "flat") {
           html += ` <span class="cell-dim" style="font-size:10px"`
