@@ -17908,7 +17908,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261214a17", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261214a18", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18230,6 +18230,11 @@ function _mwNormCode(raw) {
   return d ? d[1] : "";
 }             // 每格只画最后 48 根 = 5 分 K 的一个交易日（owner：别显示太多 K 线）
 let mwCodes = [], mwInsts = [], mwTimer = null, mwBusy = false;
+/* 2026-12-14 owner：「一直没有更新」——GUI 主线程卡死时（gui_freeze.log 实测一次停 48s），
+   `apiCall` 的 Promise 永远不 resolve ⇒ mwBusy 永久 true ⇒ 之后每拍都被单飞闸挡掉，
+   多窗口就此停摆（连卡死恢复后也不恢复）。这里记开始时刻，超 15s 视为卡死、强制放行。 */
+let mwBusyAt = 0;
+const MW_BUSY_TIMEOUT_MS = 15000;
 /* 2026-11-05：每格的**渲染签名** —— 数据/缩放/画框都没变就跳过 setOption。
    4s 一跳、6 格全量重画，盘前/盘后数据根本不变，没必要反复走 ECharts（notMerge 重建）；
    跳过渲染后 JS 主线程空出来，pywebview 的返回通道也不堵（这是"多窗口卡死"的主因之一）。 */
@@ -18445,17 +18450,22 @@ async function openMultiWatch() {
        由 `core/turnover_base.interp_prev_base` 按当前秒插值后随 `load_turnover_live` 返回。
    ⚠️ 不能拿 `load_market_turnover` 的 `amount` 当分子：那是 5 分钟粒度，最多落后一根 bar，
       与实时分子混用正是 2026-11-17 那次"-61 亿 vs -661 亿"的成因。 */
-let mwTurnTimer = null, mwTurnInflight = false;
+let mwTurnTimer = null, mwTurnInflight = false, mwTurnBusyAt = 0;
 /* 证券/银行/保险 涨幅（2026-11-21 owner：「成交额旁边显示，最好 10 秒刷新」）——
    后端 `load_sector_pcts`（腾讯指数快照三腿，8s 内存缓存）⇒ 10 秒轮询每拍都是新值。 */
-let mwSectorTimer = null, mwSectorInflight = false;
+let mwSectorTimer = null, mwSectorInflight = false, mwSectorBusyAt = 0;
 let mwSectorKick = null;   // P1-9：错峰 5s 的首拍 timeout（关窗时要一并清掉）
 
 async function mwSectorTick() {
-  if (mwSectorInflight) return;
+  // 同 mwTick 的防卡死：apiCall 卡住超 15s 强制放行，避免永远显示 "—"
+  if (mwSectorInflight) {
+    if (Date.now() - mwSectorBusyAt < MW_BUSY_TIMEOUT_MS) return;
+    mwSectorInflight = false;
+  }
   const el = document.getElementById("mwSectorCard");
   if (!el) return;
   mwSectorInflight = true;
+  mwSectorBusyAt = Date.now();
   try {
     const d = await apiCall("load_mw_head_stats");
     if (!d || !d.available || (!(d.items || []).length && d.up == null && d.down == null)) {
@@ -18507,8 +18517,13 @@ async function mwTurnTick() {
   if (!el) return;
   if (!mwTurnOn) { el.style.display = "none"; return; }
   el.style.display = "";
-  if (mwTurnInflight) return;
+  // 防卡死：上一次调用超 15s 未回（GUI 主线程冻结时常见）⇒ 强制放行本拍
+  if (mwTurnInflight) {
+    if (Date.now() - mwTurnBusyAt < MW_BUSY_TIMEOUT_MS) return;
+    mwTurnInflight = false;
+  }
   mwTurnInflight = true;
+  mwTurnBusyAt = Date.now();
   try {
     const d = await apiCall("load_turnover_live");
     const amt = document.getElementById("mwTurnAmt");
@@ -19629,7 +19644,12 @@ function _mwSigOf(it, i) {
    颜色：≥38% 红（历史上更可能站上）、30~38% 黄、<30% 灰。
    ⚠️ 只表示「能否站上均线」，不是买入信号：实验里各档的 30 分钟收益几乎无差。 */
 async function mwTick() {
-  if (mwBusy) return;                       // 单飞：上一轮没回来就别叠
+  // 单飞：上一轮没回来就别叠。但**超时不再死等**——GUI 主线程卡死时 apiCall 永不
+  // resolve（2026-12-14 实测），旧逻辑会让 mwBusy 永久 true、多窗口从此不再更新。
+  if (mwBusy) {
+    if (Date.now() - mwBusyAt < MW_BUSY_TIMEOUT_MS) return;
+    mwBusy = false;                          // 卡死超时：强制放行本拍
+  }
   // 窗口最小化/切后台时跳过：6 只票每轮 ~6s 的计算量，没必要喂给看不见的窗口
   if (document.visibilityState === "hidden") return;
   // 2026-11-05：浮层已关掉就别空跑（独立原生窗口模式没有这个浮层，跳过该判断）
@@ -19640,6 +19660,7 @@ async function mwTick() {
   if (!codes.length) return;
   try { await _ensureEcharts(); } catch (e) { return; }   // P2-5：图库未就绪本轮跳过，下一拍再来
   mwBusy = true;
+  mwBusyAt = Date.now();
   try {
     await _mwRefreshBoxes();          // 画框：10s 节流，拿不到就沿用上一次
     const _known = {};
