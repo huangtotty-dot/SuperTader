@@ -87,7 +87,12 @@ def features_from_daily(df: pd.DataFrame, date_str: str) -> dict:
     c = sub["close"].astype(float)
     h = sub["high"].astype(float)
     price = float(c.iloc[-1])
-    ma5 = float(c.rolling(5).mean().iloc[-1])
+    _ma5_s = c.rolling(5).mean()
+    ma5 = float(_ma5_s.iloc[-1])
+    # 2026-12-15：刚站上5日线（reclaim5，口径同 core.ma_reclaim.ma5_state：
+    # 昨收 < 昨MA5 且 现价 > 今MA5）。纯新增字段，不参与任何判定/打分。
+    _ma5_prev = float(_ma5_s.iloc[-2]) if len(c) >= 2 else None
+    _prev_close = float(c.iloc[-2]) if len(c) >= 2 else None
     ma20 = float(c.rolling(20).mean().iloc[-1])
     ma60 = float(c.rolling(60).mean().iloc[-1])
     rec_high = float(h.tail(20).max())
@@ -162,6 +167,12 @@ def features_from_daily(df: pd.DataFrame, date_str: str) -> dict:
         "rsi": round(_rsi, 1),
         "ma5": round(ma5, 3),
         "above_ma5": bool(price > ma5),
+        # 2026-12-15：刚站上5日线（昨收<昨MA5 且 现价>今MA5，与 core.ma_reclaim.ma5_state
+        # 同口径）。仅用于「建仓信号扫描·站上5日线」飞书通知，不进打分/判定。
+        "reclaim5": bool(_prev_close is not None and _ma5_prev is not None
+                         and _prev_close < _ma5_prev and price > ma5),
+        "ma5_prev": round(_ma5_prev, 3) if _ma5_prev is not None else None,
+        "prev_close": round(_prev_close, 3) if _prev_close is not None else None,
         # 破5日线实时重算分子（近4根收盘之和，不含当日实时价）：前端 10s 用实时价重算
         # MA5=(sum4+现价)/5，让各表「破5日线」标签/行底色盘中及时切换（2026-12-11 owner）。
         "ma5_prev4_sum": round(float(c.iloc[-5:-1].sum()), 4) if len(c) >= 5 else None,

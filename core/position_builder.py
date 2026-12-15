@@ -1115,7 +1115,9 @@ def scan_stock(code: str, stock_info: dict, date_str: str = None,
                 # 2026-10-11：above_ma5 是**得分**输入（GUI 观察列要读）；
                 # 2026-11-04：日线阶段列改三态（stage_daily_code，仅显示），
                 # 得分里用的旧四阶段是另一个字段 stage4_code —— 两个都投影，别混。
-                "above_ma5", "above_ma20", "stage_daily_code", "stage4_code")}
+                "above_ma5", "above_ma20", "stage_daily_code", "stage4_code",
+                # 2026-12-15：ma5/ma5_prev/reclaim5 —— 「建仓信号扫描 · 刚站上5日线」飞书通知用
+                "ma5", "ma5_prev", "reclaim5")}
 
             # W35(2026-08-25) 日内右侧确认闸门 + 例外出口（两年验证：回撤保护稳健，fwd5 样本外打平）。
             #   仅 intraday 扫描且 go=true 时生效：确认通过→保持 signal(即时可建)；
@@ -1848,6 +1850,230 @@ def push_ma_reclaim_feishu(events: list, date_str: str = "", dry_run: bool = Fal
     )
 
 
+def push_ma_reclaim_feishu(events: list, date_str: str = "", dry_run: bool = False) -> bool:
+    """推送**站上5/10日线**提醒到飞书。返回是否成功。"""
+    if not events:
+        return False
+    if not _FEISHU_AVAILABLE:
+        return False
+    if dry_run:
+        print(f"  [DRY-RUN] 跳过飞书推送: {len(events)} 只站上均线股票")
+        return False
+    card = build_ma_reclaim_card(events, date_str)
+    if card is None:
+        return False
+    return send_feishu_payload(
+        card,
+        success_log=f"站上5/10日线提醒飞书推送成功: {len(events)} 只",
+        error_prefix="站上5/10日线提醒飞书推送",
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 建仓信号扫描 · 刚站上5日线 飞书通知（2026-12-15 owner）
+#
+# 需求：「建仓信号扫描中如有股票站上5日线 推送飞书进行通知」；口径（owner 选定）=
+# **刚站上5日线（事件）**：昨收 < 昨MA5 且 现价 > 今MA5（与 core.ma_reclaim.ma5_state
+# 同口径），含「盘内曾在 MA5 下方、扫描时回到 MA5 上方」的 V 反转（按扫描轮次记录，
+# 同 core/hunter_ma5_alert.py 的 below 记录法）。
+#   · 只在 建仓信号扫描（run_position_scan）里判：扫的哪池就通知哪池（watchlist_buy
+#     monitoring/signal）；
+#   · 每只每日只推一次（独立去重文件，与旧 ma_reclaim 的 5/10 日报警互不干扰——
+#     旧开关 notify_on_ma_reclaim 仍保持 false，本次不复开旧报警）；
+#   · 独立开关 feishu.notify_on_scan_ma5_reclaim（缺省 = true，即 owner 刚要求开启）；
+#   · 历史日回放（date_str != 今天）不判、不推；no_feishu=True（如 GUI 手动重跑）不推。
+# ══════════════════════════════════════════════════════════════════════
+SCAN_MA5_STATE_FILE = STATE_DIR / "scan_ma5_reclaim_pushed.json"
+SCAN_MA5_BELOW_FILE = STATE_DIR / "scan_ma5_below.json"
+
+
+def _scan_ma5_feishu_enabled() -> bool:
+    """飞书总开关 + 本通知独立开关 notify_on_scan_ma5_reclaim（缺省 True）。"""
+    try:
+        from config import load_runtime_config
+        cfg = (load_runtime_config() or {}).get("feishu", {}) or {}
+        if not bool(cfg.get("enabled", True)):
+            return False
+        return bool(cfg.get("notify_on_scan_ma5_reclaim", True))
+    except Exception:
+        return True
+
+
+def _load_scan_ma5_pushed() -> dict:
+    try:
+        if SCAN_MA5_STATE_FILE.exists():
+            d = json.loads(SCAN_MA5_STATE_FILE.read_text(encoding="utf-8")) or {}
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _mark_scan_ma5_pushed(codes, date_str: str) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        dedup = _load_scan_ma5_pushed()
+        day = dedup.setdefault(date_str, [])
+        for c in codes or []:
+            if str(c) not in day:
+                day.append(str(c))
+        dedup = {d: dedup[d] for d in sorted(dedup)[-15:]}
+        SCAN_MA5_STATE_FILE.write_text(json.dumps(dedup, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _load_scan_ma5_below() -> dict:
+    try:
+        if SCAN_MA5_BELOW_FILE.exists():
+            d = json.loads(SCAN_MA5_BELOW_FILE.read_text(encoding="utf-8")) or {}
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_scan_ma5_below(data: dict, date_str: str, codes: set) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        data = {k: v for k, v in (data or {}).items() if k >= date_str} or {}
+        data[date_str] = sorted({str(c) for c in codes})
+        data = {d: data[d] for d in sorted(data)[-5:]}
+        SCAN_MA5_BELOW_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def build_scan_ma5_card(events: list, date_str: str = "") -> dict:
+    """建仓信号扫描 · 刚站上5日线 飞书卡片。无事件 → None。"""
+    if not events:
+        return None
+    from core.stock_meta import stock_label as _stock_label
+    lines = [
+        "**建仓信号扫描 · 刚站上5日线**",
+        f"📅 {date_str or datetime.now().strftime('%Y-%m-%d')}（昨收在5日线下方 → 现价站上5日线）",
+        "",
+    ]
+    for e in events:
+        kind = "盘内回站" if e.get("kind") == "vrev" else "隔夜回站"
+        dev = e.get("dev5_pct")
+        dev_s = f"({dev:+.2f}%)" if isinstance(dev, (int, float)) else ""
+        score = e.get("score")
+        extra = f" ｜ 综合得分 {score}" if score is not None else ""
+        lines.append(
+            f"🔺 **{_stock_label(e['code'], e.get('name') or '')}** {kind}\n"
+            f"　现价 {e.get('price')} ｜ MA5 {e.get('ma5')}{dev_s}{extra}"
+        )
+    lines += [
+        "",
+        "📌 建仓信号扫描池内刚站上5日线（破线回站），短线转强参考。",
+        "⚠️ 仅供参考，请人工确认后操作。",
+    ]
+    return {
+        "msg_type": "interactive",
+        "card": {
+            "header": {
+                "template": "red",
+                "title": {"tag": "plain_text", "content": "🔺 建仓信号扫描 · 刚站上5日线提醒"},
+            },
+            "elements": [{"tag": "markdown", "content": "\n".join(lines)}],
+        },
+    }
+
+
+def push_scan_ma5_reclaim_feishu(events: list, date_str: str = "", dry_run: bool = False) -> bool:
+    if not events:
+        return False
+    if not _FEISHU_AVAILABLE:
+        return False
+    if dry_run:
+        print(f"  [DRY-RUN] 跳过建仓扫描站上5日线飞书推送: {len(events)} 只")
+        return False
+    card = build_scan_ma5_card(events, date_str)
+    if card is None:
+        return False
+    return send_feishu_payload(
+        card,
+        success_log=f"建仓信号扫描·站上5日线飞书推送成功: {len(events)} 只",
+        error_prefix="建仓信号扫描·站上5日线飞书推送",
+    )
+
+
+def collect_scan_ma5_events(results: list, date_str: str) -> list:
+    """从一轮建仓信号扫描结果里挑出「刚站上5日线」事件（含盘内 V 反转）。
+
+    · 隔夜回站：timing_features.reclaim5 == True（昨收<昨MA5 且 现价>今MA5）
+    · 盘内 V 反转：今日某轮扫描见过 above_ma5 == False（记入 scan_ma5_below），
+      本轮 above_ma5 == True → 视为刚站上。记录与判定都写在同一个日期键下。
+    """
+    below_store = _load_scan_ma5_below()
+    below_prev = set(below_store.get(date_str) or [])
+    below_now = set(below_prev)
+    events = []
+    for r in results or []:
+        if not isinstance(r, dict) or r.get("scan_error"):
+            continue
+        tf = r.get("timing_features") or {}
+        if not tf:
+            continue
+        above = tf.get("above_ma5")
+        if above is False:
+            below_now.add(str(r.get("code")))
+            continue
+        if above is not True:
+            continue
+        kind = None
+        if tf.get("reclaim5") is True:
+            kind = "overnight"
+        elif str(r.get("code")) in below_prev:
+            kind = "vrev"
+        if kind is None:
+            continue
+        price = tf.get("price")
+        ma5 = tf.get("ma5")
+        try:
+            dev = round((float(price) - float(ma5)) / float(ma5) * 100.0, 2) if ma5 else None
+        except Exception:
+            dev = None
+        events.append({
+            "code": str(r.get("code")), "name": r.get("name") or "",
+            "kind": kind, "price": price, "ma5": ma5, "dev5_pct": dev,
+            "score": r.get("composite_score"), "verdict": r.get("verdict"),
+        })
+    _save_scan_ma5_below(below_store, date_str, below_now)
+    return events
+
+
+def maybe_push_scan_ma5_reclaim(results: list, date_str: str,
+                                no_feishu: bool = False, silent: bool = True) -> list:
+    """建仓信号扫描结束后：如有刚站上5日线的股票 → 飞书通知（每只每日一次）。返回实际推送的事件。"""
+    try:
+        if no_feishu:
+            return []
+        if not _FEISHU_AVAILABLE or not _scan_ma5_feishu_enabled():
+            return []
+        events = collect_scan_ma5_events(results, date_str)
+        if not events:
+            return []
+        sent = set(_load_scan_ma5_pushed().get(date_str) or [])
+        to_push = [e for e in events if e["code"] not in sent]
+        if not to_push:
+            if not silent:
+                print(f"站上5日线通知：{len(events)} 只触发但当日均已推送过，跳过")
+            return []
+        ok = push_scan_ma5_reclaim_feishu(to_push, date_str=date_str)
+        if ok:
+            _mark_scan_ma5_pushed([e["code"] for e in to_push], date_str)
+            try:
+                log.info("🔺 建仓信号扫描·刚站上5日线: " +
+                         "、".join(f"{e['code']} {e.get('name', '')}" for e in to_push))
+            except Exception:
+                pass
+        return to_push if ok else []
+    except Exception:
+        return []
+
+
 def _py_type(v):
     """将 numpy 类型转换为 Python 原生类型，确保 JSON 可序列化。"""
     if isinstance(v, (np.bool_,)):
@@ -2121,6 +2347,15 @@ def run_position_scan(date_str: str = None, capital: float = None,
                         print(f"  => 飞书推送已发送")
                     elif not no_feishu and not _FEISHU_AVAILABLE:
                         print(f"  => 飞书 Webhook 未配置，跳过推送")
+
+    # 2026-12-15 owner：建仓信号扫描中如有股票「刚站上5日线」→ 推送飞书（事件式，每只每日一次）
+    if not _is_hist_run:
+        try:
+            maybe_push_scan_ma5_reclaim(
+                results, date_str or datetime.now().strftime("%Y-%m-%d"),
+                no_feishu=no_feishu, silent=silent)
+        except Exception:
+            pass
 
     # 写入结构化日志（供 daily_review.py 消费）
     scan_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
