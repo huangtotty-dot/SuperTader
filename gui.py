@@ -14932,10 +14932,22 @@ class Api:
             # 「只有天数、标签还没算」误判成取齐（与 struct 同理）。
             if include_streak:
                 try:
-                    out["ma5_streak"] = {str(c): self._ma5_streak(c, date) for c in codes}
-                    out["ma5_streak_prev"] = {str(c): self._ma5_streak_prev(c, date) for c in codes}
-                    out["ma5_streak_prev_break"] = {str(c): self._ma5_streak_prev_break(c, date) for c in codes}
-                    out["ma5_streak_break"] = {str(c): self._ma5_streak_break(c, date) for c in codes}
+                    # 2026-12-15：每只只调一次 `_ma5_streak_info`（返回 4 元组）再拆四张表。
+                    # 原实现 4 个方法各调一次 ⇒ 同一只票每拍 4 次 `os.stat` + 4 次 key 计算
+                    # （实测 50 只 0.5s 的 80% 都在这里）。语义完全一致。
+                    _s_map, _p_map, _b_map, _pb_map = {}, {}, {}, {}
+                    _info = self._ma5_streak_info
+                    for c in codes:
+                        _sc = str(c)
+                        _iv = _info(c, date)
+                        if _iv is None:
+                            _s_map[_sc] = _p_map[_sc] = _b_map[_sc] = _pb_map[_sc] = None
+                        else:
+                            _s_map[_sc], _p_map[_sc], _b_map[_sc], _pb_map[_sc] = _iv
+                    out["ma5_streak"] = _s_map
+                    out["ma5_streak_prev"] = _p_map
+                    out["ma5_streak_prev_break"] = _pb_map
+                    out["ma5_streak_break"] = _b_map
                 except Exception:
                     _swallow("gui._with_struct")  # 原裸 pass：计数化（P1-6），行为等价
             out["struct"] = {str(c): (_struct.get(str(c)) or {"pending": True}) for c in codes}
@@ -19934,6 +19946,54 @@ class Api:
     # 2026-11-11 owner：「把 30min判定 列换成站上5日线的天数（从第一次站上算起，用醒目 logo）」。
     # 全表共用：持仓股 / 建仓信号扫描 / 市场风向标 三张表都挂这个字段。
     _MA5_STREAK_CACHE: dict = {}
+    # 2026-12-15：`_ma5_streak_info` 的「截至昨日的状态」缓存（键**不含**实时价）。
+    # 盘中实时价每几秒变，旧缓存键 (filekey, date, live_px) 几乎永不命中 ⇒ 每次
+    # `_with_struct` 都在 js_api 线程重扫全池 800 根日线（实测 300 只 4.2s、界面卡顿）。
+    _MA5_STREAK_BASE: dict = {}
+    _MA5_STREAK_BASE_MAX = 12000
+
+    @staticmethod
+    def _ma5_runs_state(cl):
+        """收盘序列 → (streak, prev, cur_break, prev_break) 原始状态（无展示规则）。<5 根 → None。
+
+        与旧实现逐字等价（滚动和替代切片求和，避免每根创建 slice 对象）。
+        """
+        n = len(cl)
+        if n < 5:
+            return None
+        runs = []
+        s = float(cl[0]) + float(cl[1]) + float(cl[2]) + float(cl[3]) + float(cl[4])
+        for k in range(4, n):
+            if k > 4:
+                s += float(cl[k]) - float(cl[k - 5])
+            ab = bool(float(cl[k]) > s / 5.0)
+            if runs and runs[-1][0] == ab:
+                runs[-1][1] += 1
+            else:
+                runs.append([ab, 1])
+        if not runs:
+            return None
+        streak = runs[-1][1] if runs[-1][0] else 0
+        cur_break = 0 if runs[-1][0] else runs[-1][1]
+        if runs[-1][0]:
+            prev_break = runs[-2][1] if len(runs) >= 2 and not runs[-2][0] else 0
+            prev = runs[-3][1] if len(runs) >= 3 and runs[-3][0] else 0
+        else:
+            prev = runs[-2][1] if len(runs) >= 2 and runs[-2][0] else 0
+            prev_break = runs[-3][1] if len(runs) >= 3 and not runs[-3][0] else 0
+        return (streak, prev, cur_break, prev_break)
+
+    @staticmethod
+    def _ma5_append_state(state, ab):
+        """单步状态转移：在旧状态上追加今日涨/跌破 MA5 的一天（O(1)，语义=旧实现 runs 追加）。"""
+        streak, prev, cur_break, prev_break = state
+        if ab:
+            if streak > 0:
+                return (streak + 1, prev, 0, prev_break)
+            return (1, prev, 0, cur_break)
+        if streak > 0:
+            return (0, streak, 1, prev_break)
+        return (0, prev, cur_break + 1, prev_break)
 
     @staticmethod
     def _norm_ymd(date=None) -> str:
@@ -20028,11 +20088,6 @@ class Api:
             key, dates, closes, forming = cls._ma5_series(base)
             if key is None or not dates:
                 return None
-            # 键里带共享层的 (路径, mtime_ns, size)：文件一改写就自动失效，不必自己再 stat
-            ck = (key, d, live_px)
-            hit = cls._MA5_STREAK_CACHE.get(ck)
-            if hit is not None:
-                return hit
             end = len(dates)
             if d < dates[-1]:                     # 历史日：截到 ≤ d 的最后一根
                 while end > 0 and dates[end - 1] > d:
@@ -20044,45 +20099,65 @@ class Api:
             # 宁可少一根（用前一日 + 今日实时价），也别用 603955 那种 37.18（真值 33.35）算 MA5。
             if end > 1 and dates[end - 1] < today and dates[end - 1] in forming:
                 end -= 1
-            cl = closes[:end]                     # array 切片（C 层拷贝，不产生 py 对象）
+            # ── 2026-12-15 性能修复：实时价不再进缓存键 ────────────────────────
+            # 旧实现 ck=(key, d, live_px)：盘中 live_px 每几秒变 ⇒ 缓存几乎永不命中
+            # ⇒ 每次 `_with_struct`（js_api 线程同步）都把全池日线重扫一遍（300 只 4.2s；
+            # load_stock_tags_batch 2~8s 卡顿的根因）。改为：
+            #   ① 截至「基准长度」的原始状态按 (key, d, base_len) 缓存（**不含实时价**）；
+            #   ② 今日实时价只做一次 O(1) 的单步状态转移（与旧 runs 追加逐字等价）。
+            base_len = end
+            today_px = None
             if live_px is not None and dates[-1] <= today:   # 缓存里有"未来根"就不掺实时价
                 if dates[end - 1] == today:
-                    if today in forming:          # 当日 forming 快照 ⇒ 用实时价顶替
-                        cl[-1] = live_px
+                    if today in forming:          # 当日 forming 快照 ⇒ 用实时价顶替（去掉该行）
+                        today_px = live_px
+                        base_len = end - 1
                 else:                             # 今天还没落盘 ⇒ 追加当日临时根
-                    cl.append(live_px)
-            n = len(cl)
-            if n < 5:
-                return None
-            # 连续段（above=True/False）：一次切段，当前轮 / 上一轮 / 当前破线 / 上一轮破线
-            runs = []
-            for k in range(4, n):
-                ma5 = sum(cl[k - 4:k + 1]) / 5.0
-                ab = bool(cl[k] > ma5)
-                if runs and runs[-1][0] == ab:
-                    runs[-1][1] += 1
-                else:
-                    runs.append([ab, 1])
-            if not runs:
-                return None
-            streak = runs[-1][1] if runs[-1][0] else 0
-            cur_break = 0 if runs[-1][0] else runs[-1][1]
-            if runs[-1][0]:
-                # 当前站上：上一轮破线 = 最近一段下方；上一轮站上 = 再往前一段上方
-                prev_break = runs[-2][1] if len(runs) >= 2 and not runs[-2][0] else 0
-                prev = runs[-3][1] if len(runs) >= 3 and runs[-3][0] else 0
+                    today_px = live_px
+            if base_len < 4 and today_px is not None:
+                # 极端新股（基准不足 4 根）：直接全量算（旧行为），不值得为它维护增量状态
+                cl = list(closes[:base_len]) + [today_px]
+                st = cls._ma5_runs_state(cl)
+                if st is None:
+                    return None
+                streak, prev, cur_break, prev_break = st
+                if streak == 0 and cur_break == 1:
+                    prev = None
+                return (streak, prev, cur_break, prev_break)
+            bck = (key, d, base_len)
+            state = cls._MA5_STREAK_BASE.get(bck)
+            if state is None:
+                state = cls._ma5_runs_state(closes[:base_len])
+                if state is None:
+                    return None
+                if len(cls._MA5_STREAK_BASE) > cls._MA5_STREAK_BASE_MAX:
+                    cls._MA5_STREAK_BASE.clear()
+                cls._MA5_STREAK_BASE[bck] = state
+            if today_px is not None:
+                ck = (bck, today_px)
+                hit = cls._MA5_STREAK_CACHE.get(ck)
+                if hit is not None:
+                    return hit
+                s4 = 0.0
+                for _j in range(base_len - 4, base_len):
+                    s4 += float(closes[_j])
+                ab = bool(float(today_px) > (s4 + float(today_px)) / 5.0)
+                state = cls._ma5_append_state(state, ab)
             else:
-                # 当前破线：上一轮站上 = 刚结束的一段上方；上一轮破线 = 再往前一段下方
-                prev = runs[-2][1] if len(runs) >= 2 and runs[-2][0] else 0
-                prev_break = runs[-3][1] if len(runs) >= 3 and not runs[-3][0] else 0
+                ck = (bck, None)
+                hit = cls._MA5_STREAK_CACHE.get(ck)
+                if hit is not None:
+                    return hit
+            streak, prev, cur_break, prev_break = state
             # 2026-12-04 owner：今天**第一天跌破** 5 日线时，上一轮站上天数口径不稳定
             # （刚结束的这轮是否算"上一轮"有歧义）⇒ 不展示，避免误读。
             if streak == 0 and cur_break == 1:
                 prev = None
+            res = (streak, prev, cur_break, prev_break)
             if len(cls._MA5_STREAK_CACHE) > 8000:
                 cls._MA5_STREAK_CACHE.clear()
-            cls._MA5_STREAK_CACHE[ck] = (streak, prev, cur_break, prev_break)
-            return (streak, prev, cur_break, prev_break)
+            cls._MA5_STREAK_CACHE[ck] = res
+            return res
         except Exception:
             return None
 
