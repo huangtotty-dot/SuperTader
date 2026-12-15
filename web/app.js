@@ -8078,6 +8078,20 @@ function renderAutoLedger(d) {
     const suspectIdx = daily.map((r, i) => (r.suspect ? i : -1)).filter(i => i >= 0);
     const flowIdx = daily.map((r, i) => (r.suspect_flow ? i : -1)).filter(i => i >= 0);
     const pct = v => v == null ? null : +(v * 100).toFixed(2);
+    /* 2026-12-15 owner：「尽量让纵深显得波动更大些，现在的显示方式看不到明显的变化」。
+       原因：权益、累计已实现（0~−15万）、现金 三线共用一根左轴（−20万~+60万）⇒
+       权益只占上半张图 1/3 高度，50万→34万的大回撤被压得几乎水平。改为：
+         · 轴 0 = **权益专用轴**，紧贴权益 min/max（±5% 留白）⇒ 波动铺满纵深；
+         · 累计已实现 / 现金 移到隐藏副轴（轴 2，自带 scale），形状/图例/tooltip 不变；
+         · 右轴仍是当日 α%（轴 1）。 */
+    const _eqVals = daily.map(r => r.equity).filter(v => v != null && isFinite(v));
+    let _eqAxisMin, _eqAxisMax;
+    if (_eqVals.length) {
+      const _lo = Math.min(..._eqVals), _hi = Math.max(..._eqVals);
+      const _pad = Math.max((_hi - _lo) * 0.06, (_hi || 1) * 0.005);
+      _eqAxisMin = Math.floor((_lo - _pad) / 1000) * 1000;
+      _eqAxisMax = Math.ceil((_hi + _pad) / 1000) * 1000;
+    }
     echRender("echAutoEquity", {
       ...ECH_BASE,
       grid: { ...ECH_BASE.grid, right: 52 },   // 右轴 α% 标签占位
@@ -8098,12 +8112,14 @@ function renderAutoLedger(d) {
       } },
       legend: { data: ["权益", "累计已实现", "现金", "当日α(右轴%)"], textStyle: { color: "#8b949e", fontSize: 11 }, top: 0 },
       xAxis: { ...ECH_BASE.xAxis, type: "category", data: dates },
-      yAxis: [ { ...ECH_BASE.yAxis },
+      yAxis: [ { ...ECH_BASE.yAxis, min: _eqAxisMin, max: _eqAxisMax,
+                 axisLabel: { ...ECH_BASE.yAxis.axisLabel, color: "#8ad4ff" } },
                { ...ECH_BASE.yAxis, splitLine: { show: false },
-                 axisLabel: { color: "#d29922", formatter: "{value}%" } } ],
+                 axisLabel: { color: "#d29922", formatter: "{value}%" } },
+               { ...ECH_BASE.yAxis, show: false, scale: true } ],
       series: [
         { name: "权益", type: "line", smooth: true, symbolSize: 5, data: daily.map(r => r.equity),
-          lineStyle: { color: "#8ad4ff" }, itemStyle: { color: "#8ad4ff" },
+          lineStyle: { color: "#8ad4ff", width: 2 }, itemStyle: { color: "#8ad4ff" },
           areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
             { offset: 0, color: "rgba(138,212,255,.30)" },
             { offset: 1, color: "rgba(138,212,255,.02)" },
@@ -8114,9 +8130,9 @@ function renderAutoLedger(d) {
           markLine: flowIdx.length ? { symbol: "none", label: { formatter: "资金事件", color: "#d29922", fontSize: 10 },
             lineStyle: { color: "#d29922", type: "dotted" },
             data: flowIdx.map(i => ({ xAxis: dates[i] })) } : undefined },
-        { name: "累计已实现", type: "line", smooth: true, symbolSize: 5,
+        { name: "累计已实现", type: "line", smooth: true, symbolSize: 5, yAxisIndex: 2,
           data: daily.map(r => r.realized_cum), lineStyle: { color: "#3fb950" }, itemStyle: { color: "#3fb950" } },
-        { name: "现金", type: "line", smooth: true, symbolSize: 0, showSymbol: false,
+        { name: "现金", type: "line", smooth: true, symbolSize: 0, showSymbol: false, yAxisIndex: 2,
           data: daily.map(r => r.cash), lineStyle: { color: "#8b949e", type: "dashed", width: 1 },
           itemStyle: { color: "#8b949e" } },
         { name: "当日α(右轴%)", type: "bar", yAxisIndex: 1, barMaxWidth: 10,
@@ -17908,7 +17924,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261214a18", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261215a19", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
