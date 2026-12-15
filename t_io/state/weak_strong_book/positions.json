@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-14 14:50:04",
+  "updated_at": "2026-12-15 14:50:01",
   "open": {
     "300300": {
       "entry_date": "2026-12-09",
@@ -9,12 +9,12 @@
       "gap": 0.07701711491442542,
       "board": "AI应用",
       "temp": 48.0,
-      "days_held": 3,
-      "last_check_date": "2026-12-14",
+      "days_held": 4,
+      "last_check_date": "2026-12-15",
       "days_held_calendar_fixed": {
-        "from": 2,
-        "to": 3,
-        "date": "2026-12-14"
+        "from": 3,
+        "to": 4,
+        "date": "2026-12-15"
       }
     },
     "605299": {
@@ -25,12 +25,12 @@
       "gap": 0.04287245444801724,
       "board": "大消费",
       "temp": 48.0,
-      "days_held": 3,
-      "last_check_date": "2026-12-14",
+      "days_held": 4,
+      "last_check_date": "2026-12-15",
       "days_held_calendar_fixed": {
-        "from": 2,
-        "to": 3,
-        "date": "2026-12-14"
+        "from": 3,
+        "to": 4,
+        "date": "2026-12-15"
       }
     },
     "603908": {
@@ -41,12 +41,12 @@
       "gap": 0.08153638814016184,
       "board": "大消费",
       "temp": 64.2,
-      "days_held": 1,
-      "last_check_date": "2026-12-14",
+      "days_held": 2,
+      "last_check_date": "2026-12-15",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-14"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-15"
       }
     },
     "002327": {
@@ -57,12 +57,12 @@
       "gap": 0.08000000000000007,
       "board": "大消费",
       "temp": 64.2,
-      "days_held": 1,
-      "last_check_date": "2026-12-14",
+      "days_held": 2,
+      "last_check_date": "2026-12-15",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-14"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-15"
       }
     },
     "300220": {
@@ -73,8 +73,13 @@
       "gap": 0.09571788413098226,
       "board": "机器人",
       "temp": 53.3,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-15",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-15"
+      }
     },
     "300097": {
       "entry_date": "2026-12-14",
@@ -84,8 +89,13 @@
       "gap": 0.07397260273972606,
       "board": "机器人",
       "temp": 53.3,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-15",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-15"
+      }
     },
     "301276": {
       "entry_date": "2026-12-14",
@@ -95,8 +105,13 @@
       "gap": 0.07239176721078766,
       "board": "大消费",
       "temp": 53.3,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-15",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-15"
+      }
     },
     "603839": {
       "entry_date": "2026-12-14",
@@ -106,8 +121,13 @@
       "gap": 0.05827067669172914,
       "board": "大消费",
       "temp": 53.3,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-15",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-15"
+      }
     }
   },
   "closed": {
