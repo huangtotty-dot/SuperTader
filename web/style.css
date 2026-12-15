@@ -159,7 +159,7 @@ body {
      固定在视口下方（顶栏 38px + 横幅实测高 `--top-banner-h`），自身 overflow-y:auto。
      横幅永久固定在顶、内容在下方独立滚动 ⇒ 任何滚动位置都不会被横幅盖住。 */
   position: fixed; top: calc(38px + var(--top-banner-h, 0px)); left: var(--sidebar-w); right: 0; bottom: 0;
-  overflow-y: auto; overflow-x: hidden; padding: 14px 18px;
+  overflow-y: auto; overflow-x: auto; padding: 14px 18px;
   /* 2026-10-28 owner：「整个界面在跳」。根因之一：10s 一轮刷新时内容高度略变，
      纵向滚动条反复出现/消失 ⇒ 宽度差 ~15px，整块内容**左右跳**。
      scrollbar-gutter 让槽位常驻，高度变化不再影响布局。 */
@@ -186,6 +186,11 @@ body {
 .card-title { color: var(--text-dim); font-size: 12px; margin-bottom: 8px; }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th { text-align: left; color: var(--text-dim); font-weight: 600; padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; font-size: 11px; }
+/* 2026-12-15 owner：「逐股明细当鼠标往下拖的情况下 标头不要动，其它凡是涉及表格的同样逻辑」。
+   全局表头吸顶：sticky 相对最近滚动容器（主内容区 .content / 弹窗 .modal-body / 自带 max-height 的
+   列表容器）；不透明底 + 下边投影，避免滚动时行内容从表头下透出来（border-collapse 下边框会跟着滚走）。 */
+table thead th { position: sticky; top: 0; z-index: 5; background: var(--bg-card);
+  box-shadow: 0 1px 0 var(--border); }
 td { padding: 4px 8px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
 tr:hover td { background: rgba(243,93,43,.03); }
 .num { font-family: var(--mono); text-align: right; } th.num { text-align: right; }
@@ -772,7 +777,7 @@ body.mw-winmode #multiWatchWin {
 .il-nm .mkt-star, .il-nm .mkt-gem { font-weight: 700; }
 .beacon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 8px; align-items: start; }
-.beacon-tile { margin: 0; padding: 0; overflow: hidden; border-left: 4px solid var(--border-soft); }
+.beacon-tile { margin: 0; padding: 0; overflow: visible; border-left: 4px solid var(--border-soft); } /* 2026-12-15：visible 否则展开表头 sticky 失效 */
 /* 2026-10-18 owner：前 10 名红色、其余绿色（按后端均分降序的序号分档） */
 .beacon-tile.beacon-top { border-left-color: #f85149; background: rgba(248, 81, 73, .06); }
 .beacon-tile.beacon-rest { border-left-color: #2ea043; background: rgba(46, 160, 67, .07); }
@@ -806,7 +811,7 @@ body.mw-winmode #multiWatchWin {
    前 10 名红色、其余绿色（summary_rows 由后端按平均分降序）。 */
 .hunter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 8px; align-items: start; }
-.hunter-tile { margin: 0; padding: 0; overflow: hidden; border-left: 4px solid var(--border-soft); }
+.hunter-tile { margin: 0; padding: 0; overflow: visible; border-left: 4px solid var(--border-soft); } /* 2026-12-15：visible 否则展开表头 sticky 失效 */
 .hunter-tile.beacon-top { border-left-color: #f85149; background: rgba(248, 81, 73, .05); }
 .hunter-tile.beacon-rest { border-left-color: #2ea043; background: rgba(46, 160, 67, .06); }
 .hunter-tile.open { grid-column: 1 / -1; }
@@ -829,7 +834,9 @@ body.mw-winmode #multiWatchWin {
 .hunter-meta2 .h-heat-val { font-family: var(--mono); font-size: 11px; font-weight: 600; }
 .hunter-leads { font-size: 11px; color: var(--text-dim); line-height: 1.7; }
 .hunter-leads b { color: var(--accent); }
-.hunter-detail { display: none; border-top: 1px solid var(--border-soft); overflow-x: auto; }
+.hunter-detail { display: none; border-top: 1px solid var(--border-soft); }
+/* 2026-12-15：不再做横向滚动容器（会把 sticky 表头钉在它自己身上、随 .content 滚动失效）；
+   宽表由 .content 的 overflow-x:auto 兜底。 */
 /* 2026-12-07：大板块展开后明细可达数百行；屏幕外时整块跳过渲染/布局（滚动不背着它走）。
    `auto` 的 intrinsic-size = 首次渲染后记住真实高度，滚动条不会一直按估计值跳。 */
 .hunter-detail { content-visibility: auto; contain-intrinsic-size: auto 700px; }

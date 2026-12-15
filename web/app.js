@@ -1169,7 +1169,7 @@ function renderMarketBeacon(d) {
         </div>
       </div>
       <div id="beaconSec_${i}" class="beacon-detail" style="display:${_open ? "" : "none"}">
-        <div style="overflow-x:auto"><table class="h-table">${head}<tbody>${
+        <div><table class="h-table">${head}<tbody>${
           _open ? sec.rows.map(s => beaconRowHtml(s, d.cond_labels)).join("") : ""
         }</tbody></table></div>
       </div>
@@ -2445,7 +2445,8 @@ function showMonthTStocks(month) {
     ? `<style>
         #monthTTable { width:100%; color:#e6edf3; }
         #monthTTable th { color:#8b949e; font-weight:600; text-align:left;
-                          border-bottom:1px solid #30363d; padding:6px 8px; }
+                          border-bottom:1px solid #30363d; padding:6px 8px;
+                          position:sticky; top:0; z-index:5; background:#161b22; }
         #monthTTable td { color:#e6edf3; border-bottom:1px solid rgba(48,54,61,.6);
                           padding:6px 8px; }
         #monthTTable td.num, #monthTTable th.num { text-align:right;
@@ -7253,7 +7254,7 @@ function renderLinkage(d) {
       </td>
     </tr>`;
   }).join("");
-  el.innerHTML = `<div class="card" style="overflow-x:auto"><table><thead><tr>
+  el.innerHTML = `<div class="card"><table><thead><tr>
       <th>联动股</th><th class="num" title="过去 120 个交易日日收益的皮尔逊相关（0~1）">相关性</th>
       <th class="num" title="剥离当日全市场等权收益后的残差相关：衡量「这一对的专属联动」，扣掉大盘 beta 的水分。排序分 = 两者各半（2026-12-06）">专属联动</th>
       <th class="num" title="同向涨跌的天数占比">同涨同跌</th>
@@ -7933,7 +7934,7 @@ function renderAutoPnl(d) {
     </tr>`;
   }).join("");
   // 外层加水平滚动兜底：窄窗口下别再把右边的列裁掉
-  body.innerHTML = `<div style="overflow-x:auto"><table><thead><tr>
+  body.innerHTML = `<div><table><thead><tr>
     <th>股票</th><th class="num">已实现</th><th class="num" title="未平仓部分按日线缓存最新收盘估">浮动</th>
     <th class="num">合计</th><th class="num" title="合计 ÷ 买入额">收益率</th>
     <th class="num">买入额</th><th class="num">卖出额</th><th class="num">费用</th>
@@ -15874,7 +15875,7 @@ function renderOB(ob) {
     </tr>`;
   }).join("");
   el.innerHTML = `
-    <div class="card" style="overflow-x:auto">
+    <div class="card">
       <div style="font-size:11px;line-height:1.9;margin-bottom:6px" class="cell-dim">
         <b>站上5日线</b>（只看这一列）：🔥 徽标里的数字 = <b>连续站上 5 日线的天数</b>，
         <b>从这一轮第一次站上那天开始算</b>（收盘 &gt; 当日 MA5）；跌破 5 日线即归零、显示「—」。
@@ -16555,7 +16556,7 @@ function renderBreadthTable(rows, dates, opts) {
       + `<td class="num cell-dim">${d3 >= 0 ? "+" : ""}${d3}</td>`
       + `<td class="num cell-dim">${Number(r.peak5) || 0}</td></tr>`;
   }).join("");
-  return `<div style="overflow-x:auto" title="横向滚动查看更早的交易日"><table class="rv-table rb-table" style="width:max-content;min-width:100%">`
+  return `<div title="横向滚动查看更早的交易日"><table class="rv-table rb-table" style="width:max-content;min-width:100%">`
     + `<thead>${head}</thead><tbody>${body}</tbody></table></div>`;
 }
 
@@ -17924,7 +17925,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261215a19", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261215a20", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
