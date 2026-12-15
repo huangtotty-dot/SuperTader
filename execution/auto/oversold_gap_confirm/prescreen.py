@@ -28,6 +28,7 @@ exp15 的板块排名口径，**全部基于猎手池宇宙标定**。宇宙扩�
 """
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import os
 try:
@@ -52,6 +53,20 @@ _BATCH = 800          # daily_many 分片（P1-11，2026-10-26：200→800。契
                       # ~200k 闸按 days=250 标定；本处 days=40 ⇒ 800×40=32k 行远未到顶。
                       # 全市场 ~5000 只的盘前预筛从 ~25 次批量调用降到 ~7 次）
 _DAYS = 40            # 日线根数（MA20 预热 + 裕度）
+
+# ── 昨收新鲜度校验（2026-12-15，owner 当日拍板）────────────────────────────────────────
+# 背景：12-02 起掘金批量日线里有部分票的最后一根停在 1~5 个交易日之前（12-11 占 23%、
+# 12-14 占 58%）。原实现直接把「最后一根」当昨收 ⇒ 陈旧票的 gap 虚高、在 gap 降序里排在
+# 最前，且 10:00 的「缺口守住 / 站上昨收」自动成立 ⇒ 实质绕过 W1「昨收<MA20」。
+# 规则：每只票最后一根**完整**日线的日期必须等于「上一交易日」，否则剔除——既不计入
+# 板块大涨家数，也不进超跌候选。
+# 「上一交易日」= max(交易日历里今日之前的最后一天, 全池最新一根完整日线的日期)：
+#   · 全池最新一根：只要有一只票新鲜，就以它为准（12-14 型的「部分陈旧」）；
+#   · 交易日历：掘金整池都滞后时以日历为准 ⇒ 全部剔除 ⇒ fail-closed（当日不下单）。
+# 日历取本地指数日线缓存（收盘研究链每日刷新）；读不到则只按「全池最新一根」判定。
+# 日历最后一天之后的日期照常采信——日历自身陈旧时不能反过来把新鲜票误杀。
+_CAL_FP = os.environ.get("OSC_CALENDAR_FP") or os.path.join(
+    _ROOT, "t_io", "cache", "daily_kline", "index_sh000001.json")
 
 
 def default_provider():
@@ -178,9 +193,50 @@ def _codes_with_board(board_map: dict) -> list:
     return [c for c in board_map if board_map.get(c)]
 
 
+def _calendar_trading_days():
+    """交易日历：升序去重的 'YYYY-MM-DD' 列表。文件缺失/读坏 ⇒ []（调用方降级，不抛）。"""
+    try:
+        with open(_CAL_FP, "r", encoding="utf-8") as f:
+            payload = json.load(f) or {}
+        return sorted({str(r.get("date"))[:10] for r in (payload.get("rows") or [])
+                       if isinstance(r, dict) and r.get("date")})
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.prescreen._calendar_trading_days")
+        return []
+
+
+def resolve_expected_prev(date, last_dates, calendar=None):
+    """定出「昨收必须是哪一天」。返回 (expected_prev, calendar_prev, freshest)，均可能为 None。
+
+    `last_dates` 是各票最后一根完整日线的日期。日历覆盖范围内却不是交易日的日期
+    （坏数据）不参与「全池最新一根」的判定。
+    """
+    today = str(date)[:10]
+    cal = sorted(str(d)[:10] for d in (calendar or []) if d)
+    cal_set, cal_last = set(cal), (cal[-1] if cal else None)
+    credible = []
+    for d in last_dates:
+        if not d:
+            continue
+        d = str(d)[:10]
+        if not d < today:
+            continue                                   # 当日 forming bar / 未来日期不参与
+        if cal_set and not (d > cal_last or d in cal_set):
+            continue                                   # 日历说这天不交易 ⇒ 不采信
+        credible.append(d)
+    freshest = max(credible) if credible else None
+    calendar_prev = next((d for d in reversed(cal) if d < today), None)
+    expected = max((x for x in (calendar_prev, freshest) if x), default=None)
+    return expected, calendar_prev, freshest
+
+
 def premarket_candidates(top_n: int, date: str = None, provider=None,
-                         full_market: bool = True) -> dict:
+                         full_market: bool = True, stats: dict = None) -> dict:
     """盘前超跌候选 → {code: {'prev_close','ma20','board','name'}}。
+
+    `stats`（可选）= 调用方传入的 dict，本函数把昨收新鲜度的计数写进去供留痕：
+    expected_prev_date / calendar_prev_date / freshest_bar_date / with_daily /
+    fresh / stale_dropped / no_daily / calendar_source。不传则不留痕，行为不变。
 
     **板块口径（exp15 全池复验定稿，2026-10-10）**：取「前一日大涨(≥9.5%)家数」top-N 板块
     （对齐 exp12 `lu_known` 替身），**不用** `daily_summary.json` 的排名——exp15 里平均分与
@@ -194,6 +250,8 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
 
     实现：全池一次批量拉日线(40 根)，同批算 ①板块涨停家数排名 ②超跌(昨收<MA20) 预筛，
     只留 top-N 板块内超跌票。取不到日线/板块无分类的票自动缺省跳过。
+    2026-12-15 起，①之前先做昨收新鲜度校验（见 `_CAL_FP` 处说明）：最后一根完整日线
+    不等于上一交易日的票一律剔除。
     """
     from collections import Counter
     if provider is None:
@@ -218,9 +276,10 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
         except Exception:
             _swallow("exec.oversold_gap_confirm.prescreen.premarket_candidates")  # 原静默吞点：计数化（P1-6 三批），行为等价
 
-    # ① 前一日大涨家数 → 板块排名（复用各票 past 收盘序列）
-    lu = Counter()
-    pasts = {}
+    _today = str(date)[:10] if date else _dt.datetime.now().strftime("%Y-%m-%d")
+
+    # ⓪ 昨收新鲜度（2026-12-15）：先取出每只票的 past 序列与其最后一根完整日线的日期
+    raw = {}                       # code -> (past, 最后一根完整日线日期)
     for c in codes:
         fr = frames.get(c)
         if fr is None or getattr(fr, "empty", True):
@@ -228,23 +287,47 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
         try:
             dates = fr["date"].astype(str)
             closes = fr["close"].astype(float)
+            # 昨收口径：取 date < 今日（盘中 forming bar 不参与）的最后一根完整日线收盘
+            _done = dates < _today
+            past = closes[_done]
         except Exception:
             _swallow("exec.oversold_gap_confirm.prescreen.premarket_candidates")  # 原静默吞点：计数化（P1-6 三批），行为等价
             continue
-        # 昨收口径：取 date < 今日（盘中 forming bar 不参与）的最后一根完整日线收盘
-        if date:
-            past = closes[dates < date]
-        else:
-            from datetime import datetime
-            past = closes[dates < datetime.now().strftime("%Y-%m-%d")]
         if len(past) < 2:
             continue
-        pasts[c] = past
-        if float(past.iloc[-1]) / float(past.iloc[-2]) - 1 >= _LU_THRESHOLD:
-            lu[board_map[c]] += 1
+        raw[c] = (past, str(dates[_done].iloc[-1]))
+    _cal = _calendar_trading_days()
+    _expected, _cal_prev, _freshest = resolve_expected_prev(
+        _today, [d for _, d in raw.values()], _cal)
+    pasts = {}
+    _stale_n = 0
+    for c, (_past, _last_d) in raw.items():
+        if _last_d != _expected:
+            _stale_n += 1
+            continue
+        pasts[c] = _past
+    if stats is not None and isinstance(stats, dict):
+        stats.update({"expected_prev_date": _expected,
+                      "calendar_prev_date": _cal_prev,
+                      "freshest_bar_date": _freshest,
+                      "with_daily": len(raw),
+                      "fresh": len(raw) - _stale_n,
+                      "stale_dropped": _stale_n,
+                      "no_daily": len(codes) - len(raw),
+                      "calendar_source": "index_sh000001" if _cal else "unavailable"})
     if not pasts:
+        if raw and _cal_prev and _freshest and _freshest < _cal_prev:
+            raise RuntimeError(
+                f"OSC 盘前预筛选取数失败：掘金日线整池陈旧（全池最新一根 {_freshest}，"
+                f"上一交易日 {_cal_prev}）⇒ fail-closed")
         raise RuntimeError(
             f"OSC 盘前预筛选取数失败：请求宇宙 {len(codes)} 只，但未获得任何有效日线/pasts")
+
+    # ① 前一日大涨家数 → 板块排名（复用各票 past 收盘序列；只数昨收新鲜的票）
+    lu = Counter()
+    for c, past in pasts.items():
+        if float(past.iloc[-1]) / float(past.iloc[-2]) - 1 >= _LU_THRESHOLD:
+            lu[board_map[c]] += 1
     # top-N 排名（2026-10-16 tie-break 稳定化，owner 已拍板）：
     # `Counter.most_common` 并列时按**插入序**破 tie，而插入序受 industry_map.csv 行序、
     # 猎手表覆盖序、取数抖动（哪只票缺日线）影响 ⇒ 大涨家数稀疏日（并列家数仅个位数）

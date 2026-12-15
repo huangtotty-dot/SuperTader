@@ -96,6 +96,10 @@ class TestTieBreakDeterminism(unittest.TestCase):
         self._old_wl = prescreen.sym2board_map
         prescreen._INDUSTRY_MAP_FP = self._fp
         prescreen.sym2board_map = lambda: {}                   # 全靠申万行业回退
+        # 2026-12-15：预筛新增「昨收新鲜度」校验（以交易日历为准）。夹具日线止于 2026-09-26，
+        # 注入与夹具同日的日历，让各板块的合成票保持「全部新鲜」的原语义。
+        self._old_cal = prescreen._calendar_trading_days
+        prescreen._calendar_trading_days = lambda: list(_DATES)
         self.addCleanup(self._restore)
         frames = {}
         for cfg in _BOARDS.values():
@@ -107,6 +111,7 @@ class TestTieBreakDeterminism(unittest.TestCase):
     def _restore(self):
         prescreen._INDUSTRY_MAP_FP = self._old_fp
         prescreen.sym2board_map = self._old_wl
+        prescreen._calendar_trading_days = self._old_cal
 
     def _run(self, order):
         with open(self._fp, "w", encoding="utf-8-sig", newline="") as f:

@@ -206,6 +206,11 @@ with open(_IM_FP, "w", encoding="utf-8-sig", newline="") as _f:
     for _c in SECTOR_CODES:
         _w.writerow([_c, "合成%s" % _c, "半导体"])
 OSC.prescreen._INDUSTRY_MAP_FP = _IM_FP
+# 2026-12-15：预筛新增「昨收新鲜度」校验（以交易日历为准）。合成票日线止于 2026-10-09，而驱动的
+# 「今天」取真实当日 ⇒ 注入与 FakeProvider.daily_many 夹具同日的日历，合成票才不会被当成陈旧票剔除。
+OSC.prescreen._calendar_trading_days = lambda: (
+    ["2026-09-%02d" % (d + 1) for d in range(20)]
+    + ["2026-10-%02d" % (d + 1) for d in range(1, 10)])
 # P0-3（2026-10-26）：init 预筛主路径置 no-op——本驱动验的是逐日全周期交易行为，
 # 不让 init 预筛抢跑 09:31 钩子的戏份；prescreen_init 自身由 test_osc_prescreen_init 覆盖。
 OSC.prescreen_init = lambda *a, **k: False

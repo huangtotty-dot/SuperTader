@@ -127,6 +127,7 @@ def _write_prescreen(rt, date, cand, meta, ok=True, last_attempt_ok=None,
                    "ok": bool(ok),
                    "universe": (meta or {}).get("universe", ""),
                    "board_top_n": (meta or {}).get("board_top_n"),
+                   "freshness": (meta or {}).get("freshness"),
                    "candidates_n": len(cand or {}),
                    "candidates": {str(c): {"prev_close": v.get("prev_close"),
                                            "ma20": v.get("ma20"),
@@ -274,8 +275,10 @@ def prepare(rt, context, now, today):
     _ok = True
     _error = None
     _previous = dict(_STATE.get("candidates") or {})
+    _fresh = {}
     try:
-        _cand = prescreen.premarket_candidates(_top, str(today), full_market=_full)
+        _cand = prescreen.premarket_candidates(_top, str(today), full_market=_full,
+                                               stats=_fresh)
     except Exception as _e:
         _error = str(_e)
         rt.log(f"[OSC] 盘前预筛失败: {_e}")
@@ -305,6 +308,15 @@ def prepare(rt, context, now, today):
     # `_STATE["candidates"]` ⇒ 进程重启即丢，GUI 也无从回看）。供「每日选股记录」用。
     _STATE["prescreen_meta"] = {"universe": "full_market" if _full else "hunter_pool",
                                 "board_top_n": _top}
+    if _fresh:
+        # 2026-12-15：昨收新鲜度留痕——预筛把「最后一根日线不是上一交易日」的票剔除了多少
+        _STATE["prescreen_meta"]["freshness"] = dict(_fresh)
+        rt.log(f"[OSC]   昨收新鲜度: 昨收应为 {_fresh.get('expected_prev_date')} · "
+               f"新鲜 {_fresh.get('fresh')} / 陈旧剔除 {_fresh.get('stale_dropped')} / "
+               f"无日线 {_fresh.get('no_daily')}"
+               + ("（交易日历不可用，仅按全池最新一根判定）"
+                  if _fresh.get("calendar_source") == "unavailable" else ""))
+        rt.audit({"event": "osc_prescreen_freshness", "date": str(today), **_fresh})
     if _ok:
         _write_prescreen(rt, today, _cand, _STATE["prescreen_meta"], ok=True)
     else:
@@ -344,7 +356,8 @@ def _read_prescreen_cache(rt, today):
                 cand[str(c)] = {"prev_close": pc, "ma20": ma,
                                 "board": v.get("board", ""), "name": v.get("name", "")}
         _STATE["prescreen_meta"] = {"universe": d.get("universe", ""),
-                                    "board_top_n": d.get("board_top_n")}
+                                    "board_top_n": d.get("board_top_n"),
+                                    "freshness": d.get("freshness")}
         return cand
     except Exception:
         _swallow("exec.oversold_gap_confirm.hooks._read_prescreen_cache")  # 原静默吞点：计数化（P1-6 三批），行为等价

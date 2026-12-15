@@ -92,11 +92,16 @@ class _Sandbox(unittest.TestCase):
         self._old_wl = prescreen.sym2board_map
         prescreen._INDUSTRY_MAP_FP = fp
         prescreen.sym2board_map = lambda: dict(self.WL)
+        # 2026-12-15：预筛新增「昨收新鲜度」校验（以交易日历为准）。夹具日线止于 2026-09-26，
+        # 注入与夹具同日的日历，让各用例的合成票保持「全部新鲜」的原语义。
+        self._old_cal = prescreen._calendar_trading_days
+        prescreen._calendar_trading_days = lambda: list(_DATES)
         self.addCleanup(self._restore)
 
     def _restore(self):
         prescreen._INDUSTRY_MAP_FP = self._old_fp
         prescreen.sym2board_map = self._old_wl
+        prescreen._calendar_trading_days = self._old_cal
 
 
 class TestFullMarketMeta(_Sandbox):

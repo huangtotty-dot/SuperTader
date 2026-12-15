@@ -87,7 +87,7 @@ class _ProviderSwitch(object):
         self.calls = 0
         self.mode = "ok"        # ok / empty / boom
 
-    def __call__(self, top_n, date=None, provider=None, full_market=True):
+    def __call__(self, top_n, date=None, provider=None, full_market=True, stats=None):
         self.calls += 1
         if self.mode == "boom":
             raise RuntimeError("数据源炸了（测试注入）")
