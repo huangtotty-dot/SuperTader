@@ -17,11 +17,11 @@ from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 
 SCHEMA = "gap_range_ordering_w50.v1"
-SAMPLE_DATES = ("2026-12-08", "2026-12-10", "2026-12-11", "2026-12-14")
+SAMPLE_DATES = ("2026-12-08", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15")
 # 2026-12-14 为前向增量样本（owner 当日要求补跑）：入样条件同冻结口径 =
 # 盘前 range ∧ gates 通过 ∧ 全候选池完整（prescreen full_market、decision funnel 齐全、
 # forming_bar_removed=True）。规则/阈值/敏感性档位一律未改，仅延长观察窗口。
-OBSERVATION_END = "2026-12-14"
+OBSERVATION_END = "2026-12-15"
 ARMS = ("gap_ascending", "gap_descending")
 TOP_N = 4
 BASELINE_MIN_GAP = 0.0
@@ -285,6 +285,7 @@ def temperature_evidence(catalog: InputCatalog, state: Path, date: str) -> tuple
         "2026-12-11": ["sells_close_2026-12-11.json"],
         # 2026-12-14 前向增量：当日入场 temp 由当日收盘卖侧 book_open 直接给出（同源生产快照）
         "2026-12-14": ["sells_close_2026-12-14.json"],
+        "2026-12-15": ["sells_close_2026-12-15.json"],
     }.get(date, [])
     temps, sources = set(), []
     for name in names:
@@ -556,8 +557,10 @@ def run_study(root: Path, out: Path) -> dict:
             day_results.append(day)
             continue
 
-        # 全池来自同一 PIT day_state；昨收仍使用事前 prescreen，不以当前日线回填。
-        pool = reconstruct_pool(stocks, prev_close, relay_bars)
+        # 全池来自同一 PIT 快照（day_state.cash_relay 或引擎 gate_samples）；
+        # 昨收仍使用事前 prescreen，不以当前日线回填。
+        pit_bars = relay_bars if relay_is_pit else gs_bars
+        pool = reconstruct_pool(stocks, prev_close, pit_bars)
         for threshold in PREREGISTERED_SENSITIVITY:
             base = select_arms(pool)
             changed = select_arms(pool, min_gap=threshold)
