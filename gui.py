@@ -1043,6 +1043,34 @@ def _tx_index_amount():
 # 与中证行业指数（399975/399986/399809）不是一个口径 —— owner 以同花顺 App 为准。
 _SECTOR_PCT_CODES = (("证券", "881157"), ("银行", "881155"), ("保险", "881156"))
 _THS_SECTOR_URL = "https://d.10jqka.com.cn/v6/realhead/48_{code}/last.js"
+# 同花顺全A(沪深京) 883957 的 realhead：涨跌家数兜底源（2026-12-16）。
+# 字段：37=总家数、38=上涨家数、39=下跌家数（平盘/停牌 = 37−38−39）。
+# 实测 14:05 三市场相加 == 全A：沪 2359=737+1551+71、深 2941=932+1925+84、北 282 ⇒
+# 全A 5582=1751+3683+148。口径与东财三腿（上证+深证综指+北证50）一致。
+_THS_ALL_A_PATH = "/v6/realhead/48_883957/last.js"
+
+
+def _ths_market_breadth():
+    """同花顺全A(沪深京) → (上涨, 下跌, 平盘, "ths")；失败返回 (None, None, None, "ths")。
+
+    2026-12-16 实报「多窗口涨跌家数又消失」：东财 push2 断连（RemoteDisconnected）
+    与韭研连接超时**同时挂** ⇒ 只剩这一源可用（与证券/银行/保险同域，该时刻可达，
+    pooled_get 实测 ~0.2s）。走 pooled_get（AGENTS.md 铁律②：出网复用连接）。
+    """
+    try:
+        from core.market_data.http_pool import pooled_get
+        txt = pooled_get("d.10jqka.com.cn", _THS_ALL_A_PATH, 4.0,
+                         {"User-Agent": "Mozilla/5.0",
+                          "Referer": "http://q.10jqka.com.cn/"},
+                         encoding="utf-8", errors="replace")
+        m = re.search(r"\((.*)\)\s*$", txt or "", re.S)
+        items = (json.loads(m.group(1)) if m else {}).get("items") or {}
+        up, dn, tot = int(items.get("38")), int(items.get("39")), int(items.get("37"))
+        flat = (tot - up - dn) if (up >= 0 and dn >= 0 and tot >= up + dn) else None
+        return (up, dn, flat, "ths")
+    except Exception:
+        _swallow("gui._ths_market_breadth")
+        return (None, None, None, "ths")
 
 
 def _ths_sector_pcts():
@@ -1111,7 +1139,12 @@ def _em_market_breadth():
         dn = (_d if dn is None else dn + _d)
         fl = (_f if fl is None else fl + _f)
     if up is None:
-        u2, d2, _f2 = _xgb_market_breadth()   # 东财被限流/断连时的兜底（口径略小：不含北交所/部分 ST）
+        # 2026-12-16：东财断连时先走同花顺全A(沪深京)（口径与东财三腿一致、实测可达），
+        # 再退韭研（口径略小：不含北交所/部分 ST）。
+        _tu, _td, _tf, _tsrc = _ths_market_breadth()
+        if _tu is not None:
+            return (_tu, _td, _tf, _tsrc)
+        u2, d2, _f2 = _xgb_market_breadth()
         return (u2, d2, None, "xgb")
     return (up, dn, fl, "eastmoney")
 
@@ -1772,6 +1805,12 @@ _HUNTER_CONF_CACHE = {}
 _HUNTER_CONF_TTL = 60.0
 _HUNTER_CONF_TTL_CACHE = {}
 _HUNTER_CONF_TTL_LOCK = threading.Lock()
+# 2026-12-16 GUI 卡死（多窗口 + 冷启动）：`_hunter_build_conformance` 一次全池几十秒 pandas 活，
+# 却被 3 条路径（`_pool_rows_compute` 池行、`_beacon_enrich` 风向标、`_load_hunter_impl` 猎手）
+# 同时调用 ⇒ dump 里同时 2~3 个 `_hunter_build_conformance` 线程 + 6 个 `_mw_worker`。
+# 这里给符合度计算一把串行锁 + 循环内每只让 2ms GIL（同 tags 的 `_tags_one_yield`），
+# 保证 pywebview UI 线程的 `Thread.start()` 永远抢得到调度。
+_HUNTER_CONF_RUN_LOCK = threading.Lock()
 # 「排名持续提升」的判定阈值（load_sector_constellation）：至少过半天数名次变好 + 净提升 ≥5 名。
 _SUSTAIN_UPS_MIN = 5
 _SUSTAIN_NET_MIN = 5
@@ -2418,6 +2457,10 @@ _CHART_LIVE_MAX = 200
 _MW_CACHE: dict = {}
 _MW_RUN: dict = {}
 _MW_LOCK = threading.Lock()
+# 2026-12-16 GUI 卡死（冷启动 + 开多窗口）：6~9 格同时踢 `_mw_worker`（各自 pandas + 网络），
+# 14:20:47 dump 里 6 个 `_mw_worker` 同时在 `_fetch_live_quote`。全局限制多窗口计算并发 ≤2，
+# 其余排队（`_MW_RUN` 仍是单飞，不会重复起 worker）；格子会晚 1~2s 刷新，但不饿死 UI 线程。
+_MW_SEM = threading.BoundedSemaphore(2)
 _MW_TTL = 4.6
 # 2026-11-05：**非交易时段**放宽到 60s —— 盘前/盘后分钟线不会变，4.6s 一次全量取数
 # （6 只 × 网络）纯属白烧，还会和 GUI 的其它计算抢 GIL、把 pywebview 返回通道堵死。
@@ -4885,6 +4928,29 @@ def _compute_sector_ma_breadth(days=_SECTOR_MA_MAX_DAYS, end=None):
 # 预热线程一起抢，实测首帧调用可能被拖到 20s 投递上限之外，页面直接报「无法连接后端」白开一次。
 # 这里让预热**等首帧的第一次 js_api 调用到达**再开始（最多等 20s，后端卡死时不至于永挂）。
 _UI_SEEN = threading.Event()
+# 2026-12-16：首帧 `load_day` 返回后打点（`Api.load_day` finally 里 set）。开机预热里的
+# `load_stock_chart(_first)` 是 5s 级重活；只等 `_UI_SEEN`（available_dates 就打点）会让它
+# 与首帧 load_day / 首轮轮询同时起 —— 实测 load_day 往返 6.1s、load_quotes 2.1s、
+# poll_live_bundle 5.3s。等这个事件再开跑重活，把首帧渲染窗口让出来。
+_FIRST_LOAD_DONE = threading.Event()
+# 2026-12-16：`import-prewarm` 线程完成打点。gm-health-probe 与它同时 import `core.market_data`
+# 链时会互相卡 import 锁（实测 probe 从 ~1s 被拖到 16s）；等它完成再跑 GM 探测。
+_IMPORT_PREWARM_DONE = threading.Event()
+
+# ---- 启动耗时探针（2026-12-16）-----------------------------------------------------
+# 设环境变量 `GUI_BOOT_TRACE=1` 时把关键节点带相对时间打到 stdout（main.py 拉起 GUI 时
+# stdout 是 DEVNULL，排查需手工 `python gui.py` 或重定向）。默认关闭、零开销。
+_BOOT_PROBE_T0 = _time_mod.time()
+
+
+def _boot_trace(msg):
+    try:
+        _on = str(os.environ.get("GUI_BOOT_TRACE") or "").strip()
+        if not _on or _on == "0":
+            return
+        print(f"[boot +{_time_mod.time() - _BOOT_PROBE_T0:.2f}s] {msg}", flush=True)
+    except Exception:
+        pass
 
 
 class Api:
@@ -4921,6 +4987,7 @@ class Api:
 
     # ---------- 日期发现 ----------
     def available_dates(self):
+        _boot_trace("available_dates called")
         _UI_SEEN.set()          # 首帧已到 ⇒ 允许开机预热开跑（见 `_boot_warmup`）
         dates = set()
         for p in OUT.glob("daily_review_*.json"):
@@ -4982,6 +5049,15 @@ class Api:
         return out
 
     def load_day(self, date=None):
+        """首帧日期加载（2026-12-16：薄包装 — 完成后置 `_FIRST_LOAD_DONE` 供开机预热错峰）。"""
+        _t0 = _time_mod.time()
+        try:
+            return self._load_day_impl(date)
+        finally:
+            _FIRST_LOAD_DONE.set()
+            _boot_trace(f"load_day handler {_time_mod.time() - _t0:.2f}s date={date}")
+
+    def _load_day_impl(self, date=None):
         if not date:
             dates = self.available_dates()
             if not dates:
@@ -10345,7 +10421,8 @@ class Api:
     def _mw_worker(self, code, period="min5"):
         _k = f"{str(code).split('_')[0]}|{period}"
         try:
-            fr = self._mw_compute(code, period)
+            with _MW_SEM:                       # 2026-12-16：多窗口计算全局并发 ≤2（防启动/刷新风暴）
+                fr = self._mw_compute(code, period)
             if fr:
                 with _MW_LOCK:
                     if len(_MW_CACHE) > 200:
@@ -12464,6 +12541,17 @@ class Api:
         return {"available": False, "running": False, "date": date}
 
     def _hunter_build_conformance(self, codes, date):
+        """各股建仓信号符合度的**串行入口**（2026-12-16）：同一时刻只跑一份全池计算。
+
+        `_pool_rows_compute` / `_beacon_enrich` / `_load_hunter_impl` 三条背景路径会并发调用，
+        以前各起一条 pandas 线程一起烧 GIL（14:20:47 dump 同时 2~3 条 `_hunter_build_conformance`
+        + 6 条 `_mw_worker`）⇒ pywebview UI 线程卡在 `Thread.start()`。这里按全局锁串行。
+        """
+        with _HUNTER_CONF_RUN_LOCK:
+            result = self._hunter_build_conformance_locked(codes, date)
+        return result
+
+    def _hunter_build_conformance_locked(self, codes, date):
         """计算各股建仓信号符合度（时机门控 GO：市场有方向/多头结构/回撤到位/金叉加分）。
 
         读 t_io/cache/daily_kline 日线缓存算特征（零网络；全池约 20s；未缓存跳过显示"—"）。
@@ -12497,6 +12585,7 @@ class Api:
                 _swallow("gui._hunter_build_conformance")  # 原裸 pass：计数化（P1-6），行为等价
             _regime = regime_by_date.get(str(date), "range")
             for i, code in enumerate(codes):
+                _time_mod.sleep(0.002)   # 2026-12-16：每只让 2ms GIL 给 UI 线程（同 tags 的做法）
                 if i % 50 == 0:
                     try:
                         from modules.market_data import MARKET_PROGRESS as _MP
@@ -20825,7 +20914,9 @@ def _acquire_gui_single_instance():
 
 
 if __name__ == "__main__":
+    _boot_trace("__main__ entered")
     import webview
+    _boot_trace("import webview ok")
 
     # 指数「市值前10」名单预热（2026-11-24）：只做"读缓存 + 必要时踢后台重建"，
     # 不阻塞启动。放在这里是为了**不等前端轮询**也把名单建起来（用户不开信号页时
@@ -20839,10 +20930,16 @@ if __name__ == "__main__":
     # 还是空的 ⇒ 先起一个后台线程把「沪深北涨跌家数」热起来，首拍就有数。
     try:
         def _warm_breadth():
+            # 2026-12-16：等首帧 load_day 完成后再打网络（原本在窗口创建前就跑，THS+东财
+            # 在网慢时要 10s+，和首帧/首轮轮询抢桥与 GIL）。
+            _UI_SEEN.wait(20)
+            _FIRST_LOAD_DONE.wait(15)
+            _time_mod.sleep(0.5)
             try:
                 Api()._refresh_mw_head_stats()
             except Exception:
                 pass
+            _boot_trace("breadth-warm done")
         _th0 = threading.Thread(target=_warm_breadth, daemon=True, name="breadth-warm")
         _th0.start()
     except Exception:
@@ -20897,6 +20994,8 @@ if __name__ == "__main__":
                 __import__(_m)
             except Exception:
                 _swallow("gui._prewarm_imports")  # 原裸 pass：计数化（P1-6），行为等价
+        _boot_trace("import-prewarm done")
+        _IMPORT_PREWARM_DONE.set()
     _th.Thread(target=_prewarm_imports, name="import-prewarm", daemon=True).start()
 
     # GM 健康探测（2026-10-10）：放在窗口创建**之前**，让前端加载页面那 1-2s 与探测重叠。
@@ -20905,6 +21004,7 @@ if __name__ == "__main__":
     # core/market_data/facade.py 的半开探针注释）。这里提前探一次：不可达 ⇒ 首帧扇出时
     # `_gm_down_until` 已置好，整波直接走腾讯。
     def _prewarm_gm_probe():
+        _IMPORT_PREWARM_DONE.wait(15)   # 2026-12-16：避让 import-prewarm 的 import 锁竞争
         try:
             from core.market_data.facade import get_provider
             prov = get_provider()
@@ -20917,6 +21017,7 @@ if __name__ == "__main__":
                                    RuntimeError("启动探测：指数日线为空"))
         except Exception:
             _swallow("gui._prewarm_gm_probe")  # 原裸 pass：计数化（P1-6），行为等价
+        _boot_trace("gm-health-probe done")
     _th.Thread(target=_prewarm_gm_probe, name="gm-health-probe", daemon=True).start()
 
     # 2026-10-21：进程内**线程级** CPU 归因（外部采样拿不到别的进程的线程名，见 core/thread_watch.py）。
@@ -20929,7 +21030,10 @@ if __name__ == "__main__":
     try:
         import config as _cfg              # 本文件没有模块级 config（各处都是函数内 import）
         from core import thread_watch as _tw
-        _tw_sec = float(_cfg.PARAMS.get("thread_watch_sec", 5) or 5)
+        # 2026-12-16：采样间隔默认 5→10s。实测 GUI 稳态仅 1.5~2% 单核，其中 thread-watch
+        # 自己占 1.1~2.5%（psutil.Process().threads() 每次枚举 35+ 线程 ~75ms）⇒ 一个观测
+        # 线程吃掉空闲 GUI 的大半 CPU。与 main.py 同口径改为 10s（可被 PARAMS 覆盖）。
+        _tw_sec = float(_cfg.PARAMS.get("thread_watch_sec", 10) or 10)
         if _tw.start(interval=_tw_sec, label="gui"):
             print(f"🧵 线程级 CPU 归因已启动（{_tw_sec:g}s 采样 / 60s 落盘 → "
                   f"t_io/logs/thread_cpu.jsonl）", flush=True)
@@ -20959,6 +21063,9 @@ if __name__ == "__main__":
         # 先等前端首帧打第一个 js_api（`available_dates`）再开跑：宁可预热晚 1~2 秒，
         # 也不要和首帧抢 GIL/import 锁（见 `_UI_SEEN` 注释）。
         _UI_SEEN.wait(20)
+        # 2026-12-16：再等首帧 load_day 返回并送过桥后再开跑重活（见 `_FIRST_LOAD_DONE`）。
+        _FIRST_LOAD_DONE.wait(15)
+        _time_mod.sleep(0.8)
         try:
             _cur = _load_json(HOLDINGS_MANUAL, {})
             _first = next((str(_c).split("_")[0] for _c, _i in (_cur or {}).items()
@@ -20968,6 +21075,7 @@ if __name__ == "__main__":
                 api.load_stock_chart(_first)      # 冷启动一次性：import + provider + 建图全链
         except Exception:
             _swallow("gui._boot_warmup")  # 原裸 pass：计数化（P1-6），行为等价
+        _boot_trace("boot-warmup first chart done")
         # 2026-10-28（GUI 卡死第六轮）：三路预热原来**同时**起 ⇒ 启动后头几分钟 CPU 打满，
         # UI 线程在 `Thread.start()` 上被饿住 ⇒ 表现为"刚打开就卡死"（giu_freeze.log 14:40:58
         # 现场：3 个线程在 `_tags_one_yield` 里跑 pandas，19 个在 evaluate_js 等 semaphore）。
@@ -20984,7 +21092,10 @@ if __name__ == "__main__":
     def _prewarm_chart_build():
         """建图冷启动预热（2026-10-06）：首次 `_build_chart_from_df` 含懒加载 import
         （analysis.indicators.wilder_rsi / pandas-numba 首次计算）≈1.9s，预热后降到 ~0.5s。
-        后台线程，失败静默。"""
+        后台线程，失败静默。2026-12-16：同样等首帧 load_day 完成后再跑（以前窗口一开就抢 GIL）。"""
+        _UI_SEEN.wait(20)
+        _FIRST_LOAD_DONE.wait(15)
+        _time_mod.sleep(0.8)
         try:
             import pandas as pd
             # 2026-10-20：K 线背离标注的冷导入（pandas + analysis.divergence ≈1.5s）
@@ -21023,6 +21134,7 @@ if __name__ == "__main__":
     # 前端开发调试: 设置 WEBVIEW_DEBUG=1 打开 devtools
     debug = sys.argv[1] == "--debug" if len(sys.argv) > 1 else False
 
+    _boot_trace("create_window called")
     window = webview.create_window(
         "trader pannel",
         str(entry),
@@ -21031,4 +21143,10 @@ if __name__ == "__main__":
         height=920,
         min_size=(1100, 700),
     )
+    try:
+        window.events.loaded += lambda: _boot_trace("window loaded event (pywebview DOM ready)")
+    except Exception:
+        pass
+    _boot_trace("webview.start called")
     webview.start(gui="edgechromium", debug=debug)
+    _boot_trace("webview.start returned")

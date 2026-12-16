@@ -17925,7 +17925,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261215a20", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261216a21", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18495,14 +18495,17 @@ async function mwSectorTick() {
       return `<span>${esc(it.name)} <b style="color:${up ? "#f85149" : "#3fb950"}">`
         + `${up ? "+" : ""}${v.toFixed(2)}%</b></span>`;
     });
-    // 涨跌家数（2026-11-21 owner）：沪深北合计，红涨绿跌
-    if (d.up != null || d.down != null) {
-      parts.push(`<span>⬆ <b style="color:#f85149">${d.up == null ? "—" : d.up}</b></span>`);
-      parts.push(`<span>⬇ <b style="color:#3fb950">${d.down == null ? "—" : d.down}</b></span>`);
-      // 东财（沪深北全A）是主口径；被限流时后端退到韭研口径（不含北交所），如实标注
-      if (d.src && d.src !== "eastmoney") {
-        parts.push(`<span class="mw-sep" style="font-size:10px" title="东财接口暂不可用，暂用韭研口径（不含北交所，较东财全A略小）">韭研口径</span>`);
-      }
+    // 涨跌家数（2026-11-21 owner）：沪深北合计，红涨绿跌。
+    // 2026-12-16：数据源全挂时也保留 ⬆— ⬇—（dim 灰），避免看起来像"功能消失"。
+    parts.push(`<span title="沪深京全A 上涨家数"><span style="color:#8b949e">⬆</span> <b style="color:${d.up == null ? "#8b949e" : "#f85149"}">${d.up == null ? "—" : d.up}</b></span>`);
+    parts.push(`<span title="沪深京全A 下跌家数"><span style="color:#8b949e">⬇</span> <b style="color:${d.down == null ? "#8b949e" : "#3fb950"}">${d.down == null ? "—" : d.down}</b></span>`);
+    // 东财（沪深北全A）是主口径；被限流时后端退到同花顺全A → 韭研口径，如实标注
+    if (d.src && d.src !== "eastmoney") {
+      const _srcLabel = d.src === "ths" ? "同花顺全A口径" : (d.src === "xgb" ? "韭研口径" : String(d.src));
+      const _srcTitle = d.src === "ths"
+        ? "东财接口暂不可用，用同花顺全A(沪深京) 的涨跌家数兜底（总/涨/跌家数，口径与东财三腿一致）"
+        : "东财接口暂不可用，暂用韭研口径（不含北交所，较东财全A略小）";
+      parts.push(`<span class="mw-sep" style="font-size:10px" title="${_srcTitle}">${_srcLabel}</span>`);
     }
     el.innerHTML = "🏦 " + parts.join('<span class="mw-sep">｜</span>')
       + `<span class="mw-sep" style="font-size:10px">${esc(d.ts || "")}</span>`;
@@ -18512,7 +18515,15 @@ async function mwSectorTick() {
     mwSectorInflight = false;
   }
 }
-let mwTurnOn = (() => { try { return localStorage.getItem("mw_turn_on") !== "0"; } catch (e) { return true; } })();
+/* 2026-12-16：不再从 localStorage 读收起状态（旧键 mw_turn_on="0" 会跨窗口/跨重开永久生效，
+   表现为「与昨日成交量插值读数又消失」——2026-12-16 实报）。现在每个新窗口默认展开，
+   收起只在本页内存生效；按钮 primary 态同步显示开关状态。 */
+let mwTurnOn = true;
+
+function _mwTurnSyncBtn() {
+  const b = document.getElementById("mwTurnBtn");
+  if (b) b.classList.toggle("primary", mwTurnOn);
+}
 
 function _mwFmtYi(v) {
   if (v === null || v === undefined || isNaN(v)) return "—";
@@ -18525,13 +18536,14 @@ function _mwFmtWan(v) {
 
 function mwToggleTurn() {
   mwTurnOn = !mwTurnOn;
-  try { localStorage.setItem("mw_turn_on", mwTurnOn ? "1" : "0"); } catch (e) { /* 忽略 */ }
+  _mwTurnSyncBtn();
   mwTurnTick();
 }
 
 async function mwTurnTick() {
   const el = document.getElementById("mwTurnCard");
   if (!el) return;
+  _mwTurnSyncBtn();
   if (!mwTurnOn) { el.style.display = "none"; return; }
   el.style.display = "";
   // 防卡死：上一次调用超 15s 未回（GUI 主线程冻结时常见）⇒ 强制放行本拍

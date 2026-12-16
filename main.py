@@ -75,7 +75,9 @@ def run_watch():
     # 用 `proc` 字段区分（`--threads-report` 会按 proc/线程 归并）。
     try:
         from core import thread_watch as _tw
-        _tw_sec = float(PARAMS.get("thread_watch_sec", 5) or 5)
+        # 2026-12-16：5→10s（与 gui.py 同口径）。thread-watch 本身实测占 main 进程 1.3%
+        # 单核（psutil.Process().threads() 枚举 ~75ms/次），降频减半其自身开销。
+        _tw_sec = float(PARAMS.get("thread_watch_sec", 10) or 10)
         if _tw.start(interval=_tw_sec, flush_sec=60.0, label="main"):
             log.info(f"🧵 线程级 CPU 采样已启动（proc=main，{_tw_sec:g}s 采样 / 60s 落盘）")
     except Exception:

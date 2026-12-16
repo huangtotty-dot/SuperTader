@@ -76,18 +76,47 @@ def _norm(code) -> str:
     return normalize_code(code)
 
 
+def _load_store_ex():
+    """读共享档 → (dict, status)。status ∈ {"ok","missing","corrupt","ioerr"}。
+
+    2026-12-16：
+    - 先 `read()` 拿完字节就**关句柄**，再 `json.loads` 解析 —— Windows 上读者句柄会挡住
+      写手的 `os.replace`；原写法 `with open() as f: json.load(f)` 在整个解析（2.2MB，
+      CPU 争用时几百 ms）期间一直占着句柄，多进程高频读时写手几乎永远换不进去。
+    - 区分"读错误(ioerr)"与"文件真的坏了(corrupt)"：ioerr 时调用方**不能**把 {} 当空档
+      写回共享档（实测 14:40 共享档被一次读失败从 5401 条覆盖成 6 条）。
+    """
+    for _i in range(3):
+        try:
+            with open(_BUS_FP, "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            return {}, "missing"
+        except Exception:
+            _time.sleep(0.02)
+            continue
+        try:
+            d = json.loads(data.decode("utf-8"))
+        except Exception:
+            return {}, "corrupt"
+        return (d if isinstance(d, dict) else {}), ("ok" if isinstance(d, dict) else "corrupt")
+    return {}, "ioerr"
+
+
 def _load_store() -> dict:
     """读共享档；缺失/损坏 ⇒ {}（fail-open，损坏档在下一次 merge 写回时被重建）。"""
-    try:
-        with open(_BUS_FP, "r", encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return _load_store_ex()[0]
 
 
 def _save_store(store: dict) -> None:
-    """原子写回（tmp + os.replace，按 pid 分 tmp 名避免并发互踩）；超容量按 ts 最旧淘汰。"""
+    """原子写回（tmp + os.replace，按 pid 分 tmp 名避免并发互踩）；超容量按 ts 最旧淘汰。
+
+    2026-12-16：Windows 下**读者 open() 句柄会挡住 os.replace（PermissionError）**——
+    多进程（GUI/main/watcher）高频读共享档时几乎每次替换都撞上：实测 quote_bus.json
+    mtime 停在 14:28:11 不动，而 GUI/main 的 `.tmp.<pid>` 一直在更新 ⇒ 共享档恒定陈旧 ⇒
+    每个 get_quotes 都 miss ⇒ 每秒 2.2MB json.dump + 腾讯重取 + 抢跨进程锁 ⇒ GIL 雪崩、
+    GUI 卡死。对策：读者缩短持柄（见 `_load_store`）+ 这里对 PermissionError 重试至多 3s。
+    """
     try:
         if len(store) > _MAX_ENTRIES:
             victims = sorted(store, key=lambda c: float((store.get(c) or {}).get("ts") or 0))
@@ -97,7 +126,15 @@ def _save_store(store: dict) -> None:
         tmp = _BUS_FP + ".tmp.%d" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(store, f, ensure_ascii=False)
-        os.replace(tmp, _BUS_FP)
+        deadline = _time.time() + 3.0
+        while True:
+            try:
+                os.replace(tmp, _BUS_FP)
+                break
+            except PermissionError:
+                if _time.time() >= deadline:
+                    raise
+                _time.sleep(0.02)
     except Exception as e:
         log.debug(f"[QuoteBus] 共享档写回失败（本轮丢弃，下轮重试）: {type(e).__name__}: {str(e)[:100]}")
 
@@ -268,7 +305,16 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
         if todo:
             with _bus_lock():
                 # 拿锁后**再读一次**共享档（绕过 memo）：别的进程可能刚刷新过
-                store2 = _load_store()
+                store2, _st2 = _load_store_ex()
+                # 2026-12-16：读错误不能当空档写回！实测 14:40 共享档被某次读失败从 5401 条
+                # 覆盖成 6 条（随后全市场恒 miss）。ioerr ⇒ 多试几次；仍 ioerr 则本次**不写回**
+                # （只返回 fetched 结果），宁可不落盘也不覆盖大档。corrupt/missing 允许重建。
+                for _k in range(5):
+                    if _st2 != "ioerr":
+                        break
+                    _time.sleep(0.03)
+                    store2, _st2 = _load_store_ex()
+                _can_save = (_st2 != "ioerr")
                 still = []
                 for c in todo:
                     ent = store2.get(c) or {}
@@ -291,11 +337,12 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                     # 只对**大档**节流：小档编码很便宜，且单测/跨进程用例依赖"立即落盘"；
                     # 生产全池几千条时编码才是热点（py-spy `_iterencode` 6.6%）。
                     _now_save = _time.time()
-                    if (len(store2) <= 500 or len(store2) > _MAX_ENTRIES
-                            or _now_save - float(_LAST_SAVE.get("ts") or 0.0) >= _SAVE_MIN_INTERVAL):
+                    if _can_save and (len(store2) <= 500 or len(store2) > _MAX_ENTRIES
+                                      or _now_save - float(_LAST_SAVE.get("ts") or 0.0) >= _SAVE_MIN_INTERVAL):
                         _LAST_SAVE["ts"] = _now_save
                         _save_store(store2)
-                    _MEMO["ts"], _MEMO["store"] = _now_save, store2
+                    if _can_save:
+                        _MEMO["ts"], _MEMO["store"] = _now_save, store2
                 # stale 兜底：取数失败/部分失败时，过期数据照样返回
                 for c in todo:
                     if c not in out:

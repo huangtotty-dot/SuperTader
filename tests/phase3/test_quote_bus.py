@@ -206,5 +206,68 @@ class TestStatsShape(_BusCase):
         self.assertNotEqual(qb.bus_stats()["hit"], 999, "必须返回拷贝，不给外部改内部态")
 
 
+class TestSaveStoreReplaceRetry(unittest.TestCase):
+    """2026-12-16：Windows 下读者 open() 句柄会挡住 os.replace(PermissionError) ⇒ 必须重试。"""
+
+    def test_permission_error_retried_until_success(self):
+        td = tempfile.TemporaryDirectory()
+        o_fp, o_state = qb._BUS_FP, qb._STATE_DIR
+        try:
+            qb._STATE_DIR = td.name
+            qb._BUS_FP = os.path.join(td.name, "quote_bus.json")
+            calls = {"n": 0}
+            real_replace = os.replace
+
+            def _flaky(src, dst):
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise PermissionError("reader holds quote_bus.json")
+                return real_replace(src, dst)
+
+            os.replace = _flaky
+            try:
+                qb._save_store({"600001": {"ts": 1.0, "q": _q(1.0)}})
+            finally:
+                os.replace = real_replace
+            self.assertEqual(calls["n"], 3, "前两次 PermissionError 必须重试成功")
+            with open(qb._BUS_FP, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["600001"]["q"]["price"], 1.0)
+            self.assertFalse(os.path.exists(qb._BUS_FP + ".tmp.%d" % os.getpid()),
+                             "替换成功后不应残留 tmp")
+        finally:
+            qb._BUS_FP, qb._STATE_DIR = o_fp, o_state
+            td.cleanup()
+
+
+class TestIoErrDoesNotClobber(_BusCase):
+    """2026-12-16：读错误(ioerr)不能当空档写回——14:40 实测共享档被 5401 条覆盖成 6 条。"""
+
+    def test_ioerr_skips_save(self):
+        self._write_store({"600001": {"ts": time.time(), "q": _q(1.0)}})
+        fk = _CountingFetcher({"600002": _q(2.0)})
+        self._TP.TencentProvider.snapshot_auction_many = fk
+        orig_ex = qb._load_store_ex
+        saved = {"n": 0}
+        orig_save = qb._save_store
+
+        def _bad_ex():
+            return {}, "ioerr"
+
+        def _rec_save(store):
+            saved["n"] += 1
+            return orig_save(store)
+
+        qb._load_store_ex = _bad_ex
+        qb._save_store = _rec_save
+        try:
+            got = qb.get_quotes(["600002"], max_age_sec=8.0)
+        finally:
+            qb._load_store_ex = orig_ex
+            qb._save_store = orig_save
+        self.assertEqual(got["600002"]["price"], 2.0, "取到的新值照常返回")
+        self.assertEqual(saved["n"], 0, "ioerr 时必须放弃写回，不能覆盖共享档")
+        self.assertIn("600001", self._read_store(), "原共享档内容必须还在")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -60,3 +60,33 @@ def test_ttl_reuses_within_60s_then_recomputes(monkeypatch, tmp_path):
     r3 = api._hunter_build_conformance([code], day)
     assert r3[code]["price"] != p1, "清缓存后必须按新数据重算"
     assert abs(float(r3[code]["price"]) - float(rows2[-1]["close"])) < 1e-6
+
+
+def test_conformance_serialized_with_gil_yield(monkeypatch):
+    """2026-12-16 GUI 卡死：3 条背景路径并发调 `_hunter_build_conformance` ⇒ 全局串行 + 每只让 GIL。"""
+    import threading as _th
+    import time as _t
+    api = gui.Api()
+    active = {"n": 0, "max": 0}
+    lock = _th.Lock()
+
+    def _fake_locked(codes, day):
+        with lock:
+            active["n"] += 1
+            active["max"] = max(active["max"], active["n"])
+        _t.sleep(0.05)
+        with lock:
+            active["n"] -= 1
+        return {}
+
+    monkeypatch.setattr(api, "_hunter_build_conformance_locked", _fake_locked)
+    ts = [_th.Thread(target=api._hunter_build_conformance, args=(["600000"], "2026-12-16"))
+          for _ in range(4)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert active["max"] == 1, f"符合度计算应串行，实测并发 {active['max']}"
+    src = open(os.path.join(_ROOT, "gui.py"), encoding="utf-8").read()
+    i = src.find("def _hunter_build_conformance_locked")
+    assert i > 0 and "_time_mod.sleep(0.002)" in src[i:i + 9000], "循环内要有 GIL 让出"

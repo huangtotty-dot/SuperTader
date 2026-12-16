@@ -140,6 +140,37 @@ class TestQuietTtl:
         assert gui._mw_ttl_now() == gui._MW_TTL_AUCTION
 
 
+class TestMwThrottle:
+    """2026-12-16 GUI 卡死：6~9 格同时踢 `_mw_worker`（各自 pandas+网络）⇒ 全局并发压到 ≤2。"""
+
+    def test_mw_worker_concurrency_capped_at_2(self, monkeypatch):
+        import threading as _th
+        import time as _t
+        api = gui.Api()
+        active = {"n": 0, "max": 0}
+        lock = _th.Lock()
+
+        def _fake_compute(code, period="min5"):
+            with lock:
+                active["n"] += 1
+                active["max"] = max(active["max"], active["n"])
+            _t.sleep(0.05)
+            with lock:
+                active["n"] -= 1
+            return None
+
+        monkeypatch.setattr(api, "_mw_compute", _fake_compute)
+        gui._MW_CACHE.clear()
+        gui._MW_RUN.clear()
+        ts = [_th.Thread(target=api._mw_worker, args=(f"60000{i}", "min5")) for i in range(6)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        assert active["max"] <= 2, f"多窗口计算并发应 ≤2，实测 {active['max']}"
+        gui._MW_RUN.clear()
+
+
 class TestWebViewNoThrottle:
     def test_关闭遮挡_后台节流(self):
         py = (_ROOT / "gui.py").read_text(encoding="utf-8")
@@ -798,6 +829,39 @@ class TestSectorPcts:
         assert ".mw-sector {" in css
         # 关窗两条路径都要清掉定时器（独立窗口 / 浮层）
         assert _JS.count("clearInterval(mwSectorTimer)") >= 2
+
+    def test_ths_market_breadth_parses_realhead(self, monkeypatch):
+        """2026-12-16：东财+韭研同时挂时，用同花顺全A(沪深京) 883957 的 37/38/39 兜底。"""
+        import core.market_data.http_pool as _hp
+        payload = ('quotebridge_v6_realhead_48_883957_last({"items":{'
+                   '"37":"5582","38":"1751","39":"3683","10":"1618.9"}})')
+        monkeypatch.setattr(_hp, "pooled_get",
+                            lambda host, path, timeout, headers, encoding="gbk", errors="replace": payload)
+        assert gui._ths_market_breadth() == (1751, 3683, 148, "ths")
+
+    def test_em_fallback_prefers_ths_before_xgb(self, monkeypatch):
+        import requests as _rq
+
+        def _boom(*a, **k):
+            raise _rq.exceptions.ConnectionError("blocked")
+
+        monkeypatch.setattr(_rq, "get", _boom)
+        called = {"xgb": 0}
+        monkeypatch.setattr(gui, "_ths_market_breadth", lambda: (1751, 3683, 148, "ths"))
+
+        def _xgb():
+            called["xgb"] += 1
+            return (0, 0, 0)
+
+        monkeypatch.setattr(gui, "_xgb_market_breadth", _xgb)
+        assert gui._em_market_breadth() == (1751, 3683, 148, "ths")
+        assert called["xgb"] == 0, "同花顺全A 兜底成功时不应再打韭研"
+
+    def test_turn_card_not_persistently_hidden(self):
+        """2026-12-16：不再从 localStorage 读 mw_turn_on（误点收起会跨窗口永久隐藏）。"""
+        assert 'localStorage.getItem("mw_turn_on")' not in _JS
+        assert "let mwTurnOn = true;" in _JS
+        assert "同花顺全A口径" in _JS
 
 class TestMwRsi:
     """2026-11-20 owner：「多窗口看盘中提供 RSI，分别 6/12/24」。"""
