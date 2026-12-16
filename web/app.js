@@ -18163,7 +18163,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261216a25", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261216a26", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18453,8 +18453,8 @@ let mwLayout = "3x3";
 const mwN = () => (mwLayout === "3x2" ? 6 : mwLayout === "2x2" ? 4 : 9);
 const MW_LS_KEY = "multiWatchCodes";
 const MW_LS_PERIOD = "multiWatchPeriod";   // 2026-11-04：5/10/30/60 分钟
-const MW_PERIOD_LABEL = { min5: "5分", min10: "10分", min30: "30分", min60: "60分",
-  min120: "120分", day: "日", week: "周" };
+const MW_PERIOD_LABEL = { min5: "5分", min10: "10分", min15: "15分", min30: "30分",
+  min60: "60分", min120: "120分", day: "日", week: "周" };
 let mwPeriod = "min5";
 let _mwRemotePeriod = null;
 const MW_PERIOD_MS = 4000;      // 刷新间隔：九宫格 9 只 × 每轮 ~130ms 计算，4s 是 CPU 与实时性的折中（2026-10-21 抗卡顿）
@@ -18619,7 +18619,7 @@ function _mwLoadPeriod() {
 function _mwPeriodUI() {
   const el = document.getElementById("mwSubTitle");
   if (el) el.textContent = `${MW_PERIOD_LABEL[mwPeriod] || "5分"} K · 每 4 秒刷新`;
-  ["min5", "min10", "min30", "min60", "min120", "day", "week"].forEach(p => {
+  ["min5", "min10", "min15", "min30", "min60", "min120", "day", "week"].forEach(p => {
     const b = document.getElementById("mwPer" + p);
     if (b) b.classList.toggle("primary", mwPeriod === p);
   });
@@ -19378,11 +19378,11 @@ function _mwBoxMarkAreas(code, dates) {
 }
 
 /* ===== 多窗口·上方最近均线突破闪烁（2026-12-16 owner） ===== */
-/* 当前格「可见的」均线：min5/min10 显示日线 MA 横线（dma）；其余周期显示本周期 MA 曲线（s.mas）。 */
+/* 当前格「可见的」均线：min5/min10/min15 显示日线 MA 横线（dma）；其余周期显示本周期 MA 曲线（s.mas）。 */
 function _mwFlashLines(s, dma) {
   const out = [];
   const _p = (typeof mwPeriod === "string") ? mwPeriod : "min5";
-  if (_p === "min5" || _p === "min10") {
+  if (_p === "min5" || _p === "min10" || _p === "min15") {
     if (dma) {
       for (const k of ["ma5", "ma13", "ma21", "ma34", "ma55", "ma89", "ma144"]) {
         const y = Number(dma[k]);
@@ -19450,7 +19450,9 @@ function _mwFlashTick() {
     const keys = (st && st.keys) || {};
     const dks = [], pks = [];
     Object.keys(keys).forEach(kk => { if (kk.charAt(0) === "p") pks.push(kk); else dks.push(kk); });
-    if (!dks.length && !pks.length) return;
+    const macdOn = !!c.macdPos && c.macdIdx >= 0
+      && Array.isArray(c.macdData) && c.macdData.length > c.macdIdx;
+    if (!dks.length && !pks.length && !macdOn) return;
     any = true;
     try {
       if (dks.length && c.mkData && c.dailyIdx) {
@@ -19483,6 +19485,20 @@ function _mwFlashTick() {
         });
         c.inst.setOption({ series: ser }, { lazyUpdate: true });
       }
+      // 2026-12-16 owner：「当 MACD 量能柱为正的时候需要有持续闪烁」「效果更明显」——
+      // 最新一根 MACD 柱为正（hist > 0）时，该柱随 `_mwFlashPhase` 强对比闪烁
+      // （亮：亮红 + 亮黄描边 + 红光晕；暗：暗红半透明），350ms 交替；翻负即停。
+      if (macdOn) {
+        const nd = c.macdData.map((item, ix) => {
+          if (ix !== c.macdIdx || !item) return item;
+          return Object.assign({}, item, { itemStyle: _mwFlashPhase
+            ? { color: "#ff3b30", borderColor: "#ffe600", borderWidth: 2,
+                shadowColor: "#ff3b30", shadowBlur: 16, opacity: 1 }
+            : { color: "#6b1d1a", borderColor: "rgba(255,230,0,.12)", borderWidth: 1,
+                shadowBlur: 0, opacity: 0.3 } });
+        });
+        c.inst.setOption({ series: [{ id: "mw_macd_hist", data: nd }] }, { lazyUpdate: true });
+      }
     } catch (e) { /* 静默 */ }
   });
   if (!any) {
@@ -19497,10 +19513,10 @@ function _mwFlashEnsureTimer() {
     const c = _mwFlashCells[k];
     if (!c || !c.inst) return;
     const st = _mwFlashState[c.stateKey];
-    if (st && st.keys && Object.keys(st.keys).length) any = true;
+    if ((st && st.keys && Object.keys(st.keys).length) || c.macdPos) any = true;
   });
   if (any) {
-    if (!_mwFlashTimer) _mwFlashTimer = setInterval(_mwFlashTick, 450);
+    if (!_mwFlashTimer) _mwFlashTimer = setInterval(_mwFlashTick, 350);
   } else if (_mwFlashTimer) {
     clearInterval(_mwFlashTimer); _mwFlashTimer = null; _mwFlashPhase = false;
   }
@@ -19591,7 +19607,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     { key: "ma21", color: "#ef39b2", txt: "日MA21", bg: "rgba(239,57,178,.95)", pos: "insideStartBottom", dist: 18 },
     { key: "ma55", color: "#2b8ed6", txt: "日MA55", bg: "rgba(43,142,214,.95)", pos: "insideStartBottom", dist: 36 },
   ];
-  // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10 分格子）
+  // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10/15 分格子）
   const _showDma = !["min30", "min60", "min120", "day", "week"].includes(mwPeriod);
   const _present = !_showDma ? [] : _dmaDefs
     .map(d => ({ ...d, y: dma ? dma[d.key] : null }))
@@ -19766,7 +19782,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         + (Number(ts.slice(17, 19)) || 0) / 60;
       while (bi < dates.length && (_bd[bi] < td || (_bd[bi] === td && _be[bi] < tm))) bi++;
       if (bi >= dates.length) break;
-      const _pMin = ({ min5: 5, min10: 10, min30: 30, min60: 60, min120: 120 })[mwPeriod] || 5;
+      const _pMin = ({ min5: 5, min10: 10, min15: 15, min30: 30, min60: 60, min120: 120 })[mwPeriod] || 5;
       if (_bd[bi] !== td || _be[bi] - _pMin >= tm) continue;   // 落在桶外（早于首根/午休空档）
       const side = t.side === "S" ? "S" : "B";
       const e = _tm[bi] || (_tm[bi] = { B: 0, S: 0 });
@@ -19798,6 +19814,9 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
        · 柱顶一个白边红三角；**最近一次翻红**再加一条竖向虚线 + 「翻红」小标签。
      小格子里 45px 高的 MACD 窗也能一眼看到。 */
   const _hist = Array.isArray(_macd.hist) ? _macd.hist : [];
+  // 2026-12-16：最新一根 MACD 柱为正 ⇒ 持续闪烁（见 `_mwFlashTick`）
+  const _histLast = _hist.length ? Number(_hist[_hist.length - 1]) : NaN;
+  const _macdPos = isFinite(_histLast) && _histLast > 0;
   const _flips = [];
   for (let i = 1; i < _hist.length; i++) {
     const _a = Number(_hist[i - 1]), _b = Number(_hist[i]);
@@ -19959,7 +19978,8 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       // 本周期均线（2026-11-20 owner：多窗口也改斐波那契 5/13/21/34/55）。
       // 2026-11-29 owner：「5 分钟/10 分钟线不需要显示分钟级均线，太乱」⇒ 这两个周期**不画**。
       // 30/60 分、日线、周线保持原样（日/周本来就是"真均线"，5/10 分钟的是噪声）。
-      ...(((mwPeriod === "min5" || mwPeriod === "min10"))
+      // 2026-12-16：15 分钟同样按短周期口径（显示日线 MA 横线，不画分钟级均线）。
+      ...(((mwPeriod === "min5" || mwPeriod === "min10" || mwPeriod === "min15"))
         ? []
         : ((Array.isArray(s.mas) && s.mas.length)
           ? s.mas.map((arr, i) => {
@@ -20025,8 +20045,8 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
           } },
       ] : []),
       // MACD：柱 + DIF/DEA 两条线 + 零轴；翻红首根加白边亮红柱 + 三角 + 竖向虚线（见上）
-      { name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2, data: _histSer,
-        barMaxWidth: 8, z: 1,
+      { id: "mw_macd_hist", name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
+        data: _histSer, barMaxWidth: 8, z: 1,
         markPoint: _flips.length ? {
           symbol: "triangle", symbolSize: 9, silent: true, z: 12,
           itemStyle: { color: "#ff3b30", borderColor: "#fff", borderWidth: 1 },
@@ -20077,8 +20097,8 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       ] : []),
     ],
   };
-  // 2026-12-16：把日线均线 markLine 下标映射挂在非枚举属性上（ECharts 序列化看不到），
-  // 供 `_mwFlashTick` 闪烁时只改该条线的样式。
+  // 2026-12-16：把日线均线 markLine 下标映射 + MACD 柱闪烁信息挂在非枚举属性上
+  // （ECharts 序列化看不到），供 `_mwFlashTick` 闪烁时只改对应样式。
   try {
     const _dailyIdx = {};
     if (Object.keys(_flKeys).length) {
@@ -20088,7 +20108,9 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       });
     }
     Object.defineProperty(_opt, "__mwFlash", {
-      value: { dailyIdx: _dailyIdx, mkData: _mkData }, enumerable: false });
+      value: { dailyIdx: _dailyIdx, mkData: _mkData,
+               macd: { pos: _macdPos, idx: _hist.length - 1, data: _histSer } },
+      enumerable: false });
   } catch (e) { /* 忽略 */ }
   return _opt;
 }
@@ -20184,8 +20206,12 @@ async function mwTick() {
       _mwFlashUpdate(it, s);
       const _fSt = _mwFlashState[String(it.code || "") + "|" + mwPeriod];
       const _fSalt = (_fSt && _fSt.keys) ? Object.keys(_fSt.keys).sort().join(",") : "";
-      // 数据/缩放/画框/闪烁状态都没变 ⇒ 不重建（盘前盘后这是绝大多数情况）
-      const _sig = _mwSigOf(it, i) + "|fl:" + _fSalt;
+      // 2026-12-16：MACD 最新柱正负状态也进渲染签名（翻正/翻负要立刻重画/停闪）
+      const _mhArr = (s.macd && Array.isArray(s.macd.hist)) ? s.macd.hist : [];
+      const _mLast = _mhArr.length ? Number(_mhArr[_mhArr.length - 1]) : NaN;
+      const _macdPosSig = (isFinite(_mLast) && _mLast > 0) ? "1" : "0";
+      // 数据/缩放/画框/闪烁状态/MACD 正负都没变 ⇒ 不重建（盘前盘后这是绝大多数情况）
+      const _sig = _mwSigOf(it, i) + "|fl:" + _fSalt + "|mp:" + _macdPosSig;
       if (_sig === mwSig[i]) return;
       let inst = mwInsts[i];
       if (!inst) {
@@ -20201,9 +20227,13 @@ async function mwTick() {
                                it.ma5flag);
         inst.setOption(_opt, { notMerge: true });
         const _fm = _opt.__mwFlash;
+        const _mfwm = (_fm && _fm.macd) || {};
         _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
                              dailyIdx: (_fm && _fm.dailyIdx) || {},
-                             mkData: (_fm && _fm.mkData) || [] };
+                             mkData: (_fm && _fm.mkData) || [],
+                             macdPos: !!_mfwm.pos,
+                             macdIdx: (_mfwm.idx != null ? _mfwm.idx : -1),
+                             macdData: _mfwm.data || [] };
         mwSig[i] = _sig;
       } catch (e) {
         // 2026-11-25：不再静默 —— 先把错误摆出来，再**关掉量差指标重画一次**保证有图
@@ -20217,9 +20247,13 @@ async function mwTick() {
                                   it.ma5flag);
           inst.setOption(_opt2, { notMerge: true });
           const _fm2 = _opt2.__mwFlash;
+          const _mfwm2 = (_fm2 && _fm2.macd) || {};
           _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
                                dailyIdx: (_fm2 && _fm2.dailyIdx) || {},
-                               mkData: (_fm2 && _fm2.mkData) || [] };
+                               mkData: (_fm2 && _fm2.mkData) || [],
+                               macdPos: !!_mfwm2.pos,
+                               macdIdx: (_mfwm2.idx != null ? _mfwm2.idx : -1),
+                               macdData: _mfwm2.data || [] };
           mwSig[i] = _sig;
         } catch (e2) {
           try { _paToast("多窗口渲染失败（回退后仍失败）：" + (e2 && e2.message ? e2.message : e2), "err"); } catch (_) { }

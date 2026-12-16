@@ -3294,7 +3294,7 @@ def _fetch_min_bars_tencent(code, freq):
     2026-11-22 P1-5：加 8s 共享缓存（`_MWBARS_CACHE`，见上）。
     """
     import pandas as pd
-    _m = {"5min": "m5", "10min": "m5", "30min": "m30", "60min": "m60"}.get(freq)
+    _m = {"5min": "m5", "10min": "m5", "15min": "m15", "30min": "m30", "60min": "m60"}.get(freq)
     if not _m:
         return pd.DataFrame()
     _ck = (str(code).split("_")[0], freq, datetime.now().strftime("%Y-%m-%d"))
@@ -10327,10 +10327,11 @@ class Api:
                     "sig": fr.get("sig") or "",
                     "name": self._instrument_name(_c),
                     "quote": _q,
-                    # 日线 MA5/13/21/34/55 参考线：**只在 5/10 分格子里画**
+                    # 日线 MA5/13/21/34/55 参考线：**只在 5/10/15 分格子里画**
                     # （2026-11-25 owner：30/60/日/周 不需要这些"当日 5/13/21 等均线"）
+                    # 2026-12-16 owner：多窗口新增 15 分钟档，沿用短周期口径（日线 MA 参考线）
                     "dma": (self._daily_ma_bundle(_c, _q.get("price"))
-                            if _p in ("min5", "min10") else {}),
+                            if _p in ("min5", "min10", "min15") else {}),
                     # 日线 MA5「走平上翘」标记（2026-11-26 owner：多窗口要能看出来）
                     "ma5flag": self._ma5_flag(_c, _q.get("price")),
                     # 支撑/压力位（同单图同一个 `_calc_support_resistance`）
@@ -10406,7 +10407,8 @@ class Api:
             return []
 
     # 2026-11-25 owner：「多窗口看盘要支持日线、周线」
-    _MW_PERIODS = ("min5", "min10", "min30", "min60", "min120", "day", "week")
+    # 2026-12-16 owner：「多窗口看盘中 支持15分钟图」→ 加 min15（腾讯原生 m15）
+    _MW_PERIODS = ("min5", "min10", "min15", "min30", "min60", "min120", "day", "week")
 
     def _mw_frame(self, code, period="min5"):
         """多窗口专用的**轻量帧**（SWR 取）：返回 `(frame|None, state)`。
@@ -10504,9 +10506,14 @@ class Api:
             except Exception:
                 return None
         else:
-            _freq = {"min5": "5min", "min10": "10min", "min30": "30min",
+            _freq = {"min5": "5min", "min10": "10min", "min15": "15min", "min30": "30min",
                      "min60": "60min", "min120": "120min"}.get(period, "5min")
             df = _fetch_min_bars_tencent(code, _freq)
+            if (df is None or getattr(df, "empty", True)) and period == "min15":
+                # 腾讯 m15 偶发空 → 用 m5 尾按交易时段 3 根合成 15 分钟兜底（仍含实时根）
+                _d5 = _fetch_min_bars_tencent(code, "5min")
+                if _d5 is not None and not getattr(_d5, "empty", True):
+                    df = _resample_min_bars(_d5, 15)
             if df is None or getattr(df, "empty", True):
                 df = self._fetch_min_df(code, period if period in self._MW_PERIODS else "min5")
             if df is None or getattr(df, "empty", True):
