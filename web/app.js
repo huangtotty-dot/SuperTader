@@ -17925,7 +17925,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261216a21", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261216a22", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18269,6 +18269,15 @@ let _mwPools = { shelter: [], abnormal: [] };
       不把 start/end 重新喂进去，用户滚出来的缩放每一跳都会被冲掉。
    换票 / 重开窗口时清空（见 `mwPick` 与 `_mwBuildCells`）。 */
 let mwZoom = [];
+
+/* 2026-12-16 owner：「多窗口看盘中，如果上方最近的一个均线被突破了，该均线连续闪烁」。
+   状态：key = `${code}|${period}` → {keys:{maKey:1}}（maKey: 日线 ma5/ma13/... 或周期线 p0..p4）。
+   判定：用上一根收盘 prev 与最新价 cur，找 prev 上方最近的一条可见均线；
+   若 cur > 该线 → 记入 keys 并开始连续闪烁；跌破该线（cur <= 线值）→ 熄灭。 */
+let _mwFlashState = {};
+let _mwFlashPhase = false;
+let _mwFlashTimer = null;
+let _mwFlashCells = {};   // 格下标 → {inst, stateKey, dailyIdx, mkData}
 
 /* 记住某一格用户滚出来的缩放窗口，供下一次 `mwTick` 重画时还原。
    只在用户交互时更新；程序化 setOption 若也触发，带回的是同一个 start/end，存回去无害。 */
@@ -18673,6 +18682,7 @@ function closeMultiWatch() {
     if (mwTurnTimer) { clearInterval(mwTurnTimer); mwTurnTimer = null; }
     if (mwSectorTimer) { clearInterval(mwSectorTimer); mwSectorTimer = null; }
     if (mwSectorKick) { clearTimeout(mwSectorKick); mwSectorKick = null; }   // P1-9 错峰首拍
+    _mwFlashStopTimer();           // 2026-12-16：关窗停闪烁定时器
     try { window.pywebview.api.close_multi_window(); } catch (e) { /* 忽略 */ }
     return;
   }
@@ -18682,6 +18692,7 @@ function closeMultiWatch() {
   if (mwTurnTimer) { clearInterval(mwTurnTimer); mwTurnTimer = null; }
   if (mwSectorTimer) { clearInterval(mwSectorTimer); mwSectorTimer = null; }
   if (mwSectorKick) { clearTimeout(mwSectorKick); mwSectorKick = null; }   // P1-9 错峰首拍
+  _mwFlashStopTimer();             // 2026-12-16：关窗停闪烁定时器
   if (mwRO) { try { mwRO.disconnect(); } catch (e) { /* 忽略 */ } mwRO = null; }
   mwInsts.forEach(i => { try { i.dispose(); } catch (e) { /* 忽略 */ } });
   mwInsts = [];
@@ -18847,6 +18858,7 @@ function _mwBuildCells() {
   mwInsts = [];
   mwZoom = [];                 // 重开窗口 / 重建格子 ⇒ 缩放归位（换票同理，见 mwPick）
   mwSig = [];                  // 渲染签名一并清空 ⇒ 重建后必定重画一次
+  _mwFlashStopTimer();         // 2026-12-16：格子重建 ⇒ 停闪烁定时器、清旧的格元信息
   const hs = _mwHoldings();
   // 2026-11-13 owner：「多窗口可以选择避风港湾中的股票」——池成员由 `load_pool_members`
   // 随开窗拉一次（3ms，只读状态档；**不能**用 load_shelter_pool，那要整表算 2~3s）。
@@ -19101,11 +19113,152 @@ function _mwBoxMarkAreas(code, dates) {
   } catch (e) { return []; }
 }
 
+/* ===== 多窗口·上方最近均线突破闪烁（2026-12-16 owner） ===== */
+/* 当前格「可见的」均线：min5/min10 显示日线 MA 横线（dma）；其余周期显示本周期 MA 曲线（s.mas）。 */
+function _mwFlashLines(s, dma) {
+  const out = [];
+  const _p = (typeof mwPeriod === "string") ? mwPeriod : "min5";
+  if (_p === "min5" || _p === "min10") {
+    if (dma) {
+      for (const k of ["ma5", "ma13", "ma21", "ma34", "ma55", "ma89", "ma144"]) {
+        const y = Number(dma[k]);
+        if (isFinite(y) && y > 0) out.push({ key: k, y });
+      }
+    }
+    return out;
+  }
+  if (s && Array.isArray(s.mas) && s.mas.length) {
+    s.mas.forEach((arr, i) => {
+      if (!Array.isArray(arr)) return;
+      let y = null;
+      for (let j = arr.length - 1; j >= 0; j--) {
+        if (arr[j] != null && isFinite(Number(arr[j]))) { y = Number(arr[j]); break; }
+      }
+      if (y != null && y > 0) out.push({ key: "p" + i, y });
+    });
+  } else if (s && Array.isArray(s.ma5)) {
+    const arr = s.ma5;
+    let y = null;
+    for (let j = arr.length - 1; j >= 0; j--) {
+      if (arr[j] != null && isFinite(Number(arr[j]))) { y = Number(arr[j]); break; }
+    }
+    if (y != null && y > 0) out.push({ key: "p0", y });
+  }
+  return out;
+}
+
+function _mwFlashUpdate(it, s) {
+  try {
+    const code = String((it && it.code) || "");
+    const p = (typeof mwPeriod === "string") ? mwPeriod : "min5";
+    const sk = code + "|" + p;
+    const st = _mwFlashState[sk] || (_mwFlashState[sk] = { keys: {} });
+    const ohlc = (s && s.ohlc) || [];
+    if (ohlc.length < 2) return;
+    const prev = Number(ohlc[ohlc.length - 2][1]);
+    const lastC = Number(ohlc[ohlc.length - 1][1]);
+    const qp = Number((it && it.quote && it.quote.price) || 0);
+    const cur = qp > 0 ? qp : lastC;                  // 最新价：优先实时快照价
+    const lines = _mwFlashLines(s, it && it.dma);
+    const map = {};
+    lines.forEach(l => { map[l.key] = l; });
+    Object.keys(st.keys || {}).forEach(k => {
+      const l = map[k];
+      if (!l || !(cur > l.y)) delete st.keys[k];      // 跌破 ⇒ 熄灭
+    });
+    if (prev > 0 && cur > 0) {
+      let best = null;                                 // prev 上方最近的一条
+      for (const l of lines) {
+        if (l.y > prev && (best == null || l.y < best.y)) best = l;
+      }
+      if (best && cur > best.y) st.keys[best.key] = 1; // 被突破 ⇒ 开始闪烁
+    }
+  } catch (e) { /* 闪烁只是提示，绝不拖垮图 */ }
+}
+
+function _mwFlashTick() {
+  _mwFlashPhase = !_mwFlashPhase;
+  let any = false;
+  Object.keys(_mwFlashCells).forEach(k => {
+    const c = _mwFlashCells[k];
+    if (!c || !c.inst) return;
+    const st = _mwFlashState[c.stateKey];
+    const keys = (st && st.keys) || {};
+    const dks = [], pks = [];
+    Object.keys(keys).forEach(kk => { if (kk.charAt(0) === "p") pks.push(kk); else dks.push(kk); });
+    if (!dks.length && !pks.length) return;
+    any = true;
+    try {
+      if (dks.length && c.mkData && c.dailyIdx) {
+        const flIdx = {};
+        dks.forEach(kk => { const ix = c.dailyIdx[kk]; if (ix != null) flIdx[ix] = 1; });
+        if (Object.keys(flIdx).length) {
+          const nd = c.mkData.map((item, ix) => {
+            if (!flIdx[ix] || !item) return item;
+            const cp = Object.assign({}, item);
+            const ls = Object.assign({}, item.lineStyle || {});
+            ls.width = _mwFlashPhase ? 2.8 : 1.0;
+            ls.opacity = _mwFlashPhase ? 1 : 0.2;
+            ls.shadowBlur = _mwFlashPhase ? 8 : 1;
+            cp.lineStyle = ls;
+            if (item.label) cp.label = Object.assign({}, item.label, { opacity: _mwFlashPhase ? 1 : 0.35 });
+            return cp;
+          });
+          c.inst.setOption({ series: [{ id: "mw_k",
+            markLine: { silent: true, symbol: "none", data: nd } }] }, { lazyUpdate: true });
+        }
+      }
+      if (pks.length) {
+        const ser = pks.map(kk => {
+          const pi = Number(kk.slice(1));
+          const col = (typeof MA_COLORS !== "undefined" && MA_COLORS[pi]) || "#e3b341";
+          return { id: "mw_ma" + pi,
+                   lineStyle: { color: col, width: _mwFlashPhase ? 2.8 : 1.1,
+                                opacity: _mwFlashPhase ? 1 : 0.2 },
+                   itemStyle: { color: col, opacity: _mwFlashPhase ? 1 : 0.2 } };
+        });
+        c.inst.setOption({ series: ser }, { lazyUpdate: true });
+      }
+    } catch (e) { /* 静默 */ }
+  });
+  if (!any) {
+    if (_mwFlashTimer) { clearInterval(_mwFlashTimer); _mwFlashTimer = null; }
+    _mwFlashPhase = false;
+  }
+}
+
+function _mwFlashEnsureTimer() {
+  let any = false;
+  Object.keys(_mwFlashCells).forEach(k => {
+    const c = _mwFlashCells[k];
+    if (!c || !c.inst) return;
+    const st = _mwFlashState[c.stateKey];
+    if (st && st.keys && Object.keys(st.keys).length) any = true;
+  });
+  if (any) {
+    if (!_mwFlashTimer) _mwFlashTimer = setInterval(_mwFlashTick, 450);
+  } else if (_mwFlashTimer) {
+    clearInterval(_mwFlashTimer); _mwFlashTimer = null; _mwFlashPhase = false;
+  }
+}
+
+function _mwFlashStopTimer() {
+  if (_mwFlashTimer) { clearInterval(_mwFlashTimer); _mwFlashTimer = null; }
+  _mwFlashCells = {};
+  _mwFlashPhase = false;
+}
+
 function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   // 2026-11-11：跟随工具栏「缺口 / 买卖点」开关（同上下文 multip窗口共用）
   // 2026-12-06：买卖点默认关（与单图同一口径：元素不存在也按关处理）
   const _mwShowGaps = (document.getElementById("tgGaps") || {}).checked !== false;
   const _mwShowTrades = (document.getElementById("tgTrades") || {}).checked === true;
+  // 2026-12-16：上方最近均线被突破后的闪烁状态（由 mwTick 的 `_mwFlashUpdate` 维护）
+  const _flSt = (typeof _mwFlashState !== "undefined" && _mwFlashState)
+    ? _mwFlashState[String(code || "") + "|" + String((typeof mwPeriod !== "undefined") ? mwPeriod : "min5")]
+    : null;
+  const _flKeys = (_flSt && _flSt.keys) || {};
+  const _flOn = (typeof _mwFlashPhase !== "undefined") ? !!_mwFlashPhase : false;
   const gaps = _mwShowGaps ? buildGapAreas(s.ohlc, s.dates, 15, 0.003, 8) : [];   // 最近 15 自然日的缺口，一格最多 8 块
   // 2026-10-28 owner：主图画框提醒也要进多窗口（蓝实线框，与缺口的红绿虚线区分）
   const _mwBoxes2 = _mwBoxMarkAreas(code, s.dates);
@@ -19114,12 +19267,16 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
      实线 2.2px + 同色微光 + 加粗胶囊标签（各自线色作底色，浅色底用深字保证对比度）。
      区分只靠颜色与标签文字；标签位置错开：MA5 在线上方、MA10/MA20 在线下方。
      ⚠️ 绘制顺序见下方 `_lines`：MA5 最后画（压过 MA10/20、支撑压力、POC）。 */
-  const _dmaLine = (y, color, txt, lab) => (y == null || !isFinite(y)) ? null : {
+  const _dmaLine = (y, color, txt, lab, fl) => (y == null || !isFinite(y)) ? null : {
     yAxis: y,
     // 2026-12-14 owner：「加粗的状态很难看到K线的变化」——日线均线横线原先 2.2px+6px 光晕，
     // 在 9 宫格里几乎盖住 K 线实体；收细到 1.5px、光晕降到 2，颜色/标签仍可辨识。
-    lineStyle: { color, type: "solid", width: 1.5, opacity: 1,
-                 shadowColor: color, shadowBlur: 2 },
+    // 2026-12-16：`fl` = 该线被突破后的闪烁态（亮/暗交替，由 `_mwFlashTick` 翻转 `_mwFlashPhase`）。
+    lineStyle: fl
+      ? { color, type: "solid", width: _flOn ? 2.8 : 1.0, opacity: _flOn ? 1 : 0.2,
+          shadowColor: color, shadowBlur: _flOn ? 8 : 1 }
+      : { color, type: "solid", width: 1.5, opacity: 1,
+          shadowColor: color, shadowBlur: 2 },
     label: {
       show: !(lab && lab.showLabel === false),
       formatter: `${txt} ${Number(y).toFixed(2)}`,
@@ -19127,6 +19284,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       fontSize: 10, fontWeight: 700,
       backgroundColor: (lab && lab.bg) || color,
       padding: [1, 3], borderRadius: 3,
+      opacity: fl ? (_flOn ? 1 : 0.35) : 1,
       // MA5 标签在线**上方**，MA10/20/30/60 在线**下方**；distance 让贴近的几条错开
       position: (lab && lab.pos) || "insideStartBottom",
       distance: (lab && lab.dist) || 0,
@@ -19176,16 +19334,20 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     .filter(d => d.y != null && isFinite(d.y))
     // 5/13/21 与长周期 55/89/144 **总是画**（用户明确要看长均线在上方时的位置）；
     // 只有 MA34 保留"贴近才画"，避免中周期线在远处乱入。
-    .filter(d => ["ma5", "ma13", "ma21", "ma55", "ma89", "ma144"].includes(d.key) || _near(d.y));
+    .filter(d => ["ma5", "ma13", "ma21", "ma55", "ma89", "ma144"].includes(d.key)
+                 || _near(d.y) || !!_flKeys[d.key]);   // 突破闪烁中的线强制显示
   // MA5/10/20 标签在**左**列、MA30/60 在**右**列 ⇒ 价格贴近时两组标签也不会挤在一起。
   let _ma5Line = null;
   const _dmaData = [];
+  const _dmaEntries = [];       // [key, markLine entry] —— 闪烁定时器按 key 找 markLine 下标
   _present.forEach(d => {
     const ln = _dmaLine(d.y, d.color, d.txt, {
       bg: d.bg, fg: "#ffffff", pos: d.pos, dist: d.dist,
-    });
+    }, !!_flKeys[d.key]);
+    if (!ln) return;
     if (d.key === "ma5") _ma5Line = ln;
-    else if (ln) _dmaData.push(ln);
+    else _dmaData.push(ln);
+    _dmaEntries.push([d.key, ln]);
   });
   // 支撑/压力位（2026-10-21 owner：多窗口也要画）。颜色与单图一致：支撑绿、压力红。
   // 标签放**右侧**（日线MA 的标签在左），两拨不打架；每方向最多 2 条（格子里地方小）。
@@ -19385,7 +19547,9 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       ? { color: "#ff3b30", borderColor: "#ffffff", borderWidth: 1 }
       : { color: Number(v) >= 0 ? "#ff3d3d" : "#ffffff" },
   }));
-  return {
+  // 2026-12-16：markLine 数据提前组装（K线 markLine 与闪烁定时器的 dailyIdx 映射共用同一份对象）
+  const _mkData = _lines.concat(_vpLine ? [_vpLine] : [], _ma5Line ? [_ma5Line] : [], _daySep);
+  const _opt = {
     animation: false, backgroundColor: "#1c1d21",
     // 成交额窗左上角的「最新一根」读数（2026-11-02）：
     // 九宫格里刻度字小、柱子矮，不悬停也要能读出当下量能有多大。
@@ -19515,15 +19679,13 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       { gridIndex: 1, show: false, min: -_volCumLim, max: _volCumLim },
     ],
     series: [
-      { name: "K线", type: "candlestick", data: ohlc, barMaxWidth: 12, barCategoryGap: "10%",
+      { id: "mw_k", name: "K线", type: "candlestick", data: ohlc, barMaxWidth: 12, barCategoryGap: "10%",
         // 缺口色块 + 日线均线（与单图同一套口径/颜色）
         markArea: (gaps.length || _mwBoxes2.length)
           ? { silent: true, data: gaps.concat(_mwBoxes2) } : undefined,
         // 绘制顺序 = 数组顺序 ⇒ 日MA5 放最后（压过 MA10/20、支撑压力、POC）
-        markLine: (_lines.length || _vpLine || _ma5Line || _daySep.length)
-          ? { silent: true, symbol: "none",
-              data: _lines.concat(_vpLine ? [_vpLine] : [], _ma5Line ? [_ma5Line] : [],
-                                  _daySep) }
+        markLine: _mkData.length
+          ? { silent: true, symbol: "none", data: _mkData }
           : undefined,
         // 2026-12-06：同花顺配色（阳线红实心 / 阴线白空心），与单图一致
         itemStyle: { color: "#ff3d3d", color0: "#1c1d21",
@@ -19537,11 +19699,18 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         ? []
         : ((Array.isArray(s.mas) && s.mas.length)
           ? s.mas.map((arr, i) => {
-              const o = line(arr, MA_COLORS[i], 1.1);
+              const _fl = !!_flKeys["p" + i];
+              const _col = MA_COLORS[i] || "#e3b341";
+              const o = line(arr, _col, (_fl && _flOn) ? 2.8 : 1.1);
+              o.id = "mw_ma" + i;
               o.name = `MA${[5, 13, 21, 34, 55][i] || ""}`;
+              if (_fl) {
+                if (_flOn) { o.lineStyle.shadowColor = _col; o.lineStyle.shadowBlur = 6; }
+                else { o.lineStyle.opacity = 0.2; o.itemStyle.opacity = 0.2; }
+              }
               return o;
             })
-          : [line(s.ma5, "#e3b341", 1.2)])),
+          : [Object.assign(line(s.ma5, "#e3b341", 1.2), { id: "mw_ma0" })])),
       // 2026-10-25 owner：「多窗口也要支持」——VWAP 与 0 轴，口径与单图同一函数
       ...(_mz.vwap.some(v => v != null) ? [line(_mz.vwap, "#f0b429", 1.6)] : []),
       ...(_mz.zero.some(v => v != null) ? [{ name: "昨收(0轴)", type: "line", data: _mz.zero,
@@ -19644,6 +19813,20 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       ] : []),
     ],
   };
+  // 2026-12-16：把日线均线 markLine 下标映射挂在非枚举属性上（ECharts 序列化看不到），
+  // 供 `_mwFlashTick` 闪烁时只改该条线的样式。
+  try {
+    const _dailyIdx = {};
+    if (Object.keys(_flKeys).length) {
+      _dmaEntries.forEach(([k, ln]) => {
+        const ix = _mkData.indexOf(ln);
+        if (ix >= 0) _dailyIdx[k] = ix;
+      });
+    }
+    Object.defineProperty(_opt, "__mwFlash", {
+      value: { dailyIdx: _dailyIdx, mkData: _mkData }, enumerable: false });
+  } catch (e) { /* 忽略 */ }
+  return _opt;
 }
 
 // 浏览器窗口尺寸变了：最大化状态要跟着重新铺满
@@ -19730,8 +19913,12 @@ async function mwTick() {
       if (!it.ok) return;
       const s = it.series || {};
       if (!s.dates || !s.dates.length) return;
-      // 数据/缩放/画框都没变 ⇒ 不重建（盘前盘后这是绝大多数情况）
-      const _sig = _mwSigOf(it, i);
+      // 2026-12-16：更新「上方最近均线被突破」的闪烁状态（在 sig 比较之前，状态变了要重画）
+      _mwFlashUpdate(it, s);
+      const _fSt = _mwFlashState[String(it.code || "") + "|" + mwPeriod];
+      const _fSalt = (_fSt && _fSt.keys) ? Object.keys(_fSt.keys).sort().join(",") : "";
+      // 数据/缩放/画框/闪烁状态都没变 ⇒ 不重建（盘前盘后这是绝大多数情况）
+      const _sig = _mwSigOf(it, i) + "|fl:" + _fSalt;
       if (_sig === mwSig[i]) return;
       let inst = mwInsts[i];
       if (!inst) {
@@ -19743,9 +19930,13 @@ async function mwTick() {
       }
       try {
         // 把该格当前的缩放窗口喂回去 —— `notMerge:true` 会把上一步的 dataZoom 一起清掉
-        inst.setOption(_mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
-                                it.ma5flag),
-                        { notMerge: true });
+        const _opt = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
+                               it.ma5flag);
+        inst.setOption(_opt, { notMerge: true });
+        const _fm = _opt.__mwFlash;
+        _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
+                             dailyIdx: (_fm && _fm.dailyIdx) || {},
+                             mkData: (_fm && _fm.mkData) || [] };
         mwSig[i] = _sig;
       } catch (e) {
         // 2026-11-25：不再静默 —— 先把错误摆出来，再**关掉量差指标重画一次**保证有图
@@ -19755,9 +19946,13 @@ async function mwTick() {
             String(e && e.message ? e.message : e).slice(0, 160)); } catch (_) { }
           _paToast("多窗口渲染失败：" + (e && e.message ? e.message : e), "err");
           window._mwVolCmpFallback = true;
-          inst.setOption(_mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
-                                  it.ma5flag),
-                          { notMerge: true });
+          const _opt2 = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
+                                  it.ma5flag);
+          inst.setOption(_opt2, { notMerge: true });
+          const _fm2 = _opt2.__mwFlash;
+          _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
+                               dailyIdx: (_fm2 && _fm2.dailyIdx) || {},
+                               mkData: (_fm2 && _fm2.mkData) || [] };
           mwSig[i] = _sig;
         } catch (e2) {
           try { _paToast("多窗口渲染失败（回退后仍失败）：" + (e2 && e2.message ? e2.message : e2), "err"); } catch (_) { }
@@ -19765,5 +19960,8 @@ async function mwTick() {
       }
     });
   } catch (e) { /* 静默：下一跳重试 */ }
-  finally { mwBusy = false; }
+  finally {
+    try { _mwFlashEnsureTimer(); } catch (e) { /* 忽略 */ }
+    mwBusy = false;
+  }
 }
