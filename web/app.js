@@ -3120,6 +3120,206 @@ async function drawTurnoverWin() {
   }
 }
 
+/* ══ 盘中实时 · 全市场今日 vs 昨日「累计增量/缩量」图（2026-12-16 owner）══════
+   口径：今日累计成交额 − 昨日同一时刻累计成交额（亿元）。
+     · 历史分钟点 = `load_market_turnover().intraday`（1 分钟指数分钟线按腿求和，含北交所腿）：
+       `bars`（今日逐分钟）/ `prev_bars`（昨日逐分钟）各自累加后相减；
+     · 末端实时点 = `load_turnover_live`（腾讯指数快照三腿 10 秒级 + 昨日同期按秒插值）：
+       仅盘中（src="插值"）用它把曲线延长到当前时刻；收盘后 `hm` 是墙钟时刻，不能当 x 轴用。
+   颜色语义沿用「量差·昨日」：零轴上方红=增量（放量）、下方绿=缩量；黄线=累计量差主线。
+   挂在 #liveBody 的「盘中状态」卡下方，随 renderLive 每 10s 重画；节点复用（同 turnoverHistChart）不闪。 */
+let _turnoverDeltaBusy = false;
+let _turnoverDeltaSig = "";
+let _turnoverDeltaSizeRetry = null;
+let _turnoverDeltaSizeRetryN = 0;
+
+function _buildTurnoverDeltaData(t, lv) {
+  const ia = (t && t.intraday) || {};
+  const tBars = Array.isArray(ia.bars) ? ia.bars : [];
+  const pBars = Array.isArray(ia.prev_bars) ? ia.prev_bars : [];
+  if (!tBars.length && !pBars.length) return null;
+  const tm = {}, pm = {};
+  tBars.forEach(b => { if (b && b[0] != null) tm[String(b[0])] = Number(b[1]) || 0; });
+  pBars.forEach(b => { if (b && b[0] != null) pm[String(b[0])] = Number(b[1]) || 0; });
+  const lastT = tBars.length ? String(tBars[tBars.length - 1][0]) : "";
+  const liveOk = !!(lv && lv.available && Number(lv.amount) > 0);
+  // 仅盘中用实时点：收盘后 load_turnover_live 的 hm 是当前墙钟（如 20:41），不能加到交易时轴上
+  const liveInSess = liveOk && (lv.src === "插值" || lv.label === "vs昨日同期");
+  const liveHm = (liveInSess && /^\d{2}:\d{2}$/.test(String(lv.hm || ""))) ? String(lv.hm) : "";
+  const slotsAll = Array.from(new Set(
+    Object.keys(tm).concat(Object.keys(pm), liveHm ? [liveHm] : []))).sort();
+  if (!slotsAll.length) return null;
+  const _endSlot = (liveHm && liveHm > lastT) ? liveHm : (lastT || slotsAll[slotsAll.length - 1]);
+  const slots = slotsAll.filter(h => h <= _endSlot);
+  let ct = 0, cp = 0;
+  const cumT = {}, cumP = {};
+  slots.forEach(h => {
+    if (tm[h] != null) ct += tm[h];
+    if (pm[h] != null) cp += pm[h];
+    cumT[h] = ct; cumP[h] = cp;
+  });
+  let liveDeltaYi = null;
+  if (liveOk && liveHm) {
+    cumT[liveHm] = Number(lv.amount) || cumT[liveHm] || 0;
+    if (lv.base != null) cumP[liveHm] = Number(lv.base);
+    liveDeltaYi = (lv.delta != null) ? Number(lv.delta) / 1e8
+      : (cumT[liveHm] - (cumP[liveHm] || 0)) / 1e8;
+  }
+  const startIdx = slots.findIndex(h => tm[h] != null);
+  if (startIdx < 0) return { waiting: true, slots, cumT, cumP };
+  const diff = slots.map((h, i) => {
+    if (i < startIdx) return null;
+    if (liveHm && h === liveHm && liveDeltaYi != null) return +liveDeltaYi.toFixed(2);
+    if (tm[h] == null && h > lastT) return null;
+    return +(((cumT[h] || 0) - (cumP[h] || 0)) / 1e8).toFixed(2);
+  });
+  // 分钟数据滞后于实时点（lastT < liveHm 中间有缺槽）⇒ 在最后一个有效点到实时点之间线性补齐，
+  // 否则 connectNulls=false 会让实时点与主线断开、看不见。
+  if (liveHm && liveDeltaYi != null) {
+    const li = slots.indexOf(liveHm);
+    if (li >= 0) {
+      let pi = -1;
+      for (let i = li - 1; i >= 0; i--) {
+        if (diff[i] != null) { pi = i; break; }
+      }
+      if (pi >= 0 && li - pi > 1) {
+        const v0 = diff[pi], v1 = diff[li];
+        for (let i = pi + 1; i < li; i++) {
+          diff[i] = +(v0 + (v1 - v0) * ((i - pi) / (li - pi))).toFixed(2);
+        }
+      }
+    }
+  }
+  let lastDiff = null;
+  for (let i = diff.length - 1; i >= 0; i--) {
+    if (diff[i] != null) { lastDiff = diff[i]; break; }
+  }
+  return {
+    slots, diff, cumT, cumP, liveOk, liveHm, lastDiff,
+    dTxt: String(ia.day || (t && t.day) || "").slice(5) || "今日",
+    pTxt: String(ia.prev_day || (t && t.prev_trading_day) || "").slice(5) || "昨日",
+  };
+}
+
+async function drawTurnoverDelta() {
+  const box = document.getElementById("turnoverDeltaChart");
+  const metaEl = document.getElementById("turnoverDeltaMeta");
+  if (!box) return;
+  if (!box.clientWidth || !box.clientHeight) {      // 面板隐藏/未布局：400ms 后再试一次（上限 8 次）
+    if (!_turnoverDeltaSizeRetry && _turnoverDeltaSizeRetryN < 8) {
+      _turnoverDeltaSizeRetryN++;
+      _turnoverDeltaSizeRetry = setTimeout(() => {
+        _turnoverDeltaSizeRetry = null; drawTurnoverDelta();
+      }, 400);
+    }
+    return;
+  }
+  _turnoverDeltaSizeRetryN = 0;
+  if (_turnoverDeltaBusy) return;
+  _turnoverDeltaBusy = true;
+  try {
+    try { await _ensureEcharts(); } catch (e) { return; }
+    const [t, lv] = await Promise.all([
+      apiCall("load_market_turnover").catch(() => null),
+      apiCall("load_turnover_live").catch(() => null),
+    ]);
+    if (document.getElementById("turnoverDeltaChart") !== box) return;
+    const dd = _buildTurnoverDeltaData(t, lv);
+    if (!dd) {
+      if (metaEl) metaEl.innerHTML = '<span class="cell-dim">分时成交额不可得'
+        + (t && t.error ? "：" + esc(t.error) : "") + "</span>";
+      return;
+    }
+    if (dd.waiting) {
+      if (metaEl) metaEl.innerHTML = '<span class="cell-dim">等待开盘成交数据…</span>';
+      return;
+    }
+    const { slots, diff, cumT, cumP } = dd;
+    const liveOk = dd.liveOk;
+    const dNow = (lv && lv.available && lv.delta != null && lv.src === "插值")
+      ? +(Number(lv.delta) / 1e8).toFixed(2) : dd.lastDiff;
+    const pctNow = (lv && lv.available && lv.pct != null) ? Number(lv.pct) : null;
+    const amtNow = (lv && lv.available) ? lv.amount : (t && t.amount);
+    const baseNow = (lv && lv.available) ? lv.base
+      : (t && (t.amount_prev_same_hm != null ? t.amount_prev_same_hm : t.amount_prev));
+    if (metaEl) {
+      const cls = dNow == null ? "cell-dim" : (dNow >= 0 ? "up" : "down");
+      const sign = dNow == null ? "" : (dNow >= 0 ? "+" : "−");
+      const pctTxt = (pctNow != null && isFinite(pctNow))
+        ? `（${pctNow >= 0 ? "+" : ""}${pctNow.toFixed(2)}%）` : "";
+      metaEl.innerHTML = `今日累计 <b>${amtNow == null ? "—" : fmtAmount(amtNow)}</b>`
+        + `　昨日同期 <b>${baseNow == null ? "—" : fmtAmount(baseNow)}</b>`
+        + `　差额 <b class="${cls}">${sign}${dNow == null ? "—" : Math.abs(dNow).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}亿${pctTxt}</b>`
+        + (dNow == null ? "" : `　<b class="${cls}">${dNow >= 0 ? "增量（放量）" : "缩量"}</b>`)
+        + `　<span class="cell-dim" style="font-size:10px">`
+        + (lv && lv.available ? esc(lv.hm || "") + (lv.src === "插值" ? "（插值）" : "") : "")
+        + ` · 每 10s 刷新</span>`;
+    }
+    const pos = diff.map(v => (v == null || v <= 0) ? 0 : v);
+    const neg = diff.map(v => (v == null || v >= 0) ? 0 : v);
+    const lastSlot = slots[slots.length - 1] || "";
+    const sig = `${dd.dTxt}|${dd.pTxt}|${slots.length}|${lastSlot}|${dd.lastDiff}|`
+      + `${(lv && lv.available) ? lv.amount + "|" + lv.base + "|" + lv.hm : ""}|${box.clientWidth}`;
+    if (sig === _turnoverDeltaSig && echInstances["turnoverDeltaChart"]) return;
+    _turnoverDeltaSig = sig;
+    echRender("turnoverDeltaChart", {
+      ...ECH_BASE,
+      grid: { left: 52, right: 18, top: 26, bottom: 22 },
+      legend: { top: 0, itemWidth: 10, itemHeight: 8,
+                textStyle: { color: "#8b949e", fontSize: 10 },
+                data: ["增量（放量）", "缩量"] },
+      tooltip: {
+        ...ECH_BASE.tooltip, trigger: "axis", axisPointer: { type: "cross" },
+        formatter: (ps) => {
+          if (!ps || !ps.length) return "";
+          const i = ps[0].dataIndex, h = slots[i], d = diff[i];
+          if (d == null) return `<b>${esc(h)}</b>`;
+          return `<b>${esc(h)}</b>（1 分钟右端）<br>今日累计 <b>${fmtAmount(cumT[h] || 0)}</b>`
+            + `<br>昨日同期 <b>${fmtAmount(cumP[h] || 0)}</b>`
+            + `<br>差额 <b style="color:${d >= 0 ? TURNOVER_UP : TURNOVER_DOWN}">`
+            + `${d >= 0 ? "+" : "−"}${Math.abs(d).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}亿`
+            + `（${d >= 0 ? "增量/放量" : "缩量"}）</b>`;
+        },
+      },
+      xAxis: {
+        ...ECH_BASE.xAxis, type: "category", data: slots, boundaryGap: false,
+        axisLabel: { ...ECH_BASE.xAxis.axisLabel, interval: (i) => i % 30 === 0 },
+      },
+      yAxis: {
+        ...ECH_BASE.yAxis, type: "value",
+        axisLabel: { ...ECH_BASE.yAxis.axisLabel,
+                     formatter: v => (v > 0 ? "+" : "") + Math.round(v) + "亿" },
+      },
+      series: [
+        { name: "增量（放量）", type: "line", data: pos, symbol: "none",
+          connectNulls: false, showSymbol: false, z: 1,
+          lineStyle: { width: 0.6, color: "rgba(248,81,73,.85)" },
+          areaStyle: { color: "rgba(248,81,73,.35)", origin: 0 } },
+        { name: "缩量", type: "line", data: neg, symbol: "none",
+          connectNulls: false, showSymbol: false, z: 1,
+          lineStyle: { width: 0.6, color: "rgba(63,185,80,.85)" },
+          areaStyle: { color: "rgba(63,185,80,.35)", origin: 0 } },
+        { name: "累计量差", type: "line", data: diff, symbol: "none",
+          connectNulls: false, z: 5,
+          lineStyle: { width: 1.8, color: "#ffd166" }, itemStyle: { color: "#ffd166" },
+          markLine: { silent: true, symbol: "none", label: { show: false },
+            lineStyle: { color: "rgba(139,148,158,.55)", type: "dashed", width: 1 },
+            data: [{ yAxis: 0 }] },
+          endLabel: {
+            show: true, distance: 4, fontSize: 10, fontWeight: 700,
+            color: "#0b1117", backgroundColor: "#ffd166", padding: [1, 4], borderRadius: 3,
+            formatter: (p) => {
+              const v = p.value;
+              if (v == null || !isFinite(v)) return "";
+              return `较昨 ${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("zh-CN", { maximumFractionDigits: 0 })}亿`;
+            },
+          } },
+      ],
+    });
+  } catch (e) { /* 静默：下一拍 renderLive 再试 */ }
+  finally { _turnoverDeltaBusy = false; }
+}
+
 /* ===== 独立原生窗口（2026-10-27 owner：要能拖到**另一个显示器**）=====
    页面内浮层是 DOM，拖不出 WebView 视口；只能像「多窗口看盘」那样由后端开第二个原生窗口
    （`open_turnover_window`），它加载 `index.html?mode=turnover`。
@@ -5656,6 +5856,7 @@ function renderLive(live, isToday) {
   // 「盘中实时」tab 激活时才重建；否则只保留上面的帧记忆，切回/回可见时补画。
   const _liveBodyVisible = !document.hidden && _signalsTabActive();
   const _keepChart = _liveBodyVisible ? _keepNode("turnoverHistChart") : null;
+  const _keepDeltaChart = _liveBodyVisible ? _keepNode("turnoverDeltaChart") : null;
 
   if (_liveBodyVisible) {
     el.innerHTML = `
@@ -5678,12 +5879,26 @@ function renderLive(live, isToday) {
         <span id="turnoverBseNote"></span>
       </div>
       ${trendCards || _trendEmptyHtml(liveState)}
+    </div>
+    <div class="card" style="margin-top:8px">
+      <div class="card-title">全市场 今日 vs 昨日 累计增量/缩量
+        <span class="cell-dim" style="font-weight:normal;font-size:11px">累计成交额差 = 今日累计 − 昨日同一时刻累计 · 盘中实时（每 10s 刷新）</span>
+      </div>
+      <div id="turnoverDeltaMeta" class="cell-dim" style="font-size:11px;margin-bottom:4px"></div>
+      <div id="turnoverDeltaSlot"></div>
+      <div class="cell-dim" style="font-size:10px;margin-top:-2px">
+        <span style="color:${TURNOVER_UP}">■</span> 增量/放量（今日累计 &gt; 昨日同期）
+        <span style="color:${TURNOVER_DOWN};margin-left:10px">■</span> 缩量
+        <span style="color:#ffd166;margin-left:10px">━</span> 累计量差（当前 − 昨日同期）
+      </div>
     </div>`;
 
     // 把（上面摘下来的）图节点放回占位处。首次渲染没有旧节点 ⇒ 就地新建一个同 id 的容器。
     _putBackNode("turnoverHistSlot", _keepChart, '<div id="turnoverHistChart" style="height:130px"></div>');
+    _putBackNode("turnoverDeltaSlot", _keepDeltaChart, '<div id="turnoverDeltaChart" style="height:160px"></div>');
     // 近1年成交额柱状图，容器节点已复用 ⇒ 同节点走原地 setOption，不再每次 dispose+init
     drawTurnoverHist();
+    drawTurnoverDelta();
   }
 
   // 🧭 市场风向标已**搬出** #liveBody（独立 section，自带调度）—— 原来长在这里，
@@ -17925,7 +18140,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261216a23", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261216a24", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
