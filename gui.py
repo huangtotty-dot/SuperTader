@@ -8784,7 +8784,16 @@ class Api:
         读，µs 级）——否则 45s TTL 会把"后台已预热好"的结构列继续钉成 ⏳、把现价钉旧；
         struct/m30 pending 也改用短 TTL，让 30min 判定及时重算。"""
         now = _time_mod.time()
+        _hsig = _file_sig(HOLDINGS_MANUAL)
         _c = getattr(self, "_ob_cache", None)
+        _stale_keep = None
+        if _c is not None and getattr(self, "_ob_cache_hsig", None) != _hsig:
+            # 2026-12-16 owner：「每次上传持仓图后持仓股要同步更新」。holdings_manual 变了
+            # （截图对账/换股/改成本）⇒ 旧缓存作废：本轮仍回旧表但标 pending 让前端 3s 重试，
+            # 后台立刻按新持仓重算，不用等 45s TTL 或重启 GUI。
+            _stale_keep = _c[1]
+            self._ob_cache = None
+            _c = None
         if _c is not None:
             self._ob_overlay_live(_c[1])
             # 结果不完整（图表未热 / 结构层未热 / 30min 判定未热）时用短 TTL：前端重试即重算；
@@ -8796,11 +8805,13 @@ class Api:
                 return _c[1]
         if not getattr(self, "_ob_running", False):
             self._ob_running = True
+            _hsig_run = _hsig
 
             def _bg():
                 try:
                     _r = self._load_ob_analysis_impl(date)
                     self._ob_cache = (_time_mod.time(), _r)
+                    self._ob_cache_hsig = _hsig_run
                 except Exception:
                     _swallow("gui._bg")  # 原裸 pass：计数化（P1-6），行为等价
                 finally:
@@ -8809,6 +8820,13 @@ class Api:
         if _c is not None:
             self._ob_overlay_live(_c[1])
             return _c[1]
+        if _stale_keep is not None:
+            try:
+                out = dict(_stale_keep)
+                out["pending"] = True
+                return out
+            except Exception:
+                pass
         return {"stocks": [], "pending": True}
 
     def _ob_overlay_live(self, out):

@@ -236,5 +236,42 @@ try {
   bad++;
 }
 
+// ---- 回本需涨（2026-12-16 owner 更正：按**历史总亏损「合计」**，当前持仓规模补回）----
+try {
+  const mkLed = (realized, qty) => ({
+    imported: true,
+    stocks: [{ account: '东方', code: '600000', name: '测试甲', open_qty: qty, cost_basis: qty * 10,
+               realized: realized, unrealized: 0, market_value: 0, total_pnl: realized,
+               pos_qty: qty, pos_cost: 9, pos_gap: 0, broker_pnl: null, misc: 0,
+               buy_amt: qty * 10, sell_amt: 0, fees: 0, n_trades: 1, pnl_pct: 0,
+               first: '2026-01-05', last: '2026-01-05' }],
+    accounts: [{ account: '东方', realized: realized, unrealized: 0, total_pnl: realized, buy_amt: qty * 10 }],
+    cum: [], cum_all: [], total_realized: realized, total_unrealized: 0, total_pnl: realized,
+  });
+  sandbox.state.quotes = [{ code: '600000', price: 10.0 }];
+  // 历史总亏损 500 元；当前 100 股 × 10 元 = 市值 1000 ⇒ 需涨 50%（目标价 15 元）
+  mod.renderTradeHistory(mkLed(-500, 100));
+  const htmlLoss = els.thBody.innerHTML;
+  const okLoss = htmlLoss.includes('回本需涨')
+    && htmlLoss.includes('+50%')
+    && htmlLoss.includes('目标价 15')
+    && htmlLoss.includes('历史总亏损 500');
+  // 历史合计盈利 ⇒ 不显示
+  mod.renderTradeHistory(mkLed(300, 100));
+  const htmlProfit = els.thBody.innerHTML;
+  const okProfit = htmlProfit.includes('回本需涨') && !htmlProfit.includes('目标价');
+  // 历史亏损但当前已清仓（qty=0）⇒ 无法按当前持仓规模算，显示 —
+  mod.renderTradeHistory(mkLed(-500, 0));
+  const htmlFlat = els.thBody.innerHTML;
+  const okFlat = htmlFlat.includes('回本需涨') && !htmlFlat.includes('目标价');
+  console.log(okLoss && okProfit && okFlat
+    ? '  ✓ 回本需涨：按历史总亏损/当前持仓市值显示 +50%（目标价 15），合计盈利或已清仓显示 —'
+    : '  ✗ 回本需涨：列渲染或口径不符');
+  if (!(okLoss && okProfit && okFlat)) bad++;
+} catch (e) {
+  console.log(`  ✗ 回本需涨：抛异常 ${e.message}`);
+  bad++;
+}
+
 console.log(bad ? `\n结果: ${bad} 项失败` : '\n结果: ALL PASS');
 process.exit(bad ? 1 : 0);

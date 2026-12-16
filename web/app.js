@@ -1745,9 +1745,6 @@ function _applyStateRev(rev, baselineOnly) {
   let old = {};
   try { old = JSON.parse(prev) || {}; } catch (e) { old = {}; }
   const ch = k => (rev[k] || "") !== (old[k] || "");
-  // 持仓文件变 → 仓位管理器（股数/市值/欠配）
-  if (ch("holdings") || ch("accounts")) {
-  }
   // 账户配置变 → 侧栏总资金/已实现 + 仓位管理器的本金/可用
   if (ch("accounts")) {
     apiCall("load_portfolio_config").then(cfg => {
@@ -1756,11 +1753,20 @@ function _applyStateRev(rev, baselineOnly) {
       if (state.quotes && state.quotes.length) updateSidebarSummary(state.quotes);
     }).catch(() => {});
   }
-  // 交割单台账变 → 图表分析（逐股已实现/月度/累计曲线）+ 账户列表
-  if (ch("ledger")) {
+  // 持仓文件/交割单台账变 → 图表分析（逐股已实现/月度/累计曲线/券商口径/回本需涨）+ 账户列表
+  // ⚠️ 券商口径 pos_qty/pos_cost 与「回本需涨」都按 holdings_manual 重算 ⇒ 持仓更新也必须重拉台账
+  if (ch("ledger") || ch("holdings")) {
     _tradeHistCache = { ts: 0, data: null };   // 失效 30s TTL，强制重拉
     loadTradeHistory(true);
     refreshAccountLabels();
+  }
+  // 持仓文件变 → 持仓股体检表立即重拉（后端 _ob_cache 按 holdings 指纹自动失效；
+  // 新增持仓走 _kick_cold_chart_warm 自动补图表缓存），不必等 60s 轮询或重启
+  if (ch("holdings")) {
+    try { loadOBAnalysis(); } catch (e) { /* 面板未就绪时下一拍轮询兜底 */ }
+    apiCall("load_quotes").then(q => {
+      if (q && q.quotes) updateSidebarSummary(q.quotes);
+    }).catch(() => {});
   }
 }
 
@@ -2388,6 +2394,22 @@ function renderTradeHistory(d) {
   };
   const rows = stocks.map(s => {
     const t = tMap[`${s.account || ""}|${s.code}`];
+    // 回本需涨（2026-12-16 owner 更正：回本指**历史总亏损**「合计」回零，不是当前持仓段）：
+    // 以当前持仓规模（实持股数 × 现价 = 市值）涨多少才能补回历史累计亏损
+    //   = 历史总亏损 ÷ 当前持仓市值 × 100% = (−合计) ÷ (现价 × 股数) × 100%。
+    // 仅「合计」<0 且当前仍有持仓（可算规模）时显示；盈利/清仓显示 "—"。
+    const _totPnl = Number(s.total_pnl);
+    const _hq = Number(s.pos_qty) > 0 ? Number(s.pos_qty) : (Number(s.open_qty) || 0);
+    const _px = Number(s.last_price) || 0;
+    const _lossTot = (!isNaN(_totPnl) && _totPnl < 0) ? -_totPnl : null;
+    const _beMv = _hq * _px;
+    const _beNeed = (_lossTot != null && _hq > 0 && _px > 0 && _beMv > 0)
+      ? _lossTot / _beMv * 100 : null;
+    const _bePerShare = _beNeed == null ? 0 : _lossTot / _hq;
+    const _beTarget = _beNeed == null ? 0 : _px + _bePerShare;
+    const _beTitle = _beNeed == null
+      ? "按当前持仓规模回本需上涨 = 历史累计总亏损（合计）÷ 当前持仓市值 × 100%；仅「合计」为负且有当前持仓的股票显示"
+      : `回本指历史总亏损「合计」回零：当前历史总亏损 ${fmt(_lossTot, 0)} 元；按当前持仓 ${fmt(_hq, 0)} 股 × 现价 ${fmt(_px, 3)} = 市值 ${fmt(_beMv, 0)} 元，需每股涨 ${fmt(_bePerShare, 3)} 元（目标价 ${fmt(_beTarget, 3)}，约 ${fmt(_beNeed, 2)}%）`;
     return `<tr style="cursor:pointer" title="点击查看该股每月盈亏（柱状图）"
         data-stock-month="1" data-code="${esc(s.code)}" data-acc="${esc(s.account || "")}">
       <td><button class="mini-btn" style="font-size:10px;padding:0 5px;margin-right:4px"
@@ -2397,6 +2419,7 @@ function renderTradeHistory(d) {
       <td class="num ${clsOf(s.unrealized || 0)}">${s.unrealized ? f(s.unrealized) : "—"}</td>
       <td class="num ${clsOf(s.total_pnl || 0)}" style="min-width:130px"><b>${f(s.total_pnl || 0)}</b>${pnlBar(s.total_pnl)}</td>
       <td class="num ${clsOf(s.broker_pnl)}" title="券商口径 = 实持股数 ×(现价 − 券商摊薄成本)，等于券商 App 的「参考盈亏」，只算当前持仓段（清仓后再买会重置）。台账「合计」是全历史，两者之差 = 上一段持仓清仓时已落袋的盈亏。">${s.broker_pnl == null ? "—" : f(s.broker_pnl)}${s.pos_gap ? `<br><span class="cell-dim" style="font-size:10px">差额 ${fmt(s.pos_gap, 0)} 股未入账</span>` : ""}</td>
+      <td class="num" title="${esc(_beTitle)}">${_beNeed == null ? "—" : `<span style="color:#d29922"><b>+${fmt(_beNeed, 2)}%</b></span>`}</td>
       <td class="num ${clsOf(s.mtd_reduction)}">${s.mtd_reduction == null ? "—" : f(s.mtd_reduction)}</td>
       <td class="num ${t ? clsOf(t.pnl) : ""}">${t ? f(t.pnl) : "—"}</td>
       <td class="num cell-dim">${t ? t.n_pairs : "—"}</td>
@@ -2411,7 +2434,7 @@ function renderTradeHistory(d) {
   }).join("");
   body.innerHTML = `<div class="card-title">逐股明细（已实现降序，共 ${stocks.length} 只）</div>
     <table><thead><tr><th>股票</th><th class="num">已实现</th><th class="num">浮动</th>
-    <th class="num" title="下方条长 = 盈亏幅度（相对全表最大|合计|）">合计</th><th class="num" title="券商口径：实持股数 ×(现价 − 券商摊薄成本) = 券商 App 的「参考盈亏」，只算当前持仓段（清仓后再买会重置）。台账「合计」是全历史，两者之差 = 上一段持仓清仓时已落袋的盈亏。">券商口径<br><span style="font-size:9px;opacity:.6">当前持仓段</span></th><th class="num" title="本月减亏额度 = 当前合计盈亏 − 上月末最后一个交易日的合计盈亏（已实现+浮动，同「合计」口径）。正=本月减亏/改善，负=本月增亏/恶化">本月减亏<br><span style="font-size:9px;opacity:.6">较上月末</span></th><th class="num">做T收益</th>
+    <th class="num" title="下方条长 = 盈亏幅度（相对全表最大|合计|）">合计</th><th class="num" title="券商口径：实持股数 ×(现价 − 券商摊薄成本) = 券商 App 的「参考盈亏」，只算当前持仓段（清仓后再买会重置）。台账「合计」是全历史，两者之差 = 上一段持仓清仓时已落袋的盈亏。">券商口径<br><span style="font-size:9px;opacity:.6">当前持仓段</span></th><th class="num" title="按当前持仓规模（现持股市值）回本需上涨 = 历史累计总亏损（合计） ÷ (现价 × 股数) × 100%；仅「合计」为负且有当前持仓的股票显示，盈利/清仓显示 —">回本需涨<br><span style="font-size:9px;opacity:.6">按历史总亏损</span></th><th class="num" title="本月减亏额度 = 当前合计盈亏 − 上月末最后一个交易日的合计盈亏（已实现+浮动，同「合计」口径）。正=本月减亏/改善，负=本月增亏/恶化">本月减亏<br><span style="font-size:9px;opacity:.6">较上月末</span></th><th class="num">做T收益</th>
     <th class="num">做T日</th><th class="num">收益率</th>
     <th class="num">买入额</th><th class="num">卖出额</th><th class="num">费用</th>
     <th class="num">笔数</th><th class="num">仍持有</th><th>区间</th></tr></thead>
@@ -18140,7 +18163,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261216a24", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261216a25", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
