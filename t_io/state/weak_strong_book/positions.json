@@ -1,38 +1,6 @@
 {
-  "updated_at": "2026-12-15 20:39:53",
+  "updated_at": "2026-12-16 14:50:39",
   "open": {
-    "300300": {
-      "entry_date": "2026-12-09",
-      "entry_price": 8.76,
-      "qty": 3700,
-      "dev20": -0.048395,
-      "gap": 0.07701711491442542,
-      "board": "AI应用",
-      "temp": 48.0,
-      "days_held": 4,
-      "last_check_date": "2026-12-15",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-15"
-      }
-    },
-    "605299": {
-      "entry_date": "2026-12-09",
-      "entry_price": 9.9611,
-      "qty": 900,
-      "dev20": -0.05308,
-      "gap": 0.04287245444801724,
-      "board": "大消费",
-      "temp": 48.0,
-      "days_held": 4,
-      "last_check_date": "2026-12-15",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-15"
-      }
-    },
     "603908": {
       "entry_date": "2026-12-11",
       "entry_price": 16.05,
@@ -41,12 +9,12 @@
       "gap": 0.08153638814016184,
       "board": "大消费",
       "temp": 64.2,
-      "days_held": 2,
-      "last_check_date": "2026-12-15",
+      "days_held": 3,
+      "last_check_date": "2026-12-16",
       "days_held_calendar_fixed": {
-        "from": 1,
-        "to": 2,
-        "date": "2026-12-15"
+        "from": 2,
+        "to": 3,
+        "date": "2026-12-16"
       }
     },
     "002327": {
@@ -57,12 +25,12 @@
       "gap": 0.08000000000000007,
       "board": "大消费",
       "temp": 64.2,
-      "days_held": 2,
-      "last_check_date": "2026-12-15",
+      "days_held": 3,
+      "last_check_date": "2026-12-16",
       "days_held_calendar_fixed": {
-        "from": 1,
-        "to": 2,
-        "date": "2026-12-15"
+        "from": 2,
+        "to": 3,
+        "date": "2026-12-16"
       }
     },
     "300220": {
@@ -73,12 +41,12 @@
       "gap": 0.09571788413098226,
       "board": "机器人",
       "temp": 53.3,
-      "days_held": 1,
-      "last_check_date": "2026-12-15",
+      "days_held": 2,
+      "last_check_date": "2026-12-16",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-15"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-16"
       },
       "dev20_stale_prescreen": -0.078405,
       "dev20_note": "2026-12-15 owner 豁免 SL5：原 dev20 由陈旧昨收（7.94，真实 8.52）算出；真实 MA20=8.3405，真实 dev20=+2.15%，不满足 SL5 只深（dev20<-7%）；只按 12-19 到期退出"
@@ -91,12 +59,12 @@
       "gap": 0.07397260273972606,
       "board": "机器人",
       "temp": 53.3,
-      "days_held": 1,
-      "last_check_date": "2026-12-15",
+      "days_held": 2,
+      "last_check_date": "2026-12-16",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-15"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-16"
       }
     },
     "301276": {
@@ -107,12 +75,12 @@
       "gap": 0.07239176721078766,
       "board": "大消费",
       "temp": 53.3,
-      "days_held": 1,
-      "last_check_date": "2026-12-15",
+      "days_held": 2,
+      "last_check_date": "2026-12-16",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-15"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-16"
       }
     },
     "603839": {
@@ -123,12 +91,12 @@
       "gap": 0.05827067669172914,
       "board": "大消费",
       "temp": 53.3,
-      "days_held": 1,
-      "last_check_date": "2026-12-15",
+      "days_held": 2,
+      "last_check_date": "2026-12-16",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-15"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-16"
       }
     }
   },
@@ -1137,6 +1105,50 @@
       "exit_qty": 400,
       "exit_reason": "horizon_expired",
       "exit_fee": 5.0,
+      "closed_by": "fill_event"
+    },
+    "300300": {
+      "entry_date": "2026-12-09",
+      "entry_price": 8.76,
+      "qty": 3700,
+      "dev20": -0.048395,
+      "gap": 0.07701711491442542,
+      "board": "AI应用",
+      "temp": 48.0,
+      "days_held": 5,
+      "last_check_date": "2026-12-16",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-16"
+      },
+      "exit_date": "2026-12-16",
+      "exit_price": 8.760000228881836,
+      "exit_qty": 3700,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 39.21852156684504,
+      "closed_by": "fill_event"
+    },
+    "605299": {
+      "entry_date": "2026-12-09",
+      "entry_price": 9.9611,
+      "qty": 900,
+      "dev20": -0.05308,
+      "gap": 0.04287245444801724,
+      "board": "大消费",
+      "temp": 48.0,
+      "days_held": 5,
+      "last_check_date": "2026-12-16",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-16"
+      },
+      "exit_date": "2026-12-16",
+      "exit_price": 9.84000015258789,
+      "exit_qty": 900,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 10.715760314298572,
       "closed_by": "fill_event"
     }
   },

@@ -77,6 +77,8 @@ _STATE = {"date": None, "prepare": False, "buy": False, "sell": False,
           "prepare_skip_logged": False,  # 09:31 钩子「跳过」日志只打一行（不刷屏）
           # 预挂目标限价 S0 影子探测（2026-10-19，只记录不下单）
           "probe_plan": False, "probe_final": False,
+          # 候选㊲全持有期 P1/P2 独立影子（2026-12-16，只记录不下单）
+          "full_hold_plan": False, "full_hold_final": False,
           # 卖侧 A/B/C 影子日检：14:57 起自然 bar 有界尝试，核验成功才完成。
           "exit_shadow": False, "exit_shadow_attempts": 0, "exit_shadow_status": {},
           # W49：卖前真实基线、已确认净回款、固定 10:00 快照与跨 bar 接力。
@@ -101,8 +103,9 @@ def reset_day(today, preserve_prescreen: bool = False) -> None:
                   board_gate_unproved=False, board_gate_persist_failed=False,
                   prepare_via=None, prepare_skip_logged=False,
                   sell_retries=0, morning_retries=0,
-                  probe_plan=False, probe_final=False, exit_shadow=False,
-                  exit_shadow_attempts=0, exit_shadow_status={},
+                  probe_plan=False, probe_final=False,
+                  full_hold_plan=False, full_hold_final=False,
+                  exit_shadow=False, exit_shadow_attempts=0, exit_shadow_status={},
                   morning_sell_proceeds=0.0, cash_before_morning_sell=None,
                   morning_cash={}, cash_relay={}, cash_release_relay={})
     if _keep is not None:
@@ -2386,6 +2389,54 @@ def run_h6_postpeak_shadow(rt, context, now, today) -> dict:
     return result
 
 
+# ── 候选㊲全持有期影子：09:31 冻结全仓计划，14:57 结算；绝不下单 ──────────
+def full_hold_shadow_enabled(rt) -> bool:
+    return _param_flag(rt, "osc_full_hold_shadow_enabled", False)
+
+
+def run_full_hold_plan(rt, now, today) -> int:
+    from core import osc_full_hold_shadow as FH
+    root = _root_from_book_dir(rt.book_dir)
+    book = executor.load_book(rt.book_dir)
+    payload, path = FH.save_plan(root, str(today), book.get("open") or {}, now=now,
+                                 natural=now.time() <= dtime(9, 31))
+    rows = payload.get("positions") or []
+    rt.audit({"event": "osc_full_hold_shadow_plan", "date": str(today),
+              "natural": payload.get("natural"), "positions": len(rows),
+              "p1_active": sum(bool(r.get("p1_active")) for r in rows),
+              "p2_armed": sum(bool(r.get("p2_armed")) for r in rows),
+              "path": path, "time": str(now)})
+    rt.log("[OSC] 候选㊲全持有期影子(只记录): %d 仓 / P2退潮 %d · %s" % (
+        len(rows), sum(bool(r.get("p2_armed")) for r in rows),
+        "自然计划" if payload.get("natural") else "late_start不计自然样本"))
+    return len(rows)
+
+
+def run_full_hold_final(rt, context, now, today) -> dict:
+    from core import osc_full_hold_shadow as FH
+    root = _root_from_book_dir(rt.book_dir)
+    plan, _ = FH.load_plan(root, str(today))
+    if not plan or plan.get("phase") != "plan":
+        return {"status": "plan_missing_or_final", "date": str(today)}
+    codes = [r["code"] for r in plan.get("positions") or []]
+    history = None
+    if codes:
+        symbols = [rt.code_to_gm(c) for c in codes]
+        history = rt.sdk_call("osc_full_hold_shadow_bars", partial(
+            rt.gm.history, symbol=symbols, frequency="60s",
+            start_time=now.strftime("%Y-%m-%d 09:25:00"),
+            end_time=now.strftime("%Y-%m-%d %H:%M:%S"),
+            fields="symbol,eob,open,high,low,close", adjust=rt.gm.ADJUST_PREV, df=True))
+    result = FH.finalize(root, str(today), executor.load_book(rt.book_dir), history, now=now)
+    if result.get("natural"):
+        FH.build_summary(root)
+    rt.audit({"event": "osc_full_hold_shadow_final", "date": str(today),
+              "status": result.get("status"), "natural": result.get("natural"),
+              "positions": len(result.get("positions") or []), "time": str(now)})
+    rt.log("[OSC] 候选㊲全持有期影子结算: %s（只读，不下单）" % result.get("status"))
+    return result
+
+
 # ════════════════════════ 分发（宿主唯一入口）════════════════════════
 
 EXIT_SHADOW_RETRY_MAX = 3
@@ -2487,6 +2538,13 @@ def on_bar(rt, context, now, today, t) -> None:
             probe_preplace_plan(rt, now, today)
         except Exception as _e:
             rt.log(f"[OSC] 预挂探测(计划)失败（不阻断主循环）: {_e}")
+    # 09:31 候选㊲全持有期影子计划（覆盖所有 T+1 可卖仓，独立于旧 S0 D+1 探测）
+    if live and t >= dtime(9, 31) and not _STATE["full_hold_plan"] and full_hold_shadow_enabled(rt):
+        _STATE["full_hold_plan"] = True
+        try:
+            run_full_hold_plan(rt, now, today)
+        except Exception as _e:
+            rt.log(f"[OSC] 候选㊲影子计划失败（不阻断主循环）: {_e}")
     # 10:00 早盘冲高卖（**先于买侧**：先回笼现金再买）
     # P1-7（2026-10-26）：每日一次标记改为「成功才置位」——原前置位写法令
     # 钩子一抛异常就当日上午永久缺席。抛异常 ⇒ 不置位 + 计重试，下一根 bar 再试；
@@ -2614,6 +2672,15 @@ def on_bar(rt, context, now, today, t) -> None:
                 _STATE["sell_retries"] = _sr + 1
                 rt.log(f"[OSC] 14:50 卖侧失败（第 {_sr + 1} 次，下一根 bar 重试，"
                        f"不阻断主循环）: {_e}")
+
+    # ── 14:57 候选㊲全持有期影子结算：排在真实卖侧后，读最新账本 ─────────────
+    if (live and t >= exit_shadow_time(rt) and not _STATE.get("full_hold_final")
+            and full_hold_shadow_enabled(rt)):
+        _STATE["full_hold_final"] = True
+        try:
+            run_full_hold_final(rt, context, now, today)
+        except Exception as _e:
+            rt.log(f"[OSC] 候选㊲影子结算异常（不影响交易）: {_e}")
 
     # ── 14:57 起卖侧 A/B/C 影子日检：自然 bar 不是独立定时器 ─────────────────
     # 成功才置完成；失败可在后续自然 bar 有界重试。盘后无 bar 时由独立 EOD CLI 兜底。

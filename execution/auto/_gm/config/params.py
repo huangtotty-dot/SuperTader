@@ -289,6 +289,9 @@ PARAMS = {
     # 开启后 09:31 落盘计划、10:00 用 60s 棒回填触及/参照价到 preplace_probe_{date}.json。
     # 设计与判据：doc/research/2026-10-19_预挂目标限价_paper实验设计.md
     "osc_preplace_probe_enabled": True,    # S0 影子探测（2026-10-19 owner 批准开始）；只记录不下单
+    # 候选㊲：覆盖全部 T+1 可卖持仓的 P1 目标限价 / P2 板块退潮独立影子。
+    # 仅写 validation；不调用委托、不改账本。迟到启动只进 late_start，不计自然样本。
+    "osc_full_hold_shadow_enabled": True,  # 2026-12-16 owner 要求立即启动；重启后生效
     # 文档：doc/research/2026-10-10_超跌跳空确认第一轮实验结论.md §8（接线定稿）
 }
 
