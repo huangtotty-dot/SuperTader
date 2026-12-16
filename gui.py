@@ -2458,9 +2458,10 @@ _MW_CACHE: dict = {}
 _MW_RUN: dict = {}
 _MW_LOCK = threading.Lock()
 # 2026-12-16 GUI 卡死（冷启动 + 开多窗口）：6~9 格同时踢 `_mw_worker`（各自 pandas + 网络），
-# 14:20:47 dump 里 6 个 `_mw_worker` 同时在 `_fetch_live_quote`。全局限制多窗口计算并发 ≤2，
-# 其余排队（`_MW_RUN` 仍是单飞，不会重复起 worker）；格子会晚 1~2s 刷新，但不饿死 UI 线程。
-_MW_SEM = threading.BoundedSemaphore(2)
+# 14:20:47 dump 里 6 个 `_mw_worker` 同时在 `_fetch_live_quote`。全局限制多窗口计算并发。
+# 2026-12-16 晚：2 个名额让 9 格切换/刷新要排 5 波（owner：切 2×2/3×3/3×2 更新很慢）⇒ 放宽到 4；
+# 配合前端布局切换不重建 + warming 600ms 快补拍。
+_MW_SEM = threading.BoundedSemaphore(4)
 _MW_TTL = 4.6
 # 2026-11-05：**非交易时段**放宽到 60s —— 盘前/盘后分钟线不会变，4.6s 一次全量取数
 # （6 只 × 网络）纯属白烧，还会和 GUI 的其它计算抢 GIL、把 pywebview 返回通道堵死。
@@ -10421,7 +10422,7 @@ class Api:
     def _mw_worker(self, code, period="min5"):
         _k = f"{str(code).split('_')[0]}|{period}"
         try:
-            with _MW_SEM:                       # 2026-12-16：多窗口计算全局并发 ≤2（防启动/刷新风暴）
+            with _MW_SEM:                       # 2026-12-16：多窗口计算全局并发 ≤4
                 fr = self._mw_compute(code, period)
             if fr:
                 with _MW_LOCK:

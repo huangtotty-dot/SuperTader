@@ -17925,7 +17925,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261216a22", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261216a23", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18278,6 +18278,8 @@ let _mwFlashState = {};
 let _mwFlashPhase = false;
 let _mwFlashTimer = null;
 let _mwFlashCells = {};   // 格下标 → {inst, stateKey, dailyIdx, mkData}
+let _mwWarmTimer = null;  // 2026-12-16：首帧/新格 warming ⇒ 快速补拍（600ms）定时器
+let _mwWarmCount = 0;     // 连续 warming 补拍次数上限（防坏码永久 600ms 重试）
 
 /* 记住某一格用户滚出来的缩放窗口，供下一次 `mwTick` 重画时还原。
    只在用户交互时更新；程序化 setOption 若也触发，带回的是同一个 start/end，存回去无害。 */
@@ -18424,7 +18426,21 @@ function _mwApplyLayoutUI() {
   if (c) c.classList.toggle("primary", mwLayout === "2x2");
 }
 
-/* 标题栏按钮：切换 3×3 / 3×2 / 2×2。重建格子（4↔6↔9）后立刻拉一轮数据。 */
+/* 2026-12-16 owner：「多窗口看盘在切换 2*2 3*3 3*2 窗口时更新很慢」：
+   ① 原来每次切布局都 `_mwBuildCells()` —— 把 9 个 ECharts dispose 再重建 + 清空所有图，
+      已画好的格子也要重新等 4s 轮询才出图；
+   ② 且紧接着的 `mwTick()` 若撞上在飞的一拍会被 `mwBusy` 直接挡掉，得再等下一拍（最多 4s+）。
+   现在：DOM 始终建满 9 格，切布局只改 CSS 布局类 + 显示/隐藏多余格（旧图实例与数据全保留，
+   立刻可见），并 `_mwKickTick()` 立即补一拍（busy 时 400ms 后自动重试）。 */
+function _mwApplyLayoutVisible() {
+  const host = document.getElementById("multiWatchGrid");
+  if (!host) return;
+  const cells = host.querySelectorAll(".mw-cell");
+  const n = mwN();
+  for (let i = 0; i < cells.length; i++) cells[i].style.display = (i < n) ? "" : "none";
+}
+
+/* 标题栏按钮：切换 3×3 / 3×2 / 2×2。只切可见性+布局类（不重建格子/不销毁图），立刻拉一拍。 */
 function mwSetLayout(lay) {
   const v = (lay === "3x2" || lay === "2x2") ? lay : "3x3";
   if (v === mwLayout) return;
@@ -18432,8 +18448,12 @@ function mwSetLayout(lay) {
   _mwRemoteLayout = v;
   try { localStorage.setItem(MW_LS_LAYOUT, v); } catch (e) { /* 忽略 */ }
   try { apiCall("save_multi_watch", null, v).catch(() => {}); } catch (e) { /* 老后端 */ }
-  _mwBuildCells();       // 重建 6/9 格并落布局类；顺带把 mwZoom 归位（几何变了，旧缩放没意义）
-  mwTick();
+  _mwApplyLayoutUI();
+  _mwApplyLayoutVisible();
+  // 布局类变了 ⇒ 可见格尺寸变了，立刻 + 下一帧各 resize 一次；显示出来的旧格也补一次
+  requestAnimationFrame(() => _mwResizeCharts());
+  setTimeout(_mwResizeCharts, 80);
+  _mwKickTick();
 }
 
 async function openMultiWatch() {
@@ -18683,6 +18703,7 @@ function closeMultiWatch() {
     if (mwSectorTimer) { clearInterval(mwSectorTimer); mwSectorTimer = null; }
     if (mwSectorKick) { clearTimeout(mwSectorKick); mwSectorKick = null; }   // P1-9 错峰首拍
     _mwFlashStopTimer();           // 2026-12-16：关窗停闪烁定时器
+    if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
     try { window.pywebview.api.close_multi_window(); } catch (e) { /* 忽略 */ }
     return;
   }
@@ -18693,6 +18714,7 @@ function closeMultiWatch() {
   if (mwSectorTimer) { clearInterval(mwSectorTimer); mwSectorTimer = null; }
   if (mwSectorKick) { clearTimeout(mwSectorKick); mwSectorKick = null; }   // P1-9 错峰首拍
   _mwFlashStopTimer();             // 2026-12-16：关窗停闪烁定时器
+  if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
   if (mwRO) { try { mwRO.disconnect(); } catch (e) { /* 忽略 */ } mwRO = null; }
   mwInsts.forEach(i => { try { i.dispose(); } catch (e) { /* 忽略 */ } });
   mwInsts = [];
@@ -18859,6 +18881,7 @@ function _mwBuildCells() {
   mwZoom = [];                 // 重开窗口 / 重建格子 ⇒ 缩放归位（换票同理，见 mwPick）
   mwSig = [];                  // 渲染签名一并清空 ⇒ 重建后必定重画一次
   _mwFlashStopTimer();         // 2026-12-16：格子重建 ⇒ 停闪烁定时器、清旧的格元信息
+  if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
   const hs = _mwHoldings();
   // 2026-11-13 owner：「多窗口可以选择避风港湾中的股票」——池成员由 `load_pool_members`
   // 随开窗拉一次（3ms，只读状态档；**不能**用 load_shelter_pool，那要整表算 2~3s）。
@@ -18872,7 +18895,9 @@ function _mwBuildCells() {
       .map(h => `<option value="${esc(h.code)}">${esc(h.name || h.code)}</option>`).join("");
   }
   _mwApplyLayoutUI();                    // 行数（3 行 / 2 行）+ 按钮选中态
-  host.innerHTML = mwCodes.slice(0, mwN()).map((c, i) => {
+  // 2026-12-16：DOM 始终建满 9 格（切布局只显示/隐藏，不再重建）。
+  const _cellCodes = Array.from({ length: MW_N }, (_, i) => mwCodes[i] || "");
+  host.innerHTML = _cellCodes.map((c, i) => {
     // 下拉**只显示名称**（owner：不要显示代码），三组：📈 指数 / 体检持仓 / 🛡 避风港湾
     const _opt = (code, text) => `<option value="${esc(code)}"${code === c ? " selected" : ""}>`
       + `${esc(text)}</option>`;
@@ -18908,6 +18933,7 @@ function _mwBuildCells() {
       <div class="mw-chart" id="mwChart${i}"></div>
     </div>`;
   }).join("");
+  _mwApplyLayoutVisible();
   for (let i = 0; i < mwN(); i++) {
     const el = document.getElementById("mwChart" + i);
     if (el && window.echarts) {
@@ -19873,6 +19899,7 @@ async function mwTick() {
   try { await _ensureEcharts(); } catch (e) { return; }   // P2-5：图库未就绪本轮跳过，下一拍再来
   mwBusy = true;
   mwBusyAt = Date.now();
+  let _mwNeedWarm = false;
   try {
     await _mwRefreshBoxes();          // 画框：10s 节流，拿不到就沿用上一次
     const _known = {};
@@ -19882,6 +19909,8 @@ async function mwTick() {
     items.forEach(it => {
       const i = mwCodes.indexOf(it.code);
       if (i < 0) return;
+      // 2026-12-16：切布局/新格首帧还在后台算（warming）⇒ 600ms 后快补一拍，别等 4s 轮询
+      if (it.warming || it.ok === false) _mwNeedWarm = true;
       if (it.name) _mwSetOptionName(i, it.code, it.name);   // 手输代码 → 显示名称
       if (it.sig) mwFrameSig[it.code] = it.sig;   // 记下版本（下一跳据此换瘦帧）
       const px = document.getElementById("mwPx" + i);
@@ -19963,5 +19992,14 @@ async function mwTick() {
   finally {
     try { _mwFlashEnsureTimer(); } catch (e) { /* 忽略 */ }
     mwBusy = false;
+    if (!_mwNeedWarm) _mwWarmCount = 0;
+    if (_mwNeedWarm && !_mwWarmTimer && _mwWarmCount < 20
+        && document.visibilityState !== "hidden") {
+      _mwWarmTimer = setTimeout(() => {
+        _mwWarmTimer = null;
+        _mwWarmCount++;
+        _mwKickTick();
+      }, 600);
+    }
   }
 }

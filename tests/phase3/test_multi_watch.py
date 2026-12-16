@@ -141,9 +141,9 @@ class TestQuietTtl:
 
 
 class TestMwThrottle:
-    """2026-12-16 GUI 卡死：6~9 格同时踢 `_mw_worker`（各自 pandas+网络）⇒ 全局并发压到 ≤2。"""
+    """2026-12-16 GUI 卡死：6~9 格同时踢 `_mw_worker`（各自 pandas+网络）⇒ 全局并发压到 ≤4。"""
 
-    def test_mw_worker_concurrency_capped_at_2(self, monkeypatch):
+    def test_mw_worker_concurrency_capped_at_4(self, monkeypatch):
         import threading as _th
         import time as _t
         api = gui.Api()
@@ -167,7 +167,7 @@ class TestMwThrottle:
             t.start()
         for t in ts:
             t.join()
-        assert active["max"] <= 2, f"多窗口计算并发应 ≤2，实测 {active['max']}"
+        assert active["max"] <= 4, f"多窗口计算并发应 ≤4，实测 {active['max']}"
         gui._MW_RUN.clear()
 
 
