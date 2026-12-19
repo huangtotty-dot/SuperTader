@@ -72,13 +72,17 @@ class TestAutoStockPnl(unittest.TestCase):
 
     def test_逐股历史可展开且不被裁掉(self):
         """2026-10-24 owner：「自动盘我没有看到每支股票的历史盈利状态」——
-        13 列把最右的周期明细裁出屏外了。改成**点行展开** + 外层 overflow-x 兜底。"""
+        13 列把最右的周期明细裁出屏外了。改成**点行展开** + 宽表由 .content 横向滚动兜底
+        （2026-12-15 起不在卡片内部再套一层横向滚动容器，避免 sticky 表头失效）。"""
         i = _JS.index("function renderAutoPnl(d)")
         seg = _JS[i:_JS.index("\nfunction ", i + 10)]
         self.assertIn("auto-cyc-row", seg, "历史周期要放在可展开的副行里")
         self.assertIn('style="display:none"', seg, "默认收起")
         self.assertIn("toggleAutoCycles(this)", seg)
-        self.assertIn("overflow-x:auto", seg, "窄窗口下要能横向滚动，别再裁列")
+        css = (Path(_ROOT) / "web" / "style.css").read_text(encoding="utf-8")
+        m = __import__("re").search(r"\.content\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(m, "style.css 缺 .content 容器定义")
+        self.assertIn("overflow-x: auto", m.group(1), "窄窗口下 .content 必须能横向滚动，别再裁列")
         self.assertIn("function toggleAutoCycles(tr)", _JS)
 
 

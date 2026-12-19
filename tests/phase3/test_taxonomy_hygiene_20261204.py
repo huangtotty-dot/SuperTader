@@ -44,7 +44,9 @@ class TestTaxonomyHygiene(unittest.TestCase):
     def test_明显误判改归主营(self):
         self.assertEqual(WL["000026"]["category1"], "大消费")
         self.assertEqual(WL["000700"]["category1"], "汽车")
-        self.assertEqual(WL["600173"]["category1"], "地产")
+        # 2026-12-09：600173 卧龙地产更名卧龙新能并转型风光发电运营 → 主板块归电力
+        self.assertEqual(WL["600173"]["category1"], "电力")
+        self.assertEqual(WL["600173"]["concept1"], "发电运营|发电运营-风光运营")
 
     def test_三级概念解释覆盖与缩写全称(self):
         """2026-12-05 owner：「三级概念需要更详细的解释，尤其是出现英文缩写，请给出全称」。

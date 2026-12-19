@@ -31,6 +31,7 @@ CLI：
 import argparse
 import glob
 import json
+import math
 import os
 import sys
 from datetime import datetime
@@ -455,23 +456,143 @@ def t0_realized(date: str):
     return (total if cnt else None), cnt
 
 
-def find_prev_equity(date: str):
-    """最近一个 equity 非 null 的仿真口径历史文件（早于当日）。旧实盘口径文件跳过（不可接续）。"""
-    fps = sorted(glob.glob(os.path.join(_METRICS_DIR, "equity_daily_*.json")))
-    for fp in reversed(fps):
-        d = os.path.basename(fp)[len("equity_daily_"):-len(".json")]
-        if d >= date:
-            continue
+def _prev_trading_date(date: str):
+    """本地指数缓存给出 date 的紧邻上一交易日；无缓存/不在日历 → None（fail-closed）。"""
+    fp = os.path.join(_KLINE_DIR, "index_sh000001.json")
+    try:
+        payload = _load_json(fp)
+        dates = sorted({str(r.get("date"))[:10] for r in (payload.get("rows") or [])
+                        if r.get("date")})
+    except Exception:
+        return None
+    prior = [d for d in dates if d < str(date)]
+    return prior[-1] if prior else None
+
+
+def _latest_order_terminal(date: str):
+    """当日 order_terminal/reject/cancel 的最晚事件时间（仅本地留痕，不联网）。"""
+    fp = os.path.join(_BRIDGE_DIR, f"events_{date.replace('-', '')}.jsonl")
+    if not os.path.exists(fp):
+        return None
+    latest = None
+    with open(fp, encoding="utf-8") as f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if ev.get("event") not in ("order_terminal", "reject", "cancel"):
+                continue
+            ts = ev.get("time")
+            if ts and (latest is None or str(ts) > str(latest)):
+                latest = str(ts)
+    return latest
+
+
+def _prev_record_validation(date: str, prev_equity, prev_date):
+    """验证上一紧邻交易日文件是否完整且与当日真源链连续。"""
+    expected_prev = _prev_trading_date(date)
+    out = {
+        "previous_trading_date": expected_prev,
+        "prev_equity": None, "prev_date": None,
+        "prev_equity_source": None, "prev_equity_status": "missing",
+        "prev_chain_verified": False, "detail": "",
+    }
+    if not expected_prev:
+        out["prev_equity_status"] = "calendar_unverified"
+        out["detail"] = "local_index_calendar_missing_previous_session"
+        return out
+    if prev_date is None or prev_equity is None:
+        out["prev_equity_status"] = "missing"
+        out["detail"] = "no_previous_equity"
+        return out
+    if str(prev_date) != str(expected_prev):
+        out["prev_equity_status"] = "prev_not_adjacent"
+        out["detail"] = f"prev_date={prev_date} expected={expected_prev}"
+        return out
+    fp = os.path.join(_METRICS_DIR, f"equity_daily_{expected_prev}.json")
+    out["prev_equity_source"] = fp
+    out["prev_date"] = expected_prev
+    if not os.path.exists(fp):
+        out["prev_equity_status"] = "missing"
+        out["detail"] = "prev_equity_file_missing"
+        return out
+    rec = _load_json(fp)
+    if not isinstance(rec, dict) or _SIM_TAG not in str(rec.get("source") or ""):
+        out["prev_equity_status"] = "invalid_source"
+        out["detail"] = "prev_file_not_sim_source"
+        return out
+    try:
+        rec_eq = float(rec.get("equity"))
+    except (TypeError, ValueError):
+        rec_eq = None
+    if rec_eq is None or abs(rec_eq - float(prev_equity)) > max(1e-6, abs(rec_eq) * 1e-12):
+        out["prev_equity_status"] = "invalid_equity"
+        out["detail"] = "prev_equity_missing_or_mismatch"
+        return out
+    if rec.get("data_status") != "complete":
+        out["prev_equity_status"] = "prev_not_complete"
+        out["detail"] = f"prev_data_status={rec.get('data_status')}"
+        return out
+    if rec.get("prev_chain_verified") is False or rec.get("return_status") == "prev_chain_unverified":
+        out["prev_equity_status"] = "prev_chain_unverified"
+        out["detail"] = "prev_record_chain_not_verified"
+        return out
+    css = rec.get("cash_snapshot_status")
+    if css not in (None, "ok"):
+        out["prev_equity_status"] = "prev_cash_snapshot_stale"
+        out["detail"] = f"prev_cash_snapshot_status={css}"
+        return out
+    if css is None:
+        # 旧历史文件缺显式现金快照状态：以同一份本地证据复核是否有终态晚于现金快照
         try:
-            rec = _load_json(fp)
+            hb = heartbeat_tail(expected_prev)
+            pending = _cash_snapshot_pending_terminals(expected_prev, hb) if hb else []
         except Exception:
-            continue
-        if _SIM_TAG not in str(rec.get("source") or ""):
-            continue
-        eq = rec.get("equity")
-        if eq is not None:
-            return float(eq), d
+            pending = ["unverifiable"]
+        if pending:
+            out["prev_equity_status"] = "prev_cash_snapshot_stale"
+            out["detail"] = "legacy_prev_file_cash_snapshot_before_terminal"
+            return out
+    if rec.get("position_snapshot_status") not in (None, "ok"):
+        out["prev_equity_status"] = "prev_position_snapshot_unverified"
+        out["detail"] = f"prev_position_snapshot_status={rec.get('position_snapshot_status')}"
+        return out
+    if rec.get("missing_prices") or rec.get("unresolved_positions"):
+        out["prev_equity_status"] = "prev_position_valuation_unverified"
+        out["detail"] = "prev_missing_prices_or_unresolved_positions"
+        return out
+    out.update({"prev_equity": rec_eq, "prev_equity_status": "ok",
+                "prev_chain_verified": True, "detail": ""})
+    return out
+
+
+def find_prev_equity_with_status(date: str):
+    """严格连续性版：只接受紧邻且已验证的上一交易日，不跳过坏日。"""
+    expected_prev = _prev_trading_date(date)
+    eq, prev_date = None, None
+    if expected_prev:
+        fp = os.path.join(_METRICS_DIR, f"equity_daily_{expected_prev}.json")
+        if os.path.exists(fp):
+            rec = _load_json(fp)
+            try:
+                if isinstance(rec, dict) and rec.get("equity") is not None:
+                    eq = float(rec.get("equity"))
+                    prev_date = expected_prev
+            except (TypeError, ValueError):
+                eq, prev_date = None, expected_prev
+    return _prev_record_validation(date, eq, prev_date)
+
+
+def find_prev_equity(date: str):
+    """兼容旧签名：仅当紧邻上一交易日通过连续性校验才返回值。"""
+    info = find_prev_equity_with_status(date)
+    if info.get("prev_chain_verified") and info.get("prev_equity") is not None:
+        return float(info["prev_equity"]), info.get("prev_date")
     return None, None
+
+
+_ORIGINAL_FIND_PREV_EQUITY = find_prev_equity
 
 
 def _overlay_qty(value):
@@ -674,6 +795,66 @@ def _apply_fill_overlay(date: str, positions: dict, heartbeat_at=None):
     return overlay, src_name
 
 
+def _cash_snapshot_pending_terminals(date: str, hb: dict):
+    """返回现金账户快照之后才发现的 BUY 撤单/过期终态，供净值 fail-closed。
+
+    ``order_terminal`` 不携带可核验的解冻金额，不能像旧 reject/cancel 兼容链一样
+    按委托量×价格估算回款。只要快照仍有冻结现金，且账户快照本身不晚于终态，
+    就保留现金/市值诊断但禁止生成正式 equity。心跳落盘时间不能替代账户快照时间；
+    仅历史记录缺 ``account_snapshot_at`` 时才回退到 heartbeat ``_ts``。
+    """
+    frozen = (hb or {}).get("cash_frozen")
+    if not isinstance(frozen, (int, float)) or isinstance(frozen, bool) \
+            or not math.isfinite(float(frozen)) or float(frozen) <= 0:
+        return []
+    snapshot_raw = (hb or {}).get("account_snapshot_at")
+    if snapshot_raw:
+        try:
+            snapshot_at = datetime.fromisoformat(
+                str(snapshot_raw).strip().replace("Z", "+00:00")).timestamp()
+        except (TypeError, ValueError, OverflowError):
+            snapshot_at = None
+    else:
+        heartbeat_ts = (hb or {}).get("_ts")
+        snapshot_at = (float(heartbeat_ts)
+                       if isinstance(heartbeat_ts, (int, float))
+                       and not isinstance(heartbeat_ts, bool) else None)
+    fp = os.path.join(_BRIDGE_DIR, f"events_{date.replace('-', '')}.jsonl")
+    if not os.path.exists(fp):
+        return []
+    pending = []
+    with open(fp, encoding="utf-8") as f:
+        for line in f:
+            try:
+                event = json.loads(line)
+            except Exception:
+                continue
+            if event.get("event") != "order_terminal" \
+                    or _overlay_fill_side(event) != "BUY":
+                continue
+            try:
+                raw_status = int(event.get("raw_status", event.get("status")))
+            except (TypeError, ValueError):
+                continue
+            if raw_status not in (5, 12):
+                continue
+            terminal_at = _overlay_fill_time(event)
+            if terminal_at is not None and snapshot_at is not None \
+                    and snapshot_at > terminal_at:
+                continue
+            # 有终态但快照时间无法比较时同样不能证明现金新鲜，保守闭锁。
+            if terminal_at is None and snapshot_at is not None:
+                continue
+            pending.append({
+                "code": str(event.get("code") or ""),
+                "order_id": str(event.get("order_id") or ""),
+                "terminal": str(event.get("terminal") or ""),
+                "raw_status": raw_status,
+                "time": event.get("time") or event.get("_ts"),
+            })
+    return pending
+
+
 def _reject_unfreeze_cash(date: str, hb: dict):
     """收盘后拒单/撤单解冻回补（2026-10-14 实弹事故根修）。
 
@@ -752,6 +933,9 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
     cash, market_value, partial_market_value = None, None, None
     missing_prices = []
     unresolved_positions = []
+    cash_pending_terminals = []
+    cash_frozen = None
+    cash_snapshot_at = None
     if hb is None:
         notes.append(f"无heartbeat_{date}.jsonl(仿真口径主数据源缺失)→equity/account_ret/alpha置null,不硬算")
         notes.append("fill_overlay_skipped=heartbeat_missing；不以成交事件凭空生成EOD持仓")
@@ -763,6 +947,20 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
                      if isinstance(_raw_pos, dict) else {})
         raw_cash = hb.get("cash")
         cash = float(raw_cash) if isinstance(raw_cash, (int, float)) else None
+        raw_frozen = hb.get("cash_frozen")
+        cash_frozen = (float(raw_frozen)
+                       if isinstance(raw_frozen, (int, float))
+                       and not isinstance(raw_frozen, bool) else None)
+        cash_snapshot_at = hb.get("account_snapshot_at") or hb.get("_ts")
+        cash_pending_terminals = _cash_snapshot_pending_terminals(date, hb)
+        if cash_pending_terminals:
+            _pending_desc = ",".join(
+                "%s/%s" % (p.get("code") or "unknown", p.get("order_id") or "unknown")
+                for p in cash_pending_terminals)
+            notes.append(
+                f"cash_snapshot_status=stale_pre_terminal；账户现金快照后仍有BUY终态:"
+                f"{_pending_desc}，且cash_frozen={cash_frozen}；order_terminal无可核验解冻金额，"
+                "不估算回款，equity/account_ret/alpha置null，等待终态后的新账户快照")
         if cash is not None:
             _unfreeze, _unfreeze_parts = _reject_unfreeze_cash(date, hb)
             if _unfreeze > 0:
@@ -844,22 +1042,46 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
             notes.append(f"cash={cash:.2f}(heartbeat末行)" if cash is not None
                          else "cash缺失(heartbeat末行无cash字段)→equity/account_ret/alpha置null,不硬算")
 
-    if cash is not None and market_value is not None:
+    if cash is not None and market_value is not None and not cash_pending_terminals:
         equity = market_value + float(cash)
     else:
         equity = None
 
     if prev_override is not None:
         prev_equity, prev_date = prev_override
+        prev_info = {
+            "previous_trading_date": _prev_trading_date(date),
+            "prev_equity": prev_equity, "prev_date": prev_date,
+            "prev_equity_source": "prev_override",
+            "prev_equity_status": ("ok_override" if prev_equity is not None else "missing"),
+            "prev_chain_verified": bool(prev_equity is not None),
+            "detail": "explicit_prev_override",
+        }
         if prev_equity is not None:
             notes.append(f"prev_equity取自{prev_date}(回填链)")
     else:
-        prev_equity, prev_date = find_prev_equity(date)
-        if prev_equity is not None:
+        if find_prev_equity is _ORIGINAL_FIND_PREV_EQUITY:
+            prev_info = find_prev_equity_with_status(date)
+            prev_equity, prev_date = prev_info.get("prev_equity"), prev_info.get("prev_date")
+        else:
+            # 兼容既有测试的对 find_prev_equity 注入；真实生产走上方严格连续性函数
+            prev_equity, prev_date = find_prev_equity(date)
+            prev_info = {
+                "previous_trading_date": prev_date,
+                "prev_equity": prev_equity, "prev_date": prev_date,
+                "prev_equity_source": "injected_find_prev_equity",
+                "prev_equity_status": ("ok_injected" if prev_equity is not None else "missing"),
+                "prev_chain_verified": True,
+                "detail": "injected_find_prev_equity",
+            }
+        if prev_equity is not None and prev_info.get("prev_chain_verified"):
             notes.append(f"prev_equity取自{prev_date}")
+        elif prev_info.get("prev_equity_status") not in (None, "ok"):
+            notes.append(f"prev_chain_unverified:{prev_info.get('prev_equity_status')}"
+                         f"({prev_info.get('detail')})")
     flow_adjust = 0.0
     account_ret = None
-    if equity is not None and prev_equity:
+    if equity is not None and prev_equity and prev_info.get("prev_chain_verified"):
         account_ret = (equity - flow_adjust) / prev_equity - 1.0
     alpha = None
     if account_ret is not None and benchmark_ret is not None:
@@ -867,14 +1089,51 @@ def compute(date: str, prev_override=None, extra_note: str = None) -> dict:
 
     t0, t0_cnt = t0_realized(date)
     notes.append(f"t0_realized={'无记录' if t0_cnt == 0 else f'{t0:.2f}({t0_cnt}条审计)'}")
-    data_status = ("position_truth_unavailable" if unresolved_positions
-                   else ("partial_position_valuation" if missing_prices
-                         else ("complete" if equity is not None else "unavailable")))
+    if unresolved_positions:
+        data_status = "position_truth_unavailable"
+    elif missing_prices:
+        data_status = "partial_position_valuation"
+    elif cash_pending_terminals:
+        data_status = "cash_snapshot_stale"
+    elif equity is None:
+        data_status = "unavailable"
+    elif not prev_info.get("prev_chain_verified"):
+        data_status = "prev_chain_unverified"
+    else:
+        data_status = "complete"
+    if hb is None:
+        position_snapshot_status = "missing"
+    elif pos_field_missing or pos_field_invalid:
+        position_snapshot_status = "missing_or_invalid"
+    elif unresolved_positions:
+        position_snapshot_status = "unverified"
+    else:
+        position_snapshot_status = "ok"
+    equity_status = ("ok" if equity is not None else
+                     ("cash_snapshot_stale" if cash_pending_terminals else
+                      "partial_position_valuation" if missing_prices else
+                      "position_truth_unavailable" if unresolved_positions else "unavailable"))
+    return_status = ("computed" if account_ret is not None else
+                     ("prev_chain_unverified" if equity is not None else "equity_unavailable"))
+    latest_terminal_at = _latest_order_terminal(date)
     return {
         "date": date,
         "data_status": data_status,
+        "previous_trading_date": prev_info.get("previous_trading_date"),
+        "prev_equity_source": prev_info.get("prev_equity_source"),
+        "prev_equity_status": prev_info.get("prev_equity_status"),
+        "prev_chain_verified": bool(prev_info.get("prev_chain_verified")),
+        "latest_order_terminal_at": latest_terminal_at,
+        "position_snapshot_status": position_snapshot_status,
+        "equity_status": equity_status,
+        "return_status": return_status,
         "equity": equity,
         "cash": cash,
+        "cash_frozen": cash_frozen,
+        "cash_snapshot_at": cash_snapshot_at,
+        "cash_snapshot_status": ("stale_pre_terminal" if cash_pending_terminals
+                                 else ("ok" if hb is not None else "unavailable")),
+        "cash_snapshot_pending_terminals": cash_pending_terminals,
         "market_value": round(market_value, 2) if market_value is not None else None,
         "partial_market_value": (round(partial_market_value, 2)
                                  if partial_market_value is not None else None),

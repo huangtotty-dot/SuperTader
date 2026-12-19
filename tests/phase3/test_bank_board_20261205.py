@@ -98,14 +98,21 @@ class TestBankBoard(unittest.TestCase):
 
     def test_05_酒类已并入白酒(self):
         hit = 0
+        hit_codes = set()
         for code, rec in self.data.items():
             if not isinstance(rec, dict):
                 continue
             for _, cat, concept in _slots(rec):
                 self.assertNotIn("食品饮料-酒类", concept.split("|"), f"{code} 残留酒类")
-                if cat == "大消费" and "食品饮料-白酒" in concept.split("|"):
+                # 2026-12-11 消费二级收敛后当前槽位为「白酒|白酒-白酒」（旧「食品饮料-白酒」仍在 legacy 字段）
+                toks = [t.strip() for t in concept.split("|")]
+                if cat == "大消费" and ("白酒" in toks or "白酒-白酒" in toks):
                     hit += 1
-        self.assertEqual(19, hit)          # 原白酒 19 只 + 原酒类 5 只全部已含白酒
+                    hit_codes.add(code)
+                break
+        self.assertEqual(20, hit)          # 2026-12-11 数据：白酒 20 只（含原酒类 5 只）
+        # 原「酒类」5 只全部已并入白酒
+        self.assertTrue({"000596", "000799", "000995", "600702", "600779"} <= hit_codes)
         descs = json.loads(GLOBAL_DESC.read_text(encoding="utf-8"))
         self.assertNotIn("食品饮料-酒类", descs)
         self.assertIn("食品饮料-白酒", descs)

@@ -37,14 +37,49 @@ def wilder_rsi(close: pd.Series, period: int) -> pd.Series:
     ⚠️ 递推式指标**必须有足够历史预热**：只喂当日 bar（1天≈48根）时种子主导结果。
     与同花顺对齐需配多日连续序列——见 main.py 指数预警改用掘金多日 300s。
     实测（科创50，796根/18天）：RSI6/12/24 = 36.67/45.55/50.77 vs 同花顺 38.14/46.06/50.99。
+
+    2026-12-17 性能：改为 numpy + 纯 Python 递推（与原 `delta.clip().ewm(adjust=False)`
+    逐位等价）——多窗口 6 格 × 3 档每 8s 调一次，pandas `clip/_where/ewm` 实测占
+    `_mw_compute` 48ms 里的 ~46ms，且持 GIL 拖慢 pywebview 桥；改后 ~0.3ms/档。
     """
-    delta = close.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1.0 / period, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1.0 / period, adjust=False).mean()
-    rs = gain / loss.replace(0, np.nan)
-    # V1.1.2 语义保留：0/0 钉平窗（gain==0 & loss==0）除零产生 NaN → 填 50 中性；
-    # 纯上涨窗（loss==0 & gain>0）保持 NaN；预热期 leading NaN 不变
-    return (100 - 100 / (1 + rs)).mask((gain == 0) & (loss == 0), 50.0)
+    arr = np.asarray(close, dtype="float64")
+    n = arr.size
+    if n == 0:
+        return pd.Series([], index=close.index, dtype="float64")
+    delta = np.empty(n, dtype="float64")
+    delta[0] = np.nan
+    if n > 1:
+        delta[1:] = arr[1:] - arr[:-1]
+    gain = np.where(np.isnan(delta), np.nan, np.maximum(delta, 0.0))
+    loss = np.where(np.isnan(delta), np.nan, np.maximum(-delta, 0.0))
+    alpha = 1.0 / float(period)
+    one_m = 1.0 - alpha
+
+    def _ewm_adj_false(x):
+        y = np.full(n, np.nan, dtype="float64")
+        started = False
+        prev = np.nan
+        for i in range(n):
+            v = x[i]
+            if v != v:                       # NaN：保持未开始 / 沿用上一值（pandas ewm 语义）
+                y[i] = prev
+                continue
+            if not started:
+                prev = v
+                started = True
+            else:
+                prev = one_m * prev + alpha * v
+            y[i] = prev
+        return y
+
+    g = _ewm_adj_false(gain)
+    l = _ewm_adj_false(loss)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rs = np.where(l == 0, np.nan, g / l)
+        out = 100.0 - 100.0 / (1.0 + rs)
+    out = np.where((g == 0) & (l == 0), 50.0, out)
+    out = np.where(np.isnan(g) | np.isnan(l), np.nan, out)
+    return pd.Series(out, index=close.index, dtype="float64", name=getattr(close, "name", None))
 
 
 

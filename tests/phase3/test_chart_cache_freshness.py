@@ -91,13 +91,14 @@ class TestPayload(unittest.TestCase):
         cc._PAYLOAD_DIR = self._orig
 
     def test_roundtrip(self):
-        payload = {"available": True, "version": "v1", "period_data": {"daily": {"dates": [_d(1)]}}}
-        rows = [{"date": _d(1)}]
+        today = _d(0)
+        payload = {"available": True, "version": "v1", "period_data": {"daily": {"dates": [today]}}}
+        rows = [{"date": today}]
         self.assertTrue(cc.save_payload("600000", payload, rows))
         hit = cc.load_payload("600000")
         self.assertIsNotNone(hit)
         self.assertEqual(hit["version"], "v1")
-        self.assertEqual(hit["last_daily_date"], _d(1))
+        self.assertEqual(hit["last_daily_date"], today)
         self.assertTrue(cc.payload_display_fresh(hit))
 
     def test_不可用不写(self):

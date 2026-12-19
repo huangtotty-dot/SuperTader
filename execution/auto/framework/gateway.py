@@ -125,7 +125,8 @@ class GmGateway(object):
                  % (self.strategy_id, snap.get("error") or "unknown"))
         return 0.0
 
-    def get_positions(self) -> dict:
+    def get_positions_snapshot(self) -> dict:
+        """持仓读取显式区分成功与失败，并携带账户快照时间（W51 P0 覆盖闸）。"""
         out = {}
         try:
             _acct = self.sv.sdk_call("%s_account" % self.strategy_id, self.context.account)
@@ -143,10 +144,20 @@ class GmGateway(object):
                 _cost = float((_p.get("vwap") if isinstance(_p, dict)
                                else getattr(_p, "vwap", 0)) or 0)
                 out[self.sv.raw_code(str(_sym))] = {"qty": _vol, "available": _av, "cost": _cost}
+            _snap_now = self._now() or datetime.now()
+            return {"ok": True, "positions": out, "snapshot_at": _snap_now.isoformat(timespec="seconds"),
+                    "source": "gm.account.positions", "error": ""}
         except Exception as _e:
-            self.log("[%s] ⚠️ get_positions 失败（按空持仓——买单将按 0 额度截断）: %s"
+            self.log("[%s] ⚠️ get_positions_snapshot 失败（覆盖闸 fail-closed；不按空仓）: %s"
                      % (self.strategy_id, _e))
-        return out
+            _snap_now = self._now() or datetime.now()
+            return {"ok": False, "positions": {}, "snapshot_at": _snap_now.isoformat(timespec="seconds"),
+                    "source": "gm.account.positions",
+                    "error": "%s:%s" % (type(_e).__name__, str(_e)[:160])}
+
+    def get_positions(self) -> dict:
+        snap = self.get_positions_snapshot()
+        return snap.get("positions") or {} if snap.get("ok") else {}
 
     def get_open_price(self, code: str):
         """当日开盘价：current() 快照（含 today open）；失败回退 history_n 60s 首根。"""

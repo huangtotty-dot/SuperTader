@@ -158,6 +158,13 @@ class TestOscBuyDataChain(unittest.TestCase):
                 "allowed": list(codes), "blocked": [], "unavailable": []})
         self._gate.start()
         self.addCleanup(self._gate.stop)
+        # 本专项 book_dir 直接用临时根；快照也留在该临时树，绝不写测试目录之外。
+        self._sample_path = mock.patch.object(
+            hooks, "gate_sample_path",
+            side_effect=lambda book_dir, date: (str(Path(book_dir, "gate_samples", date + ".json"))
+                                                if book_dir else None))
+        self._sample_path.start()
+        self.addCleanup(self._sample_path.stop)
 
     def _candidates(self, codes=CODES, ma20=12.0):
         hooks._STATE["candidates"] = {
@@ -217,7 +224,8 @@ class TestOscBuyDataChain(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             rt = _RT(td, history)
             self._candidates()
-            with mock.patch.object(hooks.executor, "run_buy_exec") as run:
+            with mock.patch.object(hooks.executor, "run_buy_exec") as run, \
+                    mock.patch.object(hooks.executor, "_latest_sent_ma", return_value=37.5):
                 self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
             run.assert_not_called()
             self.assertEqual(len(rt.calls), 3, "首轮 + 最多两轮，同次 try_buy 内结束")
@@ -238,6 +246,14 @@ class TestOscBuyDataChain(unittest.TestCase):
             self.assertEqual(detail["disposition"], "zero_orders:fetch_failed")
             self.assertIs(detail["day_state_persisted"], True)
             self.assertEqual(rt.gw.placed, [])
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(encoding="utf-8"))
+            self.assertEqual(sample["schema"], 2)
+            self.assertEqual(set(sample["candidates"]), set(CODES))
+            self.assertEqual(sample["bars"], {})
+            self.assertFalse(sample["coverage"]["complete"])
+            self.assertEqual(sample["execution_params"]["top_n"], 4)
+            self.assertIn("gap_cap", sample["execution_params"])
+            self.assertEqual(sample["execution_params"]["temp"], 37.5)
 
             # 不得依赖下一根 on_bar 自动重试；当日 buy_done 直接挡住。
             # 同时关闭预筛兜底，确保本专项只进入被测买侧，不触其他生产数据源。
@@ -401,6 +417,29 @@ class TestOscBuyDataChain(unittest.TestCase):
             for call in rt.calls[1:]:
                 self.assertNotIn(_symbol(CODES[0]), call["kwargs"]["symbol"])
             self.assertEqual(rt.gw.placed, [])
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(encoding="utf-8"))
+            self.assertEqual(set(sample["candidates"]), set(CODES))
+            self.assertEqual(set(sample["bars"]), {CODES[0]})
+            self.assertEqual(set(sample["coverage"]["missing_bars"]), set(CODES[1:]))
+            self.assertFalse(sample["coverage"]["complete"])
+
+    def test_gate_sample_failure_never_changes_zero_order_data_failure(self):
+        for outcome in (False, OSError("snapshot disk offline")):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as td:
+                hooks.reset_day(DAY)
+                rt = _RT(td, lambda **kwargs: pd.DataFrame(),
+                         {"osc_buy_data_retry_rounds": 0})
+                self._candidates()
+                patch = ({"return_value": outcome} if outcome is False
+                         else {"side_effect": outcome})
+                with mock.patch.object(hooks, "_persist_gate_sample", **patch) as persist, \
+                        mock.patch.object(hooks.executor, "run_buy_exec") as run:
+                    self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+                persist.assert_called_once()
+                run.assert_not_called()
+                _assert_zero_artifacts(self, td, "no_bars")
+                self.assertEqual(rt.gw.placed, [])
+                self.assertEqual([r["kind"] for r in rt.risks], ["osc_buy_data_failure"])
 
     def test_retry_executor_and_orders_at_most_once_across_on_bar_and_restart(self):
         responses = iter([RuntimeError("first failed"), None])
@@ -459,6 +498,11 @@ class TestOscBuyDataChain(unittest.TestCase):
             status = next(a["data_status"] for a in rt.audits if a.get("event") == "osc_buy_data")
             self.assertFalse(status["had_failure"])
             self.assertEqual(status["attempts"], 1)
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(encoding="utf-8"))
+            self.assertTrue(sample["coverage"]["complete"])
+            self.assertEqual(sample["execution_params"]["top_n"], 4)
+            self.assertIsNone(sample["execution_params"]["gap_cap"])  # 本 RT 固定 osc_pack_v2=0
+            self.assertEqual(set(sample["board_gate"]["allowed"]), set(CODES))
 
     def test_retry_chunking_and_injected_monotonic_budget(self):
         codes = [str(600000 + i) for i in range(81)]

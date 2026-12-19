@@ -77,6 +77,7 @@ class _Gateway:
         self.cash = cash
         self.calls = []
         self.cancelled = set()
+        self._orders = {}
 
     def get_cash(self):
         return self.cash
@@ -91,9 +92,18 @@ class _Gateway:
             value = self.replies.pop(0)
             if isinstance(value, BaseException):
                 raise value
-            return dict(value)
-        return {"order_id": "sdk-%d" % len(self.calls), "status": "submitted",
-                "filled_qty": 0, "filled_price": None, "message": ""}
+            result = dict(value)
+        else:
+            result = {"order_id": "sdk-%d" % len(self.calls), "status": "submitted",
+                      "filled_qty": 0, "filled_price": None, "message": ""}
+        oid = str(result.get("order_id") or "")
+        if oid:
+            unit = execution_limit_price if execution_limit_price is not None else price
+            try:
+                self._orders[oid] = (int(qty), float(unit))
+            except (TypeError, ValueError):
+                pass
+        return result
 
     def poll_order(self, order_id, code):
         self.calls.append({"kind": "poll", "code": code, "order_id": order_id})
@@ -110,7 +120,13 @@ class _Gateway:
 
     def cancel_order(self, order_id, code):
         self.calls.append({"kind": "cancel", "code": code, "order_id": order_id})
-        self.cancelled.add(str(order_id))
+        oid = str(order_id)
+        if oid not in self.cancelled:
+            # 模拟真实柜台：普通撤单释放未成交冻结，现金恢复到 baseline+expected。
+            qty, px = self._orders.get(oid, (0, 0.0))
+            if qty > 0 and px > 0:
+                self.cash += qty * px
+        self.cancelled.add(oid)
         return {"ok": True, "order_id": order_id, "message": ""}
 
     @property
@@ -205,7 +221,8 @@ class TestOrderTerminalColumns(unittest.TestCase):
 
             result = fillbackfill.apply_reject(directory, {
                 "time": DATE + " 14:50:01", "code": "600002", "side": "SELL",
-                "qty": 1000, "status": 5, "order_id": "sell-partial"}, log=_log)
+                "qty": 1000, "filled_qty": 400, "filled_vwap": 9.9,
+                "status": 5, "order_id": "sell-partial"}, log=_log)
             self.assertEqual(result["action"], "sell_cancelled")
             final = _read_json(directory, "sells_close_%s.json" % DATE)
             final_rec = final["sells"][0]
@@ -363,7 +380,8 @@ class TestBudgetTruthAndBreaches(unittest.TestCase):
             self.assertEqual(final["summary"]["budget_bound_breaches"], [out["budget_bound_breach"]])
             self.assertEqual(_read_json(directory, "positions.json")["open"]["600001"], {
                 "entry_date": DATE, "entry_price": 10.01, "qty": 1000,
-                "board": "半导体", "days_held": 0})
+                "board": "半导体", "days_held": 0,
+                "risk_field_missing": "dev20"})
             intent = order_intents.load(directory, DATE, strict=True)[0]
             self.assertEqual(intent["filled_notional"], 10010.0)
             self.assertEqual(intent["budget_bound_breach"]["source"], "async_fill")
@@ -613,6 +631,9 @@ class TestBackfillIntentSynchronization(unittest.TestCase):
         def cancel_order(self, order_id, code):
             resolved = "resolved-" + code
             self.calls.append({"kind": "cancel", "code": code, "order_id": resolved})
+            if resolved not in self.cancelled:
+                # 三笔待补单均为 1000股@10.0，撤单确认后真实解冻回到账户可用现金。
+                self.cash += 1000 * 10.0
             self.cancelled.add(resolved)
             return {"ok": True, "order_id": resolved, "message": ""}
 
@@ -846,19 +867,28 @@ class TestNovemberThirdLimitReplay(unittest.TestCase):
                 self.assertEqual(by_code[code]["fee_actual"], fee)
                 self.assertEqual(intents[code]["fee_actual"], fee,
                                  "真实费用必须跨 order_intents 完整保存")
+            economically_breached = set()
             for code in self.SPARES:
                 rec = by_code[code]
-                self.assertGreater(self.PRODUCTION_VWAPS[code], rec["execution_limit_price"])
-                self.assertEqual(rec["budget_bound_breach"]["kind"],
-                                 "fill_above_execution_limit")
-                self.assertGreater(rec["budget_bound_breach"]["filled_price"],
-                                   rec["execution_limit_price"])
-                self.assertEqual(rec["budget_bound_breach"]["source"], "async_fill")
                 self.assertEqual(rec["filled_notional"],
                                  rec["filled_qty"] * self.PRODUCTION_VWAPS[code])
+                delta = self.PRODUCTION_VWAPS[code] - rec["execution_limit_price"]
+                if delta > 1e-6:
+                    economically_breached.add(code)
+                    self.assertEqual(rec["budget_bound_breach"]["kind"],
+                                     "fill_above_execution_limit")
+                    self.assertGreater(rec["budget_bound_breach"]["filled_price"],
+                                       rec["execution_limit_price"])
+                    self.assertEqual(rec["budget_bound_breach"]["source"], "async_fill")
+                else:
+                    # 600515 仅 +1.05e-7 元：按 C 规则属二进制浮点噪声，不记为经济越限，
+                    # 但真实成交价/名义额原样保留，硬顶不放宽。
+                    self.assertLessEqual(delta, 1e-6)
+                    self.assertNotIn("budget_bound_breach", rec)
+            self.assertEqual(economically_breached, {"600881", "000848"})
             self.assertGreater(backfill.actual_buy_notional(final), 200000.0)
             self.assertEqual({b["code"] for b in final["summary"]["budget_bound_breaches"]},
-                             set(self.SPARES))
+                             economically_breached)
 
 
 class TestThreeDayTerminalDriver(unittest.TestCase):

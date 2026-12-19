@@ -24,12 +24,39 @@ DATE = p.parse_args().date or datetime.now().strftime("%Y-%m-%d")
 
 
 def _load_codes_from_holdings(date):
-    """当日读 manual，历史日只读该日快照；合法空仓=[]，读取失败=None。
+    """优先当日已验证 EOD 真源 holdings_daily_{date}.json；历史缺失才只读旧快照。
 
-    返回 (codes, names, source_path, error)。历史文件缺失绝不复制当前持仓，
-    调用方据此 fail-closed，避免用 2026-11 的票去解释过去。"""
+    当日无 EOD 源时保留 holdings_manual.json 兼容；历史日缺失绝不复制当前持仓。
+    """
     today = datetime.now().strftime("%Y-%m-%d")
-    fp = BASE / "t_io" / "state" / (
+    state = BASE / "t_io" / "state"
+    daily_fp = state / f"holdings_daily_{date}.json"
+    if daily_fp.exists():
+        try:
+            with open(daily_fp, encoding="utf-8") as f:
+                payload = json.load(f)
+            if not isinstance(payload, dict) or not isinstance(payload.get("holdings"), list):
+                raise ValueError("daily_holdings_schema_invalid")
+            if str(payload.get("date") or "") != str(date):
+                raise ValueError("daily_holdings_date_mismatch")
+            if payload.get("eod") is not True:
+                raise ValueError("daily_holdings_not_eod")
+            rows = payload.get("holdings") or []
+            h = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                code = str(row.get("code") or "")
+                qty = float(row.get("qty") or 0)
+                if code and qty > 0:
+                    h[code] = {"name": row.get("name") or code, "qty": qty,
+                               "cost": row.get("cost")}
+            codes = sorted(h)
+            names = {c: str((h.get(c) or {}).get("name") or c) for c in codes}
+            return codes, names, daily_fp, None
+        except Exception as exc:
+            return None, {}, daily_fp, "%s:%s" % (type(exc).__name__, exc)
+    fp = state / (
         "holdings_manual.json" if date == today else f"holdings_{date}.json")
     try:
         with open(fp, encoding="utf-8") as f:
@@ -350,70 +377,103 @@ def prev_holdings_snapshot(date):
             cands.append(s)
     return sorted(cands)[-1] if cands else None
 
-snap_fp, snap_created = archive_holdings_snapshot(DATE)
-prev_fp = prev_holdings_snapshot(DATE)
-hold_now = json.load(open(snap_fp, encoding="utf-8")) if snap_fp.exists() else {}
-hold_prev = json.load(open(prev_fp, encoding="utf-8")) if prev_fp else {}
-k2_baseline = prev_fp is None
+try:
+    if str(BASE) not in sys.path:
+        sys.path.insert(0, str(BASE))
+    from core import manual_kpi as _MK
+except Exception:
+    _MK = None
 
-# --- K1 已按 W33 G4 移除（做T闭环盈亏非加仓/建仓主轴） ---
+if _MK is not None:
+    _mk = _MK.compute_manual_kpi(DATE, STATE_DIR, root=BASE)
+    k2 = _mk["K2_cost_change"]
+    k3 = _mk["K3_base_drift"]
+    _snap_meta = _mk.get("snapshot") or {}
+    snap_fp = Path(_snap_meta.get("file")) if _snap_meta.get("file") else STATE_DIR / f"holdings_{DATE}.json"
+    prev_fp = Path(_snap_meta.get("prev")) if _snap_meta.get("prev") else None
+    snap_created = False
+    k2_baseline = False
+    kpi = {"date": DATE, "status": _mk.get("status"),
+           "snapshot": {"file": (str(snap_fp.relative_to(BASE))
+                                 if snap_fp.exists() and str(snap_fp).startswith(str(BASE)) else
+                                 (_snap_meta.get("file") or None)),
+                        "created_now": False,
+                        "prev": (str(prev_fp.relative_to(BASE))
+                                 if prev_fp and str(prev_fp).startswith(str(BASE)) else
+                                 (_snap_meta.get("prev") or None)),
+                        "current_status": _snap_meta.get("current_status"),
+                        "previous_status": _snap_meta.get("previous_status"),
+                        "current_sha256": _snap_meta.get("current_sha256"),
+                        "previous_sha256": _snap_meta.get("previous_sha256"),
+                        "holdings_count": _snap_meta.get("holdings_count"),
+                        "zero_holdings": _snap_meta.get("zero_holdings"),
+                        "previous_date": _snap_meta.get("previous_date")},
+           "K2_cost_change": k2, "K3_base_drift": k3}
+else:
+    snap_fp, snap_created = archive_holdings_snapshot(DATE)
+    prev_fp = prev_holdings_snapshot(DATE)
+    hold_now = json.load(open(snap_fp, encoding="utf-8")) if snap_fp.exists() else {}
+    hold_prev = json.load(open(prev_fp, encoding="utf-8")) if prev_fp else {}
+    k2_baseline = prev_fp is None
 
-# --- K2 持仓成本变化（对照前一交易日快照；无快照=基线日） ---
-k2_by = {}
-for c in CODES:
-    now_h = hold_now.get(c, {})
-    prev_h = hold_prev.get(c, {})
-    cost_now, cost_prev = now_h.get("cost"), prev_h.get("cost")
-    k2_by[c] = {"cost_now": cost_now,
-                "cost_prev": cost_prev if not k2_baseline else None,
-                "delta": round(cost_now - cost_prev, 4) if (fnum(cost_now) and fnum(cost_prev)) else None}
-k2 = {"baseline": k2_baseline,
-      "note": "基线日（无前日快照，仅记录当前 cost）" if k2_baseline else f"对照 {prev_fp.stem.replace('holdings_', '')}",
-      "by_code": k2_by, "snapshot": str(snap_fp.relative_to(BASE))}
+    # --- K1 已按 W33 G4 移除（做T闭环盈亏非加仓/建仓主轴） ---
 
-# --- K3 底仓漂移（base/t_qty 净变动 + 归因；优先快照对照，基线日用收盘同步+成交记录推断） ---
-eod_by_code = {e["code"]: e for e in eod}
-def k3_attrib(c, drift, audit):
-    """归因: 未接回/加仓/减仓/无漂移/需人工确认"""
-    if drift == 0:
-        return "无漂移"
-    if audit:
-        sold, bought = audit.get("sold", 0), audit.get("bought", 0)
-        if sold > bought and drift == -(sold - bought):
-            return f"未接回（卖{sold}/接回{bought}，{sold - bought}股未接回）"
-        if bought > sold and drift == bought - sold:
-            return f"加仓（买{bought}/卖{sold}，净{drift:+d}股）"
-        if sold > 0 and bought == 0 and drift == -sold:
-            return f"减仓（卖{sold}股未接回）"
-    return "需人工确认"
+    # --- K2 持仓成本变化（对照前一交易日快照；无快照=基线日） ---
+    k2_by = {}
+    for c in CODES:
+        now_h = hold_now.get(c, {})
+        prev_h = hold_prev.get(c, {})
+        cost_now, cost_prev = now_h.get("cost"), prev_h.get("cost")
+        k2_by[c] = {"cost_now": cost_now,
+                    "cost_prev": cost_prev if not k2_baseline else None,
+                    "delta": round(cost_now - cost_prev, 4) if (fnum(cost_now) and fnum(cost_prev)) else None}
+    k2 = {"baseline": k2_baseline,
+          "note": "基线日（无前日快照，仅记录当前 cost）" if k2_baseline else f"对照 {prev_fp.stem.replace('holdings_', '')}",
+          "by_code": k2_by, "snapshot": str(snap_fp.relative_to(BASE))}
 
-k3_by = {}
-for c in CODES:
-    now_h, prev_h = hold_now.get(c, {}), hold_prev.get(c, {})
-    audit = closed.get(c)
-    if not k2_baseline:
-        drift = (now_h.get("t_qty") or now_h.get("qty") or 0) - (prev_h.get("t_qty") or prev_h.get("qty") or 0)
-        src = "snapshot_diff"
-    elif c in eod_by_code:
-        e = eod_by_code[c]
-        drift = e["qty_to"] - e["qty_from"]
-        src = "eod_sync+closure_audit"
-    else:
-        drift, src = 0, "eod_sync（无同步记录=无漂移）"
-    k3_by[c] = {"t_qty_now": now_h.get("t_qty") or now_h.get("qty"),
-                "t_qty_prev": (prev_h.get("t_qty") or prev_h.get("qty")) if not k2_baseline else None,
-                "drift": drift, "attribution": k3_attrib(c, drift, audit),
-                "audit": audit, "source": src}
-k3 = {"baseline": k2_baseline, "by_code": k3_by,
-      "drift_total": sum(v["drift"] for v in k3_by.values())}
+    # --- K3 底仓漂移（base/t_qty 净变动 + 归因；优先快照对照，基线日用收盘同步+成交记录推断） ---
+    eod_by_code = {e["code"]: e for e in eod}
+    def k3_attrib(c, drift, audit):
+        """归因: 未接回/加仓/减仓/无漂移/需人工确认"""
+        if drift == 0:
+            return "无漂移"
+        if audit:
+            sold, bought = audit.get("sold", 0), audit.get("bought", 0)
+            if sold > bought and drift == -(sold - bought):
+                return f"未接回（卖{sold}/接回{bought}，{sold - bought}股未接回）"
+            if bought > sold and drift == bought - sold:
+                return f"加仓（买{bought}/卖{sold}，净{drift:+d}股）"
+            if sold > 0 and bought == 0 and drift == -sold:
+                return f"减仓（卖{sold}股未接回）"
+        return "需人工确认"
 
-# --- K4/K5 已按 W33 G4 移除（做T滚动胜率/qty=0拦截非加仓/建仓主轴） ---
+    k3_by = {}
+    for c in CODES:
+        now_h, prev_h = hold_now.get(c, {}), hold_prev.get(c, {})
+        audit = closed.get(c)
+        if not k2_baseline:
+            drift = (now_h.get("t_qty") or now_h.get("qty") or 0) - (prev_h.get("t_qty") or prev_h.get("qty") or 0)
+            src = "snapshot_diff"
+        elif c in eod_by_code:
+            e = eod_by_code[c]
+            drift = e["qty_to"] - e["qty_from"]
+            src = "eod_sync+closure_audit"
+        else:
+            drift, src = 0, "eod_sync（无同步记录=无漂移）"
+        k3_by[c] = {"t_qty_now": now_h.get("t_qty") or now_h.get("qty"),
+                    "t_qty_prev": (prev_h.get("t_qty") or prev_h.get("qty")) if not k2_baseline else None,
+                    "drift": drift, "attribution": k3_attrib(c, drift, audit),
+                    "audit": audit, "source": src}
+    k3 = {"baseline": k2_baseline, "by_code": k3_by,
+          "drift_total": sum(v["drift"] for v in k3_by.values())}
 
-kpi = {"date": DATE,
-       "snapshot": {"file": str(snap_fp.relative_to(BASE)) if snap_fp.exists() else None,
-                    "created_now": snap_created,
-                    "prev": str(prev_fp.relative_to(BASE)) if prev_fp else None},
-       "K2_cost_change": k2, "K3_base_drift": k3}
+    # --- K4/K5 已按 W33 G4 移除（做T滚动胜率/qty=0拦截非加仓/建仓主轴） ---
+
+    kpi = {"date": DATE,
+           "snapshot": {"file": str(snap_fp.relative_to(BASE)) if snap_fp.exists() else None,
+                        "created_now": snap_created,
+                        "prev": str(prev_fp.relative_to(BASE)) if prev_fp else None},
+           "K2_cost_change": k2, "K3_base_drift": k3}
 with open(OUT / f"kpi_{DATE}.json", "w", encoding="utf-8") as f:
     json.dump(kpi, f, ensure_ascii=False, indent=2, default=str)
 
@@ -423,15 +483,20 @@ def kpi_report_md():
     L = ["", "<!-- KPI日快照:begin -->", "", f"## 持仓准确性日快照（{DATE}，喂每日 Review §1）", ""]
     L.append("| KPI | 值 | 明细 |")
     L.append("|-----|-----|------|")
-    if k2["baseline"]:
+    if k2.get("status", "ok") != "ok":
+        L.append(f"| K2 持仓成本变化 | {k2.get('status')} | {k2.get('reason') or k2.get('note')} |")
+    elif k2.get("baseline"):
         L.append(f"| K2 持仓成本变化 | 基线日 | 无前日快照，仅建档："
                  + "；".join(f"{c} cost={v['cost_now']}" for c, v in k2["by_code"].items()) + " |")
     else:
         L.append(f"| K2 持仓成本变化 | {k2['note']} | "
                  + "；".join(f"{c} {v['cost_prev']}→{v['cost_now']}（{v['delta']:+}）" if v["delta"] is not None else f"{c} 无变动"
                             for c, v in k2["by_code"].items()) + " |")
-    k3s = "；".join(f"{c} {v['drift']:+d}股 {v['attribution']}" for c, v in k3["by_code"].items() if v["drift"]) or "全仓无漂移"
-    L.append(f"| K3 底仓漂移 | **{k3['drift_total']:+d}** | {k3s} |")
+    if k3.get("status", "ok") != "ok" or k3.get("drift_total") is None:
+        L.append(f"| K3 底仓漂移 | **NA** | {k3.get('status')}：{k3.get('reason')} |")
+    else:
+        k3s = "；".join(f"{c} {v['drift']:+d}股 {v['attribution']}" for c, v in k3["by_code"].items() if v["drift"] is not None and v["drift"]) or "全仓无漂移"
+        L.append(f"| K3 底仓漂移 | **{k3['drift_total']:+d}** | {k3s} |")
     L += ["", "<!-- KPI日快照:end -->", ""]
     return "\n".join(L)
 
@@ -1044,8 +1109,10 @@ print("suppressed:", {c: len(v) for c, v in suppress.items()}, "pushes:", pushes
 print("silent_sell:", {c: (len(v), max((e['score'] for e in v), default=None)) for c, v in silent_sell.items() if v})
 print("closed:", closed)
 print("== 持仓准确性快照 (W33 G4 口径) ==")
-print(f"K2 cost对照: {'基线日' if k2['baseline'] else k2['note']}  snapshot={kpi['snapshot']['file']} created={snap_created} prev={kpi['snapshot']['prev']}")
-print(f"K3 底仓漂移: total={k3['drift_total']:+d} ", {c: (v['drift'], v['attribution']) for c, v in k3['by_code'].items() if v['drift']})
+print(f"K2 cost对照: {k2.get('status', 'ok')} {k2.get('note')}  snapshot={kpi['snapshot']['file']} created={snap_created} prev={kpi['snapshot']['prev']}")
+_k3total = k3.get('drift_total')
+print(f"K3 底仓漂移: total={_k3total} status={k3.get('status','ok')} ",
+      {c: (v.get('drift'), v.get('attribution')) for c, v in k3['by_code'].items() if v.get('drift')})
 print("KPI JSON:", OUT / f"kpi_{DATE}.json")
 print("settle_by_code:", json.dumps(settle_by_code, ensure_ascii=False))
 print("watch:", json.dumps(watch, ensure_ascii=False, default=str)[:600])

@@ -706,72 +706,118 @@ def _dedup_valid(codes) -> list:
 # ---------------------------------------------------------------------------
 # 盘后预下载编排
 # ---------------------------------------------------------------------------
+def _current_skip_reason(c, now=None, skip_current=True):
+    """新鲜缓存跳过分类；返回 None 表示需要下载。不改变既有跳过/安全闸条件。"""
+    if not skip_current:
+        return None
+    _now = now or datetime.now()
+    today = _now.strftime("%Y-%m-%d")
+    cd = _read_json(_DAILY_CACHE_DIR / f"{c}.json", {}) or {}
+    rows = cd.get("rows") or []
+    _last = str(rows[-1].get("date"))[:10] if rows else ""
+    _form = {str(x)[:10] for x in (cd.get("forming") or [])}
+    if _last and _last in _form:
+        if _last < today or _now.strftime("%H:%M") >= "15:10":
+            return None
+    verified_raw = cd.get("eod_verified") or []
+    if isinstance(verified_raw, dict):
+        verified = {str(k)[:10] for k, v in verified_raw.items() if v}
+    else:
+        verified = {str(x)[:10] for x in verified_raw}
+    if _last == today and _now.strftime("%H:%M") >= "15:10" and today not in verified:
+        return None
+    if _last == today and today in verified:
+        return "skipped_current_eod_verified"
+    if is_prefetch_current(rows, _now):
+        return ("skipped_current_prefetch_fresh" if _last != today
+                else "skipped_current_prefetch_fresh")
+    # 假期里末行是上个交易日，今日已写过可避免每次启动都重下全池；
+    # 但盘后末行就是今天且未验证时，上面的硬闸优先，绝不被此兜底绕过。
+    if str(cd.get("date") or "") == today:
+        return "skipped_current_date_field_only"
+    return None
+
+
+def classify_prefetch_current(codes, now=None, skip_current=True):
+    """只读分类当前可跳过缓存（用于诊断 5395 skipped 是否确因合法新鲜/eod_verified）。"""
+    counts = {}
+    by_code = {}
+    for c in _dedup_valid(codes):
+        why = _current_skip_reason(c, now=now, skip_current=skip_current)
+        if why:
+            counts[why] = counts.get(why, 0) + 1
+            by_code[c] = why
+    return {"requested": len(_dedup_valid(codes)), "skipped": sum(counts.values()),
+            "skip_reason_counts": dict(sorted(counts.items())),
+            "by_code_sample": dict(list(sorted(by_code.items()))[:20])}
+
+
 def prefetch_daily(codes, days=250, now=None, skip_current=True, batch=200,
                    sleep_s=0.3, retries=2, retry_pause=3.0,
                    eod_verified=False, eod_source=None) -> dict:
     """批量下载日线并 merge 入缓存。返回 {requested, got, skipped, failed}。不抛。
 
-    ``eod_verified`` 只由今日行修复成功后的受控入口传入。普通预下载即使在盘后执行，
-    当日行仍保持 forming，且没有证明的同日缓存不得跳过收盘重取。
+    额外输出可解释分类：skipped_current / skip_reason_counts / failed_codes /
+    provider_errors。``eod_verified`` 只由今日行修复成功后的受控入口传入。
     """
     from core.market_data import get_provider
     codes = _dedup_valid(codes)
-    stat = {"requested": len(codes), "got": 0, "skipped": 0, "failed": 0}
+    stat = {"requested": len(codes), "got": 0, "skipped": 0, "failed": 0,
+            "skipped_current": 0, "skip_reason_counts": {},
+            "skipped_codes_sample": [], "failed_codes": [], "provider_errors": []}
     if not codes:
         return stat
     _now = now or datetime.now()
-    today = _now.strftime("%Y-%m-%d")
-
-    def _is_current(c):
-        if not skip_current:
-            return False
-        cd = _read_json(_DAILY_CACHE_DIR / f"{c}.json", {}) or {}
-        rows = cd.get("rows") or []
-        _last = str(rows[-1].get("date"))[:10] if rows else ""
-        _form = {str(x)[:10] for x in (cd.get("forming") or [])}
-        if _last and _last in _form:
-            if _last < today or _now.strftime("%H:%M") >= "15:10":
-                return False
-        if _last == today and _now.strftime("%H:%M") >= "15:10":
-            verified_raw = cd.get("eod_verified") or []
-            if isinstance(verified_raw, dict):
-                verified = {str(k)[:10] for k, v in verified_raw.items() if v}
-            else:
-                verified = {str(x)[:10] for x in verified_raw}
-            if today not in verified:
-                return False
-        if is_prefetch_current(rows, now):
-            return True
-        # 假期里末行是上个交易日，今日已写过可避免每次启动都重下全池；
-        # 但盘后末行就是今天且未验证时，上面的硬闸优先，绝不被此兜底绕过。
-        return str(cd.get("date") or "") == today
-
-    todo = [c for c in codes if not _is_current(c)]
+    skipped_reasons = {}
+    todo = []
+    for c in codes:
+        why = _current_skip_reason(c, _now, skip_current=skip_current)
+        if why:
+            skipped_reasons[why] = skipped_reasons.get(why, 0) + 1
+            if len(stat["skipped_codes_sample"]) < 20:
+                stat["skipped_codes_sample"].append({"code": c, "reason": why})
+        else:
+            todo.append(c)
     stat["skipped"] = len(codes) - len(todo)
+    stat["skipped_current"] = stat["skipped"]
+    stat["skip_reason_counts"] = dict(sorted(skipped_reasons.items()))
     if not todo:
         return stat
     prov = get_provider()
     remaining = list(todo)
+    fail_reason = {}
     for attempt in range(retries + 1):
         if not remaining:
             break
         still = []
         for i in range(0, len(remaining), batch):
             chunk = remaining[i:i + batch]
+            prov_err = ""
             try:
                 got = prov.daily_many(chunk, days=days) or {}
-            except Exception:
+            except Exception as exc:
                 got = {}
+                prov_err = f"provider_exception:{type(exc).__name__}:{str(exc)[:160]}"
+                stat["provider_errors"].append(prov_err)
             for c, df in got.items():
                 if write_daily_history(c, df, now=_now, eod_verified=eod_verified,
                                        source=eod_source):
                     stat["got"] += 1
+                    fail_reason.pop(c, None)
                 else:
                     still.append(c)
-            still.extend([c for c in chunk if c not in got])
+                    fail_reason[c] = "write_daily_history_failed"
+            for c in chunk:
+                if c not in got:
+                    still.append(c)
+                    fail_reason[c] = prov_err or "provider_no_data"
             time.sleep(sleep_s)
         remaining = still
         stat["failed"] = len(remaining)
+        stat["failed_codes"] = [
+            {"code": c, "reason": fail_reason.get(c, "unknown")}
+            for c in sorted(remaining)
+        ]
         if remaining and attempt < retries:
             time.sleep(retry_pause)
     return stat
@@ -804,25 +850,47 @@ def prefetch_minute(codes, freqs=("30min", "60min"), sleep_s=0.35) -> dict:
 
 
 # ---- 跨进程锁 + 当日幂等 ----
-def _lock_owner_alive() -> bool:
-    """锁文件里的 pid 还活着吗？读不到/判不了 ⇒ 视为活着（保守，宁可不抢跑）。
-
-    2026-11-11：GUI 卡死被 Kill 时不会走 `finally` 释放锁；旧逻辑只能等 30 分钟 TTL，
-    期间 main.py 的预下载子进程全被 "skipped: locked" 挡住。按 pid 存活判断即可立即回收。
-    """
+def _lock_info():
+    """读取锁文件 PID/创建时间/持有者信息；不可解析时返回 None（保守视为活锁）。"""
     try:
-        pid = int((_LOCK_FP.read_text(encoding="utf-8").strip().split() or ["0"])[0])
-        if pid <= 0:
-            return True
+        text = _LOCK_FP.read_text(encoding="utf-8").strip()
+        parts = text.split()
+        pid = int(parts[0]) if parts else 0
+        created = float(parts[1]) if len(parts) > 1 else None
+        mtime = os.path.getmtime(_LOCK_FP)
+        return {"pid": pid, "created_at": created, "mtime": mtime,
+                "owner": text[:160], "path": str(_LOCK_FP)}
+    except Exception:
+        return None
+
+
+def _lock_owner_alive() -> bool:
+    """锁持有者是否仍存活；读不到/判不了 ⇒ 保守视为活着（只证明死亡才允许回收）。"""
+    info = _lock_info()
+    if not info or info.get("pid", 0) <= 0:
+        return True
+    pid = info["pid"]
+    try:
         import psutil
-        return bool(psutil.pid_exists(pid))
+        if not psutil.pid_exists(pid):
+            return False
+        proc = psutil.Process(pid)
+        try:
+            create_time = float(proc.create_time())
+        except Exception:
+            create_time = None
+        lock_created = info.get("created_at") or info.get("mtime")
+        if create_time is not None and lock_created is not None:
+            # pid 复用的保守判定：进程创建时间显著晚于锁文件创建时间 ⇒ 原持有者已死
+            if create_time > float(lock_created) + 5.0:
+                return False
+        return True
     except Exception:
         return True
 
 
 def _acquire_lock(ttl=1800) -> bool:
-    """O_CREAT|O_EXCL 原子建锁；mtime 超 ttl **或持有者进程已死** ⇒ 视为残留、抢占。
-    失败 fail-open（返回 True）。"""
+    """O_CREAT|O_EXCL 原子建锁；只在证明锁持有者已死亡时回收，不用活锁 TTL 抢占。"""
     try:
         _STATE_DIR.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(_LOCK_FP), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -831,7 +899,7 @@ def _acquire_lock(ttl=1800) -> bool:
         return True
     except FileExistsError:
         try:
-            if time.time() - os.path.getmtime(_LOCK_FP) > ttl or not _lock_owner_alive():
+            if not _lock_owner_alive():
                 os.remove(_LOCK_FP)
                 return _acquire_lock(ttl)
         except Exception as _e:
@@ -880,7 +948,21 @@ def run_prefetch(small=True, full=True, minutes=True, days_full=800,
     if not force and now.weekday() >= 5:
         return {"skipped": "weekend"}
     if not _acquire_lock():
-        return {"skipped": "locked"}
+        return {"skipped": "locked", "locked": True, "skipped_locked": True,
+                "skip_reason_counts": {"skipped_locked": 1}}
+
+    def _stage_ok(res):
+        if not isinstance(res, dict):
+            return False
+        if res.get("failed"):
+            return False
+        if res.get("provider_errors"):
+            return False
+        if str(res.get("skipped") or "") in ("provider_down", "empty") or \
+                str(res.get("skipped") or "").startswith("provider_init"):
+            return False
+        return True
+
     out = {}
     try:
         small_codes = small_pool_codes()
@@ -888,12 +970,14 @@ def run_prefetch(small=True, full=True, minutes=True, days_full=800,
             out["daily_small"] = prefetch_daily(
                 small_codes, days=800, now=now,
                 eod_verified=eod_verified, eod_source=eod_source)
-            mark_run_today("small", now)
+            if _stage_ok(out["daily_small"]):
+                mark_run_today("small", now)
         if full and (force or not was_run_today("full")):
             out["daily_full"] = prefetch_daily(
                 full_pool_codes(), days=days_full, now=now,
                 eod_verified=eod_verified, eod_source=eod_source)
-            mark_run_today("full", now)
+            if _stage_ok(out["daily_full"]):
+                mark_run_today("full", now)
         if minutes and small_codes and (force or not was_run_today("minute")):
             out["minute_small"] = prefetch_minute(small_codes, freqs=("30min", "60min", "5min"))
             mark_run_today("minute", now)

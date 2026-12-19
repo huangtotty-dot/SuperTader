@@ -167,9 +167,19 @@ def _maybe_run_chart_prefetch(now: datetime) -> None:
             "res = run_prefetch(eod_verified=True, eod_source='today_bar_repair')\n"
             "print('prefetch:', res, flush=True)\n"
             "# 锁被占（GUI 小池预取/另一个进程）不是成功：退非 0 ⇒ main 的 watcher 600s 后重试。\n"
-            "# 旧逻辑 rc=0 被当成跑完，当天全池日线再也不会补（2026-11-11 实测 full 标记一直缺）。\n"
+            "# 外部 provider 失败/逐票失败同样不得标成功；600s 退避保留，下一轮只重试失败票。\n"
+            "def _stage_failed(v):\n"
+            "    if not isinstance(v, dict):\n"
+            "        return True\n"
+            "    if v.get('failed') or v.get('provider_errors'):\n"
+            "        return True\n"
+            "    if str(v.get('skipped') or '') in ('provider_down', 'empty') or str(v.get('skipped') or '').startswith('provider_init'):\n"
+            "        return True\n"
+            "    return False\n"
             "if isinstance(res, dict) and res.get('skipped') == 'locked':\n"
             "    sys.exit(3)\n"
+            "if isinstance(res, dict) and any(_stage_failed(v) for v in res.values()):\n"
+            "    sys.exit(4)\n"
         )
         out_fp = open(log_fp, "a", encoding="utf-8")
         try:

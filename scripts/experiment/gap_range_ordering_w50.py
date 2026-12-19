@@ -181,16 +181,23 @@ def floor_lot(cap: Decimal, price: Decimal, lot: int = MIN_LOT) -> int:
 
 
 def allocate_entries(selected: list[dict], starting_cash: float,
-                     fee_multiplier: float = 1.0) -> tuple[list[dict], Decimal]:
-    """复算生产顺序预算：headroom 针对名义本金，费用另扣且不用于放大手数。"""
+                     fee_multiplier: float = 1.0,
+                     single_budget=SINGLE_BUDGET, daily_budget=DAILY_BUDGET,
+                     cash_headroom=CASH_HEADROOM) -> tuple[list[dict], Decimal]:
+    """复算生产顺序预算：headroom 针对名义本金，费用另扣且不用于放大手数。
+
+    可选预算参数仅供 PIT 快照重放；默认值保持原冻结口径不变。
+    """
+    single_budget, daily_budget = dec(single_budget), dec(daily_budget)
+    cash_headroom = dec(cash_headroom)
     cash = dec(starting_cash)
     cash_after = cash
-    budget_left = min(DAILY_BUDGET, cash)
-    daily_left = DAILY_BUDGET
+    budget_left = min(daily_budget, cash)
+    daily_left = daily_budget
     rows = []
     for row in selected:
         price = dec(row["entry_price"])
-        cap = min(SINGLE_BUDGET, daily_left, budget_left * CASH_HEADROOM)
+        cap = min(single_budget, daily_left, budget_left * cash_headroom)
         qty = floor_lot(cap, price)
         out = dict(row)
         out.update({"entry_status": "filled", "entry_fee": 0.0,

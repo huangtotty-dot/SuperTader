@@ -120,7 +120,7 @@ class Test风向标沪深300卡(unittest.TestCase):
         self.assertIn('"kind": "index"', body)
         # 指数卡必须是 sectors.append 的最后一步（排在最后，不挤乱前10/变化告警）
         self.assertLess(body.index('"kind": "index"'),
-                        body.index("return _day, sectors, all_codes"))
+                        body.index("return _day, sectors, list(dict.fromkeys(all_codes))"))
 
     def test_前端指数卡不排名(self):
         app = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")

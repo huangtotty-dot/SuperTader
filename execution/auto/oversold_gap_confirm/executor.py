@@ -211,6 +211,17 @@ def _floor_lot(cap, price, lot) -> int:
     return max(0, int(lots * lot_d))
 
 
+_PRICE_NOISE_TOL = Decimal("0.000001")
+
+
+def price_exceeds_limit(actual_px, limit_px) -> bool:
+    """真实成交价是否越过执行限价；只容忍 <=1e-6 元的二进制浮点噪声。"""
+    a, l = _positive_price(actual_px), _positive_price(limit_px)
+    if a is None or l is None:
+        return False
+    return (Decimal(str(a)) - Decimal(str(l))) > _PRICE_NOISE_TOL
+
+
 def execution_limit_price(reference_price) -> float | None:
     """BUY 实际限价 = 策略参考价向下到分；它不是涨停价，也不用于重算数量。"""
     px = _dec(reference_price)
@@ -391,7 +402,7 @@ def _settle_buy_budget_record(rec, rep=None):
     rec["reserved_notional"] = (0.0 if terminal or limit is None
                                 else float(Decimal(remaining) * _dec(limit)))
     actual_px = _positive_price(rec.get("filled_price"))
-    if actual_px is not None and limit is not None and _dec(actual_px) > _dec(limit):
+    if actual_px is not None and limit is not None and price_exceeds_limit(actual_px, limit):
         rec["budget_bound_breach"] = {
             "kind": "fill_above_execution_limit", "code": rec.get("code"),
             "order_id": rec.get("order_id"), "filled_price": actual_px,
@@ -420,7 +431,7 @@ def _budget_bound_issues(fills, prev_close=None):
             rec["execution_ceiling_price"] = limit
             rec["reserved_notional"] = float(Decimal(remaining) * _dec(limit))
         actual_px = _positive_price(rec.get("filled_price"))
-        if actual_px is not None and limit is not None and _dec(actual_px) > _dec(limit):
+        if actual_px is not None and limit is not None and price_exceeds_limit(actual_px, limit):
             issues.append({"kind": "fill_above_execution_limit", "code": code,
                            "order_id": rec.get("order_id"), "filled_price": actual_px,
                            "execution_limit_price": limit})
@@ -561,7 +572,8 @@ def sync_order_intent_from_record(book_dir, date, rec):
 def _execute_buy_plan_with_budget(gateway, buy_plan, prev_close, budget_fills,
                                   cash_available, daily_budget, single_budget, cfg,
                                   dry_run=False, sleep_fn=time.sleep, log=print,
-                                  external_committed=None, book_dir=None, date=None):
+                                  external_committed=None, book_dir=None, date=None,
+                                  ma20=None):
     """原数量＋真实限价的顺序 BUY 链；额度不足整笔跳过，不缩手数。"""
     from . import backfill as _bf
     from . import order_intents as _oi
@@ -583,6 +595,16 @@ def _execute_buy_plan_with_budget(gateway, buy_plan, prev_close, budget_fills,
     for b in (buy_plan or []):
         code = str(b.get("code") or "")
         limit = execution_limit_price(b.get("price"))
+        try:
+            _pc_v = float((prev_close or {}).get(code) or 0)
+        except (TypeError, ValueError):
+            _pc_v = 0.0
+        try:
+            _ma_v = float((ma20 or {}).get(code) or 0)
+        except (TypeError, ValueError):
+            _ma_v = 0.0
+        _dev = (round(_pc_v / _ma_v - 1.0, 6)
+                if (_pc_v > 0 and _ma_v > 0) else None)
         rec = {"code": code, "symbol": gm_symbol_of(code), "side": "BUY",
                "gap": b.get("gap"), "price": b.get("price"),
                "qty_target": int(b.get("qty_target") or 0), "qty_placed": 0,
@@ -593,7 +615,10 @@ def _execute_buy_plan_with_budget(gateway, buy_plan, prev_close, budget_fills,
                "fee_est": 0.0, "message": b.get("defer_reason") or "",
                "order_id": None, "qty_remaining": 0,
                "execution_limit_price": limit, "execution_ceiling_price": limit,
-               "budget_price_kind": "reference_limit"}
+               "budget_price_kind": "reference_limit",
+               "prev_close": (_pc_v if _pc_v > 0 else None),
+               "ma20": (_ma_v if _ma_v > 0 else None),
+               "dev20": _dev}
         if issues:
             rec["defer_reason"] = "budget_or_recovery_blocked"
             rec["message"] = "budget_or_recovery_blocked"
@@ -781,6 +806,7 @@ def register_buys_to_book(book_dir: str, date: str, buys_out: list, picks: list,
         r["booked_qty"] = qty
         pc = float(prev_close.get(code) or 0)
         ma = float(ma20.get(code) or 0)
+        pc_v, ma_v = pc, ma
         dev20 = (pc / ma - 1.0) if (pc > 0 and ma > 0) else None
         old = book["open"].get(code)
         if old:
@@ -793,14 +819,37 @@ def register_buys_to_book(book_dir: str, date: str, buys_out: list, picks: list,
             oq = int(old.get("qty") or 0)
             opx = float(old.get("entry_price") or 0)
             nq = oq + qty
-            book["open"][code] = {**old, "qty": nq,
-                                  "entry_price": round((opx * oq + px * qty) / nq, 4)}
+            merged = {**old, "qty": nq,
+                      "entry_price": round((opx * oq + px * qty) / nq, 4)}
+            batch = {"entry_date": str(date), "qty": qty,
+                     "entry_price": round(px, 4),
+                     "prev_close": (pc_v if pc_v > 0 else r.get("prev_close")),
+                     "ma20": (ma_v if ma_v > 0 else r.get("ma20")),
+                     "dev20": (round(dev20, 6) if dev20 is not None else None)}
+            merged.setdefault("batch_additions", [])
+            merged["batch_additions"] = list(merged.get("batch_additions") or []) + [batch]
+            if merged.get("dev20") is None and str(old.get("entry_date")) == str(date)                     and merged.get("prev_close") is None and merged.get("ma20") is None:
+                merged.update({"prev_close": batch["prev_close"], "ma20": batch["ma20"],
+                               "dev20": batch["dev20"]})
+            if merged.get("dev20") is None:
+                merged["risk_field_missing"] = "dev20"
+            book["open"][code] = merged
             log(f"[WS] 账本合并 {code}: 加仓 {oq}→{nq}股（entry_date 保持 "
                 f"{old.get('entry_date')}，加权入场价 {book['open'][code]['entry_price']}）")
             continue
+        rec_dev = r.get("dev20")
+        if pc_v > 0 and ma_v > 0:
+            dev20 = pc_v / ma_v - 1.0
+        elif rec_dev is not None:
+            try:
+                dev20 = float(rec_dev)
+            except (TypeError, ValueError):
+                dev20 = None
         book["open"][code] = {
             "entry_date": str(date), "entry_price": round(px, 4), "qty": qty,
             "dev20": (round(dev20, 6) if dev20 is not None else None),
+            "prev_close": (pc_v if pc_v > 0 else r.get("prev_close")),
+            "ma20": (ma_v if ma_v > 0 else r.get("ma20")),
             "gap": r.get("gap"), "board": board_map.get(code, ""),
             "temp": _temp,          # Tcombo：入场时投机温度（T-1 sent_ma，出场分层依据）
             "days_held": 0, "last_check_date": None,
@@ -1075,7 +1124,7 @@ def _finish_sell(date, mode, started, sells_out, open_pos, note, tag, book_dir, 
 def run_sell_exec(gateway, date: str, prices: dict,
                   book_dir: str = BOOK_DIR_DEFAULT, params: dict | None = None,
                   dry_run: bool = False, sleep_fn=time.sleep, log=print,
-                  trading_days=None) -> dict:
+                  trading_days=None, sell_scope_codes=None) -> dict:
     """超跌跳空确认 14:50 收盘止损/到期平仓卖侧主流程。返回 fills dict（同时落盘）。
 
     prices = {code: 当日现价}（调用方注入，14:50 批量取数）。
@@ -1091,7 +1140,11 @@ def run_sell_exec(gateway, date: str, prices: dict,
     _reconcile_open(open_pos, positions, log)
     _advance_days_held(open_pos, date, trading_days=trading_days, log=log)
 
-    sell_plan = build_sell_plan(open_pos, prices, str(date),
+    _scope = (set(str(x) for x in sell_scope_codes)
+              if sell_scope_codes is not None else None)
+    _plan_open = ({c: v for c, v in open_pos.items() if c in _scope}
+                  if _scope is not None else open_pos)
+    sell_plan = build_sell_plan(_plan_open, prices, str(date),
                                 hold_days=int(cfg["hold_days"]),
                                 stop_pct=float(cfg["stop_pct"]),
                                 deep_dev20=float(cfg["stop_deep_dev20"]),
@@ -1148,7 +1201,8 @@ def build_morning_sell_plan(book_open: dict, morning_highs: dict, today: str,
 
 def run_morning_sell_exec(gateway, date: str, morning_highs: dict,
                           book_dir: str = BOOK_DIR_DEFAULT, params: dict | None = None,
-                          dry_run: bool = False, sleep_fn=time.sleep, log=print) -> dict:
+                          dry_run: bool = False, sleep_fn=time.sleep, log=print,
+                          sell_scope_codes=None) -> dict:
     """超跌跳空确认 次日早盘冲高卖主流程。返回 fills dict（同时落盘）。
 
     morning_highs = {code: 当日早盘最高价}（调用方注入，10:00 批量取数）。
@@ -1163,7 +1217,11 @@ def run_morning_sell_exec(gateway, date: str, morning_highs: dict,
     _reconcile_open(open_pos, positions, log)
     # 早盘卖**不**推进 days_held（推进留给 14:50；此处只读 days_held==0 判定次日）
 
-    plan = build_morning_sell_plan(open_pos, morning_highs, str(date),
+    _scope = (set(str(x) for x in sell_scope_codes)
+              if sell_scope_codes is not None else None)
+    _plan_open = ({c: v for c, v in open_pos.items() if c in _scope}
+                  if _scope is not None else open_pos)
+    plan = build_morning_sell_plan(_plan_open, morning_highs, str(date),
                                    target_pct=float(cfg["pop_target_pct"]),
                                    tcombo=bool(cfg.get("tcombo", DEFAULTS["tcombo"])))
     log(f"[WS] {date} 早盘冲高检查 账本={len(open_pos)}只 "
@@ -1402,7 +1460,8 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
     new_buys, budget_issues = _execute_buy_plan_with_budget(
         gateway, buy_plan, prev_close, budget_view, cash0, daily_budget, single_budget,
         cfg, dry_run=dry_run, sleep_fn=sleep_fn, log=log,
-        external_committed=external_committed, book_dir=book_dir, date=date)
+        external_committed=external_committed, book_dir=book_dir, date=date,
+        ma20=ma20)
     # new_buys 是本轮完整决策记录（含零数量/deferred）；budget_view 只含
     # 恢复旧单与真正走到 SDK 前预留的委托，不能用它覆盖并丢掉未下单记录。
     new_ids = {id(rec) for rec in new_buys}

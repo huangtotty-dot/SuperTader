@@ -37,6 +37,7 @@ key 为裸 6 位数字码（输入的 `sh600001` / `600001_SH` 等会先归一�
 import json
 import logging
 import os
+import threading
 import time as _time
 
 log = logging.getLogger("quote_bus")
@@ -57,7 +58,17 @@ _LAST_SAVE = {"ts": 0.0}
 _LOCK_TIMEOUT_SEC = 8.0      # 拿锁超时上限；超时 fail-open（宁可重复取数，不许卡死轮询）
 
 _STATS = {"hit": 0, "miss": 0, "fetch": 0}
-_MEMO = {"ts": 0.0, "store": None}   # 进程内 1s memo（共享档整份快照）
+_MEMO = {"ts": 0.0, "store": None, "sig": None}   # 进程内 1s memo（共享档整份快照 + 文件指纹）
+_READ_LOCK = threading.RLock()        # 同进程读盘单飞（memo 过期瞬间多线程不重复 loads 2.4MB）
+_SAVE_LOCK = threading.Lock()         # 同进程写盘串行（避免多线程同时 json.dump）
+
+def _file_sig():
+    """共享档 (mtime_ns, size) 指纹；不存在/错误 → None。"""
+    try:
+        st = os.stat(_BUS_FP)
+        return (st.st_mtime_ns, st.st_size)
+    except Exception:
+        return None
 
 try:
     import msvcrt                       # Windows 跨进程文件锁
@@ -125,7 +136,7 @@ def _save_store(store: dict) -> None:
         os.makedirs(_STATE_DIR, exist_ok=True)
         tmp = _BUS_FP + ".tmp.%d" % os.getpid()
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(store, f, ensure_ascii=False)
+            json.dump(store, f, ensure_ascii=False, separators=(",", ":"))
         deadline = _time.time() + 3.0
         while True:
             try:
@@ -207,13 +218,32 @@ class _bus_lock:
 
 
 def _read_store() -> dict:
-    """共享档 + 进程内 1s memo（防同一进程高频连打文件层）。"""
+    """共享档 + 进程内 memo + 文件指纹复用（2026-12-17 卡顿优化）。
+
+    原实现 memo 只保 1s，过期后**每个线程各自** json.loads 2.4MB 共享档（GUI 日志现场：
+    多线程同时卡在 `quote_bus._load_store_ex`），CPU/GIL 雪崩。现在：
+      · 过期先 stat 文件指纹；文件没变（mtime_ns+size 相同）⇒ 直接续期复用已解析 dict，
+        零 JSON 解析；
+      · 真的变了才重读，且同进程单飞（`_READ_LOCK`），只解析一次。
+    """
     now = _time.time()
     if _MEMO["store"] is not None and now - float(_MEMO["ts"] or 0) < _MEMO_TTL_SEC:
         return _MEMO["store"]
-    store = _load_store()
-    _MEMO["ts"], _MEMO["store"] = now, store
-    return store
+    sig = _file_sig()
+    if _MEMO["store"] is not None and sig is not None and _MEMO.get("sig") == sig:
+        _MEMO["ts"] = now
+        return _MEMO["store"]
+    with _READ_LOCK:
+        now = _time.time()
+        if _MEMO["store"] is not None and now - float(_MEMO["ts"] or 0) < _MEMO_TTL_SEC:
+            return _MEMO["store"]
+        sig2 = _file_sig()
+        if _MEMO["store"] is not None and sig2 is not None and _MEMO.get("sig") == sig2:
+            _MEMO["ts"] = now
+            return _MEMO["store"]
+        store = _load_store()
+        _MEMO.update({"ts": _time.time(), "store": store, "sig": _file_sig()})
+        return store
 
 
 def peek_quotes(codes, max_age_sec: float = None) -> dict:
@@ -336,13 +366,18 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                     # 进程内 memo 仍立即更新（同进程读到的就是最新值），跨进程最多晚 2s。
                     # 只对**大档**节流：小档编码很便宜，且单测/跨进程用例依赖"立即落盘"；
                     # 生产全池几千条时编码才是热点（py-spy `_iterencode` 6.6%）。
+                    _saved = False
                     _now_save = _time.time()
-                    if _can_save and (len(store2) <= 500 or len(store2) > _MAX_ENTRIES
-                                      or _now_save - float(_LAST_SAVE.get("ts") or 0.0) >= _SAVE_MIN_INTERVAL):
-                        _LAST_SAVE["ts"] = _now_save
-                        _save_store(store2)
                     if _can_save:
+                        with _SAVE_LOCK:
+                            _now_save = _time.time()
+                            if (len(store2) <= 500 or len(store2) > _MAX_ENTRIES
+                                    or _now_save - float(_LAST_SAVE.get("ts") or 0.0) >= _SAVE_MIN_INTERVAL):
+                                _LAST_SAVE["ts"] = _now_save
+                                _save_store(store2)
+                                _saved = True
                         _MEMO["ts"], _MEMO["store"] = _now_save, store2
+                        _MEMO["sig"] = _file_sig() if _saved else None
                 # stale 兜底：取数失败/部分失败时，过期数据照样返回
                 for c in todo:
                     if c not in out:

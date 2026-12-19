@@ -1731,6 +1731,84 @@ def _eval_js_guarded(win, script, tag="", timeout=3.0):
     if res["ok"]:
         _EVAL_GUARD["fail"] = 0
     return res["ok"]
+def _install_webview_eval_serializer():
+    """2026-12-17 GUI 卡死：pywebview `evaluate_js` 并发 Invoke + GIL 死锁保护。
+
+    现场（py-spy native dump）：一个 js_api `_call` 线程卡在 `edgechromium.py:152`
+    `self.webview.Invoke(...)`；WinForms UI 线程（Dummy-9）卡在同一段 lambda
+    `PyEval_RestoreThread` 等 GIL；所有其它 Python 线程（watchdog/thread-watch/pollbundle）
+    全部在等 GIL、CPU=0 ⇒ 整个 GUI 进程永久僵死（窗口"未响应"）。
+    根因：多路 js_api 结果同时返回 / 定时器回调 / `_eval_js_guarded` 并发进入
+    `evaluate_js` → 多个 `Control.Invoke` + Python lambda 在 UI 线程与 GIL 上互相等待。
+    处置：① 全局 RLock 串行化所有 EdgeChrome.evaluate_js（同一时刻只允许一个
+    Invoke/lambda 在飞）；② 把原实现里无限等待的 `semaphore.acquire()` 改成 10s 超时 +
+    1.5s 熔断冷却，渲染进程僵死时只丢这一拍结果，不永久占锁/堆线程。
+    """
+    try:
+        from webview.platforms import edgechromium as _ec
+        if getattr(_ec.EdgeChrome, "_st_eval_serialized", False):
+            return True
+        _lock = _th.RLock()
+        _state = {"fail_until": 0.0}
+        _WAIT_S = 10.0          # 少于前端 apiCall 默认 20s 超时：坏一拍就丢，别把桥拖死
+        _COOL_S = 1.5           # 连续超时后的熔断冷却，避免几十个回调线程排队各等 10s
+
+        def _eval_serialized(self, script, parse_json):
+            if not _lock.acquire(timeout=_WAIT_S + 0.5):
+                return None
+            try:
+                if _time_mod.time() < _state["fail_until"]:
+                    return None                # 渲染进程刚超时过：直接跳过，稍后再试
+                from threading import Semaphore
+                import json as _json
+                result = None
+                semaphore = Semaphore(0)
+
+                def _callback(res):
+                    nonlocal result
+                    if parse_json and res is not None:
+                        try:
+                            result = _json.loads(res)
+                        except Exception:
+                            result = res
+                    else:
+                        result = res
+                    semaphore.release()
+
+                try:
+                    self.webview.Invoke(
+                        _ec.Func[_ec.Object](
+                            lambda: self.webview.ExecuteScriptAsync(script).ContinueWith(
+                                _ec.Action[_ec.Task[_ec.String]](
+                                    lambda task: _callback(_json.loads(task.Result))),
+                                self.syncContextTaskScheduler,
+                            )
+                        )
+                    )
+                except Exception:
+                    return None
+                if not semaphore.acquire(timeout=_WAIT_S):
+                    _state["fail_until"] = _time_mod.time() + _COOL_S
+                    print(f"[WARN] evaluate_js 返回超时 {_WAIT_S:g}s（渲染进程未响应；"
+                          f"熔断 {_COOL_S:g}s 后重试）", flush=True)
+                    return None
+                return result
+            finally:
+                _lock.release()
+
+        _ec.EdgeChrome.evaluate_js = _eval_serialized
+        _ec.EdgeChrome._st_eval_serialized = True
+        print("[webview2] evaluate_js 已串行化 + 10s 超时（防并发 Invoke/GIL 死锁）", flush=True)
+        return True
+    except Exception as e:
+        try:
+            print(f"[WARN] evaluate_js 串行化安装失败（不阻断）: {type(e).__name__}: {str(e)[:120]}",
+                  flush=True)
+        except Exception:
+            pass
+        return False
+
+
 # 建仓推送的「当日去重」状态：自动运行只在候选集变化时推，避免一天重复刷屏
 _HUNTER_BUILD_PUSHED_FP = STATE_DIR / "hunter_build_pushed.json"
 ROTATION_RUN_STATE = {"running": False, "error": None}
@@ -3703,6 +3781,12 @@ _WM_LOCK = threading.Lock()
 # 注意：命中本身早已写进 focus_stocks.json（紫色标记是持久的）；这里只存"这次扫描的摘要"。
 _WM_STATE_FP = BASE / "t_io" / "state" / "weekly_macd_scan.json"
 _WM_LAST = {}
+# 2026-12-17 owner：「增加一个月线MACD轮询」——与周线轮巡并行的一套月线状态/扫描
+_MM_SCAN = {"running": False, "done": 0, "total": 0, "hits": [], "matched": [],
+            "mode": "red", "started_at": None, "finished_at": None, "error": ""}
+_MM_LOCK = threading.Lock()
+_MM_STATE_FP = BASE / "t_io" / "state" / "monthly_macd_scan.json"
+_MM_LAST = {}
 
 
 def _wm_load_state() -> dict:
@@ -3726,11 +3810,31 @@ def _wm_save_state(d: dict) -> None:
 _WM_LAST = _wm_load_state()
 
 
-def weekly_macd_hist(closes):
-    """收盘序列 → 周 MACD 柱子（hist = DIF − DEA）。调用方先按**周**取最后一个收盘。
+def _mm_load_state() -> dict:
+    try:
+        d = json.loads(_MM_STATE_FP.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _mm_save_state(d: dict) -> None:
+    try:
+        _MM_STATE_FP.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _MM_STATE_FP.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, _MM_STATE_FP)
+    except Exception:
+        _swallow("gui._mm_save_state")
+
+
+_MM_LAST = _mm_load_state()
+
+
+def _macd_series(closes):
+    """收盘序列 → (dif, dea, hist)；不足 35 根返回 None。周/月/MACD 快照共用。
 
     ⚠️ 与 A 股软件同口径：EMA12/EMA26 → DIF；EMA9(DIF) → DEA；柱子 = DIF − DEA。
-    返回 numpy 数组；不足 35 周返回 None（EMA26+DEA9 的预热不够，不硬算）。
     """
     import numpy as _np
     c = _np.asarray([float(x) for x in (closes or []) if x == x], dtype=float)
@@ -3743,12 +3847,23 @@ def weekly_macd_hist(closes):
         e12 = a12 * v + (1 - a12) * e12
         e26 = a26 * v + (1 - a26) * e26
         dif[i] = e12 - e26
-    dea = dif[0]
-    hist = _np.empty(len(c))
+    dea = _np.empty(len(c))
+    _d = dif[0]
     for i, v in enumerate(dif):
-        dea = a9 * v + (1 - a9) * dea
-        hist[i] = v - dea
-    return hist
+        _d = a9 * v + (1 - a9) * _d
+        dea[i] = _d
+    hist = dif - dea
+    return dif, dea, hist
+
+
+def weekly_macd_hist(closes):
+    """收盘序列 → 周 MACD 柱子（hist = DIF − DEA）。调用方先按**周**取最后一个收盘。
+
+    ⚠️ 与 A 股软件同口径：EMA12/EMA26 → DIF；EMA9(DIF) → DEA；柱子 = DIF − DEA。
+    返回 numpy 数组；不足 35 周返回 None（EMA26+DEA9 的预热不够，不硬算）。
+    """
+    r = _macd_series(closes)
+    return None if r is None else r[2]
 
 
 def weekly_macd_turned_red(closes):
@@ -3759,16 +3874,8 @@ def weekly_macd_turned_red(closes):
     return bool(h[-1] > 0 and h[-2] <= 0)
 
 
-def weekly_macd_state(closes):
-    """周收盘序列 → {red, flip, flip_bars_ago}；数据不足 → None。
-
-    2026-10-31 owner 报「赛福天周线 MACD 已经是红柱却没被扫出来」：原判据只认"**本周**翻红"，
-    而它是 8 周前就翻红了。这里把"状态"和"跃迁"分开：
-      · red           = 本周柱子 > 0（红柱，**状态**）
-      · flip          = 上周 ≤0 < 本周（**本周刚翻红**）
-      · flip_bars_ago = 最近一次由绿翻红距今几根（0=本周；None=数据里没有过翻转）
-    """
-    h = weekly_macd_hist(closes)
+def _macd_state_from_hist(h):
+    """MACD 柱子序列 → {red, flip, flip_bars_ago}（周线/月线共用同一判据）。"""
     if h is None or len(h) < 2:
         return None
     flip_idx = None
@@ -3781,37 +3888,62 @@ def weekly_macd_state(closes):
             "flip_bars_ago": (None if flip_idx is None else len(h) - 1 - flip_idx)}
 
 
-_WM_STATE_CACHE = {}
-_WM_STATE_LOCK = threading.Lock()
+def weekly_macd_state(closes):
+    """周收盘序列 → {red, flip, flip_bars_ago}；数据不足 → None。
+
+    2026-10-31 owner 报「赛福天周线 MACD 已经是红柱却没被扫出来」：原判据只认"**本周**翻红"，
+    而它是 8 周前就翻红了。这里把"状态"和"跃迁"分开：
+      · red           = 本周柱子 > 0（红柱，**状态**）
+      · flip          = 上周 ≤0 < 本周（**本周刚翻红**）
+      · flip_bars_ago = 最近一次由绿翻红距今几根（0=本周；None=数据里没有过翻转）
+    """
+    return _macd_state_from_hist(weekly_macd_hist(closes))
+
+
+def monthly_macd_hist(closes):
+    """月收盘序列 → 月 MACD 柱子（同 EMA12/26/9 口径；不足 35 月返回 None）。"""
+    return weekly_macd_hist(closes)
+
+
+def monthly_macd_turned_red(closes):
+    """月收盘序列 → True=**本月**柱子翻红（上月 ≤0 < 本月）；数据不足 → None。"""
+    h = monthly_macd_hist(closes)
+    if h is None or len(h) < 2:
+        return None
+    return bool(h[-1] > 0 and h[-2] <= 0)
+
+
+def monthly_macd_state(closes):
+    """月收盘序列 → {red, flip, flip_bars_ago}（单位=月；判据同周线）。"""
+    r = _macd_series(closes)
+    return _macd_state_from_hist(None if r is None else r[2])
+
+
+def monthly_macd_snapshot(closes):
+    """月收盘序列 → 月线 MACD 状态 + 最新 DIF/DEA/柱（供选股猎手「月线MACD翻红」表用）。"""
+    r = _macd_series(closes)
+    if r is None:
+        return None
+    dif, dea, hist = r
+    st = _macd_state_from_hist(hist)
+    if not st:
+        return None
+    return {"red": st["red"], "flip": st["flip"], "flip_bars_ago": st["flip_bars_ago"],
+            "dif": round(float(dif[-1]), 4), "dea": round(float(dea[-1]), 4),
+            "hist": round(float(hist[-1]), 4),
+            "hist_prev": round(float(hist[-2]), 4)}
 
 
 def _wm_state_of_code(code):
-    """按代码取**周线 MACD 状态**（给风向标每行用）。读本地日线缓存，零网络。
+    """按代码取**周线 MACD 状态**（给风向标每行用）。**零重活**：走共享磁盘/内存缓存
+    `_macd_states_of_code`（与月线状态一次解析、按日线 mtime/size 记忆）。
 
-    带 (code, 日线缓存 mtime/size) 记忆：同一份缓存被多行/多轮反复问也只解析一次
-    （288 只 × 120s 一轮，没有缓存的话纯解析就 ~4s）。
+    2026-12-17 GUI 崩溃修复：原实现每次冷启动/换日都要重新 json.load + pandas resample，
+    叠加月线后被风向标/指数方格同时触发上百次 ⇒ 与启动预热争 GIL，pywebview 注入超 8s
+    后端连接失败。现在统一落 `t_io/cache/macd_states.json`，冷启动直接命盘。
     """
-    c = str(code).split("_")[0]
-    fp = BASE / "t_io" / "cache" / "daily_kline" / f"{c}.json"
-    try:
-        stt = fp.stat()
-    except OSError:
-        return None
-    key = (c, stt.st_mtime_ns, stt.st_size)
-    with _WM_STATE_LOCK:
-        if key in _WM_STATE_CACHE:
-            return _WM_STATE_CACHE[key]
-    val = None
-    try:
-        rows = (json.loads(fp.read_text(encoding="utf-8")) or {}).get("rows") or []
-        val = weekly_macd_state(_weekly_closes_from_rows(rows))
-    except Exception:
-        val = None
-    with _WM_STATE_LOCK:
-        if len(_WM_STATE_CACHE) > 20000:
-            _WM_STATE_CACHE.clear()
-        _WM_STATE_CACHE[key] = val
-    return val
+    rec = _macd_states_of_code(code) or {}
+    return rec.get("wm")
 
 
 def _weekly_macd_flags_by_date(dates, closes):
@@ -3867,8 +3999,8 @@ def _weekly_macd_flags_by_date(dates, closes):
     return flags
 
 
-def weekly_macd_match_state(st, mode: str = "red", recent_weeks: int = 4) -> bool:
-    """按 `weekly_macd_state()` 的结果判是否命中（轮巡与单测共用同一口径）。"""
+def _macd_match_state(st, mode: str = "red", recent_n: int = 4) -> bool:
+    """MACD 状态命中判据（周线/月线共用；recent_n 单位随调用方=周或月）。"""
     if not st:
         return False
     m = str(mode or "red").lower()
@@ -3876,10 +4008,20 @@ def weekly_macd_match_state(st, mode: str = "red", recent_weeks: int = 4) -> boo
     if m == "flip":
         return bool(st["flip"])
     if m in ("recent", "recent4"):
-        return bool(st["red"] and a is not None and a < max(1, int(recent_weeks or 4)))
+        return bool(st["red"] and a is not None and a < max(1, int(recent_n or 4)))
     if m == "recent8":
         return bool(st["red"] and a is not None and a < 8)
     return bool(st["red"])
+
+
+def weekly_macd_match_state(st, mode: str = "red", recent_weeks: int = 4) -> bool:
+    """按 `weekly_macd_state()` 的结果判是否命中（轮巡与单测共用同一口径）。"""
+    return _macd_match_state(st, mode, recent_weeks)
+
+
+def monthly_macd_match_state(st, mode: str = "red", recent_months: int = 4) -> bool:
+    """按月线 MACD 状态判命中（mode 同周线：red/flip/recent/recent4/recent8）。"""
+    return _macd_match_state(st, mode, recent_months)
 
 
 def weekly_macd_match(closes, mode: str = "red", recent_weeks: int = 4):
@@ -3887,21 +4029,194 @@ def weekly_macd_match(closes, mode: str = "red", recent_weeks: int = 4):
     return weekly_macd_match_state(weekly_macd_state(closes), mode, recent_weeks)
 
 
+def monthly_macd_match(closes, mode: str = "red", recent_months: int = 4):
+    """月线轮巡匹配：mode 同周线，recent 的 N 单位为月。"""
+    return monthly_macd_match_state(monthly_macd_state(closes), mode, recent_months)
+
+
 def _weekly_closes_from_rows(rows):
-    """日线 rows → 周收盘序列（按周五收口；含当周未走完的那根）。"""
-    import pandas as _pd
+    """日线 rows → 周收盘序列（按周最后交易日收盘；含当周未走完的那根）。
+
+    2026-12-17：改纯 Python 按 ISO 周（周一~周日，与 resample("W-FRI") 同组）取每周最后一个
+    交易日收盘。原 pandas per-code DataFrame+resample 实测 ~18ms/只 ⇒ 全池 5500 只 ~90s；
+    纯 Python ~3~4s（只用于状态缓存预计算，口径与单测 [10.4,10.9] 一致）。
+    """
     if not rows:
         return []
-    df = _pd.DataFrame({"date": _pd.to_datetime([str(r.get("date"))[:10] for r in rows],
-                                                errors="coerce"),
-                        "close": _pd.to_numeric([r.get("close") for r in rows],
-                                                errors="coerce")})
-    df = df.dropna().sort_values("date")
-    if df.empty:
-        return []
-    w = df.set_index("date")["close"].resample("W-FRI").last().dropna()
-    return [float(x) for x in w.tolist()]
+    import datetime as _dtm
+    by = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        d = str(r.get("date") or "")[:10]
+        if len(d) < 10:
+            continue
+        try:
+            dt = _dtm.date(int(d[:4]), int(d[5:7]), int(d[8:10]))
+            c = float(r.get("close"))
+        except (TypeError, ValueError):
+            continue
+        if c != c:
+            continue
+        wk = (dt.isocalendar()[0], dt.isocalendar()[1])
+        prev = by.get(wk)
+        if prev is None or dt >= prev[0]:
+            by[wk] = (dt, c)
+    return [float(by[k][1]) for k in sorted(by, key=lambda k: by[k][0])]
 
+
+def _monthly_closes_from_rows(rows):
+    """日线 rows → 月收盘序列（按自然月取最后一个收盘；含当月未走完的那根）。"""
+    if not rows:
+        return []
+    by = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        d = str(r.get("date") or "")[:10]
+        if len(d) < 7:
+            continue
+        try:
+            c = float(r.get("close"))
+        except (TypeError, ValueError):
+            continue
+        if c != c:                         # NaN
+            continue
+        m = d[:7]
+        prev = by.get(m)
+        if prev is None or d >= prev[0]:
+            by[m] = (d, c)
+    return [float(by[k][1]) for k in sorted(by)]
+
+
+# ── 周线/月线 MACD 状态共享缓存（2026-12-17）──────────────────────────────
+# 同一码的日线缓存只解析一次，同时算 weekly/monthly state；落盘 t_io/cache/macd_states.json，
+# 冷启动直接命中（避免每次启动把 500~5000 个日线 JSON 重新 load+pandas，拖死 pywebview 注入）。
+_MACD_STATE_MEM = {}
+_MACD_STATE_LOCK = threading.Lock()
+_MACD_STATE_FP = BASE / "t_io" / "cache" / "macd_states.json"
+_MACD_STATE_META = {"loaded": False, "dirty": 0, "last_save": 0.0}
+
+
+def _macd_states_load_disk():
+    with _MACD_STATE_LOCK:
+        if _MACD_STATE_META["loaded"]:
+            return
+        _MACD_STATE_META["loaded"] = True
+    try:
+        if _MACD_STATE_FP.exists():
+            d = json.loads(_MACD_STATE_FP.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                with _MACD_STATE_LOCK:
+                    for k, v in d.items():
+                        if isinstance(v, dict):
+                            _MACD_STATE_MEM[str(k)] = v
+    except Exception:
+        pass
+
+
+def _macd_states_save(force=False):
+    now = _time_mod.time()
+    with _MACD_STATE_LOCK:
+        if not force and (not _MACD_STATE_META["dirty"]
+                          or (_MACD_STATE_META["dirty"] < 150
+                              and (now - float(_MACD_STATE_META["last_save"] or 0.0)) < 15.0)):
+            return
+        data = dict(_MACD_STATE_MEM)
+        _MACD_STATE_META["dirty"] = 0
+        _MACD_STATE_META["last_save"] = now
+    try:
+        _MACD_STATE_FP.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _MACD_STATE_FP.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+                       encoding="utf-8")
+        os.replace(tmp, _MACD_STATE_FP)
+    except Exception:
+        _swallow("gui._macd_states_save")
+
+
+def _macd_states_of_code(code):
+    """按日线缓存指纹返回 {wm: 周线状态, mm: 月线状态}（一份 JSON 一次解析）。永不抛。"""
+    c = str(code).split("_")[0]
+    fp = BASE / "t_io" / "cache" / "daily_kline" / f"{c}.json"
+    try:
+        stt = fp.stat()
+        mt, sz = stt.st_mtime_ns, stt.st_size
+    except OSError:
+        return {}
+    _macd_states_load_disk()
+    with _MACD_STATE_LOCK:
+        rec = _MACD_STATE_MEM.get(c)
+    if isinstance(rec, dict) and rec.get("mt") == mt and rec.get("sz") == sz:
+        return {"wm": rec.get("wm"), "mm": rec.get("mm")}
+    wm = mm = None
+    try:
+        rows = (json.loads(fp.read_text(encoding="utf-8")) or {}).get("rows") or []
+        wm = weekly_macd_state(_weekly_closes_from_rows(rows))
+        mm = monthly_macd_state(_monthly_closes_from_rows(rows))
+    except Exception:
+        pass
+    with _MACD_STATE_LOCK:
+        _MACD_STATE_MEM[c] = {"mt": mt, "sz": sz, "wm": wm, "mm": mm}
+        _MACD_STATE_META["dirty"] = int(_MACD_STATE_META.get("dirty") or 0) + 1
+    _macd_states_save(force=False)
+    return {"wm": wm, "mm": mm}
+
+
+_MM_STATE_CACHE = {}
+_MM_STATE_LOCK = threading.Lock()
+
+# 2026-12-17：市场风向标「指数市值前 N」方格里的个股也要打周★/月🌙 logo。
+# 名单来自 core.index_leaders（日频缓存），这里做**后台单飞**补 wm/mm 状态（按日线缓存指纹记忆）；
+# load_index_leaders 的 js_api 线程只读本字典，首次缺失时标 marks_pending=True 并踢后台。
+_IL_MARKS = {"data": {}, "ts": 0.0}
+_IL_MARKS_LOCK = threading.Lock()
+_IL_MARKS_RUN = {"running": False}
+_IL_MARKS_TTL = 300.0
+
+
+def _il_marks_kick(codes, force=False):
+    """后台补齐指数方格个股的周线/月线 MACD 状态（零网络，只读共享状态缓存）。"""
+    codes = [str(c).split("_")[0] for c in dict.fromkeys(codes or []) if c]
+    if not codes:
+        return
+    now = _time_mod.time()
+    with _IL_MARKS_LOCK:
+        if _IL_MARKS_RUN.get("running"):
+            return
+        data = _IL_MARKS["data"]
+        missing = [c for c in codes if c not in data]
+        stale = (now - float(_IL_MARKS.get("ts") or 0.0)) >= _IL_MARKS_TTL
+        if not missing and not stale and not force:
+            return
+        _IL_MARKS_RUN["running"] = True
+        todo = list(codes)
+
+    def _bg():
+        try:
+            out = {}
+            for i, c in enumerate(todo):
+                if i and i % 100 == 0:
+                    _time_mod.sleep(0.002)      # 让出 GIL
+                rec = _macd_states_of_code(c) or {}
+                out[c] = {"wm": rec.get("wm"), "mm": rec.get("mm")}
+            _macd_states_save(force=False)
+            with _IL_MARKS_LOCK:
+                _IL_MARKS["data"].update(out)
+                _IL_MARKS["ts"] = _time_mod.time()
+        except Exception:
+            _swallow("gui._il_marks_kick")
+        finally:
+            with _IL_MARKS_LOCK:
+                _IL_MARKS_RUN["running"] = False
+
+    _th.Thread(target=_bg, daemon=True, name="idx-leaders-marks").start()
+
+
+def _mm_state_of_code(code):
+    """按代码取**月线 MACD 状态**（市场风向标每行用）。走共享缓存，零重活。"""
+    rec = _macd_states_of_code(code) or {}
+    return rec.get("mm")
 
 def _m30_snap_put(key, snap):
     """写体检 30min 快照缓存：**只许更新，不许降级**（2026-10-30）。
@@ -5042,7 +5357,8 @@ class Api:
         out = {}
         for key, fn in (("focus_codes", self.load_focus_codes),
                         ("red_marks", self.load_red_marks),
-                        ("weekly_macd_status", self.weekly_macd_status)):
+                        ("weekly_macd_status", self.weekly_macd_status),
+                        ("monthly_macd_status", self.monthly_macd_status)):
             try:
                 out[key] = fn()
             except Exception:
@@ -5235,7 +5551,49 @@ class Api:
             return copy.deepcopy(_mem["payload"])      # 命中直接回（深拷贝防改缓存）
         from core.turnover_base import interp_prev_base
         pay = self.load_market_turnover() or {}
-        legs = _tx_index_amount()
+        # 2026-12-17 卡顿修复：腾讯三腿 requests.get（timeout 3s）原来**在 js_api 线程同步**，
+        # 慢网/被墙时一次 3s+ 堵死 pywebview 串行队列（慢日志 load_turnover_live 7~17s）。
+        # 改为实例内 SWR：首个请求取一次同步兜底（测试/首帧契约），之后过期只踢后台单飞，
+        # 永远立刻返回上一份（旧值立返）。
+        _tmem = getattr(self, "_tx_legs_mem", None)
+        if _tmem is None:
+            _tmem = self._tx_legs_mem = {"ts": 0.0, "val": None, "running": False, "lock": threading.Lock()}
+        _lt_now = _time_mod.time()
+        with _tmem["lock"]:
+            _lt_val = _tmem["val"]
+            _lt_age = _lt_now - float(_tmem["ts"] or 0.0)
+            _lt_run = bool(_tmem["running"])
+        if _lt_val is None:
+            # 首帧：保留一次性同步（含测试 mock 契约）；之后走后台
+            legs = _tx_index_amount()
+            if legs:
+                with _tmem["lock"]:
+                    _tmem["val"] = dict(legs)
+                    _tmem["ts"] = _time_mod.time()
+        else:
+            legs = _lt_val
+            if _lt_age >= 5.0 and not _lt_run:
+                with _tmem["lock"]:
+                    if not _tmem["running"]:
+                        _tmem["running"] = True
+                        _run_bg = True
+                    else:
+                        _run_bg = False
+                if _run_bg:
+                    def _refresh_legs(_m=_tmem):
+                        try:
+                            _v = _tx_index_amount()
+                            if _v:
+                                with _m["lock"]:
+                                    _m["val"] = dict(_v)
+                                    _m["ts"] = _time_mod.time()
+                        except Exception:
+                            _swallow("gui.load_turnover_live.legs")
+                        finally:
+                            with _m["lock"]:
+                                _m["running"] = False
+                    threading.Thread(target=_refresh_legs, daemon=True,
+                                     name="turnover-live-legs").start()
         live = sum(legs.get(c, 0.0) for c in _TX_INDEX_LEGS) if legs else 0.0
         if not (live > 0):
             out = _clean({"available": False, "error": "腾讯指数快照不可用（三腿全缺）"})
@@ -5354,6 +5712,33 @@ class Api:
                             _r["sector"] = _smap.get(str(_r.get("code"))) or "其他（未归类）"
             except Exception:
                 _swallow("gui.load_index_leaders")
+            # 2026-12-17 owner：「市场风向中的个股打上上面两个logo」——指数方格个股补
+            # wm(周线 MACD 状态)/mm(月线 MACD 状态)。状态在后台单飞算，js_api 只读字典。
+            try:
+                _codes = sorted({str(r.get("code")).split("_")[0]
+                                 for _rows in (pay.get("items") or {}).values()
+                                 for r in (_rows or [])
+                                 if isinstance(r, dict) and r.get("code")})
+                with _IL_MARKS_LOCK:
+                    _mk = dict(_IL_MARKS.get("data") or {})
+                _il_marks_kick(_codes)     # 内部判缺失/过期/在飞；js_api 只做缓存读
+                _pending_mk = False
+                for _rows in (pay.get("items") or {}).values():
+                    for r in (_rows or []):
+                        if not isinstance(r, dict):
+                            continue
+                        _c = str(r.get("code") or "").split("_")[0]
+                        _m = _mk.get(_c)
+                        if _m is None:
+                            _pending_mk = True
+                            continue
+                        if _m.get("wm") is not None:
+                            r["wm"] = _m["wm"]
+                        if _m.get("mm") is not None:
+                            r["mm"] = _m["mm"]
+                pay["marks_pending"] = bool(_pending_mk)
+            except Exception:
+                _swallow("gui.load_index_leaders.marks")
             return _clean(pay)
         except Exception:
             _swallow("gui.load_index_leaders")
@@ -6727,6 +7112,131 @@ class Api:
         return {"available": True, "date": day, "schema": 2,
                 "computed_at": datetime.now().strftime("%H:%M:%S"),
                 "scanned": seen, "count": len(out), "stocks": out}
+
+    # ── 月线 MACD 翻红个股扫描（2026-12-17 owner：「选股猎手中的箱体震荡个股 换成扫描月线MACD翻红」）──
+    # 全池（概念池∪主板块映射，过滤 ST/非股票）读本地日线缓存；月线=自然月收盘（含当月未走完），
+    # EMA12/26/9 → DIF/DEA/柱；月柱 > 0 即命中（翻红月数 flip_bars_ago 见 monthly_macd_state，
+    # 0=本月刚翻红）。结果按日缓存 `t_io/cache/monthly_macd_red_{date}.json`；后台单飞，SWR。
+    _MONTHLY_MACD_RED_TTL = 86400.0
+    _MMR_MEM: dict = {"ts": 0.0, "key": None, "val": None}
+    _MMR_RUN: dict = {"running": False}
+    _MMR_PROG: dict = {}
+    _MMR_LOCK = threading.Lock()
+
+    def load_monthly_macd_red(self, date=None):
+        """月线 MACD 红柱个股表 → {available, date, computed_at, scanned, count, stocks, warming}。SWR。"""
+        day = str(date) if date else datetime.now().strftime("%Y-%m-%d")
+        key = day
+        now = _time_mod.time()
+        with self._MMR_LOCK:
+            mem = self._MMR_MEM
+            val = mem.get("val") if (mem.get("key") == key
+                                     and (now - float(mem.get("ts") or 0.0)) < self._MONTHLY_MACD_RED_TTL) else None
+            running = bool(self._MMR_RUN.get("running"))
+        fp = BASE / "t_io" / "cache" / f"monthly_macd_red_{day}.json"
+        _SCHEMA = 2      # v2 = 修 DEA 标量 bug 后的正确月线 MACD 快照
+        if val is None:
+            try:
+                d = json.loads(fp.read_text(encoding="utf-8"))
+                if isinstance(d, dict) and d.get("date") == day and int(d.get("schema") or 0) == _SCHEMA:
+                    val = d
+                    with self._MMR_LOCK:
+                        self._MMR_MEM = {"ts": now, "key": key, "val": d}
+            except Exception:
+                val = None
+        stale = val is None or str(val.get("date") or "") != day
+        if stale and not running:
+            with self._MMR_LOCK:
+                self._MMR_RUN["running"] = True
+
+            def _bg():
+                try:
+                    out = self._compute_monthly_macd_red(day)
+                    if out.get("stocks") is not None:
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = fp.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(_clean(out), ensure_ascii=False), encoding="utf-8")
+                        tmp.replace(fp)
+                        with self._MMR_LOCK:
+                            self._MMR_MEM = {"ts": _time_mod.time(), "key": key, "val": _clean(out)}
+                except Exception:
+                    _swallow("gui._compute_monthly_macd_red")
+                finally:
+                    with self._MMR_LOCK:
+                        self._MMR_RUN["running"] = False
+                        self._MMR_PROG.pop(day, None)
+            _th.Thread(target=_bg, daemon=True, name="monthly-macd-red").start()
+        if val is None:
+            prog = dict(self._MMR_PROG.get(day) or {})
+            return _clean({"available": False, "warming": True, "date": day,
+                           "stocks": [], "count": 0, "progress": prog})
+        return _clean(val)
+
+    def _compute_monthly_macd_red(self, day):
+        """全池扫描月线 MACD 红柱（后台线程；零网络，只读日线缓存）。"""
+        jy = _load_json(HUNTER_DIR / "watchlist_concept.json", {}) or {}
+        bmap = _concept_board()
+        try:
+            from core.breadth_daily import is_stock
+        except Exception:
+            is_stock = lambda c: len(str(c)) == 6 and str(c).isdigit()  # noqa: E731
+        codes = [c for c in sorted({str(x) for x in jy.keys() if str(x).isdigit()} | set(bmap.keys()))
+                 if is_stock(c)]
+        total = len(codes)
+        with self._MMR_LOCK:
+            self._MMR_PROG[day] = {"done": 0, "total": total, "t0": _time_mod.time()}
+        try:
+            names = self._instrument_names() or {}
+        except Exception:
+            names = {}
+        out = []
+        _dir = BASE / "t_io" / "cache" / "daily_kline"
+        _today = datetime.now().strftime("%Y-%m-%d")
+        for _i, code in enumerate(codes):
+            if _i and _i % 100 == 0:
+                with self._MMR_LOCK:
+                    _pg = self._MMR_PROG.setdefault(day, {})
+                    _pg.update({"done": _i, "total": total})
+                _time_mod.sleep(0.003)             # 让出 GIL
+            try:
+                raw = _load_json(_dir / f"{code}.json", {}) or {}
+                rows = raw.get("rows") or []
+                if len(rows) < 300:
+                    continue
+                rows = [r for r in rows if str(r.get("date") or "")[:10] <= day]
+                if len(rows) < 300:
+                    continue
+                if day < _today and str(rows[-1].get("date") or "")[:10] != day:
+                    continue                       # 历史日没有当日 bar（停牌/未更新）不算
+                closes = _monthly_closes_from_rows(rows)
+                snap = monthly_macd_snapshot(closes)
+                if not snap or not snap.get("red"):
+                    continue
+                info = jy.get(code) if isinstance(jy.get(code), dict) else {}
+                _prev = float(rows[-2].get("close") or 0) if len(rows) >= 2 else 0.0
+                _px = float(rows[-1].get("close") or 0)
+                _chg = (_px / _prev - 1) * 100 if _prev > 0 else 0.0
+                out.append({
+                    "code": code,
+                    "name": str((info or {}).get("name") or names.get(code) or code),
+                    "board": str(bmap.get(code) or ""),
+                    "price": round(_px, 3),
+                    "chg": round(_chg, 2),
+                    "month": str(rows[-1].get("date") or "")[:7],
+                    "dif": snap["dif"], "dea": snap["dea"], "hist": snap["hist"],
+                    "hist_prev": snap.get("hist_prev"),
+                    "flip_bars_ago": snap["flip_bars_ago"],
+                    "flip": bool(snap.get("flip")),
+                })
+            except Exception:
+                continue
+        with self._MMR_LOCK:
+            self._MMR_PROG.pop(day, None)
+        out.sort(key=lambda x: ((x.get("flip_bars_ago") if x.get("flip_bars_ago") is not None else 9999),
+                                -float(x.get("hist") or 0)))
+        return {"available": True, "date": day, "schema": 2,
+                "computed_at": datetime.now().strftime("%H:%M:%S"),
+                "scanned": total, "count": len(out), "stocks": out}
 
     # ── 箱体震荡 A/B/C 数量历史（近 3 年，2026-11-28 owner）──────────────────
     # 口径为**近似**（30 日分位箱体向量化，见 core/box_osc_hist.py 模块 docstring）；
@@ -8295,8 +8805,12 @@ class Api:
     # QuoteBus 内部按块取（腾讯 URL 悬崖 ~1000/条），1200 只是两次请求，可接受。
     _QUOTES_FOR_MAX = 1300
 
-    def load_quotes_for(self, codes, date=None):
+    def load_quotes_for(self, codes, date=None, with_ma5=True):
         """一批代码的**实时快照** → {6位码: {price, change_pct, ts_date}}。2026-10-12 新增。
+
+        `with_ma5=False`（2026-12-17 GUI 卡顿）：只回 `quotes`，跳过逐只 `_ma5_streak_info`
+        （419 只指数方格/风向标只用到价与市值；此前每 15s 在 js_api 线程上逐只扫日线缓存，
+        实测把 load_quotes_for 拖到 1.6~7.8s 并烧掉 GUI 一个核）。旧调用方不传则保持原行为。
 
         为什么必须单独有：猎手面板的行是**扫描时**的快照 —— 价与涨跌幅都停在"跑扫描那一刻"
         （实测 300821 显示 10-09 收盘的 +20.01%，而当天实时只有 +5.83%）
@@ -8362,11 +8876,30 @@ class Api:
         # 猎手那列原本只在标签批里取一次并被 `hunterStreakCache` 钉死 ⇒ 盘中永远是开盘前那份。
         # 这里与价同源同拍（10s），`date` 由前端带（历史日 ⇒ `_ma5_streak` 自会按那天算、不掺实时价）。
         # 多一个键不影响老前端（它只读 `quotes`）。
-        return {"quotes": out, "count": len(out),
-                "ma5_streak": {c: self._ma5_streak(c, date) for c in want},
-                "ma5_streak_prev": {c: self._ma5_streak_prev(c, date) for c in want},
-                "ma5_streak_prev_break": {c: self._ma5_streak_prev_break(c, date) for c in want},
-                "ma5_streak_break": {c: self._ma5_streak_break(c, date) for c in want}}
+        # 2026-12-17 卡顿修复：原来 4 个方法各算一次 `_ma5_streak_info`（=4×日线扫描 +
+        # 4×QuoteBus 读），419 只的指数方格会把 js_api 线程打穿 7~20s。改成每只只调一次。
+        if with_ma5:
+            _info = {}
+            try:
+                for c in want:
+                    try:
+                        _info[c] = self._ma5_streak_info(c, date)
+                    except Exception:
+                        _info[c] = None
+            except Exception:
+                _info = {}
+
+            def _pick(i):
+                return {c: ((_info.get(c) or (None,) * 4)[i] if _info.get(c) else None)
+                        for c in want}
+
+            return {"quotes": out, "count": len(out),
+                    "ma5_streak": _pick(0),
+                    "ma5_streak_prev": _pick(1),
+                    "ma5_streak_prev_break": _pick(3),
+                    "ma5_streak_break": _pick(2)}
+        # 轻量模式：不需要站上5日线天数（指数方格/风向标只补价+市值）
+        return {"quotes": out, "count": len(out)}
 
     def _kick_quotes_for_bg(self, codes):
         """后台补齐 `load_quotes_for` 缺失的码（单飞 + 按码去重，绝不阻塞 js_api 线程）。"""
@@ -8773,6 +9306,22 @@ class Api:
     # poll_live_bundle（当日慢日志 81 次 beacon + 23 次 bundle 全部集中在 08:53~09:35）。
     _BEACON_REPACK_MIN_INTERVAL = 10.0
 
+    # ── 资金面 tab（2026-12-17，参考 lishenqi.vip/#/fund）：ETF 资金流向 ──
+    _ETF_FLOW_TTL = 180.0
+
+    def load_etf_fund_panel(self, force=False):
+        """全市场 ETF 资金流向面板（SWR：内存/磁盘立即返回，后台单飞刷新）。
+
+        数据/聚合在 `core.etf_flow`；本方法只读内存/磁盘，js_api 线程零网络零重算。
+        TTL=180s > 前端 60s 轮询（AGENTS.md 铁律①，已登记 _TTL_REGISTRY）。
+        """
+        try:
+            from core.etf_flow import get_panel
+            return _clean(get_panel(ttl=self._ETF_FLOW_TTL, force=bool(force)))
+        except Exception as e:
+            return _clean({"available": False, "warming": False,
+                           "error": f"{type(e).__name__}: {str(e)[:120]}"})
+
     def load_ob_analysis(self, date=None):
         """持仓体检（SWR 包装，2026-10-10）：逐只算 KDJ/CCI/标签/30min 判定是**纯 Python 重活**
         （9 只 ~3~11s，叠加预热线程竞争更久），同步跑会冻 pywebview 主线程（看门狗实测 9~11s）。
@@ -8872,10 +9421,13 @@ class Api:
             except Exception:
                 s["ma_reclaim"] = {"pending": True}
             try:                                  # 2026-11-11：站上5日线天数（替代 30min判定 列）
-                s["ma5_streak"] = self._ma5_streak(_base)
-                s["ma5_streak_prev"] = self._ma5_streak_prev(_base)
-                s["ma5_streak_prev_break"] = self._ma5_streak_prev_break(_base)
-                s["ma5_streak_break"] = self._ma5_streak_break(_base)
+                _ms = self._ma5_streak_fields(_base)
+                if _ms is None:
+                    s["ma5_streak"] = s["ma5_streak_prev"] = None
+                    s["ma5_streak_prev_break"] = s["ma5_streak_break"] = None
+                else:
+                    s["ma5_streak"], s["ma5_streak_prev"], \
+                        s["ma5_streak_break"], s["ma5_streak_prev_break"] = _ms
             except Exception:
                 s["ma5_streak"] = None
                 s["ma5_streak_prev"] = None
@@ -9950,9 +10502,12 @@ class Api:
             # 实测 1080p 上 0.94 会得到 1015，加上标题栏就出屏了 ⇒ 另加 -120 / -80 的硬约束。
             _mw_w = max(1200, min(int(_sw * 0.94), _sw - 80, 2600))
             _mw_h = max(780, min(int(_sh * 0.94), _sh - 120, 1500))
+            # 2026-12-17（GUI 卡顿）：独立看盘窗带 `?mode=multi` ⇒ 前端跳过整套主界面 init()
+            # （原来加载同一个 index.html 会先跑一遍 load_day + 全部 10s 轮询，mwEnterWindowMode
+            # 停晚了还会再启动一条 live 轮询 ⇒ 主窗口/看盘窗双份桥流量，且看盘窗的 tab 标成 charts）。
             win = webview.create_window(
                 "多窗口看盘 (5分K)",
-                str(entry),
+                str(entry) + "?mode=multi",
                 js_api=self,
                 width=_mw_w,
                 height=_mw_h,
@@ -10783,9 +11338,19 @@ class Api:
             _memo = getattr(self, "_lvl_memo", None)
             if _memo is None:
                 _memo = self._lvl_memo = {}
+            try:
+                _st_lv = (_DAILY_KLINE_DIR / f"{_c}.json").stat()
+                _sig = (_st_lv.st_mtime_ns, _st_lv.st_size)
+            except OSError:
+                _sig = None
             _hit = _memo.get(_c)
-            if _hit is not None and (_now - _hit[0]) < 60:
-                return _hit[1]
+            # 2026-12-17：按日线缓存指纹缓存（原 60s TTL ⇒ 多窗口 9 格每到整分钟同拍重算
+            # pandas `_calc_support_resistance`，js_api 线程尖刺）。日线文件不变就复用。
+            if (_hit is not None and len(_hit) >= 3 and _sig is not None
+                    and _hit[0] == _sig and (_now - _hit[1]) < 600):
+                return _hit[2]
+            if (_hit is not None and len(_hit) == 2 and (_now - _hit[0]) < 60):
+                return _hit[1]      # 兼容窗口内旧格式 memо
             import core.chart_cache as _cc
             df = _cc.load_daily_display(_c)
             if df is None or getattr(df, "empty", True):
@@ -10793,12 +11358,12 @@ class Api:
                 # 只用已完成日 ⇒ 用原始行重建（与均线同一套兜底）。
                 _rows = _daily_rows_before_today(_c)
                 if len(_rows) < 30:
-                    _memo[_c] = (_now, None)
+                    _memo[_c] = (_sig, _now, None)
                     return None
                 import pandas as _pd
                 df = _pd.DataFrame(_rows)
             if len(df) < 30:
-                _memo[_c] = (_now, None)
+                _memo[_c] = (_sig, _now, None)
                 return None
             # ⚠️ **不要**为了 3 条均线去跑 `_calc_ma_and_indicators`：实测 800 行要 **1.26s/只**
             #    （pandas 3 的 Arrow 字符串 + 一整套指标），9 宫格就是 11 秒。
@@ -10816,7 +11381,7 @@ class Api:
                 "resistances": [round(float(x["price"]), 3)
                                 for x in (_lv.get("resistances") or []) if _ok(x)][:2],
             }
-            _memo[_c] = (_now, out)
+            _memo[_c] = (_sig, _now, out)
             return out
         except Exception:
             return None
@@ -13818,6 +14383,10 @@ class Api:
         # 便宜调用（命中缓存即时返回）⇒ 放主线程，见调用点。
         for c in codes:
             g = _g(c)
+            try:
+                _ms = self._ma5_streak_fields(c, date)
+            except Exception:
+                _ms = None
             out[c] = {
                 "build_go": g.get("go"), "build_regime": g.get("regime"),
                 "build_met": g.get("met"), "build_conds": g.get("conds"),
@@ -13830,14 +14399,21 @@ class Api:
                 "build_stage_slope20": g.get("stage_slope20"),
                 "build_price": g.get("price"),
                 # 2026-11-11：站上5日线天数（替代 30min判定 列）；后台算，主线程只读
-                "ma5_streak": self._ma5_streak(c, date),
-                "ma5_streak_prev": self._ma5_streak_prev(c, date),
-                "ma5_streak_prev_break": self._ma5_streak_prev_break(c, date),
-                "ma5_streak_break": self._ma5_streak_break(c, date),
+                # 2026-12-17：一次取四元组（原 4 调 × 1000 只）
+                **({} if _ms is None else {
+                    "ma5_streak": _ms[0], "ma5_streak_prev": _ms[1],
+                    "ma5_streak_break": _ms[2], "ma5_streak_prev_break": _ms[3]}),
                 # 2026-10-31 owner：「市场风向也要显示周线 MACD 是否翻红」——
                 # 后台 enrich 时顺带算好（零网络、按缓存 mtime 记忆），主线程只读。
                 "wm": _wm_state_of_code(c),
+                # 2026-12-17 owner：「市场风向中的个股打上上面两个logo」⇒ 月线同口径一并下发，
+                # 前端用 紫★(周红)/青🌙(月红) 与持仓股表同款标识。
+                "mm": _mm_state_of_code(c),
             }
+        try:
+            _macd_states_save(force=False)
+        except Exception:
+            _swallow("gui._beacon_enrich.save")
         try:
             self._kick_pb_m30_warm(codes)      # 每 30min 时段节流一次
         except Exception:
@@ -14103,10 +14679,13 @@ class Api:
             except Exception:
                 r["ma_reclaim"] = {"pending": True}
             try:                                  # 2026-11-11：站上5日线天数（异常监控池/避风港湾等）
-                r["ma5_streak"] = self._ma5_streak(r["code"], date)
-                r["ma5_streak_prev"] = self._ma5_streak_prev(r["code"], date)
-                r["ma5_streak_prev_break"] = self._ma5_streak_prev_break(r["code"], date)
-                r["ma5_streak_break"] = self._ma5_streak_break(r["code"], date)
+                _ms = self._ma5_streak_fields(r["code"], date)
+                if _ms is None:
+                    r["ma5_streak"] = r["ma5_streak_prev"] = None
+                    r["ma5_streak_prev_break"] = r["ma5_streak_break"] = None
+                else:
+                    r["ma5_streak"], r["ma5_streak_prev"], \
+                        r["ma5_streak_break"], r["ma5_streak_prev_break"] = _ms
             except Exception:
                 r["ma5_streak"] = None
                 r["ma5_streak_prev"] = None
@@ -14813,15 +15392,26 @@ class Api:
         # 异常监控池用 (True, 今天) —— 互不可见 ⇒ 增量交付形同虚设，界面一直"⏳"。
         # 只对"今天/未指定日期"兜底；历史日的标签绝不跨日借用。
         _same_day = (not _d) or (_d >= today)
-        idx = {}
+        idx = None
+        _need = []
         with _TAGS_LOCK:
-            if _same_day:
-                for _k, _h in _TAGS_ONE_CACHE.items():
+            for c in codes or []:
+                base = str(c).split("_")[0]
+                _k = _tags_key(base, offline, _d)
+                hit = _TAGS_ONE_CACHE.get(_k)
+                if hit and (now - hit[0]) < ttl and isinstance(hit[1], dict):
+                    out[c] = hit[1]
+                elif _same_day:
+                    _need.append((c, base, _k))
+            # 2026-12-17：只有精确键没命中时才扫描全店建兜底索引（原实现每拍都遍历 6000 条）
+            if _need:
+                idx = {}
+                for _k0, _h in _TAGS_ONE_CACHE.items():
                     # 防御：只认新形状的 4 元组键（旧键/测试里手工塞的 3 元组一律跳过，
                     # 别为一条过期缓存把整张表打成异常）
-                    if not (isinstance(_k, tuple) and len(_k) == 4):
+                    if not (isinstance(_k0, tuple) and len(_k0) == 4):
                         continue
-                    _cb, _ob, _db, _dsig = _k
+                    _cb, _ob, _db, _dsig = _k0
                     if _db and _db < today:
                         continue
                     if not (now - _h[0] < ttl and isinstance(_h[1], dict)):
@@ -14830,17 +15420,12 @@ class Api:
                     # 优先同 offline 口径（是否含当日 forming bar 的唯一差别）
                     if _prev is None or (_ob == bool(offline) and _prev[0] != bool(offline)):
                         idx[_cb] = (_ob, _h[1], _dsig)
-            for c in codes or []:
-                base = str(c).split("_")[0]
-                _k = _tags_key(base, offline, _d)
-                hit = _TAGS_ONE_CACHE.get(_k)
-                if hit and (now - hit[0]) < ttl and isinstance(hit[1], dict):
-                    out[c] = hit[1]
-                # 兜底**也要看日线指纹**：缓存补了新 bar 之后，别的口径算出的旧标签
-                # 同样不许再借（2026-10-29：否则 sig 只挡住"精确命中"，兜底那条路照样
-                # 把"破5日线"喂给 688102）。
-                elif _same_day and base in idx and idx[base][2] == _k[3]:
-                    out[c] = idx[base][1]
+                for c, base, _k in _need:
+                    # 兜底**也要看日线指纹**：缓存补了新 bar 之后，别的口径算出的旧标签
+                    # 同样不许再借（2026-10-29：否则 sig 只挡住"精确命中"，兜底那条路照样
+                    # 把"破5日线"喂给 688102）。
+                    if base in idx and idx[base][2] == _k[3]:
+                        out[c] = idx[base][1]
         # 幂等清洗：老缓存里可能已累积重复的 PE/PB 标签（2026-11-29 修复前的历史脏数据），
         # 读侧统一去重（按 label），前端就不再出现"PE 35.7 ×10 连排"。
         for _c, _t in out.items():
@@ -18580,8 +19165,15 @@ class Api:
         items = {}
         for c, v in (d.get("codes") or {}).items():
             vv = v if isinstance(v, dict) else {}
-            items[str(c)] = {"src": str(vv.get("src") or "manual"),
-                             "ago": vv.get("ago"), "at": vv.get("at") or ""}
+            it = {"src": str(vv.get("src") or "manual"),
+                  "ago": vv.get("ago"), "at": vv.get("at") or ""}
+            # 2026-12-17：周线/月线轮巡可同时命中同一只票 —— 主标（src/ago）
+            # 之外另存 monthly 嵌套标（月线 logo 与周线星标并存，互不覆盖）。
+            if isinstance(vv.get("monthly"), dict):
+                mv = vv["monthly"]
+                it["monthly"] = {"src": str(mv.get("src") or "monthly_macd"),
+                                 "ago": mv.get("ago"), "at": mv.get("at") or ""}
+            items[str(c)] = it
         return _clean({"codes": sorted(items.keys()), "items": items,
                        "updated_at": d.get("updated_at") or ""})
 
@@ -18704,6 +19296,14 @@ class Api:
                             codes_map[c]["ago"] = ago
                             codes_map[c]["src"] = _src
                             codes_map[c]["at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        elif str((codes_map.get(c) or {}).get("src", "")).startswith("monthly_macd"):
+                            # 月线先标、之后周线也命中：主标升级为周线（紫★），月线降为嵌套月标保留
+                            old_e = codes_map.get(c) or {}
+                            codes_map[c] = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                            "src": _src, "ago": ago,
+                                            "monthly": {"at": old_e.get("at") or "",
+                                                        "src": old_e.get("src") or "monthly_macd",
+                                                        "ago": old_e.get("ago")}}
                     d["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                     _focus_save(d)
                 with _WM_LOCK:
@@ -18730,6 +19330,112 @@ class Api:
         with _WM_LOCK:
             out = dict(_WM_SCAN)
         out["last"] = _WM_LAST or {}      # 上次轮巡摘要（落盘、跨重启）
+        return _clean(out)
+
+    # ---------- 月线 MACD 翻红 · 全池轮巡（2026-12-17 owner）----------
+    def start_monthly_macd_scan(self, codes=None, mode="red"):
+        """一键轮巡：所有（概念）板块的票算**月线** MACD，命中的自动标重点（紫色）。
+
+        与周线轮巡同一套判据/接口形状，只是把周期换成自然月（月收盘序列，含当月未走完的那根）；
+        只加不删：人工标记与周线自动标记都不覆盖（只刷新 monthly_macd 自己的条目）。
+        后台线程 + 前端轮询 `monthly_macd_status()`；零网络（只读本地日线缓存）。
+        """
+        with _MM_LOCK:
+            if _MM_SCAN["running"]:
+                return _clean({"started": False, "running": True,
+                               "done": _MM_SCAN["done"], "total": _MM_SCAN["total"]})
+            pool = codes
+            if not pool:
+                try:
+                    wl = _load_json(BASE / "stock_hunter" / "watchlist_concept.json", {}) or {}
+                    pool = [c for c, e in wl.items()
+                            if isinstance(e, dict) and str(c)[:1].isdigit()
+                            and (e.get("category") or e.get("category1"))]
+                except Exception:
+                    pool = []
+            pool = [str(c).split("_")[0] for c in dict.fromkeys(pool or [])]
+            _mode = str(mode or "red").lower()
+            if _mode not in ("red", "flip", "recent", "recent4", "recent8"):
+                _mode = "red"
+            _MM_SCAN.update({"running": True, "done": 0, "total": len(pool), "hits": [],
+                             "matched": [], "mode": _mode,
+                             "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                             "finished_at": None, "error": ""})
+        if not pool:
+            with _MM_LOCK:
+                _MM_SCAN["running"] = False
+            return _clean({"started": False, "total": 0, "error": "池为空"})
+
+        def _one(c):
+            try:
+                fp = BASE / "t_io" / "cache" / "daily_kline" / f"{c}.json"
+                rows = (json.loads(fp.read_text(encoding="utf-8")) or {}).get("rows") or []
+                closes = _monthly_closes_from_rows(rows)
+                st = monthly_macd_state(closes)
+                return (c, st) if monthly_macd_match_state(st, mode) else None
+            except Exception:
+                return None
+            finally:
+                with _MM_LOCK:
+                    _MM_SCAN["done"] = int(_MM_SCAN["done"]) + 1
+
+        def _work():
+            hits = []
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=4, thread_name_prefix="mm-scan") as ex:
+                    for r in ex.map(_one, pool):
+                        if r:
+                            hits.append(r)
+                with _FOCUS_LOCK:
+                    d = _focus_load()
+                    codes_map = d.setdefault("codes", {})
+                    added = []
+                    _src = f"monthly_macd:{_MM_SCAN.get('mode', 'red')}"
+                    for c, st in hits:
+                        ago = (st or {}).get("flip_bars_ago")
+                        if c not in codes_map:
+                            codes_map[c] = {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                            "src": _src, "ago": ago}
+                            added.append(c)
+                        elif str((codes_map.get(c) or {}).get("src", "")).startswith("monthly_macd"):
+                            codes_map[c]["ago"] = ago
+                            codes_map[c]["src"] = _src
+                            codes_map[c]["at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        else:
+                            # 人工/周线主标不动；把月线命中挂到 monthly 嵌套标（前端另画月线 logo）
+                            codes_map[c]["monthly"] = {
+                                "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                "src": _src, "ago": ago}
+                    d["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    _focus_save(d)
+                with _MM_LOCK:
+                    _MM_SCAN["hits"] = sorted(added)
+                    _MM_SCAN["matched"] = sorted(c for c, _ in hits)
+            except Exception as e:
+                with _MM_LOCK:
+                    _MM_SCAN["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                # 先落盘终态、再发布 running=False：轮询方看到“已完成”时结果文件必已存在，
+                # 消除 test_轮巡结果落盘偶发竞态（旧序：running=False 先于 _mm_save_state）。
+                global _MM_LAST
+                with _MM_LOCK:
+                    _MM_SCAN["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    _last = {k: _MM_SCAN[k] for k in ("started_at", "finished_at", "total",
+                                                      "hits", "matched", "error", "mode")}
+                _MM_LAST = _last
+                _mm_save_state(_last)
+                with _MM_LOCK:
+                    _MM_SCAN["running"] = False
+
+        _th.Thread(target=_work, daemon=True, name="monthly-macd-scan").start()
+        return _clean({"started": True, "total": len(pool)})
+
+    def monthly_macd_status(self):
+        """月线 MACD 轮巡进度/结果（形状同 weekly_macd_status）。"""
+        with _MM_LOCK:
+            out = dict(_MM_SCAN)
+        out["last"] = _MM_LAST or {}
         return _clean(out)
 
     def _pool_conformance_budgeted(self, codes, date, budget=24):
@@ -20177,6 +20883,12 @@ class Api:
         return None if info is None else info[3]
 
     @classmethod
+    def _ma5_streak_fields(cls, code, date=None):
+        """一次返回 (streak, prev, cur_break, prev_break) 四元组；等价 4 个方法各调一次，
+        但只走一次 `_ma5_streak_info`（2026-12-17 GUI 卡顿：多处 4 连调 × 数百只 = 4×日线/QuoteBus）."""
+        return cls._ma5_streak_info(code, date)
+
+    @classmethod
     def _ma5_streak_info(cls, code, date=None):
         """当前连续天数 + 上一轮总天数（含截至 date 的最后一个交易日）。
 
@@ -20578,10 +21290,13 @@ class Api:
                     continue
                 _v = self._m30_verdict_pb(r["code"])
                 r["m30_verdict"] = _v
-                r["ma5_streak"] = self._ma5_streak(r["code"], date)
-                r["ma5_streak_prev"] = self._ma5_streak_prev(r["code"], date)
-                r["ma5_streak_prev_break"] = self._ma5_streak_prev_break(r["code"], date)
-                r["ma5_streak_break"] = self._ma5_streak_break(r["code"], date)
+                _ms = self._ma5_streak_fields(r["code"], date)
+                if _ms is None:
+                    r["ma5_streak"] = r["ma5_streak_prev"] = None
+                    r["ma5_streak_prev_break"] = r["ma5_streak_break"] = None
+                else:
+                    r["ma5_streak"], r["ma5_streak_prev"], \
+                        r["ma5_streak_break"], r["ma5_streak_prev_break"] = _ms
                 if _v.get("level") == "pending":
                     _pb_m30_pending = True
             if _pb_m30_pending and _codes:
@@ -20593,10 +21308,13 @@ class Api:
                 _v = self._pb_m30_hist_verdict(r["code"], date, compute=False)
                 if _v:
                     r["m30_verdict"] = _v
-                r["ma5_streak"] = self._ma5_streak(r["code"], date)
-                r["ma5_streak_prev"] = self._ma5_streak_prev(r["code"], date)
-                r["ma5_streak_prev_break"] = self._ma5_streak_prev_break(r["code"], date)
-                r["ma5_streak_break"] = self._ma5_streak_break(r["code"], date)
+                _ms = self._ma5_streak_fields(r["code"], date)
+                if _ms is None:
+                    r["ma5_streak"] = r["ma5_streak_prev"] = None
+                    r["ma5_streak_prev_break"] = r["ma5_streak_break"] = None
+                else:
+                    r["ma5_streak"], r["ma5_streak_prev"], \
+                        r["ma5_streak_break"], r["ma5_streak_prev_break"] = _ms
 
         # 建仓表「仓位结构」列（2026-10-11）：30min/10min 结构参考（止损位/阻力/补仓档/阶段），
         # 供**仓位管理**用。与 30min 判定列同纪律：主线程只读缓存；未热 → 后台预热整池。
@@ -21156,6 +21874,9 @@ if __name__ == "__main__":
             print(f"[webview2] 已关闭后台/遮挡节流: {_wv2_args}", flush=True)
         except Exception:
             _swallow("gui._prewarm_chart_build")  # 原裸 pass：计数化（P1-6），行为等价
+
+    # 2026-12-17：pywebview evaluate_js 串行化 + 超时（防并发 Invoke/GIL 死锁；安装失败不影响启动）
+    _install_webview_eval_serializer()
 
     # 前端开发调试: 设置 WEBVIEW_DEBUG=1 打开 devtools
     debug = sys.argv[1] == "--debug" if len(sys.argv) > 1 else False

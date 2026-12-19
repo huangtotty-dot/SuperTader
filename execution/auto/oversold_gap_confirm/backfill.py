@@ -468,7 +468,7 @@ def _read_cash_snapshot(gateway) -> dict:
 
 def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
                       positions=None, params=None, dry_run=False,
-                      sleep_fn=None, log=print, book_dir=None) -> dict:
+                      sleep_fn=None, log=print, book_dir=None, ma20=None) -> dict:
     """一轮补单：撤单终态后，还须证明真实可用现金已恢复，才允许新 BUY。"""
     import copy
     from . import executor as _ex                      # 函数级 import，避免与 executor 循环
@@ -639,12 +639,13 @@ def run_backfill_exec(gateway, date, fills, pending, spares, prev_close, quotes,
     return _execute_confirmed_backfill(
         gateway, date, budget_view, spares, prev_close, quotes, positions, cfg,
         cash_free, committed, out, dry_run=dry_run, sleep_fn=sleep_fn,
-        log=log, book_dir=book_dir)
+        log=log, book_dir=book_dir, ma20=ma20)
 
 
 def _execute_confirmed_backfill(gateway, date, budget_view, spares, prev_close, quotes,
                                 positions, cfg, cash_free, committed, out,
-                                dry_run=False, sleep_fn=None, log=print, book_dir=None):
+                                dry_run=False, sleep_fn=None, log=print, book_dir=None,
+                                ma20=None):
     """现金已确认后的预算/复检/BUY 共用段；normal 与 relay 必须走同一硬顶。"""
     from . import executor as _ex
     lot = int(cfg["min_lot"])
@@ -686,7 +687,8 @@ def _execute_confirmed_backfill(gateway, date, budget_view, spares, prev_close, 
                               code_committed=committed)
     records, issues = _ex._execute_buy_plan_with_budget(
         gateway, plan, prev_close, budget_view, cash_free, daily, single, cfg,
-        dry_run=dry_run, sleep_fn=sleep_fn, log=log, book_dir=book_dir, date=date)
+        dry_run=dry_run, sleep_fn=sleep_fn, log=log, book_dir=book_dir, date=date,
+        ma20=ma20)
     out["budget_bound_breaches"] = list(issues)
     for rec in records:
         if int(rec.get("qty_placed") or 0) <= 0:
@@ -777,7 +779,7 @@ def _relay_terminal_issues(fills, relay):
 
 def resume_cash_release_exec(gateway, date, fills, relay, spares, prev_close, quotes,
                              positions=None, params=None, dry_run=False,
-                             sleep_fn=None, log=print, book_dir=None) -> dict:
+                             sleep_fn=None, log=print, book_dir=None, ma20=None) -> dict:
     """下一轮在 no_pending 前复检上一轮等待解冻的候选；绝不 cancel/回滚旧单。
 
     调用方必须先把 day_state 持久为 executing。这里仅接受 waiting 的本地副本，
@@ -872,4 +874,4 @@ def resume_cash_release_exec(gateway, date, fills, relay, spares, prev_close, qu
     return _execute_confirmed_backfill(
         gateway, date, budget_view, spares, prev_close, quotes, positions, cfg,
         cash_free, committed, out, dry_run=dry_run, sleep_fn=sleep_fn,
-        log=log, book_dir=book_dir)
+        log=log, book_dir=book_dir, ma20=ma20)

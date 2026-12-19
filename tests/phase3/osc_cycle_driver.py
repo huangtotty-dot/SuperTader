@@ -154,14 +154,34 @@ def _order_volume(**kw):
 gm_api.order_volume = _order_volume
 
 
+_ACCT_SELL_APPLIED = set()
+
+
 def _get_orders(symbol=None, **kw):
-    """轮询终态：把已记录的委托当作"全部成交"（真实 GM 也会这么回）。"""
+    """轮询终态：把已记录的委托当作"全部成交"（真实 GM 也会这么回）。
+
+    卖出同步回报 status=3 时，账户持仓应与账本扣减保持一致（W51 覆盖闸按真实
+    账户快照校验；不能让假账户停在旧仓位造成伪 account_only）。现金仍由后续
+    feed_fills 回调入账，保留早盘卖→现金接力等待的既有时间线。
+    """
     out = []
     for i, od in enumerate(ORDERS):
         if symbol and od["symbol"] != symbol:
             continue
         px = float(od.get("price") or 0)
-        out.append({"id": "O%d" % (i + 1), "status": 3, "symbol": od["symbol"],
+        oid = "O%d" % (i + 1)
+        if int(od.get("side") or 0) == 2 and oid not in _ACCT_SELL_APPLIED:
+            _ACCT_SELL_APPLIED.add(oid)
+            sym = od["symbol"]
+            if sym in ACCT.pos:
+                v = ACCT.pos[sym]
+                nq = max(0, int(v["qty"]) - int(od["volume"]))
+                na = max(0, int(v["available"]) - int(od["volume"]))
+                if nq <= 0:
+                    ACCT.pos.pop(sym, None)
+                else:
+                    ACCT.pos[sym] = {"qty": nq, "available": na, "vwap": v["vwap"]}
+        out.append({"id": oid, "status": 3, "symbol": od["symbol"],
                     "volume": int(od["volume"]), "filled_volume": int(od["volume"]),
                     "filled_vwap": px, "price": px})
     return out
@@ -182,6 +202,13 @@ OSC = sys.modules["oversold_gap_confirm"]
 
 GM._AUDIT_LOG_PATH = os.path.join(TMP, "backtrace.jsonl")
 GM._AUDIT_MIRROR_PATH = os.path.join(TMP, "auto_backtrace.jsonl")
+# W51：本 legacy 全周期演练固定 mid 温度（>40 <=60），不得读取真实仓库 composite_temp.json
+# 当前值污染 +3% 场景；独立 Tcombo 专项测试仍覆盖 +2%/+3%/+5% 生产分层。
+_TEMP_FP = os.path.join(TMP, "composite_temp.json")
+with open(_TEMP_FP, "w", encoding="utf-8") as _tf:
+    json.dump({"2026-10-09": {"sent_ma": 50.0}}, _tf)
+OSC.executor._TEMP_FP = _TEMP_FP
+OSC.executor._TEMP_CACHE.update({"date": None, "value": None})
 GM.ops_guard = type("_OG", (), {"bootstrap_logging": lambda *a, **k: None,
                                 "ensure_watcher": lambda *a, **k: None})()
 import atexit                                                          # noqa: E402
@@ -278,6 +305,8 @@ def feed_fills():
                            "vwap": px}
         else:                               # 卖
             ACCT.cash += qty * px
+            if "O%d" % (i + 1) in _ACCT_SELL_APPLIED:
+                continue                    # 持仓扣减已由同步成交回报完成，避免重复扣
             nq = max(0, prev["qty"] - qty)
             if nq == 0:
                 ACCT.pos.pop(c, None)
@@ -364,8 +393,10 @@ out["days"]["d1"]["day_state_exists"] = os.path.exists(
 
 # ══════════════ 第 2 天 ══════════════
 unlock_all()
-ACTIVE.add("600099")                                  # 新票进候选，但账户已持有它（无人认领）
-ACCT.pos["SHSE.600099"] = {"qty": 500, "available": 500, "vwap": 9.0}
+SCENARIO = os.environ.get("OSC_CYCLE_SCENARIO", "main")
+if SCENARIO == "unclaimed":
+    ACTIVE.add("600099")                              # 新票进候选，但账户已持有它（无人认领）
+    ACCT.pos["SHSE.600099"] = {"qty": 500, "available": 500, "vwap": 9.0}
 n_ord_before = len(ORDERS)
 # 10:00 卖单留痕已确认，但 ACCT.cash 要等 on_bar 返回后的 feed_fills 才增加；
 # 首轮因此 waiting，10:01 必须只复用固定快照完成接力，而不是重跑首轮。
@@ -400,6 +431,19 @@ if os.path.exists(GM._AUDIT_LOG_PATH):
         if e.get("event") == "strategy_lock_conflict":
             conf.append({k: e.get(k) for k in ("code", "reason", "strategy")})
 out["lock_conflicts"] = conf
+cov_blocks = []
+if os.path.exists(GM._AUDIT_LOG_PATH):
+    for ln in open(GM._AUDIT_LOG_PATH, encoding="utf-8"):
+        try:
+            e = json.loads(ln)
+        except Exception:
+            continue
+        if e.get("event") == "osc_coverage_buy_block":
+            cov_blocks.append({k: e.get(k) for k in
+                               ("reason", "coverage_status", "account_only",
+                                "unclassified_account_positions", "quantity_mismatch")})
+out["coverage_buy_blocks"] = cov_blocks
+out["scenario"] = SCENARIO
 out["book_files"] = sorted(os.listdir(BOOK))
 
 try:

@@ -151,7 +151,7 @@ class TestVolumeProfileWiring(unittest.TestCase):
         """owner：「在多窗口显示中也要显示密集成交区」。"""
         self.assertIn("_vpOn ? buildVolumeProfile(ohlc, vals, MW_TAIL, 48)", JS)
         self.assertIn("_vpSeries ? [_vpSeries] : []", JS)
-        self.assertIn("_lines.concat(_vpLine ? [_vpLine] : [], _ma5Line ? [_ma5Line] : [])", JS)
+        self.assertIn("_lines.concat(_vpLine ? [_vpLine] : [], _ma5Line ? [_ma5Line] : [], _daySep)", JS)
         # 开关要立刻同步到已打开的多窗口
         i = JS.index("function toggleVolumeProfile")
         self.assertIn("_mwKickTick()", JS[i:i + 1200])
@@ -225,6 +225,7 @@ class TestMultiWindowOptionBehavior(unittest.TestCase):
             "global.buildIntradayVwapZero=()=>({vwap:[],zero:[]});\n"
             # _mwOption 里读 `document.getElementById("tgGaps"/"tgTrades")` 的开关状态
             "global.document={getElementById:()=>({checked:false})};\n"
+            "global.window={};\n"
             "global.VOL_MA_BASE=60; global.MW_TAIL=96; let mwPeriod='min5';\n"
             f"let _vpOn={'true' if vp_on else 'false'};\n"
             + _extract_fn("buildVolumeProfile") + "\n"

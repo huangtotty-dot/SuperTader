@@ -676,6 +676,30 @@ def _apply_sell(book, open_pos, book_dir, date, code, qty, price, fee, order_id,
             "detail": "open %d→%d（executor 已扣 %d）" % (oq, nq, prior)}
 
 
+
+def _dev_fields_from_rec(rec):
+    """成交回填从同一委托留痕继承入场 prev_close/ma20/dev20，缺失保持 None。"""
+    rec = rec if isinstance(rec, dict) else {}
+    prev_close = rec.get("prev_close")
+    ma20 = rec.get("ma20")
+    dev20 = rec.get("dev20")
+    try:
+        pc = float(prev_close) if prev_close is not None else None
+    except (TypeError, ValueError):
+        pc = None
+    try:
+        ma = float(ma20) if ma20 is not None else None
+    except (TypeError, ValueError):
+        ma = None
+    if (dev20 is None or not isinstance(dev20, (int, float))) and pc and ma and pc > 0 and ma > 0:
+        dev20 = round(pc / ma - 1.0, 6)
+    try:
+        dev_val = round(float(dev20), 6) if dev20 is not None else None
+    except (TypeError, ValueError):
+        dev_val = None
+    return {"prev_close": pc, "ma20": ma, "dev20": dev_val}
+
+
 def _apply_buy(book, open_pos, book_dir, date, code, qty, price, fee, order_id, log):
     """买入回填：以真实成交修正入账（换价/换量）+ fills json 修正。无需动作返回 None。"""
     fills_fp = os.path.join(book_dir, "fills_%s.json" % date)
@@ -703,19 +727,31 @@ def _apply_buy(book, open_pos, book_dir, date, code, qty, price, fee, order_id, 
             oq = int(entry.get("qty") or 0)
             opx = float(entry.get("entry_price") or 0)
             nq = oq + qty
-            open_pos[code] = {**entry, "qty": nq,
-                              "entry_price": round((opx * oq + price * qty) / nq, 4)}
+            merged = {**entry, "qty": nq,
+                      "entry_price": round((opx * oq + price * qty) / nq, 4)}
+            batch = {"entry_date": date, "qty": qty,
+                     "entry_price": round(float(price), 4),
+                     "prev_close": None, "ma20": None, "dev20": None}
+            merged["batch_additions"] = list(merged.get("batch_additions") or []) + [batch]
+            if merged.get("dev20") is None:
+                merged["risk_field_missing"] = "dev20"
+            open_pos[code] = merged
             log("[FB] ⚠️ BUY %s %d股@%.4f 无匹配委托留痕 ⇒ 兜底加权合并 %d→%d"
                 % (code, qty, price, oq, nq))
             return {"action": "buy_merged_fallback", "code": code, "qty": qty,
                     "price": price, "detail": "无匹配留痕，加权合并 %d→%d" % (oq, nq)}
-        open_pos[code] = {
+        _df = _dev_fields_from_rec({})
+        _entry = {
             "entry_date": date, "entry_price": round(float(price), 4), "qty": qty,
-            "dev20": None, "gap": (picks.get(code) or {}).get("gap"),
+            "dev20": _df["dev20"],
+            "gap": (picks.get(code) or {}).get("gap"),
             "board": (picks.get(code) or {}).get("board", ""),
             "temp": executor._latest_sent_ma(),   # Tcombo 温度标签（同 register 口径）
             "days_held": 0, "last_check_date": None,
             "created_by": "fill_event_no_fills_rec"}
+        if _entry["dev20"] is None:
+            _entry["risk_field_missing"] = "dev20"
+        open_pos[code] = _entry
         log("[FB] ⚠️ BUY %s %d股@%.4f 无匹配委托留痕 ⇒ 兜底新建入账" % (code, qty, price))
         return {"action": "buy_created_fallback", "code": code, "qty": qty,
                 "price": price, "detail": "无匹配留痕，新建入账"}
@@ -735,6 +771,14 @@ def _apply_buy(book, open_pos, book_dir, date, code, qty, price, fee, order_id, 
             np_ = (opx * oq - rec_px * placed + price * qty) / nq
             entry["qty"] = nq
             entry["entry_price"] = round(np_, 4)
+            if entry.get("dev20") is None:
+                _df = _dev_fields_from_rec(rec)
+                if str(entry.get("entry_date")) == str(date) and _df.get("dev20") is not None:
+                    entry.update({"prev_close": _df["prev_close"], "ma20": _df["ma20"],
+                                  "dev20": _df["dev20"]})
+                    entry.pop("risk_field_missing", None)
+                elif entry.get("dev20") is None:
+                    entry["risk_field_missing"] = "dev20"
             log("[FB] BUY %s %d股@%.4f 入账修正：qty %d→%d，entry_price %.4f→%.4f"
                 % (code, qty, price, oq, nq, opx, np_))
         else:
@@ -747,13 +791,22 @@ def _apply_buy(book, open_pos, book_dir, date, code, qty, price, fee, order_id, 
         # 回调先于 register 的异常次序（进程重启等）⇒ 直接按真实成交新建；
         # register 稍后再跑会重复计量的残差，由卖前 reconcile_book 按账户夹紧兜底。
         picks = {str(p.get("code")): p for p in (fills.get("picks") or [])}
-        open_pos[code] = {
+        _df = _dev_fields_from_rec(rec)
+        _entry = {
             "entry_date": date, "entry_price": round(float(price), 4), "qty": qty,
-            "dev20": None, "gap": (picks.get(code) or {}).get("gap"),
+            "dev20": _df["dev20"],
+            "gap": (picks.get(code) or {}).get("gap"),
             "board": (picks.get(code) or {}).get("board", ""),
             "temp": executor._latest_sent_ma(),   # Tcombo 温度标签（同 register 口径）
             "days_held": 0, "last_check_date": None,
             "created_by": "fill_event"}
+        if _df["prev_close"] is not None:
+            _entry["prev_close"] = _df["prev_close"]
+        if _df["ma20"] is not None:
+            _entry["ma20"] = _df["ma20"]
+        if _entry["dev20"] is None:
+            _entry["risk_field_missing"] = "dev20"
+        open_pos[code] = _entry
         log("[FB] BUY %s %d股@%.4f 新建入账（回调先于 register 的异常次序）"
             % (code, qty, price))
         return {"action": "buy_created", "code": code, "qty": qty, "price": price,
@@ -1064,9 +1117,21 @@ def apply_reject(book_dir: str, event: dict, log=print) -> dict | None:
                 oq = int(entry.get("qty") or 0)
                 opx = float(entry.get("entry_price") or 0)
                 nq = oq - rollback_qty
-                book_dirty = True
-                if oq < rollback_qty:
-                    # 异常态：账本数量 < 未成交余量（外部夹紧过）⇒ 删条目并警示
+                if filled > 0 and oq <= rollback_qty:
+                    # 已有真实成交，但账本数量不足以覆盖未成交余量：通常表示账户
+                    # reconcile 已把账本夹紧到实际成交，或数量归属已不一致。此时再按
+                    # rollback_qty 扣减/删整条会误删真实持仓；保留原账本，等待账户对账。
+                    log("[FB] ⚠️ BUY 终态 %s：filled=%d，账本数量 %d <= 未成交余量 %d "
+                        "（可能已 reconcile/归属不一致）⇒ 保留账本，禁止回滚，等待账户对账"
+                        % (code, filled, oq, rollback_qty))
+                    result = {"action": action_prefix + "_preserved_partial", "code": code,
+                              "qty": 0, "rollback_suppressed_qty": rollback_qty,
+                              "book_qty": oq, "filled_qty": filled,
+                              "detail": "账本 %d <= 未成交余量 %d且已有成交 %d；保留账本待对账"
+                                        % (oq, rollback_qty, filled)}
+                elif oq < rollback_qty:
+                    # 零成交异常态沿用旧行为：账本数量 < 未成交余量 ⇒ 删条目并警示。
+                    book_dirty = True
                     open_pos.pop(code, None)
                     log("[FB] ⚠️ BUY 终态 %s：账本数量 %d < 未成交余量 %d（异常态）⇒ 删条目"
                         % (code, oq, rollback_qty))
@@ -1075,6 +1140,7 @@ def apply_reject(book_dir: str, event: dict, log=print) -> dict | None:
                               "detail": "账本 %d < 未成交余量 %d（异常），删条目"
                                         % (oq, rollback_qty)}
                 elif nq == 0:
+                    book_dirty = True
                     open_pos.pop(code, None)
                     log("[FB] BUY 终态 %s %d股@%s：整条虚挂剔除"
                         % (code, rollback_qty, rec_px))
@@ -1082,6 +1148,7 @@ def apply_reject(book_dir: str, event: dict, log=print) -> dict | None:
                               "qty": rollback_qty,
                               "detail": "open %d→0，剔除条目" % oq}
                 else:
+                    book_dirty = True
                     remaining_notional = opx * oq - rec_px * rollback_qty
                     # 留痕仍按整笔委托价入账时，已成交部分也要换成真实成交价；
                     # 否则只回滚余量会把 partial 的真实 fill 错留成委托价。

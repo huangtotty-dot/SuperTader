@@ -39,7 +39,9 @@ class TestStockBoards(unittest.TestCase):
     def test_多槽位股票按槽位分组(self):
         r = self.api.stock_boards("000858")
         self.assertIn("大消费", r["boards"])
-        self.assertIn("食品饮料-白酒", r["slots"][0]["concepts"])
+        # 2026-12-11 消费二级收敛后当前槽位概念为「白酒 / 白酒-白酒」
+        self.assertEqual(["白酒", "白酒-白酒"], r["slots"][0]["concepts"])
+        self.assertEqual("大消费", r["slots"][0]["board"])
 
     def test_指数前缀不串号(self):
         """sh000001 ≠ 000001（平安银行）——去字母后查表会串到银行板块。"""
@@ -66,7 +68,7 @@ class TestStockBoards(unittest.TestCase):
 
     def test_前端版本串与缓存已接(self):
         idx = Path(_ROOT, "web", "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261207a10", idx)
+        self.assertIn("app.js?v=20261218a43", idx)
         self.assertIn("apiCall(\"stock_boards\"", APP_JS)
         self.assertIn("_STOCK_BOARDS_TTL_MS", APP_JS)
 

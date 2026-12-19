@@ -32,7 +32,8 @@ body {
   background-image:
     radial-gradient(1100px 620px at 12% -12%, rgba(232, 83, 31, .07), transparent 60%),
     radial-gradient(980px 720px at 108% 112%, rgba(80, 120, 190, .06), transparent 55%);
-  background-attachment: fixed;
+  /* 2026-12-17：去掉 background-attachment: fixed —— body 本身 overflow:hidden 不滚动，
+     固定背景只会让 .content 每次滚动都触发整屏背景重绘（滚动掉帧的常见元凶）。 */
 }
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -325,7 +326,10 @@ tr:hover td { background: rgba(243,93,43,.03); }
 /* 独立原生窗口里的"看盘模式"（2026-10-22）：整个 body 只留九宫格，铺满窗口。
    由 `mwEnterWindowMode()` 给 body 加 .mw-winmode 触发；关掉该窗口即恢复原样。 */
 body.mw-winmode { overflow: hidden; background: var(--bg); }
-body.mw-winmode > *:not(#multiWatchWin) { display: none !important; }
+/* 2026-12-17 owner：「多窗口看盘双击红框位置无法弹出K线图」——
+   原生多窗口模式下 #stockModal 也是 body 直接子节点，原规则把它一起 display:none 了
+   （mwOpenChart 其实已经执行，但弹窗被隐藏看不见）。放行 K 线弹窗（z-index 400 > .mw-win 380）。 */
+body.mw-winmode > *:not(#multiWatchWin):not(#stockModal) { display: none !important; }
 /* ⚠️ 必须显式给 width/height:100%：只写 `inset:0` 再叠一个 `right:auto` 会让 fixed 元素
    变成 shrink-to-fit（宽度塌成内容宽）——2026-10-22 首版就是这样，九宫格只占左半边。 */
 body.mw-winmode #multiWatchWin {
@@ -400,7 +404,19 @@ body.mw-winmode #multiWatchWin {
 /* 2026-12-08 owner：「多窗口看盘点左上角股票名 → 拉出完整 K 线图」——名称是点击目标 */
 .mw-name:hover { color: var(--accent); text-decoration: underline; }
 .mw-px { font-size: 12px; font-family: var(--mono, monospace); white-space: nowrap; }
-.mw-chart { flex: 1; min-height: 0; }
+.mw-chart { flex: 1; min-height: 0; position: relative; }
+/* 2026-12-17：MACD 最新正柱持续闪烁的轻量高亮框（CSS 动画，零 JS 重绘）。
+   亮：亮红 + 亮黄描边 + 红光晕；暗：同一框 opacity 降到 .25（350ms 一档）。 */
+.mw-macd-pulse {
+  position: absolute; display: none; pointer-events: none; z-index: 6;
+  background: #ff3b30; border: 1px solid #ffe600; border-radius: 1px;
+  box-shadow: 0 0 9px 2px rgba(255, 59, 48, .95);
+  animation: mwMacdPulse .7s steps(1, end) infinite;
+}
+@keyframes mwMacdPulse {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: .25; }
+}
 /* 窄屏退化：1 列（笔记本竖屏/小窗） */
 @media (max-width: 900px) {
   .mw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -771,13 +787,16 @@ body.mw-winmode #multiWatchWin {
 .idx-leader-grid .il-c5::before { content: "5日"; font-size: 9px; color: var(--text-faint);
   margin-right: 1px; }
 .idx-leader-grid .il-pct { flex: 0 0 auto; }
+/* 2026-12-17：报价就地更新用的槽位（display:contents 不参与布局，保持原四列排布） */
+.idx-leader-grid .il-c5-slot,
+.idx-leader-grid .il-pct-slot { display: contents; }
 /* 2026-12-06 owner：「市场风向中科创板/创业板用不同颜色显示，字体加粗」 */
 .mkt-star { color: #a371f7; font-weight: 700; }   /* 科创板 688/689：紫 */
 .mkt-gem  { color: #f0883e; font-weight: 700; }   /* 创业板 300/301：橙 */
 .il-nm .mkt-star, .il-nm .mkt-gem { font-weight: 700; }
 .beacon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 8px; align-items: start; }
-.beacon-tile { margin: 0; padding: 0; overflow: visible; border-left: 4px solid var(--border-soft); } /* 2026-12-15：visible 否则展开表头 sticky 失效 */
+.beacon-tile { margin: 0; padding: 0; overflow: visible; border-left: 4px solid var(--border-soft); box-shadow: 0 2px 8px rgba(40,60,90,.07); } /* 2026-12-15：visible 否则展开表头 sticky 失效；2026-12-17 轻量阴影降滚动重绘 */
 /* 2026-10-18 owner：前 10 名红色、其余绿色（按后端均分降序的序号分档） */
 .beacon-tile.beacon-top { border-left-color: #f85149; background: rgba(248, 81, 73, .06); }
 .beacon-tile.beacon-rest { border-left-color: #2ea043; background: rgba(46, 160, 67, .07); }
@@ -1085,3 +1104,55 @@ tr.mark-red td:first-child { color: var(--red); font-weight: 700; }
 #abnormalPoolBody .abn-theme-count {
   color: #b3261e; font-weight: 400; font-size: 11px; margin-left: 3px;
 }
+
+/* ===== 资金面 tab（2026-12-17，参考 lishenqi.vip/#/fund） ===== */
+.ef-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ef-card {
+  background-image: linear-gradient(162deg, var(--glass-fill-top), var(--glass-fill-bot));
+  border: 1px solid var(--glass-stroke); border-radius: 12px; padding: 9px 11px;
+  box-shadow: 0 8px 20px rgba(40, 60, 90, .07), inset 0 1px 0 var(--glass-hi);
+}
+.ef-card .ef-k { color: var(--text-dim); font-size: 11px; margin-bottom: 2px; white-space: nowrap; }
+.ef-card .ef-v { font-family: var(--mono); font-size: 19px; font-weight: 700; line-height: 1.25; }
+.ef-card .ef-sub { color: var(--text-faint); font-size: 10px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ef-card .ef-u { font-size: 11px; font-weight: 400; margin-left: 2px; color: var(--text-dim); }
+.ef-rank-name { color: var(--accent); cursor: pointer; font-weight: 600; text-decoration: none; }
+.ef-rank-name:hover { text-decoration: underline; }
+.ef-cat-tag {
+  display: inline-block; font-size: 10px; padding: 0 5px; border-radius: 10px;
+  border: 1px solid var(--border); color: var(--text-dim); background: var(--bg-soft);
+  white-space: nowrap;
+}
+.ef-hold-dot { color: var(--accent); font-weight: 700; margin-left: 2px; }
+.ef-sort-active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 700; }
+.ef-empty-note { color: var(--text-dim); font-size: 11px; padding: 4px 0; }
+
+/* ===== 月线 MACD 标识（2026-12-17 owner：与周线紫★区分） =====
+   周线=紫★+周数；月线=青色🌙+月数（四档深浅：0 / 1-2 / 3-5 / ≥6 月）。
+   嵌套月标挂在周线/手工★后面（data-moon-code），青色胶囊与紫色星标一眼可分。 */
+.focus-star.focus-moon { padding: 0 4px 0 3px; line-height: 15px; font-size: 11px; }
+.focus-moon-badge {
+  display: inline-block; color: #fff; border-radius: 9px;
+  padding: 0 4px 0 3px; line-height: 15px; font-size: 11px; font-weight: 700;
+  margin-right: 2px; vertical-align: baseline; cursor: default; user-select: none;
+}
+.focus-moon-badge .focus-ago,
+.focus-star.focus-moon .focus-ago { font-size: 9px; margin-left: 1px; opacity: .92; font-weight: 600; }
+
+
+/* 市场风向标个股上的周线 MACD 紫★（2026-12-17 与月线青🌙配套；月标复用 .focus-moon-badge） */
+.wm-logo { display: inline-block; font-size: 11px; line-height: 15px; padding: 0 4px 0 3px;
+  border-radius: 9px; color: #fff; font-weight: 700; margin-left: 4px; vertical-align: middle; }
+.wm-logo .focus-ago { font-size: 9px; margin-left: 1px; opacity: .92; font-weight: 600; }
+
+
+/* 市场风向标·指数方格里的个股：周线紫★ / 月线青🌙（2026-12-17 owner） */
+.wm-moon-inline { margin-left: 4px; }
+.idx-leader-grid .il-nm .wm-logo,
+.idx-leader-grid .il-nm .focus-moon-badge {
+  font-size: 9px; line-height: 12px; padding: 0 3px 0 2px; margin-left: 0;
+  margin-right: 2px; vertical-align: 1px;
+}
+.idx-leader-grid .il-nm .focus-moon-badge { margin-left: 0; }
+.idx-leader-grid .il-nm .wm-logo .focus-ago,
+.idx-leader-grid .il-nm .focus-moon-badge .focus-ago { font-size: 8px; margin-left: 0; }

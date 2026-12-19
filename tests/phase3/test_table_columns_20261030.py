@@ -48,14 +48,14 @@ def _cols(anchor: str, chg5: bool = False) -> int:
 
 class TestRemovedColumns(unittest.TestCase):
     def test_建仓表删判定与扫描(self):
-        seg = _hdr_span('colspan="20" class="empty">无扫描结果')
+        seg = _hdr_span('colspan="23" class="empty">无扫描结果')
         self.assertNotIn("<th>判定</th>", seg, "判定列已按 owner 要求删除")
         self.assertNotIn(">扫描</th>", seg, "扫描列已按 owner 要求删除")
         # 单元格也不能留（否则整行错位）
         self.assertNotIn('esc(r.scan_type', JS, "扫描单元格必须一起删")
 
     def test_体检表删四个超买指标(self):
-        seg = _hdr_span(">趋势(30m)</th>")
+        seg = _hdr_span(">占总资金")
         for k in ("RSI", "KDJ-J", "CCI", "BOLL"):
             self.assertNotIn(f">{k}</th>", seg, f"{k} 列已删")
         self.assertNotIn("ob_.kdj", JS, "KDJ 单元格必须一起删")
@@ -76,16 +76,17 @@ class TestUp30Column(unittest.TestCase):
 
     def test_每张表列数与colspan一致(self):
         """表头列数必须等于 colspan（差一列整行就串位，肉眼很难发现）。"""
-        seg = _hdr_span('colspan="20" class="empty">无扫描结果')
-        self.assertEqual(_cols('colspan="20" class="empty">无扫描结果', chg5=True), 20)
+        seg = _hdr_span('colspan="23" class="empty">无扫描结果')
+        self.assertEqual(_cols('colspan="23" class="empty">无扫描结果', chg5=True), 23)
+        self.assertIn('colspan="23" class="empty">无扫描结果', JS)
         m = re.search(r'colspan="(\d+)" class="empty">无扫描结果', seg)
         self.assertIsNone(m, "colspan 在 tbody 里、不在 thead；这里只做占位断言")
-        # 体检
-        self.assertEqual(_cols(">趋势(30m)</th>", chg5=True), 20)
-        self.assertIn('colspan="20" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 20")
-        # 猎手（2026-11 起列数收敛到 14：判定/得分/通过X/3/日线阶段/价/标签/站上5日/up30/bias5/dev365…）
-        self.assertEqual(_cols('<tbody class="h-sector-group"'), 15)
-        self.assertIn('class="h-subgroup-head"><td colspan="15"', JS, "猎手子分组行 colspan 要跟着 15（2026-12-02 加昨日涨幅后）")
+        # 体检（当前 21 列：新增市值/日线阶段/20日线/占总资金/均线突破/上轮/破5日等）
+        self.assertEqual(_cols(">占总资金", chg5=True), 21)
+        self.assertIn('colspan="21" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 21")
+        # 猎手（当前 18 列，子分组行 colspan 同步）
+        self.assertEqual(_cols('<tbody class="h-sector-group"'), 18)
+        self.assertIn('class="h-subgroup-head"><td colspan="18"', JS, "猎手子分组行 colspan 要跟着 18")
 
     def test_是描述列不是买卖信号(self):
         i = JS.index("function up30Tip")
@@ -124,14 +125,15 @@ class TestChg5Column(unittest.TestCase):
         self.assertEqual(JS.count("${CHG5_TH}"), 2, "建仓表 + 持仓体检各一处")
         self.assertGreaterEqual(JS.count("chg5CellHtml("), 3, "定义 + 两处渲染")
         self.assertIn('"chg5"', JS) if False else None
-        seg = _hdr_span('colspan="20" class="empty">无扫描结果')
+        seg = _hdr_span('colspan="23" class="empty">无扫描结果')
         self.assertIn("${CHG5_TH}", seg)
-        seg2 = _hdr_span(">趋势(30m)</th>")
+        seg2 = _hdr_span(">占总资金")
         self.assertIn("${CHG5_TH}", seg2)
 
     def test_体检表列与建仓表对齐(self):
-        seg = _hdr_span(">趋势(30m)</th>")
-        for k in ("池", "得分", "通过", "突破", "时机条件", "${CHG5_TH}"):
+        seg = _hdr_span(">占总资金")
+        # 与建仓表对齐的公共列（当前版本体检表不含得分/通过两列）
+        for k in ("池", "突破", "时机条件", "${UP30_TH}", "${CHG5_TH}"):
             self.assertIn(k, seg, f"体检表缺少建仓表列：{k}")
         py = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
         self.assertIn('s["scan"]', py, "指标/得分等由后端 _pool_rows 同源补齐")

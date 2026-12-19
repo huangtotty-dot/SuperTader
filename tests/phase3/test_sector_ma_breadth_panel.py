@@ -77,7 +77,11 @@ class TestPayload(unittest.TestCase):
 
 class TestMapping(unittest.TestCase):
     def test_every_summary_sector_has_board_codes(self):
-        """星空图里的板块名必须都能在概念主板块映射里找到成分股，否则该格永远是空的。"""
+        """星空图里的板块名必须都能在概念板块映射里找到成分股，否则该格永远是空的。
+
+        2026-12-07：新增独立主题板块（脑机接口、量子科技等）只追加槽位，不改主板块归属；
+        因此成员兜底以 `_concept_boards_all()`（全部非机构槽位）为准，而不是只看首个主板块。
+        """
         import json
         try:
             d = json.loads((_ROOT / "stock_hunter" / "history" / "daily_summary.json")
@@ -85,13 +89,13 @@ class TestMapping(unittest.TestCase):
         except Exception:
             self.skipTest("无 daily_summary.json")
         # 只看**最新一日**：历史档里的旧板块（MLCC/先进封装/食品饮料…）可能已并表或改名，
-        # 当前主板块映射里没有它们属正常；但当日板块必须有成分股，否则那一格恒空。
+        # 当前映射里没有它们属正常；但当日板块必须有成分股，否则那一格恒空。
         k = sorted(d)[-1]
         sectors = {str(r.get("板块") or "").strip() for r in (d[k] or []) if isinstance(r, dict)}
-        board = gui._concept_board()
-        have = {v for v in board.values() if v}
+        boards_all = gui._concept_boards_all()
+        have = {b for boards in boards_all.values() for b in (boards or []) if b}
         missing = sorted(s for s in sectors if s and s not in have)
-        self.assertFalse(missing, f"这些板块在 _concept_board 里没有成分股：{missing}")
+        self.assertFalse(missing, f"这些板块在 _concept_boards_all 里没有成分股：{missing}")
 
 
 class TestFrontend(unittest.TestCase):
@@ -114,14 +118,17 @@ class TestFrontend(unittest.TestCase):
 
     def test_hover_crosshair_shows_intersections_and_values(self):
         """竖线 snap 到当天 + 交点有实心圆 + 日期胶囊/百分比数值。"""
-        self.assertIn('showSymbol: true, symbol: "circle", symbolSize: 3.4', _JS)
+        # 2026-11-29：主线实心点 3.0 / 其他 2.2，虚线（粘合/周红）不画点
+        self.assertIn('showSymbol: !(opts && opts.dash), symbol: "circle",', _JS)
+        self.assertIn('symbolSize: (opts && opts.primary) ? 3.0 : 2.2,', _JS)
         self.assertIn('axisPointer: { type: "line", snap: true,', _JS)
         self.assertIn('label: { show: true, backgroundColor: "#30363d"', _JS)
         self.assertIn("站上5日线 <b>${fmt(p.pct5, 1)}%</b>", _JS)
 
     def test_20261104_每行两个与深色坐标系(self):
         """owner：「每行显示 2 个；坐标系用深色背景；名字改成板块指标」。"""
-        self.assertIn("const cols = 2;", _JS)
+        # 2026-11-29 起支持双击单格放大为 1 列；常态固定 2 列
+        self.assertIn("const cols = _expandedName ? 1 : 2;", _JS)
         self.assertIn('backgroundColor: "#0b1117"', _JS, "整张画布必须深色")
         self.assertIn('fill: "#121d29"', _JS, "每个坐标系要垫深色卡片")
         self.assertIn("板块指标", _HTML)
@@ -133,7 +140,8 @@ class TestFrontend(unittest.TestCase):
 
     def test_uses_same_end_date_as_star_map(self):
         # 2026-10-23：两块图都改走 `_panelDate()`（= 猎手「重新生成」那天的覆盖 || 全局日期）
-        self.assertIn('apiCall("load_sector_ma_breadth", 10, _panelDate())', _JS)
+        # 2026-11-29：窗口可选（sectorMaDays），但 end_date 仍与星轨同用 _panelDate()
+        self.assertIn('apiCall("load_sector_ma_breadth", sectorMaDays, _panelDate())', _JS)
         self.assertIn('apiCall("load_sector_constellation", 10, _panelDate())', _JS)
 
     def test_猎手跑历史日时两块图跟到同一天(self):
@@ -195,7 +203,8 @@ class TestBullShare(unittest.TestCase):
 
     def test_前端青线胶囊与提示框(self):
         self.assertIn('const SECMA_BULL = "#2dd4bf"', _JS)
-        self.assertIn('series.push(mk(s.points.map(p => p.pct_bull), SECMA_BULL, "多头占比")', _JS)
+        # 2026-11-29 起多头序列带 band:true（色带）
+        self.assertIn('series.push(mk(s.points.map(p => p.pct_bull), SECMA_BULL, "多头占比", { band: true }))', _JS)
         self.assertIn("多头 ${fmt(s.last_bull, 0)}%", _JS, "标题胶囊要显示具体数值")
         self.assertIn("多头占比 <b>${p.pct_bull == null", _JS, "tooltip 要有一行")
         self.assertIn("青=多头占比", _HTML, "面板说明文字要提到多头")

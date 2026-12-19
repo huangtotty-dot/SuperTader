@@ -339,15 +339,18 @@ class TestLoadQuotesForContract(unittest.TestCase):
 
     def _call(self, payload):
         import gui
-        from core.market_data import tencent_provider as TP
-        orig = TP.TencentProvider.snapshot_auction_many
-        TP.TencentProvider.snapshot_auction_many = lambda self, codes, chunk_size=None: payload
+        # 2026-12-07 起 load_quotes_for 在 js_api 线程只读 QuoteBus.peek_quotes
+        # （缺码交后台单飞补齐），不再同步调用 TencentProvider.snapshot_auction_many。
+        orig_peek = self._QB.peek_quotes
+        self._QB.peek_quotes = lambda codes, max_age_sec=None: dict(payload)
         try:
             api = gui.Api.__new__(gui.Api)          # 不跑 __init__（会建一堆东西）
             api.report_client_diag = lambda *a, **k: None
+            api._kick_quotes_for_bg = lambda *a, **k: None
+            api._ma5_streak_info = lambda *a, **k: None
             return api.load_quotes_for(["300821", "300019"])
         finally:
-            TP.TencentProvider.snapshot_auction_many = orig
+            self._QB.peek_quotes = orig_peek
 
     def test_returns_quotes_wrapper(self):
         r = self._call({"300821": {"price": 18.0, "pct": 5.5, "ts_date": "2026-10-12"}})
@@ -417,9 +420,10 @@ class _FakeQtConn:
 
     made = []
 
-    def __init__(self, host=None, timeout=None):
+    def __init__(self, host=None, timeout=None, context=None, **kwargs):
         self.host = host
         self.timeout = timeout
+        self.context = context      # http_pool 传入 TLS context；桩不真建连接
         self.sock = None            # `_qt_conn_take` 命中池时据此决定要不要重设超时
         self.closed = False
         self.n_req = 0

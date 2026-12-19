@@ -48,7 +48,7 @@ from functools import partial
 
 import pandas as pd
 
-from . import backfill, executor, fillbackfill, preplace_probe, prescreen
+from . import account_coverage, backfill, executor, fillbackfill, preplace_probe, prescreen
 try:
     from core.diag_metrics import swallow as _swallow
 except ImportError:  # 路径未就绪的极端环境：计数降级为空操作，绝不崩主链（P1-6）
@@ -952,28 +952,40 @@ def write_gate_sample(path, payload) -> bool:
         return False
 
 
-def _persist_gate_sample(rt, now, bars, prev_close, ma20, board, regime, data_status):
-    """把本次 10:00 取到的**全池**棒与候选元数据落盘（研究用 PIT 样本，非交易产物）。
+def _persist_gate_sample(rt, now, bars, prev_close, ma20, board, regime, data_status,
+                         params=None, board_gate=None):
+    """把本次 10:00 的**全候选**快照落盘（研究用 PIT 样本，非交易产物）。
 
-    为什么可信：这些棒就是引擎决策用的同一批 GM history 行（1800s、ADJUST_PREV、
-    eob=10:00:00、八字段严格校验后才进 `bars`），来源与穿越顺序天然 PIT，
-    比事后从分钟缓存重建更可靠。只写 `t_io/validation/gate_samples/`。
+    这些棒就是引擎决策用的同一批 GM history 行（1800s、ADJUST_PREV、
+    eob=10:00:00、八字段严格校验后才进 `bars`）。schema 2 即使最终缺棒也保留
+    全候选元数据、请求/有效集合和当时决策参数；缺一只即整日研究不运行。
+    只写 `t_io/validation/gate_samples/`，调用方保证写失败不影响交易。
     """
+    from core.osc_gap_pit1 import build_gate_coverage
+
     date = str(now.date())
+    status = data_status or {}
+    candidate_codes = (set(prev_close or {}) | set(ma20 or {}) | set(board or {})
+                       | set(status.get("requested") or []))
+    candidates = {
+        c: {"prev_close": (prev_close or {}).get(c),
+            "ma20": (ma20 or {}).get(c),
+            "board": (board or {}).get(c, "")}
+        for c in sorted(candidate_codes)
+    }
+    clean_bars = {c: dict(v or {}) for c, v in (bars or {}).items()}
     payload = {
-        "schema": 1,
+        "schema": 2,
         "date": date,
         "captured_at": now.strftime("%Y-%m-%d %H:%M:%S"),
         "source": "gm_history_1800s_adjust_prev_eob_1000",
         "regime": regime,
-        "candidates": {
-            c: {"prev_close": (prev_close or {}).get(c),
-                "ma20": (ma20 or {}).get(c),
-                "board": (board or {}).get(c, "")}
-            for c in sorted(bars or {})
-        },
-        "bars": {c: dict(v or {}) for c, v in (bars or {}).items()},
-        "data_status": data_status or {},
+        "candidates": candidates,
+        "bars": clean_bars,
+        "data_status": status,
+        "coverage": build_gate_coverage(candidates, clean_bars, status),
+        "execution_params": dict(params) if isinstance(params, dict) else None,
+        "board_gate": dict(board_gate) if isinstance(board_gate, dict) else None,
     }
     return write_gate_sample(gate_sample_path(getattr(rt, "book_dir", ""), date), payload)
 
@@ -1025,6 +1037,26 @@ def try_buy(rt, context, now) -> int:
                                 else "board_regime_uni_down")
                 rt.log(f"[OSC] [X] 分板买闸后无合法候选 -> 今日零 BUY（{_skip_reason}）")
                 rt.audit({"event": "osc_skip", "reason": _skip_reason, "time": str(now)})
+    if _skip_reason is None:
+        # 覆盖闸只在存在真实买入意图（候选非空且通过分板闸）时执行；
+        # 零候选/no_candidates 必须先按既有标准产物返回，不调用账户/行情覆盖检查。
+        try:
+            if bool(rt.param("osc_coverage_gate_enabled", True)):
+                _cov_buy = _coverage_snapshot(rt, context, str(now.date()), now)
+                if not _cov_buy.get("buy_side_allowed"):
+                    _skip_reason = "account_book_coverage_incomplete"
+                    rt.log(f"[OSC] [X] 账户—账本未对账（{_cov_buy.get('coverage_status')}）"
+                           f" -> 禁止新 BUY；卖侧已知仓不受影响")
+                    rt.audit({"event": "osc_coverage_buy_block", "time": str(now),
+                              "reason": _skip_reason,
+                              "coverage_status": _cov_buy.get("coverage_status"),
+                              "account_only": _cov_buy.get("account_only"),
+                              "quantity_mismatch": _cov_buy.get("quantity_mismatch"),
+                              "unclassified_account_positions":
+                                  _cov_buy.get("unclassified_account_positions")})
+        except Exception as _e:
+            rt.log(f"[OSC] 覆盖闸检查异常 -> 禁止新 BUY: {_e}")
+            _skip_reason = "coverage_gate_error"
     if _skip_reason:
         try:
             _cash0 = float(rt.gateway(context).get_cash() or 0)
@@ -1040,34 +1072,9 @@ def try_buy(rt, context, now) -> int:
     _board = {c: v.get("board", "") for c, v in _cand.items()}
     _names = {c: (v.get("name") or "") for c, v in _cand.items()}   # 仅用于判定过程显示
     _codes = sorted(_cand)
-    # 决策 now / 窗口 / 频率 / 字段 / 复权方式在本次 try_buy 内固定；绝不交给后续 on_bar 重试。
-    _bars, _data_status = fetch_10am_bars(rt, _codes, now)
-    rt.log(f"[OSC] 10:00 取数: 有效 {len(_bars)}/{len(_codes)} 只，"
-           f"请求 {_data_status['attempts']} 次 / 重试 {_data_status['retry_rounds']} 轮"
-           + (f"（仍缺 {len(_data_status['incomplete'])} 只，零委托）"
-              if _data_status["incomplete"] else ""))
-    _data_reason = _buy_data_failure_reason(_data_status)
-    if _data_reason:
-        _write_buy_data_failure(rt, context, now, _data_status, _data_reason)
-        return 0
-    rt.audit({"event": "osc_buy_data", "time": str(now), "data_status": _data_status})
-    # P1（2026-12-14 owner）：全池 10:00 棒落盘为**门控样本**（gate_samples）。
-    # 背景：gap 升/降序预注册研究（scripts/experiment/gap_range_ordering_w50.py）长期
-    # `insufficient_data`——本地 tushare_mins 当日 10:00 覆盖只有个位数/全池。
-    # 引擎在 10:00 本就把全 ok 池的 10:00 棒取齐（八字段齐全、ADJUST_PREV），
-    # 这里原样落一个 JSON 即可让每个 range 日自动进样。纯写盘、fail-open、不上报。
-    try:
-        _persist_gate_sample(rt, now, _bars, _pc, _ma, _board,
-                             getattr(context, "last_index_regime", None), _data_status)
-    except Exception:
-        _swallow("exec.oversold_gap_confirm.hooks.try_buy")   # 样本落盘失败绝不影响交易
-    if _data_status.get("had_failure"):
-        # 首轮或任一中途重试曾不完整/异常，但最终代码齐全且全部合法 ⇒ 恢复卡。
-        _emit_buy_data_risk(rt, now, "osc_buy_data_recovered", _data_status,
-                            "complete_continue_to_executor")
-    _book = rt.book_dir
     # pack_v2（2026-11-26 owner 拍板直投）：B40 日预算 + G8 跳空上限 + Tcombo 温度分层出场。
     # 回滚 = 掘金参数 osc_pack_v2 设 "0"（默认值随之退回旧口径），无需改代码。
+    # 参数必须在取数前固定并写入 PIT 快照，后续不得用当前配置回猜历史决策。
     _v2 = str(rt.param("osc_pack_v2", "1")).strip() == "1"
     _params = {
         "top_n": int(rt.param("osc_top_n", 4)),
@@ -1076,12 +1083,39 @@ def try_buy(rt, context, now) -> int:
         "cash_headroom": float(rt.param("osc_cash_headroom", 0.95)),
         "gap_cap": (0.08 if _v2 else None),
         "tcombo": _v2,
+        # GAP-PIT-1：反事实股票不会进入真实账本，必须在入场快照冻结同一 T-1 温度。
+        # 仅作研究元数据；executor 仍按原逻辑交易，缺失时保持 mid 档，绝不回填历史。
+        "temp": _exec._latest_sent_ma(),
         "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
         "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
         "cash_recovery_poll_rounds": int(rt.param("osc_cash_recovery_poll_rounds", 3)),
         "cash_recovery_poll_sleep_sec": float(
             rt.param("osc_cash_recovery_poll_sleep_sec", 2.0)),
     }
+    # 决策 now / 窗口 / 频率 / 字段 / 复权方式在本次 try_buy 内固定；绝不交给后续 on_bar 重试。
+    _bars, _data_status = fetch_10am_bars(rt, _codes, now)
+    rt.log(f"[OSC] 10:00 取数: 有效 {len(_bars)}/{len(_codes)} 只，"
+           f"请求 {_data_status['attempts']} 次 / 重试 {_data_status['retry_rounds']} 轮"
+           + (f"（仍缺 {len(_data_status['incomplete'])} 只，零委托）"
+              if _data_status["incomplete"] else ""))
+    # GAP-PIT-1：失败日也保存全候选和缺口，完整日保存同一决策输入。纯研究写盘，
+    # 必须先于数据失败 return；任何异常 fail-open，不改变零委托或正常交易主链。
+    try:
+        _persist_gate_sample(rt, now, _bars, _pc, _ma, _board,
+                             getattr(context, "last_index_regime", None), _data_status,
+                             params=_params, board_gate=_gate)
+    except Exception:
+        _swallow("exec.oversold_gap_confirm.hooks.try_buy")   # 样本落盘失败绝不影响交易
+    _data_reason = _buy_data_failure_reason(_data_status)
+    if _data_reason:
+        _write_buy_data_failure(rt, context, now, _data_status, _data_reason)
+        return 0
+    rt.audit({"event": "osc_buy_data", "time": str(now), "data_status": _data_status})
+    if _data_status.get("had_failure"):
+        # 首轮或任一中途重试曾不完整/异常，但最终代码齐全且全部合法 ⇒ 恢复卡。
+        _emit_buy_data_risk(rt, now, "osc_buy_data_recovered", _data_status,
+                            "complete_continue_to_executor")
+    _book = rt.book_dir
     # 只有早盘卖单确有成交、部分成交或仍在等待时，才启用真实现金接力。
     _cash = dict(_STATE.get("morning_cash") or {})
     try:
@@ -1520,7 +1554,7 @@ def _cash_release_incident(date, round_idx, cash_release):
 
 
 def _build_cash_release_relay(now, round_idx, res, spares, prev_close, params,
-                              input_proof):
+                              input_proof, ma20=None):
     """只保存本轮已确认 status=5、仍需等待解冻且订单 ID 完整的恢复上下文。"""
     res = res or {}
     cash = dict(res.get("cash_release") or {})
@@ -1546,6 +1580,7 @@ def _build_cash_release_relay(now, round_idx, res, spares, prev_close, params,
             "terminal_orders": [dict(t) for t in terminals],
             "spares": [dict(s) for s in (spares or [])],
             "prev_close": dict(prev_close or {}),
+            "ma20": dict(ma20 or {}),
             "daily_budget": float(params.get("daily_budget") or 0),
             "single_budget": float(params.get("single_budget") or 0),
             "input_proof": input_proof, "history": []}
@@ -1610,6 +1645,24 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
             return 0
     except Exception:
         _swallow("exec.oversold_gap_confirm.hooks.try_backfill")  # 原静默吞点：计数化（P1-6 三批），行为等价
+    try:
+        if bool(rt.param("osc_coverage_gate_enabled", True)):
+            _cov_bf = _coverage_snapshot(rt, context, str(today), now)
+            if not _cov_bf.get("buy_side_allowed"):
+                rt.log(f"[OSC] [X] 覆盖闸未通过（{_cov_bf.get('coverage_status')}）"
+                       f" -> 补单轮中止（不撤单、不开新仓）")
+                rt.audit({"event": "osc_backfill_skip",
+                          "reason": "account_book_coverage_incomplete",
+                          "coverage_status": _cov_bf.get("coverage_status"),
+                          "round": int(round_idx), "time": str(now)})
+                _backfill_lifecycle(rt, now, round_idx, "skipped",
+                                    reason="account_book_coverage_incomplete")
+                return 0
+    except Exception as _e:
+        rt.log(f"[OSC] 覆盖闸检查异常 -> 补单轮中止: {_e}")
+        _backfill_lifecycle(rt, now, round_idx, "skipped",
+                            reason="coverage_gate_error")
+        return 0
     # 与首轮同一口径（候选㊸，2026-11-26）：总闸已撤时补单轮照常；
     # osc_regime_gate_enabled=1 恢复旧熔断：uni_down 下保留原挂单，不撤单、不取复检行情、不补新仓。
     if (getattr(context, "last_index_regime", None) == "uni_down"
@@ -1712,8 +1765,11 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         rt.log(f"[OSC] 补单第{int(round_idx) + 1}轮：有 {len(_pend)} 只未成交但**候补已耗尽** "
                f"⇒ 只撤单不再开仓")
     _codes = [p["code"] for p in _pend] + [s["code"] for s in _spares]
-    _pc = (dict(_relay.get("prev_close") or {}) if _relay else
-           prescreen.split_into_prev_close_ma20(_STATE.get("candidates") or {})[0])
+    _pc_fallback, _ma_fallback = prescreen.split_into_prev_close_ma20(
+        _STATE.get("candidates") or {})
+    _pc = (dict(_relay.get("prev_close") or {}) if _relay else _pc_fallback)
+    _ma = (dict(_relay.get("ma20") or {}) if _relay and _relay.get("ma20")
+           else _ma_fallback)
     _quotes = fetch_current_snapshot(rt, _codes, now) if _codes else {}
     if not _quotes and _codes:
         if _relay:
@@ -1748,7 +1804,7 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         _res = backfill.resume_cash_release_exec(
             rt.gateway(context), str(now.date()), _fills, _attempt, _spares, _pc, _quotes,
             positions=None, params=_params, dry_run=False,
-            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
+            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir, ma20=_ma)
         _history = list(_relay.get("history") or [])
         _history.append({"time": str(now), "round": int(round_idx),
                          "confirmed": (_res.get("cash_release") or {}).get("confirmed"),
@@ -1766,9 +1822,9 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
         _res = backfill.run_backfill_exec(
             rt.gateway(context), str(now.date()), _fills, _pend, _spares, _pc, _quotes,
             positions=None, params=_params, dry_run=False,
-            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir)
+            sleep_fn=_time.sleep, log=print, book_dir=rt.book_dir, ma20=_ma)
         _new_relay = _build_cash_release_relay(
-            now, round_idx, _res, _spares, _pc, _params, _input_proof)
+            now, round_idx, _res, _spares, _pc, _params, _input_proof, ma20=_ma)
         if _new_relay:
             _STATE["cash_release_relay"] = _new_relay
             _cash_notice = _new_relay
@@ -1913,10 +1969,100 @@ def _try_backfill_impl(rt, context, now, today, round_idx) -> int:
     return len(_placed)
 
 
-def sell_codes(rt) -> list:
+def _coverage_exemptions(rt):
+    try:
+        return account_coverage.normalize_exemptions(
+            rt.param("osc_coverage_exemptions", None))
+    except Exception:
+        return {}
+
+
+def _coverage_snapshot(rt, context, today, now):
+    """账户—账本统一覆盖口径；异常时 fail-closed（禁止新 BUY，不跳过账本已知卖侧）。"""
+    try:
+        gw = rt.gateway(context)
+        book = executor.load_book(rt.book_dir)
+        if not hasattr(gw, "get_positions_snapshot"):
+            # 兼容旧测试/旧网关：无显式快照接口时不臆测不一致，保留账本已知仓业务；
+            # 生产 OscGateway 始终提供 get_positions_snapshot，走下方严格覆盖闸。
+            return {"coverage_status": "legacy_gateway_no_snapshot_interface",
+                    "buy_side_allowed": True,
+                    "covered_sell_codes": sorted((book.get("open") or {}).keys()),
+                    "account_only": [], "book_only": [], "quantity_mismatch": {},
+                    "unclassified_account_positions": [], "exempted_codes": [],
+                    "alerts": []}
+        snap = gw.get_positions_snapshot()
+        evidence = account_coverage.collect_osc_evidence(rt.book_dir, str(today))
+        # 当日已知终态时间（BUY/SELL 终态留痕），用于快照新旧核验
+        latest_terminal = None
+        try:
+            for fn in (f"sells_morning_{today}.json", f"sells_close_{today}.json",
+                       f"fills_{today}.json"):
+                fp = os.path.join(str(rt.book_dir), fn)
+                if not os.path.exists(fp):
+                    continue
+                with open(fp, encoding="utf-8") as fh:
+                    payload = json.load(fh)
+                for row in (payload.get("buys") or payload.get("sells") or []):
+                    if not isinstance(row, dict):
+                        continue
+                    if str(row.get("status") or "") not in (
+                            "filled", "filled_by_event", "cancelled", "rejected",
+                            "expired", "error"):
+                        continue
+                    ts = (row.get("expire_confirmed_at") or row.get("cancel_confirmed_at")
+                          or row.get("fill_confirmed_at") or row.get("finished_at")
+                          or row.get("updated_at"))
+                    if ts and (latest_terminal is None or str(ts) > str(latest_terminal)):
+                        latest_terminal = str(ts)
+        except Exception:
+            latest_terminal = None
+        res = account_coverage.evaluate_account_book_coverage(
+            snap.get("positions") or {},
+            book,
+            evidence=evidence,
+            exemptions=_coverage_exemptions(rt),
+            snapshot_at=snap.get("snapshot_at"),
+            latest_order_terminal_at=latest_terminal,
+            today=str(today),
+            snapshot_ok=bool(snap.get("ok")),
+            snapshot_error=str(snap.get("error") or ""),
+        )
+        try:
+            rt.audit({"event": "osc_account_book_coverage", "date": str(today),
+                      "time": str(now), "coverage_status": res.get("coverage_status"),
+                      "buy_side_allowed": res.get("buy_side_allowed"),
+                      "account_only": res.get("account_only"),
+                      "book_only": res.get("book_only"),
+                      "quantity_mismatch": res.get("quantity_mismatch"),
+                      "unclassified_account_positions":
+                          res.get("unclassified_account_positions"),
+                      "covered_sell_codes": res.get("covered_sell_codes"),
+                      "exempted_codes": res.get("exempted_codes"),
+                      "alerts": res.get("alerts")})
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.hooks.coverage.audit")
+        return res
+    except Exception as exc:
+        book_codes = []
+        try:
+            book_codes = sorted((executor.load_book(rt.book_dir).get("open") or {}))
+        except Exception:
+            pass
+        return {
+            "coverage_status": "coverage_error", "buy_side_allowed": False,
+            "covered_sell_codes": book_codes, "account_only": [], "book_only": [],
+            "quantity_mismatch": {}, "unclassified_account_positions": [],
+            "exempted_codes": [], "alerts": [{"severity": "P0", "kind": "coverage_error",
+                                              "message": str(exc)[:200]}],
+        }
+
+
+def sell_codes(rt, coverage=None) -> list:
     """当前超跌跳空确认账本在持仓的 6 位码列表（空=无需卖侧检查）。"""
     try:
-        _exec = executor
+        if isinstance(coverage, dict) and "covered_sell_codes" in coverage:
+            return sorted(str(c) for c in (coverage.get("covered_sell_codes") or []))
         _book = rt.book_dir
         return sorted((executor.load_book(_book).get("open") or {}).keys())
     except Exception:
@@ -1988,7 +2134,9 @@ def try_sell(rt, context, now, today) -> int:
     """
     _exec = executor
     _reconcile_book(rt, context)                 # ⚠️ 必须先对账（同上）
-    _codes = sell_codes(rt)
+    _cov_res = _coverage_snapshot(rt, context, str(today), now)
+    _sell_scope = list(_cov_res.get("covered_sell_codes") or [])
+    _codes = sell_codes(rt, coverage=_cov_res)
     if not _codes:
         rt.log("[OSC] 14:50 卖侧: 账本无持仓，跳过")
         return 0
@@ -2041,7 +2189,8 @@ def try_sell(rt, context, now, today) -> int:
     try:
         _res = executor.run_sell_exec(rt.gateway(context), str(today), _prices,
                                   book_dir=_book, params=_params, dry_run=False, log=print,
-                                  trading_days=_trading_days)
+                                  trading_days=_trading_days,
+                                  sell_scope_codes=_sell_scope)
         _sm = (_res or {}).get("summary") or {}
         rt.audit({"event": "osc_sell_exec", "date": str(today),
                       "sells": _sm.get("sells_placed"), "stops": _sm.get("stop_count"),
@@ -2121,14 +2270,19 @@ def preplace_probe_enabled(rt) -> bool:
         return False
 
 
-def probe_preplace_plan(rt, now, today) -> int:
+def probe_preplace_plan(rt, now, today, context=None) -> int:
     """09:31：把当日 D+1 持仓的目标限价落盘（时间戳证明"盘前已知"）。"""
     if not preplace_probe_enabled(rt):
         return 0
     try:
         _book = executor.load_book(rt.book_dir)
+        _open = _book.get("open") or {}
+        if context is not None:
+            _cov_res = _coverage_snapshot(rt, context, str(today), now)
+            _allowed = set(_cov_res.get("covered_sell_codes") or [])
+            _open = {c: v for c, v in _open.items() if c in _allowed}
         _target = float(rt.param("osc_pop_target_pct", 0.03))
-        _rows = preplace_probe.build_plan(_book.get("open") or {}, today,
+        _rows = preplace_probe.build_plan(_open, today,
                                           target_pct=_target)
         preplace_probe.write(rt.book_dir, today, "plan", _rows, _target)
         rt.audit({"event": "osc_preplace_probe_plan", "date": str(today),
@@ -2153,8 +2307,11 @@ def probe_preplace_final(rt, context, now, today) -> int:
         _rows = _payload.get("rows") if _payload.get("phase") == "plan" else None
         if not _rows:                      # 进程在 09:31 之后才启动：重建计划（无前视）
             _book = executor.load_book(rt.book_dir)
-            _rows = preplace_probe.build_plan(_book.get("open") or {}, today,
-                                              target_pct=_target)
+            _open = _book.get("open") or {}
+            _cov_res = _coverage_snapshot(rt, context, str(today), now)
+            _allowed = set(_cov_res.get("covered_sell_codes") or [])
+            _open = {c: v for c, v in _open.items() if c in _allowed}
+            _rows = preplace_probe.build_plan(_open, today, target_pct=_target)
         if not _rows:
             preplace_probe.write(rt.book_dir, today, "final", [], _target,
                                  extra={"note": "no_d1_positions"})
@@ -2197,8 +2354,16 @@ def _reconcile_book(rt, context) -> None:
     """
     try:
         _gw = rt.gateway(context)
+        if hasattr(_gw, "get_positions_snapshot"):
+            snap = _gw.get_positions_snapshot()
+            if not snap.get("ok"):
+                rt.log(f"[OSC] 账本对账跳过：账户快照不可用（不按空仓删账本）: {snap.get('error')}")
+                return
+            _positions = snap.get("positions") or {}
+        else:
+            _positions = _gw.get_positions() or {}
         _acct = {str(c).split(".")[-1]: int((v or {}).get("qty") or 0)
-                 for c, v in (_gw.get_positions() or {}).items()}
+                 for c, v in _positions.items()}
         _n = executor.reconcile_book(rt.book_dir, _acct)
         if _n:
             rt.log(f"[OSC] 账本对账: 按账户夹紧/剔除 {_n} 笔（挂单未成交 or 部分成交）")
@@ -2214,6 +2379,8 @@ def try_morning_sell(rt, context, now, today) -> int:
         # 已进入过执行器，重发卖单可能重复减仓；由 on_bar 转为当日闭锁。
         raise RuntimeError("morning_sell_execution_already_started")
     _reconcile_book(rt, context)                 # ⚠️ 必须先对账：挂单未成交会让账本虚高
+    _cov_res = _coverage_snapshot(rt, context, str(today), now)
+    _sell_scope = list(_cov_res.get("covered_sell_codes") or [])
     if not _cash.get("baseline_captured"):
         _cash = {"version": 1, "date": str(today),
                  "created_at": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -2237,7 +2404,7 @@ def try_morning_sell(rt, context, now, today) -> int:
         "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
         "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),
     }
-    _codes = sell_codes(rt)
+    _codes = sell_codes(rt, coverage=_cov_res)
     if not _codes:
         _open_pos = dict((executor.load_book(_book).get("open") or {}))
         _res = executor._finish_sell(
@@ -2280,7 +2447,8 @@ def try_morning_sell(rt, context, now, today) -> int:
     try:
         _res = executor.run_morning_sell_exec(
             rt.gateway(context), str(today), _highs, book_dir=_book,
-            params=_params, dry_run=False, log=print)
+            params=_params, dry_run=False, log=print,
+            sell_scope_codes=_sell_scope)
         _sm = (_res or {}).get("summary") or {}
         try:
             _synced = fillbackfill.sync_morning_cash_state(rt.book_dir, str(today))
@@ -2535,7 +2703,7 @@ def on_bar(rt, context, now, today, t) -> None:
     if live and t >= dtime(9, 31) and not _STATE["probe_plan"] and preplace_probe_enabled(rt):
         _STATE["probe_plan"] = True
         try:
-            probe_preplace_plan(rt, now, today)
+            probe_preplace_plan(rt, now, today, context=context)
         except Exception as _e:
             rt.log(f"[OSC] 预挂探测(计划)失败（不阻断主循环）: {_e}")
     # 09:31 候选㊲全持有期影子计划（覆盖所有 T+1 可卖仓，独立于旧 S0 D+1 探测）

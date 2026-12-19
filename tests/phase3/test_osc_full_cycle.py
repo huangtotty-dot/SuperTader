@@ -34,12 +34,13 @@ _DRIVER = os.path.join(_ROOT, "tests", "phase3", "osc_cycle_driver.py")
 _CACHE = {}
 
 
-def _run() -> dict:
-    if "r" in _CACHE:
-        return _CACHE["r"]
+def _run(scenario: str = "main") -> dict:
+    if scenario in _CACHE:
+        return _CACHE[scenario]
     env = dict(os.environ)
     env["SMOKE_ROOT"] = _ROOT
     env["PYTHONIOENCODING"] = "utf-8"
+    env["OSC_CYCLE_SCENARIO"] = scenario
     env.pop("PYTHONPATH", None)          # 裸环境（严苛：见 test_gm_main_osc_hooks 的说明）
     proc = subprocess.run([sys.executable, _DRIVER], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", env=env, timeout=300)
@@ -49,8 +50,8 @@ def _run() -> dict:
         raise AssertionError("演练驱动未产出 RESULT\nrc=%s\nOUT:\n%s\nERR:\n%s"
                              % (proc.returncode, (proc.stdout or "")[-3000:],
                                 (proc.stderr or "")[-3000:]))
-    _CACHE["r"] = json.loads(line[len("RESULT "):])
-    return _CACHE["r"]
+    _CACHE[scenario] = json.loads(line[len("RESULT "):])
+    return _CACHE[scenario]
 
 
 class TestFullCycle(unittest.TestCase):
@@ -160,13 +161,18 @@ class TestFullCycle(unittest.TestCase):
                              f"{code} 账本 {rec['qty']} ≠ 账户 {acct.get(code)}")
 
     def test_t9_ownership_lock_blocks_unclaimed_account_position(self):
-        """一票一策略硬锁：账户持有但无人认领的票 ⇒ 买单被拒、不送柜台、留痕可查。"""
-        self.assertNotIn("600099", [o[0] for o in self.d2["orders"]],
-                         "被锁的票绝不能出现在委托里")
-        self.assertTrue(self.r["lock_conflicts"])
-        self.assertEqual(self.r["lock_conflicts"][0]["code"], "600099")
-        self.assertIn("unclaimed_account_position", self.r["lock_conflicts"][0]["reason"])
-        self.assertEqual(self.d2["acct"].get("SHSE.600099"), 500, "被锁票的账户持仓不受影响")
+        """新覆盖闸契约：未认领账户仓先触发 buy-side 覆盖阻断；不落 BUY、不自动卖出、账户仓不变。"""
+        r = _run("unclaimed")
+        d2 = r["days"]["d2"]
+        self.assertNotIn("600099", [o[0] for o in d2["orders"]],
+                         "未认领票绝不能出现在委托里（买单被覆盖闸阻断，也不会被自动卖出）")
+        self.assertTrue(r.get("coverage_buy_blocks"),
+                        "零对账必须留存在 osc_coverage_buy_block 覆盖审计")
+        ev = r["coverage_buy_blocks"][0]
+        self.assertEqual(ev.get("reason"), "account_book_coverage_incomplete")
+        self.assertEqual(ev.get("coverage_status"), "incomplete")
+        self.assertIn("600099", ev.get("unclassified_account_positions") or [])
+        self.assertEqual(d2["acct"].get("SHSE.600099"), 500, "未认领票的账户持仓不受影响")
 
     def test_t10_artifacts_written(self):
         """产物齐全（复盘要按文件名找）：fills / exec_report / sells_morning / sells_close / positions。"""

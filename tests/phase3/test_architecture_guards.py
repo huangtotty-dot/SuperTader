@@ -97,18 +97,14 @@ _TTL_REGISTRY = [
          poll_re=r"INTRADAY_POLL_MS\s*=\s*(\d+)",
          exempt=None),                       # 3s ≤ 0.8×5s：拍内去重；历史 600s +
                                              # 今日 tail 都在后台单飞，js_api 只读内存
-    dict(endpoint="load_box_osc", ttl_name="_BOX_OSC_TTL",
-         ttl_re=r"_BOX_OSC_TTL\s*=\s*(\d+(?:\.\d+)?)",
-         poll_re=r"BOX_OSC_TTL_MS\s*=\s*(\d+)",
-         exempt=None),                       # 86400s > 300s：日频个股扫描；实算在后台单飞
+    dict(endpoint="load_monthly_macd_red", ttl_name="_MONTHLY_MACD_RED_TTL",
+         ttl_re=r"_MONTHLY_MACD_RED_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"MONTHLY_MACD_RED_TTL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 86400s > 300s：日频个股扫描（选股猎手月线MACD翻红）；后台单飞
     dict(endpoint="load_sector_structure", ttl_name="_SECTOR_STRUCT_TTL",
          ttl_re=r"_SECTOR_STRUCT_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"SECTOR_STRUCT_TTL_MS\s*=\s*(\d+)",
          exempt=None),                       # 86400s > 300s：日频资金结构快照，后台单飞
-    dict(endpoint="load_box_osc_hist", ttl_name="_BOX_OSC_HIST_TTL",
-         ttl_re=r"_BOX_OSC_HIST_TTL\s*=\s*(\d+(?:\.\d+)?)",
-         poll_re=r"BOX_OSC_HIST_TTL_MS\s*=\s*(\d+)",
-         exempt=None),                       # 86400s > 300s：3 年历史序列；日频，后台单飞构建
     dict(endpoint="load_sector_box_table", ttl_name="_SECTOR_BOX_TTL",
          ttl_re=r"_SECTOR_BOX_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"SECTOR_BOX_TTL_MS\s*=\s*(\d+)",
@@ -144,6 +140,11 @@ _TTL_REGISTRY = [
          ttl_re=r"_TURNOVER_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"TURNOVER_WIN_PERIOD_MS\s*=\s*(\d+)",
          exempt=None),                       # 60s > 30s（P1-9 窗口轮询 10s→30s）
+    dict(endpoint="load_etf_fund_panel（资金面 ETF 流向）", ttl_name="_ETF_FLOW_TTL",
+         ttl_re=r"_ETF_FLOW_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"ETFFLOW_POLL_MS\s*=\s*(\d+)",
+         exempt=None),                       # 180s > 60s：全市场快照 17 页 ~12s 在后台单飞，
+                                             # js_api 只读内存/磁盘（SWR）；前后端只在本页可见时刷新
     dict(endpoint="stock_boards（K线速查「所属板块概念」）", ttl_name="_STOCK_BOARDS_TTL",
          ttl_re=r"_STOCK_BOARDS_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"_STOCK_BOARDS_TTL_MS\s*=\s*(\d+)",

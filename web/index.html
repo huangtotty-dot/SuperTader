@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trader pannel</title>
-<link rel="stylesheet" href="style.css?v=20261215a">
+<link rel="stylesheet" href="style.css?v=20261217h">
 </head>
 <body>
 <header class="topbar">
@@ -38,6 +38,16 @@
     <button id="wmScanBtn" class="mini-btn" style="border-color:#8250df;color:#8250df"
             onclick="runWeeklyMacdScan()"
             title="轮巡所有概念板块：按左侧口径筛周线 MACD，命中的自动标成紫色重点关注（只加不删、零网络）">🟣 周线MACD轮巡</button>
+    <!-- 2026-12-17 owner：「增加一个月线MACD轮询」——月收盘序列同一套 EMA12/26/9 判据 -->
+    <select id="mmScanMode" class="date-sel" title="月线轮巡口径：本月刚翻红 / 近4月 / 近8月（都要当前是红柱）/ 红柱=当前柱子>0（不限翻红时间）。紫色深浅按翻红月数区分。">
+      <option value="flip">本月刚翻红</option>
+      <option value="recent">近4月翻红</option>
+      <option value="recent8" selected>近8月翻红</option>
+      <option value="red">红柱（当前）</option>
+    </select>
+    <button id="mmScanBtn" class="mini-btn" style="border-color:#8250df;color:#8250df"
+            onclick="runMonthlyMacdScan()"
+            title="轮巡所有概念板块：按左侧口径筛月线 MACD（自然月收盘，含当月），命中的自动标成紫色重点关注（只加不删、零网络）">🟣 月线MACD轮巡</button>
     <span id="status" class="status"></span>
   </div>
 </header>
@@ -58,6 +68,9 @@
     </div>
     <div class="sidebar-item" data-tab="signals">
       <span class="sidebar-icon">⚡</span><span>手动盘</span>
+    </div>
+    <div class="sidebar-item" data-tab="fund">
+      <span class="sidebar-icon">💰</span><span>资金面</span>
     </div>
     <div class="sidebar-item" data-tab="archive">
       <span class="sidebar-icon">📋</span><span>每日复盘</span>
@@ -282,7 +295,7 @@
         「温度+10点」= 温度每上行 10 点、该板块的超额收益（%）。描述性统计，非买卖信号。
       </div>
       <div id="sectorCycleMeta" class="cell-dim" style="font-size:11px;margin-bottom:4px"></div>
-      <div id="sectorCycleBody" style="max-height:320px;overflow:auto"></div>
+      <div id="sectorCycleBody"></div>
     </div>
     <div class="section" id="market-beacon">
       <!-- ⚠️ **必须是独立 section、不能长在 `#liveBody` 里**（2026-10-13 实测教训）：
@@ -495,6 +508,81 @@
       </h2>
       <div id="sectorMaMeta" class="cell-dim" style="font-size:11px;margin-bottom:6px"></div>
       <div id="echSectorMa" class="echart" style="height:360px"></div>
+    </div>
+  </div>
+
+  <!-- ====== Tab: 资金面（2026-12-17，参考 lishenqi.vip/#/fund） ====== -->
+  <div class="tab-page" id="tab-fund">
+    <div class="section" id="etf-fund">
+      <h2>💰 资金面 · ETF 资金流向
+        <button class="mini-btn primary" onclick="loadEtfFund(true)" title="重新读取面板；数据过期/手动刷新会在后台重拉（约 10 秒）">🔄 刷新</button>
+        <span id="efMeta" class="cell-dim" style="font-size:11px;font-weight:400"></span>
+        <span style="margin-left:auto;display:inline-flex;gap:4px;font-weight:400">
+          <button class="mini-btn primary" id="efScopeStock" onclick="setEfScope('stock')" title="股票型ETF = 宽基+策略+行业主题（按名称粗分类）">股票型ETF</button>
+          <button class="mini-btn" id="efScopeAll" onclick="setEfScope('all')" title="全部场内 ETF（含债券/货币/商品/跨境）">全部ETF</button>
+        </span>
+      </h2>
+      <div class="cell-dim" style="font-size:11px;line-height:1.75;margin-bottom:8px">
+        数据源：东方财富 push2 场内 ETF 快照（主力净流入 = 超大单 + 大单，二级市场成交口径，<b>不是基金申赎</b>；金额单位亿元）·
+        每日历史为本机逐日归档（按数据日覆盖当日）· 分类按基金名称关键词粗分类，仅用于分组统计
+      </div>
+      <div id="efCards" class="ef-cards"><div class="empty">加载中…</div></div>
+      <div class="card" style="margin-top:10px">
+        <div class="card-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span id="efChartTitle">每日主力净流入</span>
+          <span id="efChartSub" class="cell-dim" style="font-size:11px;font-weight:400"></span>
+          <span style="margin-left:auto;display:inline-flex;gap:4px">
+            <button class="mini-btn primary" data-efm="net" onclick="setEfMetric('net')">主力净流入</button>
+            <button class="mini-btn" data-efm="amount" onclick="setEfMetric('amount')">总成交额</button>
+            <button class="mini-btn" data-efm="scale" onclick="setEfMetric('scale')">总规模</button>
+          </span>
+          <span style="display:inline-flex;gap:4px">
+            <button class="mini-btn primary" data-efp="22" onclick="setEfPeriod(22)">近1月</button>
+            <button class="mini-btn" data-efp="66" onclick="setEfPeriod(66)">近3月</button>
+            <button class="mini-btn" data-efp="250" onclick="setEfPeriod(250)">近1年</button>
+          </span>
+        </div>
+        <div id="efChart" class="echart" style="height:250px"></div>
+        <div id="efChartNote" class="cell-dim" style="font-size:11px;margin-top:4px"></div>
+      </div>
+      <div class="card" style="margin-top:10px">
+        <div class="card-title">分类主力净流入
+          <span class="cell-dim" style="font-weight:400;font-size:11px">按名称粗分类 · 亿元 · 点击图例/柱形查看对应排行</span>
+        </div>
+        <div id="efCatChart" class="echart" style="height:230px"></div>
+        <div id="efCatBody" style="margin-top:6px"></div>
+      </div>
+    </div>
+    <div class="section" id="etf-fund-rank">
+      <h2>资金进出排行
+        <span id="efRankSub" class="cell-dim" style="font-size:11px;font-weight:400"></span>
+        <input id="efSearch" class="mini-input" style="width:150px;margin-left:auto"
+               placeholder="搜索代码 / 名称" oninput="renderEfRank()">
+      </h2>
+      <div id="efSortTabs" style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">
+        <button class="mini-btn primary" data-efs="net" onclick="setEfSort('net')">按净流入</button>
+        <button class="mini-btn" data-efs="out" onclick="setEfSort('out')">净流出最多</button>
+        <button class="mini-btn" data-efs="net5" onclick="setEfSort('net5')">5日净额</button>
+        <button class="mini-btn" data-efs="net10" onclick="setEfSort('net10')">10日净额</button>
+        <button class="mini-btn" data-efs="pct" onclick="setEfSort('pct')">按涨跌</button>
+        <button class="mini-btn" data-efs="amount" onclick="setEfSort('amount')">按成交</button>
+        <button class="mini-btn" data-efs="scale" onclick="setEfSort('scale')">按规模</button>
+      </div>
+      <div class="card" style="padding:0;overflow:auto;max-height:620px">
+        <table>
+          <thead><tr>
+            <th>#</th><th>基金</th><th>分类</th>
+            <th class="num">最新价</th><th class="num">涨跌幅</th>
+            <th class="num">主力净流入(亿)</th><th class="num">主力净占比</th>
+            <th class="num">5日净额(亿)</th><th class="num">10日净额(亿)</th>
+            <th class="num">成交额(亿)</th><th class="num">规模(亿)</th>
+          </tr></thead>
+          <tbody id="efRankBody"><tr><td colspan="11" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="cell-dim" style="font-size:11px;margin-top:5px">
+        排行表只加载头部并集（约 200 只，始终包含当前持仓 ETF）；点击基金名称打开 K 线图。
+      </div>
     </div>
   </div>
 
@@ -969,6 +1057,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261216a26"></script>
+<script src="app.js?v=20261218a43"></script>
 </body>
 </html>

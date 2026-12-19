@@ -190,6 +190,68 @@ class TestBuyRejectBackfill(_CaseBase):
         self.assertNotIn("002591", self._book()["open"])
         self.assertTrue(any("异常态" in l for l in self.logs), "必须 log 警示")
 
+    def _partial_terminal(self, book_qty, placed=2400, filled=300):
+        code = "002963"
+        price = 15.489999771118164
+        self._set_book({"updated_at": "", "open": {
+            code: {"entry_date": _DATE, "entry_price": price, "qty": book_qty,
+                   "dev20": None, "days_held": 0, "last_check_date": None}}})
+        rec = _buy_rec(code, placed, price)
+        rec["booked_qty"] = placed
+        rec["order_id"] = "OID-002963"
+        self._set_fills([rec])
+        ev = self._ev(code, "BUY", placed, "2026-10-21 15:00:00.000",
+                      status=12, rej_detail="", order_id="OID-002963")
+        ev.update({"filled_qty": filled, "filled_vwap": price, "fee": 5.0})
+        return code, price, ev
+
+    def test_buy_expired_reconciled_partial_position_is_preserved(self):
+        """12-17 现场复刻：委托/入账 2400、实成 300，卖前 reconcile 已把账本
+        夹紧到 300；15:00 expired 不得再按 2100 余量删掉真实成交。"""
+        code, price, ev = self._partial_terminal(book_qty=300)
+        res = fillbackfill.apply_reject(self.dir, ev, log=self._log)
+        self.assertEqual(res["action"], "buy_expired_preserved_partial")
+        self.assertEqual(res["rollback_suppressed_qty"], 2100)
+        self.assertEqual(res["book_qty"], 300)
+        self.assertEqual(res["filled_qty"], 300)
+        entry = self._book()["open"][code]
+        self.assertEqual(entry["qty"], 300)
+        self.assertEqual(entry["entry_price"], price)
+        fills = self._read_json(os.path.join(self.dir, "fills_%s.json" % _DATE))
+        rec = fills["buys"][0]
+        self.assertEqual(rec["status"], "expired")
+        self.assertEqual(rec["filled_qty"], 300)
+        self.assertEqual(rec["filled_price"], price)
+        self.assertEqual(rec["fee"], 5.0)
+        self.assertTrue(any("等待账户对账" in line for line in self.logs))
+        # 终态重放保持账本与 fills 完全不变。
+        snap_book = json.dumps(self._book(), sort_keys=True, ensure_ascii=False)
+        snap_fills = json.dumps(fills, sort_keys=True, ensure_ascii=False)
+        replay = fillbackfill.apply_reject(self.dir, dict(ev), log=self._log)
+        self.assertEqual(replay["reason"], "duplicate_key")
+        self.assertEqual(json.dumps(self._book(), sort_keys=True, ensure_ascii=False), snap_book)
+        self.assertEqual(json.dumps(self._read_json(
+            os.path.join(self.dir, "fills_%s.json" % _DATE)),
+            sort_keys=True, ensure_ascii=False), snap_fills)
+
+    def test_buy_expired_full_phantom_still_rolls_back_unfilled_only(self):
+        """正常全额虚挂路径不受保护分支影响：2400 虚挂、实成 300，回滚 2100。"""
+        code, price, ev = self._partial_terminal(book_qty=2400)
+        res = fillbackfill.apply_reject(self.dir, ev, log=self._log)
+        self.assertEqual(res["action"], "buy_expired_unweighted")
+        entry = self._book()["open"][code]
+        self.assertEqual(entry["qty"], 300)
+        self.assertAlmostEqual(entry["entry_price"], price, places=4)
+
+    def test_buy_partial_equal_book_and_rollback_is_preserved(self):
+        """等号边界同样不能删：已有 300 股真实成交时，oq==rollback 也须保留待对账。"""
+        code, price, ev = self._partial_terminal(book_qty=2100)
+        res = fillbackfill.apply_reject(self.dir, ev, log=self._log)
+        self.assertEqual(res["action"], "buy_expired_preserved_partial")
+        entry = self._book()["open"][code]
+        self.assertEqual(entry["qty"], 2100)
+        self.assertEqual(entry["entry_price"], price)
+
 
 class TestSellRejectBackfill(_CaseBase):
 

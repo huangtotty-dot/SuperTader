@@ -25,7 +25,7 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
 
     def test_01_taxonomy_descriptions_and_reasons_complete(self):
-        self.assertEqual(304, len(self.semi))  # 2026-12-06：EDA 两只 + 封装材料/分销五只 → 304
+        self.assertEqual(305, len(self.semi))  # 2026-12-11 数据：原 304 + 后续合法新增 1 只
         used_second = set()
         used_third = set()
         for code, rec in self.semi.items():
@@ -159,13 +159,13 @@ class SemiconductorHierarchyTest(unittest.TestCase):
                 self.assertEqual(base[code].get(k), cur.get(k), (code, k))
             self.assertEqual(_slots(base[code]), _slots(cur), code)
             untouched_n += 1
-        self.assertGreater(untouched_n, 100)    # 12-05/12-06 多轮层级迁移后，未动记录已大幅减少
+        self.assertEqual(64, untouched_n)  # 2026-12-11 数据：未后续迁移记录 64（由 12-06 的 >100 演进；精确值约束）
 
     def test_07_official_loader_contract(self):
         df = WatchlistLoader().load(str(self.path))
         semi = df[df["概念分类"] == "半导体"]
-        self.assertEqual(304, semi["代码"].nunique())
-        self.assertEqual(304, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertEqual(305, semi["代码"].nunique())
+        self.assertEqual(305, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
         self.assertFalse((semi["概念板块"].str.strip() == "").any())
 
     def test_08_gui_group_chips_and_reason_aggregation(self):

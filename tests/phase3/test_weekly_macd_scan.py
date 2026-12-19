@@ -242,7 +242,8 @@ class TestBeaconWm(unittest.TestCase):
     def test_enrich里带wm(self):
         src = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
         i = src.index("def _beacon_enrich(")
-        seg = src[i:i + 2500]
+        j = src.find("\n    def ", i + 10)
+        seg = src[i:j if j > i else i + 8000]
         self.assertIn('"wm": _wm_state_of_code(c)', seg)
 
 

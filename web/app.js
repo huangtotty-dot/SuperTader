@@ -270,6 +270,46 @@ function _reportDiag(kind, value, note, rid) {
   } catch (e) { /* 静默 */ }
 }
 
+/* ===== 2026-12-17 架构级滚动优先：用户滚动期间把重绘挪到滚动停止后（180ms 空闲）=====
+   实测（CDP trace/bench）：手动盘滚动卡顿主要来自滚动中抢主线程的重活——
+   嵌套滚动容器(已移除)、每 10s 重建 liveBody/整格 HTML、60s 全量重绘、ECharts setOption。
+   策略：passive scroll 监听只记「正在滚」；重函数在里面 `_deferHeavy(key, fn)` 登记
+   最后一次调用（同 key 最新覆盖），停止滚动后统一 flush；滚动过程零 DOM 重活。 */
+const _SCROLL_IDLE_MS = 180;
+let _scrollBusyUntil = 0;
+let _scrollIdleTimer = null;
+let _scrollIdleJobs = {};
+function _isScrolling() { return performance.now() < _scrollBusyUntil; }
+function _deferHeavy(key, fn) {
+  if (!_isScrolling()) {
+    try { fn(); } catch (e) { /* 与调用方原语义一致：渲染异常不许打断 */ }
+    return;
+  }
+  _scrollIdleJobs[key] = fn;   // 同一块只保留最新一帧，滚完一次性补画
+}
+function _flushScrollIdleJobs() {
+  _scrollIdleTimer = null;
+  if (performance.now() < _scrollBusyUntil) {
+    _scrollIdleTimer = setTimeout(_flushScrollIdleJobs, 80);
+    return;
+  }
+  const jobs = _scrollIdleJobs;
+  _scrollIdleJobs = {};
+  Object.keys(jobs).forEach(k => {
+    try { jobs[k](); } catch (e) { /* 静默 */ }
+  });
+}
+function _initScrollPerf() {
+  const c = document.querySelector(".content");
+  if (!c || c._scrollPerfBound) return;
+  c._scrollPerfBound = true;
+  c.addEventListener("scroll", () => {
+    _scrollBusyUntil = performance.now() + _SCROLL_IDLE_MS;
+    if (_scrollIdleTimer) clearTimeout(_scrollIdleTimer);
+    _scrollIdleTimer = setTimeout(_flushScrollIdleJobs, _SCROLL_IDLE_MS + 20);
+  }, { passive: true });
+}
+
 async function apiCall(name, ...args) {
   if (!window.pywebview || !window.pywebview.api) {
     throw new Error("未运行在 pywebview 环境（请用 python gui.py 启动）");
@@ -341,6 +381,7 @@ async function loadAndRender(date, silent) {
     loadFocusCodes(payload.focus_codes);
     loadRedMarks(payload.red_marks);
     loadWeeklyMacdLastStatus(payload.weekly_macd_status);
+    loadMonthlyMacdLastStatus(payload.monthly_macd_status);
     // 独立配置（账户总资金+已实现亏损），不随 holdings.json 更新丢失
     portfolioCfg = (payload.portfolio_config) || { accounts: {}, realized_loss: {} };
     // 文件版本指纹基线（本次 loadAndRender 自己会重拉下面这些面板 ⇒ 只记基线）
@@ -416,24 +457,75 @@ function focusBand(ago) {
 function focusTip(code) {
   const m = FOCUS_META[String(code || "").split("_")[0]];
   if (!m) return "";
+  const isMonth = String(m.src || "").startsWith("monthly_macd");
   if (m.ago === null || m.ago === undefined) return m.src && m.src !== "manual" ? `来源 ${m.src}` : "手动标记";
-  return `周线 MACD 翻红 ${m.ago} 周前（越久颜色越深 · 来源 ${m.src || "weekly_macd"}）`;
+  return `${isMonth ? "月线" : "周线"} MACD 翻红 ${m.ago} ${isMonth ? "月" : "周"}前（越久颜色越深 · 来源 ${m.src || "weekly_macd"}）`;
+}
+/* 2026-12-17 owner：「月线MACD轮询也需要像图片中的个股增加一个logo 但是要和周线MACD区分开」。
+   周线=紫色 ★ + 周数；月线=青色 🌙 + 月数（4 档深浅），独立 .focus-moon 视觉。
+   同一只票周线/月线同时命中时：主标照旧画周线/手工星，另挂一枚月线 🌙 标（不互相覆盖）。 */
+function _focusMonthlyPrimary(code) {
+  const m = FOCUS_META[String(code || "").split("_")[0]] || {};
+  return String(m.src || "").startsWith("monthly_macd");
+}
+function _focusMonthlyInfo(code) {
+  const m = FOCUS_META[String(code || "").split("_")[0]] || {};
+  if (String(m.src || "").startsWith("monthly_macd")) return { src: m.src, ago: m.ago, at: m.at };
+  if (m.monthly && typeof m.monthly === "object") return m.monthly;
+  return null;
+}
+function focusMonthlyBand(ago) {
+  const a = Number(ago);
+  if (ago === null || ago === undefined || !isFinite(a)) return { c: "#0e7490", n: "" };
+  if (a <= 0) return { c: "#0891b2", n: "0" };
+  if (a <= 2) return { c: "#0e7490", n: String(a) };
+  if (a <= 5) return { c: "#155e75", n: String(a) };
+  return { c: "#164e63", n: a > 99 ? "99+" : String(a) };
+}
+function focusMonthlyTip(info) {
+  if (!info) return "";
+  if (info.ago === null || info.ago === undefined)
+    return `月线 MACD 标记（来源 ${info.src || "monthly_macd"}）`;
+  return `月线 MACD 翻红 ${info.ago} 月前（越久颜色越深 · 来源 ${info.src || "monthly_macd"}）`;
+}
+function _focusMoonBadge(c, info) {
+  const band = focusMonthlyBand(info && info.ago);
+  return `<span class="focus-moon-badge" data-moon-code="${esc(c)}" style="background:${band.c}"`
+    + ` title="${esc(focusMonthlyTip(info))}">🌙${band.n ? `<span class="focus-ago">${band.n}</span>` : ""}</span>`;
 }
 function focusStarHtml(code, cls) {
   const c = String(code || "").split("_")[0];
   if (!c) return "";
   const on = FOCUS_SET.has(c);
-  const extra = on ? focusTip(c) : "";
-  const tip = (on ? "已标记重点关注（点击取消）" : "标记为重点关注")
+  const m = FOCUS_META[c] || {};
+  const mInfo = on ? _focusMonthlyInfo(c) : null;
+  const isMonthPrimary = on && _focusMonthlyPrimary(c);
+  if (!on) {
+    const tip = "标记为重点关注";
+    return `<button class="focus-star${cls ? " " + cls : ""}" data-focus-code="${esc(c)}"`
+      + ` onclick="event.stopPropagation();toggleFocus(this)"`
+      + ` ondblclick="event.stopPropagation()" title="${esc(tip)}">☆</button>`;
+  }
+  if (isMonthPrimary) {
+    const band = focusMonthlyBand(mInfo && mInfo.ago);
+    const tip = "月线 MACD 标记（点击取消）"
+      + (mInfo ? String.fromCharCode(10) + focusMonthlyTip(mInfo) : "");
+    return `<button class="focus-star focus-moon on${cls ? " " + cls : ""}" data-focus-code="${esc(c)}"`
+      + ` onclick="event.stopPropagation();toggleFocus(this)"`
+      + ` ondblclick="event.stopPropagation()" title="${esc(tip)}" style="background:${band.c}">`
+      + `🌙${band.n ? `<span class="focus-ago">${band.n}</span>` : ""}</button>`;
+  }
+  const extra = focusTip(c);
+  const tip = "已标记重点关注（点击取消）"
     + (extra ? String.fromCharCode(10) + extra : "");
-  const m = FOCUS_META[c];
-  const band = (on && m && m.ago !== null && m.ago !== undefined && !isNaN(Number(m.ago)))
+  const band = (m && m.ago !== null && m.ago !== undefined && !isNaN(Number(m.ago)))
     ? focusBand(m.ago) : null;
-  const style = on ? ` style="background:${focusColor(c)}"` : "";
-  const body = on ? `★${band ? `<span class="focus-ago">${band.n}</span>` : ""}` : "☆";
-  return `<button class="focus-star${on ? " on" : ""}${cls ? " " + cls : ""}" data-focus-code="${esc(c)}"`
+  const style = ` style="background:${focusColor(c)}"`;
+  const body = `★${band ? `<span class="focus-ago">${band.n}</span>` : ""}`;
+  return `<button class="focus-star on${cls ? " " + cls : ""}" data-focus-code="${esc(c)}"`
     + ` onclick="event.stopPropagation();toggleFocus(this)"`
-    + ` ondblclick="event.stopPropagation()" title="${esc(tip)}"${style}>${body}</button>`;
+    + ` ondblclick="event.stopPropagation()" title="${esc(tip)}"${style}>${body}</button>`
+    + (mInfo ? _focusMoonBadge(c, mInfo) : "");
 }
 /* 全池轮巡：周线 MACD 柱子翻红 → 自动标紫（2026-10-31 owner）
    按钮在顶栏（#wmScanBtn）。后端 `start_weekly_macd_scan` 后台跑（4 线程、零网络、
@@ -510,6 +602,77 @@ async function runWeeklyMacdScan() {
   }
 }
 
+/* 全池轮巡：月线 MACD 柱子翻红 → 自动标紫（2026-12-17 owner：「增加一个月线MACD轮询」）
+   与周线轮巡同形状：后端 start_monthly_macd_scan 后台跑（月收盘序列、4 线程、零网络），
+   前端每 1.2s 轮询 monthly_macd_status；只加不删（人工/周线标记均不动，只刷新 monthly_macd 自身）。 */
+let _mmTimer = null;
+async function loadMonthlyMacdLastStatus(pre) {
+  const btn = document.getElementById("mmScanBtn");
+  if (!btn) return;
+  try {
+    const st = pre !== undefined ? pre : await apiCall("monthly_macd_status");
+    const last = st && st.last;
+    if (!last || !last.finished_at) return;
+    if (btn.dataset.baseTip === undefined) btn.dataset.baseTip = btn.title || "";
+    const n = (last.hits || []).length;
+    btn.title = `上次月线轮巡 ${last.finished_at}：扫 ${Number(last.total || 0)} 只，新标紫 ${n} 只`
+      + (last.error ? `（出错：${last.error}）` : "")
+      + (btn.dataset.baseTip ? String.fromCharCode(10) + btn.dataset.baseTip : "");
+  } catch (e) { /* 旧进程没有该接口：忽略 */ }
+}
+async function runMonthlyMacdScan() {
+  const btn = document.getElementById("mmScanBtn");
+  if (!btn || btn.dataset.running === "1") return;
+  if (typeof _apiReady === "function" && !_apiReady()) {
+    statusEl("后端未就绪，稍后再试", "err");
+    return;
+  }
+  btn.dataset.running = "1";
+  const label = btn.textContent;
+  const sel = document.getElementById("mmScanMode");
+  const mode = (sel && sel.value) || "red";
+  const modeCn = { red: "红柱（当前）", flip: "本月刚翻红", recent: "近4月翻红", recent4: "近4月翻红", recent8: "近8月翻红" }[mode] || mode;
+  try {
+    const r = await apiCall("start_monthly_macd_scan", null, mode);
+    if (!r) throw new Error("无返回");
+    if (r.running) { statusEl("月线轮巡已在进行中，继续等结果…"); }
+    else if (r.started === false) throw new Error(r.error || "未启动");
+    const total = Number(r.total || 0);
+    statusEl(`月线MACD轮巡中（${modeCn}）… 0/${total}`);
+    const poll = async () => {
+      let st = null;
+      try { st = await apiCall("monthly_macd_status"); } catch (e) { /* 下一跳重试 */ }
+      if (!st) {
+        statusEl("月线轮巡状态读取失败（可稍后重试）", "err");
+        delete btn.dataset.running; btn.textContent = label;
+        return;
+      }
+      const done = Number(st.done || 0), tot = Number(st.total || 0);
+      btn.textContent = `🟣 月线轮巡中 ${done}/${tot}`;
+      statusEl(`月线MACD轮巡中（${modeCn}）… ${done}/${tot}`);
+      if (st.running) { _mmTimer = setTimeout(poll, 1200); return; }
+      delete btn.dataset.running; btn.textContent = label;
+      await loadFocusCodes();
+      syncFocusStars();
+      if (st.error) { statusEl("月线轮巡出错：" + st.error, "err"); return; }
+      const added = (st.hits || []), matched = (st.matched || []);
+      if (st.finished_at) {
+        if (btn.dataset.baseTip === undefined) btn.dataset.baseTip = btn.getAttribute("title") || "";
+        const _base = btn.dataset.baseTip ? String.fromCharCode(10) + btn.dataset.baseTip : "";
+        btn.title = `上次月线轮巡 ${st.finished_at}：扫 ${Number(st.total || 0)} 只，`
+          + `新标紫 ${added.length} 只` + _base;
+      }
+      if (!added.length && !matched.length) statusEl(`月线轮巡完成（${modeCn}）：没有命中的票`, "ok");
+      else statusEl(`月线轮巡完成（${modeCn}）：新标紫 ${added.length} 只`
+        + (matched.length > added.length ? `（命中 ${matched.length}，其余已在关注）` : ""), "ok");
+    };
+    _mmTimer = setTimeout(poll, 800);
+  } catch (e) {
+    delete btn.dataset.running; btn.textContent = label;
+    statusEl("月线轮巡失败：" + (e && e.message || e), "err");
+  }
+}
+
 async function loadFocusCodes(pre) {
   try {
     // P2-5：load_day 已带 `focus_codes` 键时直接用，否则回退独立端点
@@ -523,24 +686,60 @@ function syncFocusStars() {
   document.querySelectorAll("button.focus-star[data-focus-code]").forEach(btn => {
     const code = btn.getAttribute("data-focus-code");
     const on = FOCUS_SET.has(code);
+    const mInfo = on ? _focusMonthlyInfo(code) : null;
+    const isMonthPrimary = on && _focusMonthlyPrimary(code);
     btn.classList.toggle("on", on);
-    btn.textContent = on ? "★" : "☆";
-    const extra = on ? focusTip(code) : "";
-    btn.title = (on ? "已标记重点关注（点击取消）" : "标记为重点关注")
-      + (extra ? String.fromCharCode(10) + extra : "");
-    btn.style.background = on ? focusColor(code) : "";
-    btn.style.color = on ? "#fff" : "";
-    const mm = FOCUS_META[code];
-    const hasAgo = on && mm && mm.ago !== null && mm.ago !== undefined && !isNaN(Number(mm.ago));
-    const _body = on ? ("★" + (hasAgo ? `<span class="focus-ago">${focusBand(mm.ago).n}</span>` : "")) : "☆";
-    if (btn.innerHTML !== _body) btn.innerHTML = _body;
+    btn.classList.toggle("focus-moon", isMonthPrimary);
+    if (!on) {
+      btn.title = "标记为重点关注";
+      btn.style.background = "";
+      btn.style.color = "";
+      btn.innerHTML = "☆";
+    } else if (isMonthPrimary) {
+      const band = focusMonthlyBand(mInfo && mInfo.ago);
+      const tip = "月线 MACD 标记（点击取消）"
+        + (mInfo ? String.fromCharCode(10) + focusMonthlyTip(mInfo) : "");
+      btn.title = tip;
+      btn.style.background = band.c;
+      btn.style.color = "#fff";
+      const body = "🌙" + (band.n ? `<span class="focus-ago">${band.n}</span>` : "");
+      if (btn.innerHTML !== body) btn.innerHTML = body;
+    } else {
+      const extra = focusTip(code);
+      btn.title = "已标记重点关注（点击取消）"
+        + (extra ? String.fromCharCode(10) + extra : "");
+      btn.style.background = focusColor(code);
+      btn.style.color = "#fff";
+      const mm = FOCUS_META[code];
+      const hasAgo = mm && mm.ago !== null && mm.ago !== undefined && !isNaN(Number(mm.ago));
+      const _body = "★" + (hasAgo ? `<span class="focus-ago">${focusBand(mm.ago).n}</span>` : "");
+      if (btn.innerHTML !== _body) btn.innerHTML = _body;
+    }
     const tr = btn.closest("tr");
     if (tr) {
       tr.classList.toggle("focus-row", on);
-      // 行首紫条跟着深浅走（CSS 用 var --focus-c）
-      if (on) tr.style.setProperty("--focus-c", focusColor(code));
-      else tr.style.removeProperty("--focus-c");
+      // 行首色条：月线主标用青色，周线/手工用紫色（CSS var --focus-c）
+      if (on) {
+        const band = isMonthPrimary ? focusMonthlyBand(mInfo && mInfo.ago) : null;
+        tr.style.setProperty("--focus-c", isMonthPrimary ? band.c : focusColor(code));
+      } else tr.style.removeProperty("--focus-c");
     }
+  });
+  // 嵌套月线标（周线/手工主标旁另挂的 🌙）：随扫描结果刷新，不重建整张表
+  document.querySelectorAll("[data-moon-code]").forEach(span => {
+    const code = span.getAttribute("data-moon-code");
+    const on = FOCUS_SET.has(code);
+    const info = on ? _focusMonthlyInfo(code) : null;
+    if (!info || _focusMonthlyPrimary(code)) {
+      span.style.display = "none";
+      return;
+    }
+    const band = focusMonthlyBand(info.ago);
+    span.style.display = "";
+    span.style.background = band.c;
+    span.title = focusMonthlyTip(info);
+    const body = "🌙" + (band.n ? `<span class="focus-ago">${band.n}</span>` : "");
+    if (span.innerHTML !== body) span.innerHTML = body;
   });
 }
 async function toggleFocus(btn) {
@@ -800,6 +999,10 @@ function _applyQuotesPayload(q, skipPb) {
     if (pbRows && pbRows.rows) {
       renderPB(applyQuotesToPB(pbRows));
     }
+  } else if (state.payload) {
+    // 2026-12-17：PB 瘦帧命中（skipPb）时不再整表重画；只把「价/涨幅/市值/实时MA5底色」
+    // 就地补到已有单元格（每 10s 零重建）。
+    _applyQuotesToPBDom();
   }
   // 持仓体检表「现价」列同款：OB 表 45~60s 才整体重拉，现价用 10s quotes 就地叠加
   applyQuotesToOB();
@@ -962,6 +1165,37 @@ function mktNameHtml(name, code) {
   return cls ? `<span class="${cls}">${txt}</span>` : txt;
 }
 
+/* 2026-12-17：市场风向标（板块表 + 指数方格个股）共用的周线/月线 MACD 标识。
+   周线红柱=紫色 ★+周数；月线红柱=青色 🌙+月数（四档深浅，与周线区分）；
+   showGreen=true 时周线绿柱保留灰色「周绿」小字（板块表原样），指数方格只显红标不乱入。 */
+function _macdLogoBadges(wm, mm, showGreen) {
+  let out = "";
+  if (wm && typeof wm.red === "boolean") {
+    if (wm.red) {
+      const a = wm.flip_bars_ago;
+      const _tip = (a === null || a === undefined)
+        ? "周线 MACD：周红（红柱，翻红时间未知）"
+        : `周线 MACD：周红（红柱，${a} 周前翻红，越久颜色越深）`;
+      const _col = (a === null || a === undefined) ? "#8250df" : focusColorByAgo(a);
+      out += `<span class="wm-logo" style="background:${_col}" title="${esc(_tip)}">★`
+        + ((a === null || a === undefined) ? "" : `<span class="focus-ago">${a}</span>`)
+        + `</span>`;
+    } else if (showGreen) {
+      out += '<span class="wm-chip" title="周线 MACD：周绿（绿柱，未翻红）">周绿</span>';
+    }
+  }
+  if (mm && typeof mm.red === "boolean" && mm.red) {
+    const a = mm.flip_bars_ago;
+    const _mb = focusMonthlyBand(a);
+    const _tip = (a === null || a === undefined)
+      ? "月线 MACD：红柱（翻红时间未知）"
+      : `月线 MACD：红柱，${a} 月前翻红（越久颜色越深）`;
+    out += `<span class="focus-moon-badge wm-moon-inline" style="background:${_mb.c}" title="${esc(_tip)}">🌙`
+      + (_mb.n ? `<span class="focus-ago">${_mb.n}</span>` : "") + `</span>`;
+  }
+  return out;
+}
+
 function beaconRowHtml(s, labels) {
   const _sc = (s.build_score != null) ? s.build_score : null;
   const _ceil = (s.build_ceiling != null) ? s.build_ceiling : 100;
@@ -980,24 +1214,14 @@ function beaconRowHtml(s, labels) {
   const _rowBg = tierRowStyle(s.tier)
     || ((_sc === 0) ? "background:rgba(248,81,73,.12);"
       : (_sc !== null && _sc > 0) ? "background:rgba(63,185,80,.07);" : "");
-  /* 周线 MACD 标记（2026-10-31 owner：「市场风向也要显示周线 MACD 是否翻红」）：
-     红柱 = 紫色色块（翻红越久越深，和重点关注同一套色带），绿柱 = 灰块。
-     数据来自后端 enrich 的 `s.wm = {red, flip, flip_bars_ago}`；无数据不画。 */
+  /* 周线/月线 MACD 标记（2026-10-31 / 2026-12-17 owner：「市场风向中的个股打上上面两个logo」）：
+     · 周线红柱 = 紫色 ★ + 周数（与持仓股补盯标记同款色带，越久越深）；绿柱仍保留灰色「周绿」小字；
+     · 月线红柱 = 青色 🌙 + 月数（四档深浅，与周线紫★一眼区分）；
+     数据来自后端 enrich 的 `s.wm` / `s.mm`（{red, flip, flip_bars_ago}，零网络、按缓存指纹记忆）；
+     两个都红时并排显示，无数据不画。 */
   const _wm = s.wm || null;
-  let wmTxt = "";
-  if (_wm && typeof _wm.red === "boolean") {
-    if (_wm.red) {
-      const a = _wm.flip_bars_ago;
-      const _n = (a === null || a === undefined) ? "" : "·" + a;
-      const _tip = (a === null || a === undefined)
-        ? "周线 MACD：红柱（翻红时间未知）"
-        : `周线 MACD：红柱，${a} 周前翻红（越久颜色越深）`;
-      const _col = (a === null || a === undefined) ? "#8250df" : focusColorByAgo(a);
-      wmTxt = `<span class="wm-chip on" style="background:${_col}" title="${esc(_tip)}">周红${_n}</span>`;
-    } else {
-      wmTxt = '<span class="wm-chip" title="周线 MACD：绿柱（未翻红）">周绿</span>';
-    }
-  }
+  const _mm = s.mm || null;
+  const wmTxt = _macdLogoBadges(_wm, _mm, true);
   return `<tr class="h-expand-row" data-ma5sum="${s.build_ma5_prev4_sum ?? ''}" style="${_rowBg}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')">
     <td>${mktNameHtml(s.name, s.code)} <span class="mono cell-dim">${esc(s.code)}</span>${wmTxt}</td>
     <td class="num h-mktcap" data-hcode="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）">${hunterMktcapHtml(null)}</td>
@@ -1076,6 +1300,7 @@ function beaconChangeSummary(prev, next) {
 function renderMarketBeacon(d) {
   const el = document.getElementById("beaconBody");
   if (!el) return;
+  if (_isScrolling()) { _deferHeavy("beacon", () => renderMarketBeacon(d)); return; }
   // ⚠️ **没变就不重建**：3s 轮询下每次都重建 23 张卡 + 332 行表 ⇒ 即使折叠着也看得见跳闪。
   //    容器换过（页面上别处重渲染过）则必须重建 —— 所以签名要和**元素身份**一起判。
   // 2026-10-18：签名必须带**有序板块列表**。原来只有 `JSON.stringify(d).length` —— 猎手重跑后
@@ -1121,6 +1346,8 @@ function renderMarketBeacon(d) {
   const _dayTxt = d.date && String(d.date).length >= 8
     ? `${String(d.date).slice(0, 4)}-${String(d.date).slice(4, 6)}-${String(d.date).slice(6, 8)}`
     : (d.date || "—");
+  // 2026-12-17：指数方格节点跨风向标重渲染保留（否则每 60s/名次变化都把 500+ 行 DOM 拆掉重建）
+  const _keepGrid = _keepNode("indexLeadGrid");
   el.innerHTML = `
     <div style="display:flex;align-items:center;gap:8px;margin:2px 0 8px;flex-wrap:wrap">
       <button class="mini-btn" onclick="beaconToggleAll(true)">全部展开</button>
@@ -1141,7 +1368,7 @@ function renderMarketBeacon(d) {
     <div class="cell-dim" style="font-size:10px;margin:0 0 4px">
       指数方格每行：名称 · <b>总市值</b> · <b>5日涨幅</b> · 当日涨幅（双击看 K 线；市值/涨幅随行情 15s 刷新）
     </div>
-    <div id="indexLeadGrid" class="idx-leader-grid">${_idxLeaderGridHtml()}</div>
+    <div id="indexLeaderSlot"></div>
     <div class="beacon-grid">` + secs.map((sec, i) => {
     const leads = (sec.rows || []).filter(r => r.tier === "龙头").map(r => r.name);
     const mids = (sec.rows || []).filter(r => r.tier === "中军").length;
@@ -1175,6 +1402,15 @@ function renderMarketBeacon(d) {
       </div>
     </div>`;
   }).join("") + `</div>`;
+  _putBackNode("indexLeaderSlot", _keepGrid, '<div id="indexLeadGrid" class="idx-leader-grid"></div>');
+  if (_keepGrid) {
+    _idxLeaders.lastEl = _keepGrid;
+    _applyIdxLeaderQuotesDom();
+  } else {
+    _idxLeaders.lastEl = null;
+    _idxLeaders.lastHtml = null;
+    _renderIndexLeaderGrid();
+  }
   loadBeaconQuotes();
 }
 
@@ -1255,7 +1491,7 @@ async function loadBeaconQuotes(force) {
   const codes = Array.from(tds).map(td => td.getAttribute("data-hcode"));
   _beaconQ.inflight = true;
   try {
-    const r = await apiCall("load_quotes_for", codes);
+    const r = await apiCall("load_quotes_for", codes, null, false);
     const qm = (r && r.quotes) || {};
     if (Object.keys(qm).length) { Object.assign(_beaconQ.cache, qm); _beaconQ.last = Date.now(); }
     _applyBeaconQuotes();
@@ -1264,14 +1500,15 @@ async function loadBeaconQuotes(force) {
 }
 
 function _applyBeaconQuotes() {
+  const _set = (td, html) => { if (td.innerHTML !== html) td.innerHTML = html; };
   document.querySelectorAll("#beaconBody td.h-price[data-hcode]").forEach(td => {
     const q = _beaconQ.cache[td.getAttribute("data-hcode")];
-    if (q) td.innerHTML = hunterPriceHtml(q);
+    if (q) _set(td, hunterPriceHtml(q));
   });
   // 市值列（2026-10-22）：与价同源（同一次 load_quotes_for 返回）
   document.querySelectorAll("#beaconBody td.h-mktcap[data-hcode]").forEach(td => {
     const q = _beaconQ.cache[td.getAttribute("data-hcode")];
-    if (q) td.innerHTML = hunterMktcapHtml(q);
+    if (q) _set(td, hunterMktcapHtml(q));
   });
 }
 
@@ -1285,6 +1522,7 @@ function _applyBeaconQuotes() {
    每行显示「名称 + 最新总市值 + 涨幅」（2026-12-01 owner：要显示股票最新的市值）。 */
 const _IDX_LEADERS_TTL_MS = 60000;          // 名单轮询（守卫 TTL 登记：86400s > 60s）
 let _idxLeaders = { data: null, ts: 0, inflight: false };
+let _idxLeadersMarkN = 0;
 let _idxQ = { cache: {}, last: 0, inflight: false };
 const IDX_Q_TTL_MS = 15000;
 
@@ -1349,11 +1587,12 @@ function _idxLeaderGridHtml() {
       const code = String(r.code || "").split("_")[0];
       const q = _idxQ.cache[code];
       const tag = r.seg ? `${esc(r.seg)}` : (_all ? "沪深300 成分" : `市值前${n}`);
-      return `<div class="il-row" title="${esc(r.name || code)} · ${esc(name)} · ${tag}（双击看K线）"
+      const _mk = _macdLogoBadges(r.wm || null, r.mm || null, false);
+      return `<div class="il-row" data-ilcode="${esc(code)}" title="${esc(r.name || code)} · ${esc(name)} · ${tag}（双击看K线）"
                    ondblclick="openStockChart('${esc(code)}','${esc(r.name || "")}')">
-        <span class="il-nm">${mktNameHtml(r.name || code, code)}</span>`
+        <span class="il-nm">${_mk}${mktNameHtml(r.name || code, code)}</span>`
         + `<span class="il-mc">${_ilMcHtml(q, r)}</span>`
-        + `${_ilChg5(q, r)}${_ilPct(q)}</div>`;
+        + `<span class="il-c5-slot">${_ilChg5(q, r)}</span><span class="il-pct-slot">${_ilPct(q)}</span></div>`;
     };
     let body;
     // 2026-12-06 owner：「沪深300按照板块分类显示」——行带后端 `sector`（一级板块，
@@ -1406,29 +1645,84 @@ function _idxLeaderGridHtml() {
 function _renderIndexLeaderGrid() {
   const el = document.getElementById("indexLeadGrid");
   if (!el) return;
+  if (_isScrolling()) { _deferHeavy("idxGrid", () => _renderIndexLeaderGrid()); return; }
   const html = _idxLeaderGridHtml();
-  if (html && el.innerHTML !== html) el.innerHTML = html;
+  // 2026-12-17：只在「名单真的变了 / 容器换了」时重建。原先每 10s 都拼 500+ 行 HTML 再读
+  // 一次 `el.innerHTML` 序列化比对（主线程几十 ms，外加 15s 一次整格重建），滚动时肉眼可见卡顿。
+  if (html && (_idxLeaders.lastEl !== el || _idxLeaders.lastHtml !== html)) {
+    _idxLeaders.lastEl = el;
+    _idxLeaders.lastHtml = html;
+    el.innerHTML = html;
+  }
+  _applyIdxLeaderQuotesDom();
+}
+
+/* 2026-12-17：指数方格只就地更新「市值 / 5日 / 当日」三格，不重建 500+ 行 DOM。
+   `_loadIdxLeaderQuotes` 每 15s 拿到新报价后调用；内容没变不碰 DOM。 */
+function _applyIdxLeaderQuotesDom() {
+  const grid = document.getElementById("indexLeadGrid");
+  const d = _idxLeaders.data;
+  if (!grid || !d || !d.items) return;
+  if (_isScrolling()) { _deferHeavy("idxQuotes", () => _applyIdxLeaderQuotesDom()); return; }
+  let byCode = _idxLeaders.byCode;
+  if (!byCode) {
+    byCode = {};
+    Object.keys(d.items).forEach(name => (d.items[name] || []).forEach(r => {
+      const c = String((r && r.code) || "").split("_")[0];
+      if (c) byCode[c] = r;
+    }));
+    _idxLeaders.byCode = byCode;
+  }
+  const _set = (el, html) => {
+    if (el && el.__ilH !== html) { el.innerHTML = html; el.__ilH = html; }
+  };
+  grid.querySelectorAll(".il-row[data-ilcode]").forEach(row => {
+    const code = row.getAttribute("data-ilcode");
+    const r = byCode[code];
+    if (!r) return;
+    const q = _idxQ.cache[code];
+    _set(row.querySelector(".il-mc"), _ilMcHtml(q, r));
+    _set(row.querySelector(".il-c5-slot"), _ilChg5(q, r));
+    _set(row.querySelector(".il-pct-slot"), _ilPct(q));
+  });
 }
 
 async function loadIndexLeaders(force) {
   if (_idxLeaders.inflight) return;
   const now = Date.now();
-  if (!force && _idxLeaders.data && now - _idxLeaders.ts < _IDX_LEADERS_TTL_MS) {
-    _renderIndexLeaderGrid(); return;
-  }
+  // TTL 内不再重拼整格 HTML（报价更新走 _applyIdxLeaderQuotesDom 就地补）
+  if (!force && _idxLeaders.data && now - _idxLeaders.ts < _IDX_LEADERS_TTL_MS) return;
   // ⚠️ 不再按 tab 可见性挡：名单的后台重建由这次调用触发（后端只读缓存/踢线程），
   //    如果只在信号页才问，用户不开那个页时名单就永远不建（2026-11-24 真机踩到：
   //    缓存里缺上证指数一整天）。渲染本身仍然是"元素不存在就返回"，零成本。
   _idxLeaders.inflight = true;
   try {
     const d = await apiCall("load_index_leaders");
+    let _dJson = "";
+    try { _dJson = JSON.stringify(d || null); } catch (e) { _dJson = ""; }
+    const _changed = _dJson !== _idxLeaders.lastJson;
     _idxLeaders.data = d || null;
     _idxLeaders.ts = Date.now();
-    _renderIndexLeaderGrid();
+    if (_changed) {
+      _idxLeaders.lastJson = _dJson;
+      _idxLeaders.byCode = null;
+      _renderIndexLeaderGrid();
+    } else {
+      _applyIdxLeaderQuotesDom();
+    }
     if (d && d.pending) {                     // 名单还在后台建（首次/跨日/换 schema）
       setTimeout(() => loadIndexLeaders(true), 8000);   // 8s 后补一枪，别等满 60s
     } else {
       _loadIdxLeaderQuotes();                 // 名单到手 ⇒ 立刻补涨幅
+      // 2026-12-17：wm/mm logo 状态后台单飞补（~2~4s）⇒ 短重试，不等满 60s（上限 8 次防死循环）
+      if (d && d.marks_pending) {
+        if (_idxLeadersMarkN < 8) {
+          _idxLeadersMarkN++;
+          setTimeout(() => loadIndexLeaders(true), 1200);
+        }
+      } else {
+        _idxLeadersMarkN = 0;
+      }
     }
   } catch (e) { /* 静默：保持"准备中" */ }
   finally { _idxLeaders.inflight = false; }
@@ -1439,7 +1733,7 @@ async function _loadIdxLeaderQuotes(force) {
   // 2026-12-07：指数方格在 tab-signals；人不在本页时不必每次拉 300 只快照。
   if (!_tabActive("tab-signals")) return;
   const now = Date.now();
-  if (!force && now - _idxQ.last < IDX_Q_TTL_MS) { _renderIndexLeaderGrid(); return; }
+  if (!force && now - _idxQ.last < IDX_Q_TTL_MS) return;
   const d = _idxLeaders.data;
   if (!d || !d.items) return;
   const codes = [];
@@ -1450,10 +1744,10 @@ async function _loadIdxLeaderQuotes(force) {
   if (!codes.length) return;
   _idxQ.inflight = true;
   try {
-    const r = await apiCall("load_quotes_for", codes);
+    const r = await apiCall("load_quotes_for", codes, null, false);
     const qm = (r && r.quotes) || {};
     if (Object.keys(qm).length) { Object.assign(_idxQ.cache, qm); _idxQ.last = Date.now(); }
-    _renderIndexLeaderGrid();
+    _applyIdxLeaderQuotesDom();
   } catch (e) { /* 保持 ⏳ */ }
   finally { _idxQ.inflight = false; }
 }
@@ -1930,6 +2224,11 @@ function _thLiveTick() {
 }
 
 function renderTradeHistory(d) {
+  if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画（echarts.graphic 不能裸用）
+    _ensureEcharts().then(() => renderTradeHistory(d))
+      .catch(e => console.error("[图表] 交割单台账 echarts 加载失败：", e));
+    return;
+  }
   d = _thLiveOverlay(d);   // 浮动部分用 10s 实时报价覆盖（幂等；见上方说明）
   const meta = document.getElementById("thMeta");
   const body = document.getElementById("thBody");
@@ -2676,16 +2975,29 @@ try {
   const v = Number(localStorage.getItem("turnoverHistDays"));
   if (v === 250 || v === 750) turnoverHistDays = v;
 } catch (e) { /* 忽略 */ }
+/* 2026-12-17：近 N 日成交额历史**前端缓存**。原来 renderLive 每 10s 重建 #liveBody 就
+   调一次 `load_turnover_history`（后端 1~2.7s 的桥往返），滚动时每 10s 多一次重活。
+   历史日频数据变化很慢：盘中 30s 刷新一次、盘后/历史日 5 分钟一次即可；切天数/切日自动失效。 */
+let _turnoverHistCache = { key: "", ts: 0, data: null, inflight: false };
 
 function setTurnoverHistDays(d) {
   turnoverHistDays = (d === 250) ? 250 : 750;
   try { localStorage.setItem("turnoverHistDays", String(turnoverHistDays)); } catch (e) { }
+  try {
+    const titleEl = document.getElementById("liveTitleSpan");
+    if (titleEl) {
+      const h = _liveTitleHtml();
+      titleEl.innerHTML = h;
+      window._liveTitleSig = h;
+    }
+  } catch (e) { /* 忽略 */ }
   drawTurnoverHist();
 }
 
 async function drawTurnoverHist() {
   const box = document.getElementById("turnoverHistChart");
   if (!box) return;
+  if (_isScrolling()) { _deferHeavy("turnoverHist", () => drawTurnoverHist()); return; }
   // 2026-10-27：双击 → 独立窗口（见 `_installTurnoverDblClick`）。这里只挂提示与光标，
   // 节点每 10s 会被回收复用，所以每次画都刷一遍（幂等）。
   box.style.cursor = "zoom-in";
@@ -2699,17 +3011,36 @@ async function drawTurnoverHist() {
     _scheduleTurnoverSizeRetry();
     return;
   }
-  let d = null;
-  try {
-    // 2026-10-16 owner：「要紧密，这样可以显示更多」+「增加到一年」⇒ 250 个交易日 ≈ 1 年。
-    // ⚠️ 后端**北交所腿只够 188 个交易日**（新浪 30min datalen 硬上限 1500 根），
-    //    更早的日子 amount 只有沪深两腿、少算约 120 亿/日（~0.6%）⇒ 由后端逐日标
-    //    `bse_missing`，图上必须**看得出来**（图例下方那条提示），不许静默。
-    d = await apiCall("load_turnover_history", turnoverHistDays);
-  } catch (e) {
-    // 最常见：后端进程还是旧代码（没有 load_turnover_history 这个接口）⇒ 必须重启 gui.py
-    _turnoverFail(`接口调用失败（${e && e.message ? e.message : e}）· 若刚改过 gui.py 请重启它`);
-    return;
+  // 2026-10-16 owner：「要紧密，这样可以显示更多」+「增加到一年」⇒ 250 个交易日 ≈ 1 年。
+  // ⚠️ 后端**北交所腿只够 188 个交易日**（新浪 30min datalen 硬上限 1500 根），
+  //    更早的日子 amount 只有沪深两腿、少算约 120 亿/日（~0.6%）⇒ 由后端逐日标
+  //    `bse_missing`，图上必须**看得出来**（图例下方那条提示），不许静默。
+  const _thKey = `${turnoverHistDays}|${state.date || todayStr()}`;
+  const _thNow = Date.now();
+  let d = (_turnoverHistCache.key === _thKey && _turnoverHistCache.data)
+    ? _turnoverHistCache.data : null;
+  if (!d) {
+    try {
+      d = await apiCall("load_turnover_history", turnoverHistDays);
+    } catch (e) {
+      // 最常见：后端进程还是旧代码（没有 load_turnover_history 这个接口）⇒ 必须重启 gui.py
+      _turnoverFail(`接口调用失败（${e && e.message ? e.message : e}）· 若刚改过 gui.py 请重启它`);
+      return;
+    }
+    if (d && d.available && (d.days || []).length) {
+      _turnoverHistCache = { key: _thKey, ts: Date.now(), data: d, inflight: false };
+    }
+  } else {
+    const _dl = d.days[d.days.length - 1];
+    const _ttl = (_dl && _dl.in_progress) ? 30000 : 300000;
+    if (_thNow - _turnoverHistCache.ts > _ttl && !_turnoverHistCache.inflight) {
+      _turnoverHistCache.inflight = true;
+      apiCall("load_turnover_history", turnoverHistDays).then(nd => {
+        if (nd && nd.available && (nd.days || []).length) {
+          _turnoverHistCache = { key: _thKey, ts: Date.now(), data: nd, inflight: false };
+        } else { _turnoverHistCache.inflight = false; }
+      }).catch(() => { _turnoverHistCache.inflight = false; });
+    }
   }
   if (document.getElementById("turnoverHistChart") !== box) return;   // 期间又被重建（下一次会画）
   if (!d || !d.available || !(d.days || []).length) {
@@ -3228,6 +3559,7 @@ async function drawTurnoverDelta() {
   const box = document.getElementById("turnoverDeltaChart");
   const metaEl = document.getElementById("turnoverDeltaMeta");
   if (!box) return;
+  if (_isScrolling()) { _deferHeavy("turnoverDelta", () => drawTurnoverDelta()); return; }
   if (!box.clientWidth || !box.clientHeight) {      // 面板隐藏/未布局：400ms 后再试一次（上限 8 次）
     if (!_turnoverDeltaSizeRetry && _turnoverDeltaSizeRetryN < 8) {
       _turnoverDeltaSizeRetryN++;
@@ -4669,6 +5001,7 @@ async function loadMa365Breadth() {
 }
 
 function renderMa365(d) {
+  if (_isScrolling()) { _deferHeavy("ma365", () => renderMa365(d)); return; }
   if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画（不丢帧）
     _ensureEcharts().then(() => renderMa365(d))
       .catch(e => console.error("[图表] 年限宽度 echarts 加载失败：", e));
@@ -4792,6 +5125,7 @@ function _ma20MetaHtml(d, series, last) {
 }
 
 function renderMa20Breadth(d) {
+  if (_isScrolling()) { _deferHeavy("ma20", () => renderMa20Breadth(d)); return; }
   if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画（不丢帧）
     _ensureEcharts().then(() => renderMa20Breadth(d))
       .catch(e => console.error("[图表] 20日线宽度 echarts 加载失败：", e));
@@ -5177,6 +5511,7 @@ function _sentMetaHtml(d) {
 }
 
 function renderMarketSentiment(d) {
+  if (_isScrolling()) { _deferHeavy("sentiment", () => renderMarketSentiment(d)); return; }
   if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画（不丢帧）
     _ensureEcharts().then(() => renderMarketSentiment(d))
       .catch(e => console.error("[图表] 市场情绪 echarts 加载失败：", e));
@@ -5422,6 +5757,11 @@ function _sentBreadthRatioMa3(series) {
    三区 = 与情绪温度同一套阈值 0~40 / 40~60 / 60~100（markArea 垫在柱子后面）。
    ⚠️ 只做宽度温度计：它回答"今天赚钱面有多大"，不是买卖信号。 */
 function _renderSentBreadth(series, d) {
+  if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画，不直接抛 echarts is not defined
+    _ensureEcharts().then(() => _renderSentBreadth(series, d))
+      .catch(e => console.error("[图表] 情绪广度 echarts 加载失败：", e));
+    return;
+  }
   const el = document.getElementById("sentBreadthChart");
   if (!el) return;
   const dates = series.map(x => String(x.date).slice(5));
@@ -5555,6 +5895,11 @@ function _renderSentBreadth(series, d) {
    任一成分缺失 ⇒ 当日综合为 None（不拿半条线冒充）。
    三区仍是 0~40 弱势 / 40~60 平稳 / 60~100 强势。 */
 function _renderSentComposite(series, d) {
+  if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画，不直接抛 echarts is not defined
+    _ensureEcharts().then(() => _renderSentComposite(series, d))
+      .catch(e => console.error("[图表] 综合温度 echarts 加载失败：", e));
+    return;
+  }
   const el = document.getElementById("sentCompositeChart");
   if (!el) return;
   const dates = series.map(x => String(x.date).slice(5));
@@ -5761,6 +6106,7 @@ let _sectorCycle = { data: null, ts: 0, inflight: false };
 function renderSectorCycle(d) {
   const el = document.getElementById("sectorCycleBody");
   if (!el) return;
+  if (_isScrolling()) { _deferHeavy("sectorCycle", () => renderSectorCycle(d)); return; }
   const meta = document.getElementById("sectorCycleMeta");
   const rows = (d && d.rows) || [];
   if (!rows.length) {
@@ -5830,6 +6176,16 @@ function _trendEmptyHtml(st) {
     : ""}</div>`;
 }
 
+function _liveTitleHtml() {
+  return `盘中状态
+        <span class="cell-dim" style="font-weight:normal;font-size:11px">上：近${turnoverHistDays >= 700 ? "3年" : "1年"}全市场成交额 · 下：个股趋势（intraday_state.json · 10s 刷新）
+          <span style="margin-left:6px">
+            <button class="mini-btn ${turnoverHistDays === 250 ? "primary" : ""}" onclick="setTurnoverHistDays(250)">近1年</button>
+            <button class="mini-btn ${turnoverHistDays === 750 ? "primary" : ""}" onclick="setTurnoverHistDays(750)">近3年</button>
+          </span>
+        </span>`;
+}
+
 function renderLive(live, isToday) {
   // P1-10：帧记忆 —— 页面隐藏期间只更新它、跳过 DOM 写入，回可见时按最新帧补画。
   window._lastLiveFrame = { live: live || null, isToday: !!isToday };
@@ -5868,32 +6224,26 @@ function renderLive(live, isToday) {
         </div>
       </div>`;
   }).join("");
+  const trendHtml = trendCards || _trendEmptyHtml(liveState);
 
-  // ── 闪烁修复（2026-10-15）────────────────────────────────────────────────
-  // 下面这句 innerHTML 每 10s 把整卡重建，`#turnoverHistChart` 每次都是**新节点**，
-  // 而 ECharts 实例绑在节点上 ⇒ 每次都得 dispose+init，容器里的 canvas 被拆掉再建 = 肉眼可见的闪。
-  // 做法：先把图节点**摘下来**（脱离文档但对象活着、实例也活着），重建后原样**放回占位处**。
-  // 这样 10s 一轮里节点与实例都不换，drawTurnoverHist 走"同节点 → 原地 setOption"分支，不闪。
-  // 与 2026-10-13「市场风向标搬出 #liveBody」是同一病根，这里用了代价更小的保守修法。
-  // P1-4③/P1-10：liveBody 大段 innerHTML（趋势卡 + 成交额图槽）只在页面可见且
-  // 「盘中实时」tab 激活时才重建；否则只保留上面的帧记忆，切回/回可见时补画。
+  // 2026-12-17（架构级滚动性能）：**壳只建一次** —— 原来每 10s 用 innerHTML 重建整块
+  // liveBody（detach/reinsert 两张 ECharts 容器 + 整卡 DOM），滚动中每 10s 必顿一下；
+  // 现在骨架常驻，每拍只更新「趋势卡文字 / 标题按钮」两个子容器，图表节点与实例原地复用。
+  // P1-4③/P1-10：只在页面可见且「盘中实时」tab 激活时写 DOM；滚动期间延后到停止后补画。
   const _liveBodyVisible = !document.hidden && _signalsTabActive();
-  const _keepChart = _liveBodyVisible ? _keepNode("turnoverHistChart") : null;
-  const _keepDeltaChart = _liveBodyVisible ? _keepNode("turnoverDeltaChart") : null;
+  if (_liveBodyVisible && _isScrolling()) {
+    _deferHeavy("live", () => renderLive(live, isToday));
+    return;
+  }
 
   if (_liveBodyVisible) {
-    el.innerHTML = `
-    <div class="card">
-      <div class="card-title">盘中状态
-        <span class="cell-dim" style="font-weight:normal;font-size:11px">上：近${turnoverHistDays >= 700 ? "3年" : "1年"}全市场成交额 · 下：个股趋势（intraday_state.json · 10s 刷新）
-          <span style="margin-left:6px">
-            <button class="mini-btn ${turnoverHistDays === 250 ? "primary" : ""}" onclick="setTurnoverHistDays(250)">近1年</button>
-            <button class="mini-btn ${turnoverHistDays === 750 ? "primary" : ""}" onclick="setTurnoverHistDays(750)">近3年</button>
-          </span>
-        </span>
-      </div>
+    const hasShell = !!el.querySelector("[data-live-shell]");
+    if (!hasShell) {
+      el.innerHTML = `
+    <div class="card" data-live-shell="1">
+      <div class="card-title" id="liveTitleSpan">${_liveTitleHtml()}</div>
       <div id="turnoverHistMsg" class="cell-dim" style="font-size:11px"></div>
-      <div id="turnoverHistSlot"></div>
+      <div id="turnoverHistSlot"><div id="turnoverHistChart" style="height:130px"></div></div>
       <div class="cell-dim" style="font-size:10px;margin:-2px 0 8px">
         <span style="color:${TURNOVER_UP}">■</span> 放量（较前一交易日）
         <span style="color:${TURNOVER_DOWN};margin-left:8px">■</span> 缩量
@@ -5901,32 +6251,41 @@ function renderLive(live, isToday) {
         <span style="color:${TURNOVER_MA5};margin-left:8px">━</span> ${TURNOVER_MA5_N}日均量（不含今日）
         <span id="turnoverBseNote"></span>
       </div>
-      ${trendCards || _trendEmptyHtml(liveState)}
+      <div id="liveTrendCards">${trendHtml}</div>
     </div>
-    <div class="card" style="margin-top:8px">
+    <div class="card" data-live-shell="1" style="margin-top:8px">
       <div class="card-title">全市场 今日 vs 昨日 累计增量/缩量
         <span class="cell-dim" style="font-weight:normal;font-size:11px">累计成交额差 = 今日累计 − 昨日同一时刻累计 · 盘中实时（每 10s 刷新）</span>
       </div>
       <div id="turnoverDeltaMeta" class="cell-dim" style="font-size:11px;margin-bottom:4px"></div>
-      <div id="turnoverDeltaSlot"></div>
+      <div id="turnoverDeltaSlot"><div id="turnoverDeltaChart" style="height:160px"></div></div>
       <div class="cell-dim" style="font-size:10px;margin-top:-2px">
         <span style="color:${TURNOVER_UP}">■</span> 增量/放量（今日累计 &gt; 昨日同期）
         <span style="color:${TURNOVER_DOWN};margin-left:10px">■</span> 缩量
         <span style="color:#ffd166;margin-left:10px">━</span> 累计量差（当前 − 昨日同期）
       </div>
     </div>`;
-
-    // 把（上面摘下来的）图节点放回占位处。首次渲染没有旧节点 ⇒ 就地新建一个同 id 的容器。
-    _putBackNode("turnoverHistSlot", _keepChart, '<div id="turnoverHistChart" style="height:130px"></div>');
-    _putBackNode("turnoverDeltaSlot", _keepDeltaChart, '<div id="turnoverDeltaChart" style="height:160px"></div>');
-    // 近1年成交额柱状图，容器节点已复用 ⇒ 同节点走原地 setOption，不再每次 dispose+init
+      window._liveTitleSig = _liveTitleHtml();
+      window._liveTrendSig = trendHtml;
+    } else {
+      const titleHtml = _liveTitleHtml();
+      if (window._liveTitleSig !== titleHtml) {
+        const titleEl = document.getElementById("liveTitleSpan");
+        if (titleEl) titleEl.innerHTML = titleHtml;
+        window._liveTitleSig = titleHtml;
+      }
+      if (window._liveTrendSig !== trendHtml) {
+        const tc = document.getElementById("liveTrendCards");
+        if (tc) tc.innerHTML = trendHtml;
+        window._liveTrendSig = trendHtml;
+      }
+    }
+    // 近1年成交额柱状图 + 今日vs昨日累计量差：容器节点常驻 ⇒ 原地 setOption，不闪不重建
     drawTurnoverHist();
     drawTurnoverDelta();
   }
-
   // 🧭 市场风向标已**搬出** #liveBody（独立 section，自带调度）—— 原来长在这里，
   //   被 refreshLive 每 10s 整体覆写 ⇒ 点开板块后一直跳闪（2026-10-13 实测）。
-
 }
 
 /* ================= 报警音 + 闪烁横幅 ================= */
@@ -6655,6 +7014,45 @@ function applyQuotesToPB(pb) {
 /* 持仓体检表「现价」列的 10s 级 DOM 叠加（2026-10-13）：OB 表自身 45~60s 才整体重拉一次，
    现价原先冻结到手动「🔄 刷新」。数据本来就在 `state.quotes`（10s live 轮询顺手拉的），
    直接 patching 单元格，零后端成本。单元格由 renderOB 打 data-obcode 标记。 */
+/* 2026-12-17：PB 表「价 / 涨幅 / 市值 / 行底色（站上5日线）」的 10s 级就地叠加。
+   不重建整表 DOM（renderPB 只在 refresh_pb 新数据真变化时走）。 */
+function _applyQuotesToPBDom() {
+  const qs = state.quotes || [];
+  if (!qs.length) return;
+  const pxMap = {}, chgMap = {}, mcMap = {};
+  qs.forEach(x => {
+    const c = String(x.code || "").split("_")[0];
+    if (x.price != null) pxMap[c] = x.price;
+    if (x.change_pct != null) chgMap[c] = x.change_pct;
+    if (x.mktcap != null) mcMap[c] = x.mktcap;
+  });
+  const _set = (el, html) => {
+    if (el && el.__pbH !== html) { el.innerHTML = html; el.__pbH = html; }
+  };
+  document.querySelectorAll("#pbBody td[data-pbpx]").forEach(td => {
+    const c = td.getAttribute("data-pbpx");
+    const px = pxMap[c];
+    if (px == null) return;
+    _set(td, fmt(px) + `<div style="font-size:10px">${
+      pctHtml(chgMap[c], "实时涨幅（随行情每 10s 刷新）")}</div>`);
+  });
+  document.querySelectorAll("#pbBody td[data-pbmc]").forEach(td => {
+    const c = td.getAttribute("data-pbmc");
+    const mc = mcMap[c];
+    if (mc != null) _set(td, hunterMktcapHtml({ mktcap: mc }));
+  });
+  document.querySelectorAll("#pbBody tr[id^='pb-row-']").forEach(tr => {
+    const c = String(tr.id || "").slice("pb-row-".length);
+    const px = pxMap[c];
+    if (px == null) return;
+    const s4 = parseFloat(tr.getAttribute("data-ma5sum") || "NaN");
+    if (!isFinite(s4) || s4 <= 0) return;
+    const above = px > (s4 + px) / 5;
+    const bg = above ? "rgba(63,185,80,.10)" : "rgba(248,81,73,.12)";
+    if (tr.style.backgroundColor !== bg) tr.style.backgroundColor = bg;
+  });
+}
+
 function applyQuotesToOB() {
   const qs = state.quotes || [];
   if (!qs.length) return;
@@ -6670,13 +7068,14 @@ function applyQuotesToOB() {
     const px = pxMap[c];
     if (px != null) {
       // 2026-12-02：与建仓表「价/涨幅」同款，现价下面带实时涨幅
-      td.innerHTML = fmt(px, 2) + `<div style="font-size:10px">${
+      const _h = fmt(px, 2) + `<div style="font-size:10px">${
         pctHtml(chgMap[c], "实时涨幅（随行情每 10s 刷新）")}</div>`;
+      if (td.innerHTML !== _h) td.innerHTML = _h;
     }
   });
   document.querySelectorAll("#obBody td[data-obmkt]").forEach(td => {
     const mc = mcMap[String(td.getAttribute("data-obmkt") || "").split("_")[0]];
-    if (mc != null) td.innerHTML = hunterMktcapHtml({ mktcap: mc });
+    if (mc != null) { const _h = hunterMktcapHtml({ mktcap: mc }); if (td.innerHTML !== _h) td.innerHTML = _h; }
   });
   // 破5日线实时切换（2026-12-11 owner：盘中变红不及时 → 10s 用实时价重算 MA5，随现价即时变红/复原）
   document.querySelectorAll("#obBody tr[data-obrow]").forEach(tr => {
@@ -6686,12 +7085,14 @@ function applyQuotesToOB() {
     if (!isFinite(sum4) || sum4 <= 0 || px == null) return;
     const ma5 = (sum4 + px) / 5;
     const broke = px < ma5;
-    tr.style.background = broke ? "rgba(248,81,73,.10)" : "";
+    const _bg = broke ? "rgba(248,81,73,.10)" : "";
+    if (tr.style.background !== _bg) tr.style.background = _bg;
     const badge = tr.querySelector("span[data-obma5]");
     if (badge) {
-      badge.innerHTML = broke
+      const _h = broke
         ? `<span class="badge t-short" title="【日线口径】今收 < 日线5日均线（破五日线只卖不买）。实测：现价 ${fmt(px, 3)} < 日线均线 ${fmt(ma5, 3)}">⚠️破5日线</span>`
         : "";
+      if (badge.innerHTML !== _h) badge.innerHTML = _h;
     }
   });
 }
@@ -6712,9 +7113,10 @@ function applyMa5Badges() {
     const px = pxMap[c];
     if (!isFinite(s4) || s4 <= 0 || px == null) return;
     const ma5 = (s4 + px) / 5;
-    badge.innerHTML = px < ma5
+    const _h = px < ma5
       ? `<span class="badge t-short" title="【日线口径】今收 < 日线5日均线（破五日线只卖不买）。实测：现价 ${fmt(px, 3)} < 日线均线 ${fmt(ma5, 3)}">⚠️破5日线</span>`
       : "";
+    if (badge.innerHTML !== _h) badge.innerHTML = _h;
   });
 }
 
@@ -6954,6 +7356,7 @@ function renderAbnormalLadder(rows) {
 function renderAbnormalPool(d) {
   const el = document.getElementById("abnormalPoolBody");
   if (!el) return;
+  if (_isScrolling()) { _deferHeavy("abn", () => renderAbnormalPool(d)); return; }
   const rows = d.rows || [];
   // 连板天梯（2026-11-15 owner：按连板高度分列 + 断板观察）——放在明细表上方，先渲染。
   renderAbnormalLadder(rows);
@@ -7518,6 +7921,7 @@ async function linkageAdd(code, name) {
 function renderShelterPool(d) {
   const el = document.getElementById("shelterPoolBody");
   if (!el) return;
+  if (_isScrolling()) { _deferHeavy("shelter", () => renderShelterPool(d)); return; }
   const rows = d.rows || [];
   if (!rows.length) {
     el.innerHTML = d.warming
@@ -7655,6 +8059,7 @@ function renderPB(pb) {
   // P1-4③/P1-10：页面隐藏 或 PB 所在 tab（盘中实时）不可见 ⇒ 只存 state 跳过全表 DOM 重建
   // （19 列×全池行 ≈ 2,000-6,000 节点），切回/回可见时按 _pbLastPayload 补画一帧。
   if (document.hidden || !_signalsTabActive()) return;
+  if (_isScrolling()) { _deferHeavy("pb", () => renderPB(pb)); return; }
   const el = document.getElementById("pbBody");
   if (!pb || !pb.has_data) {
     el.innerHTML = '<div class="empty">当日无建仓扫描记录（position_builder 未运行）</div>';
@@ -7826,12 +8231,12 @@ function renderPB(pb) {
         <td>${focusStarHtml(r.code || "")}${esc(r.name || "")} <span class="mono cell-dim">${esc(r.code || "")}</span>
           ${monitorBadge}${chBadge}${apBadge}${icBadge}${vetoBadge}${r.in_holdings ? `<span class="badge hold" title="${r.manual_added ? "手动加入的持仓票：按 2026-11-17 规则放行显示，可在这里看补仓/加仓信号" : "持仓票"}">持仓${r.held_qty ? " " + r.held_qty + "股" : ""}</span>` : ""}${errTxt}${blockLine}</td>
         <td style="text-align:center">${poolBadge}</td>
-        <td class="num">${r.mktcap != null ? hunterMktcapHtml({ mktcap: r.mktcap }) : '<span class="cell-dim">—</span>'}</td>
+        <td class="num" data-pbmc="${esc(r.code || '')}">${r.mktcap != null ? hunterMktcapHtml({ mktcap: r.mktcap }) : '<span class="cell-dim">—</span>'}</td>
         <td class="num" title="${esc(scoreCellTitle)}">${scoreCellHtml}</td>
         <td class="num ${metCls}"><b>${isNoData ? "—" : metCount + "/3"}</b></td>
         ${dayStageCellHtml(r.structure)}
         ${ma20FlagCellHtml(_tf.above_ma20)}
-        <td class="num">${fmt(r.price)}<div style="font-size:10px">${pctHtml(r.change_pct, "实时涨幅（随行情每 10s 刷新）")}</div></td>
+        <td class="num" data-pbpx="${esc(r.code || '')}">${fmt(r.price)}<div style="font-size:10px">${pctHtml(r.change_pct, "实时涨幅（随行情每 10s 刷新）")}</div></td>
         <td style="text-align:center">${boxStr}</td>
         <td style="max-width:220px;line-height:1.7">${tagsTxt}<span data-ma5badge="${esc(r.code)}"></span></td>
         ${maReclaimCellHtml(r.ma_reclaim)}
@@ -7890,7 +8295,7 @@ function renderPB(pb) {
           <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。日线不足 365 根显示 —">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
           <th></th>
         </tr></thead>
-        <tbody>${rows || '<tr><td colspan="20" class="empty">无扫描结果</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="23" class="empty">无扫描结果</td></tr>'}</tbody>
       </table>
       <div class="cell-dim" style="font-size:11px;margin-top:8px">●=通过 ○=未通过 · 时机条件：${Object.values(condLabels).join(" / ")} · 第5位🚫=否决因子(爆量≥3倍或偏离MA60超+20%) · GO(多头追强/空头抄底)→signal，震荡→降频 · 观察=震荡市结构达标(不推送) · 盘中每10s刷新</div>
     </div>`;
@@ -8198,6 +8603,11 @@ const AUTO_FILLS_SHOW = 200;   // 流水表只显示最近 N 笔
 let _autoFillsOpen = false;    // 逐笔流水默认折叠（owner 2026-10-17）；展开状态跨重渲染保留
 
 function renderAutoLedger(d) {
+  if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画（echarts.graphic 不能裸用）
+    _ensureEcharts().then(() => renderAutoLedger(d))
+      .catch(e => console.error("[图表] 自动盘台账 echarts 加载失败：", e));
+    return;
+  }
   if (document.hidden) return;   // P1-10：隐藏期跳过 DOM（state.autoLedger 已由 renderAutoPnl 更新）
   const sumEl = document.getElementById("autoLedgerSummary");
   const bodyEl = document.getElementById("autoFillsBody");
@@ -9831,6 +10241,7 @@ function closeStockChart() {
   stockChartCode = null;
   stockProfileCode = null;
   stockProfileLiveLoaded = false;
+  try { if (typeof _mwKickTick === "function") _mwKickTick(); } catch (e) { /* 忽略 */ }
 }
 function switchStockPeriod(p) {
   if (_replayCursor != null) _replayExit();   // 回放游标是「本周期第几根」，换周期就作废
@@ -14753,261 +15164,135 @@ DIM_RULES.forEach(r => { DIM_NAME[r[0]] = r[1]; });
    owner 反馈"没发现突破箱体"——原来它只在这张表有数据时才渲染，而刚打开页面/当日还没跑
    「运行今日数据」时整块都不出现，看上去就像功能没了。它是**独立按钮触发**的扫描，不该被
    主表的空状态连坐。 */
-/* 2026-11-28 owner 澄清：要的是**个股**箱体震荡检索，不是板块表。
-   后端 `load_box_osc(date)`：长箱体（跨度≥60天、振幅≤20%、近60日磨≥20天）+ 现价在箱体中部 12%~88%。 */
-const BOX_OSC_TTL_MS = 300000;
-let _boxOscCache = { day: null, ts: 0, inflight: false };
-let _boxOscOnlyA = false;
-
-/* 2026-12-07 owner：「箱体震荡个股默认闭合」。整张卡默认收起，只留标题行（日期/扫描/A级按钮
-   仍在标题行，收起也能操作）；用户手动展开后按 localStorage 记住，刷新/轮询重绘不覆盖。
-   注意：**只折叠显示、不停取数**——收起时下方扫描与近 3 年分布照常加载（展开即见）。 */
-const BOX_OSC_COLLAPSE_LS_KEY = "boxOscCardCollapsed";
-let _boxOscCardCollapsed = true;
+/* 2026-12-17 owner：「选股猎手中的箱体震荡个股 换成扫描月线MACD翻红」。
+   后端 `load_monthly_macd_red(date)`：全池读本地日线缓存 → 自然月收盘（含当月未走完）→
+   EMA12/26/9；月线 hist = DIF − DEA > 0 即红柱命中；翻红月数 0 = 本月刚翻红。按日缓存。 */
+const MONTHLY_MACD_RED_TTL_MS = 300000;
+let _mmrCache = { day: null, ts: 0, inflight: false, data: null };
+let _mmrOnlyFlip = true;   // 2026-12-17 owner：「扫描出来的太多了 真正有价值的是刚刚月线变红」⇒ 默认只看本月刚翻红；点按钮可看全部红柱
+const MMR_COLLAPSE_LS_KEY = "monthlyMacdRedCardCollapsed";
+let _mmrCardCollapsed = true;
 try {
-  const _v = localStorage.getItem(BOX_OSC_COLLAPSE_LS_KEY);
-  if (_v !== null) _boxOscCardCollapsed = _v === "1";
+  const _v = localStorage.getItem(MMR_COLLAPSE_LS_KEY);
+  if (_v !== null) _mmrCardCollapsed = _v === "1";
 } catch (e) { /* 隐私模式：按默认闭合 */ }
-function _boxOscApplyCollapsed() {
-  const wrap = document.getElementById("hunterBoxOscWrap");
-  const btn = document.getElementById("hunterBoxOscToggle");
-  if (wrap) wrap.style.display = _boxOscCardCollapsed ? "none" : "";
-  if (btn) btn.textContent = _boxOscCardCollapsed ? "▸" : "▾";
+function _mmrApplyCollapsed() {
+  const wrap = document.getElementById("hunterMmRedWrap");
+  const btn = document.getElementById("hunterMmRedToggle");
+  if (wrap) wrap.style.display = _mmrCardCollapsed ? "none" : "";
+  if (btn) btn.textContent = _mmrCardCollapsed ? "▸" : "▾";
 }
-function toggleBoxOscCard() {
-  _boxOscCardCollapsed = !_boxOscCardCollapsed;
-  try { localStorage.setItem(BOX_OSC_COLLAPSE_LS_KEY, _boxOscCardCollapsed ? "1" : "0"); } catch (e) { /* 忽略 */ }
-  _boxOscApplyCollapsed();
-  // 收起时容器 display:none ⇒ 里面的 ECharts 若在隐藏状态初始化会得到 0 宽；展开后重画一帧。
-  if (!_boxOscCardCollapsed && _boxOscHist.data) {
-    setTimeout(() => { try { renderBoxOscHist(_boxOscHist.data); } catch (e) { /* 忽略 */ } }, 0);
-  }
+function toggleMonthlyMmRedCard() {
+  _mmrCardCollapsed = !_mmrCardCollapsed;
+  try { localStorage.setItem(MMR_COLLAPSE_LS_KEY, _mmrCardCollapsed ? "1" : "0"); } catch (e) { /* 忽略 */ }
+  _mmrApplyCollapsed();
 }
-function toggleBoxOscOnlyA() {
-  _boxOscOnlyA = !_boxOscOnlyA;
-  const b = document.getElementById("hunterBoxOscABtn");
-  if (b) b.classList.toggle("primary", _boxOscOnlyA);
-  if (_boxOscCache.data) renderBoxOscStocks(_boxOscCache.data);
+function toggleMonthlyMmOnlyFlip() {
+  _mmrOnlyFlip = !_mmrOnlyFlip;
+  const b = document.getElementById("hunterMmRedFlipBtn");
+  if (b) b.classList.toggle("primary", _mmrOnlyFlip);
+  if (_mmrCache.data) renderMonthlyMacdRedStocks(_mmrCache.data);
 }
-
-function hunterBoxOscCard(dateStr) {
+function _mmrMoonHtml(flipBarsAgo) {
+  const band = focusMonthlyBand(flipBarsAgo);
+  const has = !(flipBarsAgo === null || flipBarsAgo === undefined);
+  const tip = has ? `月线 MACD 红柱，${flipBarsAgo} 月前翻红` : "月线 MACD 红柱（翻红时间未知）";
+  return `<span class="focus-moon-badge" style="background:${band.c};margin-left:0;margin-right:3px"`
+    + ` title="${esc(tip)}">🌙${has && band.n ? `<span class="focus-ago">${band.n}</span>` : ""}</span>`;
+}
+function hunterMonthlyMacdCard(dateStr) {
   return `
     <div class="card" style="margin-bottom:10px;padding:10px 14px">
-      <div class="card-title"><button class="mini-btn" id="hunterBoxOscToggle" style="margin-right:6px"
-          onclick="toggleBoxOscCard()" title="展开/收起箱体震荡个股（默认闭合）">▸</button>📦 箱体震荡个股（跨度 ≥90 天｜振幅 5~20%｜近 60 日磨盘 ≥55 天｜斜率 ≤0.2%/日｜现价在箱体中部 12%~88%）
-        <input type="date" id="hunterBoxOscDate" value="${esc(dateStr || todayStr())}"
+      <div class="card-title"><button class="mini-btn" id="hunterMmRedToggle" style="margin-right:6px"
+          onclick="toggleMonthlyMmRedCard()" title="展开/收起月线MACD翻红个股（默认闭合）">▸</button>🌙 月线MACD翻红（月线 MACD 柱 = DIF − DEA &gt; 0｜EMA12/26/9｜自然月收盘含当月未走完｜按翻红月数升序）
+        <input type="date" id="hunterMmRedDate" value="${esc(dateStr || todayStr())}"
           style="margin-left:8px;background:transparent;color:inherit;border:1px solid var(--border-soft);border-radius:4px;padding:1px 4px;font-size:12px"
-          title="选任意交易日查看当日箱体震荡个股（按日缓存）">
-        <button class="mini-btn" id="hunterBoxOscBtn" style="margin-left:8px"
-          onclick="loadBoxOscStocks(true, document.getElementById('hunterBoxOscDate').value)">🔄 扫描该日</button>
-        <button class="mini-btn" id="hunterBoxOscABtn" style="margin-left:4px"
-          onclick="toggleBoxOscOnlyA()" title="只看 A 级（酝酿评分 ≥90：磨盘满 60 天 + 跨度 90~119 天优先 + 振幅 10~15%）">🅰 只看A级</button>
-        <span class="cell-dim" id="hunterBoxOscMeta" style="font-size:11px"></span>
+          title="选任意交易日查看当日月线 MACD 红柱个股（按日缓存）">
+        <button class="mini-btn" id="hunterMmRedBtn" style="margin-left:8px"
+          onclick="loadMonthlyMacdRedStocks(true, document.getElementById('hunterMmRedDate').value)">🔄 扫描该日</button>
+        <button class="mini-btn primary" id="hunterMmRedFlipBtn" style="margin-left:4px"
+          onclick="toggleMonthlyMmOnlyFlip()" title="默认只看本月刚翻红（flip_bars_ago = 0）；点击取消筛选，显示全部月线红柱">🅰 只看本月刚翻红</button>
+        <span class="cell-dim" id="hunterMmRedMeta" style="font-size:11px"></span>
       </div>
-      <div id="hunterBoxOscWrap">
+      <div id="hunterMmRedWrap">
       <div class="cell-dim" style="font-size:11px;line-height:1.8;margin:2px 0 6px">
-        <b style="color:#f85149">A 级（≥90 分）</b>：磨盘接近满 60 天 + 跨度 90~119 天优先 + 振幅 10~15%（最优组合）　
-        <b style="color:#f0b90b">B 级（80~89 分）</b>：磨盘/跨度/振幅中有一项偏弱　
-        <b style="color:#8b949e">C 级（&lt;80 分）</b>：刚过门槛（跨度 ≥90 天、振幅 5~20%、近 60 日磨盘 ≥55 天）<br>
-        <span style="font-size:10px">评分 = 磨盘 35% + 跨度 30% + 振幅 20% + 平坦度 15%（按 38,605 个样本实证校准；
-        跨度 90-119 天最强、60-89 天已剔除、≥240 天爆发力偏弱）</span>
+        <b style="color:#0e7490">月线红柱</b> = 月线 MACD(12,26,9) 柱 = DIF − DEA &gt; 0；月线用<b>自然月收盘</b>（当月未走完用最新收盘作为当月临时收盘）。
+        <b>翻红月数</b> = 最近一次由绿转红距今几个月（<b style="color:#0891b2">0 = 本月刚翻红</b>，越深越久）；EMA 预热不足 35 个月自动跳过；双击看技术分析，形态筛选，不是买卖信号。
       </div>
-      <div id="hunterBoxOscBody"><div class="empty">箱体震荡个股扫描中…（全池 5000+ 只，首次约 20~40 秒；之后按日缓存秒回）</div></div>
-      <div class="cell-dim" style="font-size:11px;margin:12px 0 4px">
-        <b>📊 近 3 年 A/B/C 数量分布（按年分图）</b>
-        <span style="font-size:10px">（精确口径·逐日扫全池；<b>细线</b>=当日数量，<b>实线</b>=该数量的 5 日均线；
-          <b style="color:#58a6ff">蓝线</b>=综合情绪温度（右轴 0~100，与「市场情绪」面板同源））</span>
-      </div>
-      <div id="boxOscHistChart" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"></div>
-      <div id="boxOscHistNote" class="cell-dim" style="font-size:10px"></div>
+      <div id="hunterMmRedBody"><div class="empty">月线MACD翻红个股扫描中…（默认只展示本月刚翻红；后台全池扫描，约 10~30 秒；之后按日缓存秒回）</div></div>
       </div>
     </div>`;
 }
 
-const BOX_OSC_HIST_TTL_MS = 300000;
-let _boxOscHist = { data: null, ts: 0, inflight: false };
-
-function _ma5arr(a) {
-  return a.map((v, i) => {
-    if (i < 4) return null;
-    const w = a.slice(i - 4, i + 1);
-    return w.reduce((x, y) => x + y, 0) / 5;
-  });
-}
-
-function renderBoxOscHist(d) {
-  const el = document.getElementById("boxOscHistChart");
-  const note = document.getElementById("boxOscHistNote");
-  if (!el) return;
-  const dates = (d && d.dates) || [];
-  if (!dates.length) {
-    el.innerHTML = '<div class="empty">历史数量序列准备中…（首次构建约 1~2 分钟）</div>';
-    return;
-  }
-  const A = d.A || [], B = d.B || [], C = d.C || [], temp = d.temp || [];
-  if (note) {
-    note.innerHTML = `构建 ${d.built_at || ""} · ${dates.length} 个交易日 · `
-      + `${d.approx ? "近似口径" : "精确口径（逐日扫全池）"} · 按年分图（每图独立放大）`
-      + ` · 最新 ${dates[dates.length - 1]}：A ${A[A.length - 1]} / B ${B[B.length - 1]} / C ${C[C.length - 1]}`
-      + `　<b style="color:#f85149">■</b> A均线　<b style="color:#f0b90b">■</b> B均线　`
-      + `<b style="color:#8b949e">■</b> C均线　<b style="color:#58a6ff">■</b> 综合温度(右轴)`;
-  }
-  // 2026-11-28 owner「每年独立开，放大显示，现在太密」⇒ 按年拆成多张图（2 列网格）。
-  // 当日数量仍是极淡背景线（细节见 tooltip），主角是三色 5 日均线 + 温度。
-  const mk = (name, arr, color) => ([
-    { name: name + " 当日数量", type: "line", data: arr, smooth: false, symbol: "none",
-      lineStyle: { width: 0.8, opacity: .15, color }, itemStyle: { color }, z: 1,
-      emphasis: { disabled: true } },
-    { name: name + " 5日均线", type: "line", data: _ma5arr(arr), smooth: false, symbol: "none",
-      lineStyle: { width: 2, color }, itemStyle: { color }, z: 3 },
-  ]);
-  const years = [...new Set(dates.map(x => String(x).slice(0, 4)))];
-  el.innerHTML = years.map(y => {
-    const n = dates.filter(x => String(x).slice(0, 4) === y).length;
-    return `<div style="border:1px solid rgba(139,148,158,.25);border-radius:4px;padding:4px 6px">
-      <div class="cell-dim" style="font-size:10px;margin-bottom:2px">${y} 年 · ${n} 个交易日</div>
-      <div id="boxOscHistY${y}" style="height:200px"></div></div>`;
-  }).join("");
-  years.forEach(y => {
-    const elY = document.getElementById("boxOscHistY" + y);
-    if (!elY) return;
-    const idx = [];
-    dates.forEach((x, i) => { if (String(x).slice(0, 4) === y) idx.push(i); });
-    const dts = idx.map(i => dates[i]);
-    const a = idx.map(i => A[i]), b = idx.map(i => B[i]), c = idx.map(i => C[i]);
-    const t = idx.map(i => (temp[i] === undefined ? null : temp[i]));
-    const series = [...mk("A", a, "#f85149"), ...mk("B", b, "#f0b90b"), ...mk("C", c, "#8b949e")];
-    if (t.some(v => v != null)) {
-      series.push({ name: "综合温度", type: "line", yAxisIndex: 1, data: t,
-        smooth: true, symbol: "none", connectNulls: false, z: 4,
-        lineStyle: { width: 1.2, color: "#58a6ff", opacity: .85 }, itemStyle: { color: "#58a6ff" } });
-    }
-    echGuard("箱体震荡A/B/C-" + y, () => {
-      const inst = echarts.getInstanceByDom(elY) || echarts.init(elY);
-      inst.setOption({
-        animation: false,
-        grid: { left: 38, right: 42, top: 12, bottom: 22 },
-        tooltip: { trigger: "axis", confine: true },
-        xAxis: { type: "category", data: dts,
-          axisLabel: { fontSize: 9, color: "#8b949e", interval: Math.max(0, Math.ceil(dts.length / 6) - 1),
-                       formatter: (v) => String(v).slice(5) } },
-        yAxis: [
-          { type: "value", name: "只数", nameTextStyle: { fontSize: 9, color: "#8b949e" },
-            axisLabel: { fontSize: 9, color: "#8b949e" },
-            splitLine: { lineStyle: { color: "rgba(139,148,158,.15)" } } },
-          { type: "value", name: "温度", min: 0, max: 100, position: "right", splitNumber: 4,
-            nameTextStyle: { fontSize: 9, color: "#58a6ff" },
-            axisLabel: { fontSize: 9, color: "#58a6ff", formatter: (v) => String(Math.round(v)) },
-            splitLine: { show: false } },
-        ],
-        series,
-      }, true);
-      inst.resize();
-    });
-  });
-}
-
-async function loadBoxOscHist(force) {
-  const el = document.getElementById("boxOscHistChart");
-  if (!el || _boxOscHist.inflight) return;
-  const now = Date.now();
-  if (!force && _boxOscHist.data && now - _boxOscHist.ts < BOX_OSC_HIST_TTL_MS) {
-    renderBoxOscHist(_boxOscHist.data);
-    return;
-  }
-  _boxOscHist.inflight = true;
-  try {
-    await _ensureEcharts();
-    const d = await Promise.race([
-      apiCall("load_box_osc_hist"),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15000)),
-    ]);
-    _boxOscHist.data = d || null;
-    _boxOscHist.ts = Date.now();
-    renderBoxOscHist(d || {});
-    if (d && d.warming) setTimeout(() => loadBoxOscHist(true), 8000);
-  } catch (e) { /* 静默重试 */ }
-  finally { _boxOscHist.inflight = false; }
-}
-
-function renderBoxOscStocks(d) {
-  const body = document.getElementById("hunterBoxOscBody");
-  const meta = document.getElementById("hunterBoxOscMeta");
+function renderMonthlyMacdRedStocks(d) {
+  const body = document.getElementById("hunterMmRedBody");
+  const meta = document.getElementById("hunterMmRedMeta");
   if (!body) return;
   const _all = (d && d.stocks) || [];
-  const rows = _boxOscOnlyA ? _all.filter(x => x.tier === "A") : _all;
-  if (!rows.length) {
-    body.innerHTML = _all.length
-      ? '<div class="empty">当前没有 A 级个股（点「🅰 只看A级」取消筛选）</div>'
-      : '<div class="empty">当日没有满足「长时间箱体震荡」的个股</div>';
-    if (meta) meta.textContent = d && d.computed_at ? `计算 ${d.computed_at} · ${d.date || ""}` : "";
-    return;
+  const _flipN = _all.filter(x => x.flip_bars_ago === 0).length;
+  const rows = _mmrOnlyFlip ? _all.filter(x => x.flip_bars_ago === 0) : _all;
+  const fb = document.getElementById("hunterMmRedFlipBtn");
+  if (fb) {
+    fb.textContent = `🅰 只看本月刚翻红 (${_flipN})`;
+    fb.classList.toggle("primary", _mmrOnlyFlip);
   }
   if (meta) {
-    const _t = { A: 0, B: 0, C: 0 };
-    _all.forEach(x => { _t[x.tier || "C"] = (_t[x.tier || "C"] || 0) + 1; });
-    const ab = document.getElementById("hunterBoxOscABtn");
-    if (ab) ab.textContent = `🅰 只看A级 (${_t.A})`;
-    meta.textContent = `计算 ${(d && d.computed_at) || ""} · 扫描 ${(d && d.scanned) || "—"} 只 · `
-      + `命中 ${_all.length} 只（A ${_t.A} / B ${_t.B} / C ${_t.C}）`
-      + (_boxOscOnlyA ? ` · 当前只看 A 级 ${rows.length} 只` : "")
+    meta.textContent = `计算 ${(d && d.computed_at) || "—"} · 扫描 ${(d && d.scanned) || "—"} 只 · `
+      + `命中 ${_all.length} 只（本月刚翻红 ${_flipN}）`
+      + (_mmrOnlyFlip ? ` · 当前只看本月翻红 ${rows.length} 只` : "")
       + ` · ${(d && d.date) || ""}`;
+  }
+  if (!rows.length) {
+    body.innerHTML = _all.length
+      ? '<div class="empty">当日没有本月刚翻红的个股（点「🅰 只看本月刚翻红」取消筛选，可看全部 ' + _all.length + ' 只月线红柱）</div>'
+      : '<div class="empty">当日没有月线 MACD 红柱的个股</div>';
+    return;
   }
   body.innerHTML = `<table class="h-table"><thead><tr>
       <th>代码</th><th>名称</th><th>板块</th>
       <th class="num">现价</th><th class="num">涨跌</th>
-      <th class="num" title="箱体下沿 / 上沿（前 30 日分位边界）">箱体下沿 / 上沿</th>
-      <th class="num" title="现价在箱体内的分位（0=下沿 100=上沿）">位置</th>
-      <th class="num" title="箱体振幅 (hi−lo)/lo">振幅</th>
-      <th class="num" title="箱体跨度（自然日）：实证 90-119 天最优（r20 +3.26%），60-89 天最差（+0.66%，已剔除）">横盘</th>
-      <th class="num" title="近 60 个交易日中在箱体内的天数：满 60 天最好（r20 +2.15%），45-59 天最差（+0.05%，已剔除）">磨盘</th>
-      <th class="num" title="箱体拟合日斜率（%/日，越接近 0 越平）">斜率</th>
-      <th class="num" title="酝酿质量评分 = 磨盘35% + 跨度30% + 振幅20% + 平坦度15%（0~100）；A ≥90 / B ≥80 / C 其余（按 38,605 样本实证校准）">酝酿评分</th>
+      <th class="num" title="月线 MACD 柱 = DIF − DEA（当月未走完用最新收盘）">月柱</th>
+      <th class="num" title="月线 DIF = EMA12 − EMA26">月DIF</th>
+      <th class="num" title="月线 DEA = EMA9(DIF)">月DEA</th>
+      <th class="num" title="最近一次由绿转红距今几个月；0 = 本月刚翻红">翻红距今</th>
       <th>操作</th>
     </tr></thead><tbody>` + rows.map(x => `<tr class="h-expand-row" ondblclick="openStockChart('${esc(x.code)}','${esc(x.name)}')">
       <td class="mono cell-dim">${esc(x.code)}</td>
-      <td>${esc(x.name)}</td>
+      <td>${_mmrMoonHtml(x.flip_bars_ago)}${esc(x.name)}</td>
       <td class="cell-dim">${esc(x.board || "—")}</td>
       <td class="num">${fmt(x.price, 2)}</td>
       <td class="num ${x.chg >= 0 ? "up" : "down"}">${x.chg >= 0 ? "+" : ""}${fmt(x.chg, 2)}%</td>
-      <td class="num cell-dim">${fmt(x.box_lo, 2)} / ${fmt(x.box_hi, 2)}</td>
-      <td class="num">${x.pos}%</td>
-      <td class="num cell-dim">${x.amp}%</td>
-      <td class="num">${x.days}天</td>
-      <td class="num cell-dim">${x.cons}天</td>
-      <td class="num ${Math.abs(x.slope) <= 0.1 ? "cell-dim" : ""}">${x.slope > 0 ? "+" : ""}${x.slope}%/日</td>
-      <td class="num" title="A ≥90 分（磨盘满 + 跨度适中 + 振幅 10~15%）/ B ≥80 / C 其余">${(() => {
-        const t = x.tier || "C";
-        const col = t === "A" ? "#f85149" : t === "B" ? "#f0b90b" : "#8b949e";
-        return `<b style="color:${col}">${t}</b> ${x.score != null ? x.score : "—"}`;
-      })()}</td>
+      <td class="num up"><b>${fmt(x.hist, 3)}</b></td>
+      <td class="num cell-dim">${fmt(x.dif, 3)}</td>
+      <td class="num cell-dim">${fmt(x.dea, 3)}</td>
+      <td class="num">${x.flip_bars_ago === null || x.flip_bars_ago === undefined ? "—" : (x.flip_bars_ago === 0 ? '<b style="color:#0891b2">本月</b>' : x.flip_bars_ago + " 月前")}</td>
       <td><button class="mini-btn" style="font-size:10px;padding:0 5px"
         onclick="event.stopPropagation();addToWatchlist('${esc(x.code)}','${esc(x.name)}',this)" title="加入建仓股池监控买点">+股池</button></td>
     </tr>`).join("") + `</tbody></table>
     <div class="cell-dim" style="font-size:10px;margin-top:3px">
-      按<b>酝酿评分</b>降序（<b style="color:#f85149">A</b>≥70 / <b style="color:#f0b90b">B</b>≥50 / C）；
-      评分 = 磨盘 35% + 跨度 30% + 振幅 20% + 平坦度 15%（按 38,605 个样本实证校准）。
-      <b>跨度 90-119 天最优</b>；60-89 天最差已剔除；超长（≥240 天）爆发力反而偏弱。
-      双击看技术分析；形态筛选，不是买卖信号。
+      月线 MACD(12,26,9)：<b>DIF = EMA12 − EMA26</b>，<b>DEA = EMA9(DIF)</b>，<b>柱 = DIF − DEA</b>；柱 &gt; 0 为红柱（命中）。
+      按<b>翻红月数升序</b>、同月按柱降序；需 ≥35 个月月线历史。🌙 颜色越深=翻红越久。
+      <br><span style="opacity:.85">研究结论（2016–2026，10,959 次月线刚翻红）：周线同时红柱的共振组后续 20/60 日
+      反而显著更弱（H20 −2.04pp t=−3.63；H60 −4.69pp t=−4.59），<b>不做周线共振高亮</b>；
+      详见 doc/research/2026-12-17_月线MACD刚翻红_周线共振_判词.md。</span>
     </div>`;
 }
 
-async function loadBoxOscStocks(force, date) {
-  const body = document.getElementById("hunterBoxOscBody");
-  const meta = document.getElementById("hunterBoxOscMeta");
-  const btn = document.getElementById("hunterBoxOscBtn");
-  if (!body || _boxOscCache.inflight) return;
-  const day = date || (document.getElementById("hunterBoxOscDate") || {}).value || todayStr();
+async function loadMonthlyMacdRedStocks(force, date) {
+  const body = document.getElementById("hunterMmRedBody");
+  const meta = document.getElementById("hunterMmRedMeta");
+  const btn = document.getElementById("hunterMmRedBtn");
+  if (!body || _mmrCache.inflight) return;
+  const day = date || (document.getElementById("hunterMmRedDate") || {}).value || todayStr();
   const now = Date.now();
-  if (!force && _boxOscCache.day === day && now - _boxOscCache.ts < BOX_OSC_TTL_MS) return;
-  _boxOscCache.inflight = true;
+  if (!force && _mmrCache.day === day && now - _mmrCache.ts < MONTHLY_MACD_RED_TTL_MS) return;
+  _mmrCache.inflight = true;
   const t0 = Date.now();
   if (btn) { btn.disabled = true; btn.textContent = "⏳ 扫描中…"; }
-  body.innerHTML = '<div class="empty">箱体震荡个股扫描中…（后台全池扫描，约 30~60 秒；完成后自动出现）</div>';
+  body.innerHTML = '<div class="empty">月线MACD翻红个股扫描中…（后台全池扫描，约 10~30 秒；完成后自动出现）</div>';
   try {
-    // 桥接卡死保护：20 秒没回包就放弃这一拍（下一拍重试），避免按钮永远"无反应"
     const d = await Promise.race([
-      apiCall("load_box_osc", day),
+      apiCall("load_monthly_macd_red", day),
       new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 20000)),
     ]);
     if (d && d.warming) {
@@ -15017,16 +15302,16 @@ async function loadBoxOscStocks(force, date) {
           ? `扫描中… ${pg.done || 0} / ${pg.total} 只（已用 ${Math.round((Date.now() - t0) / 1000)}s）`
           : "扫描中…（后台计算，完成后自动刷新）";
       }
-      setTimeout(() => loadBoxOscStocks(true, day), 4000);
+      setTimeout(() => loadMonthlyMacdRedStocks(true, day), 4000);
       return;
     }
-    _boxOscCache = { day, ts: Date.now(), inflight: false };
-    renderBoxOscStocks(d || {});
+    _mmrCache = { day, ts: Date.now(), inflight: false, data: d || null };
+    renderMonthlyMacdRedStocks(d || {});
   } catch (e) {
     if (meta) meta.textContent = `扫描失败（${e && e.message ? e.message : e}），4 秒后自动重试`;
-    setTimeout(() => loadBoxOscStocks(true, day), 4000);
+    setTimeout(() => loadMonthlyMacdRedStocks(true, day), 4000);
   } finally {
-    _boxOscCache.inflight = false;
+    _mmrCache.inflight = false;
     if (btn) { btn.disabled = false; btn.textContent = "🔄 扫描该日"; }
   }
 }
@@ -15840,7 +16125,7 @@ function renderHunter(h) {
   }).join("");
 
   const breakoutCard = hunterBreakoutCard(h.date || todayStr());
-  const boxOscCard = hunterBoxOscCard(h.date || todayStr());
+  const mmRedCard = hunterMonthlyMacdCard(h.date || todayStr());
 
   // ── 猎手总览（2026-10-15，owner：「选股猎手完成后在头部有一个总览」）──────────────
   // 口径：**只给结论**（三个数 + 最强三块 + 两个计数），**刻意不重复下表**——下表已经把
@@ -15900,7 +16185,7 @@ function renderHunter(h) {
 
     ${breakoutCard}
 
-    ${boxOscCard}
+    ${mmRedCard}
 
     <div class="card" style="margin-bottom:10px;padding:10px 14px">
       <div class="card-title">📐 D1~D12 打分规则
@@ -15923,11 +16208,9 @@ function renderHunter(h) {
     <div class="cell-dim" style="font-size:10px;margin-top:6px">数据源: stock_hunter (概念板块打分) · 点击方格展开个股明细(D5/D6异常) · 热度趋势vs前日</div>`;
 
 
-  // 箱体震荡个股：卡片刚渲染出来 → 按 TTL 自动取（后台日频缓存；不点也能看到）
-  // 折叠态：innerHTML 重建后重新套一遍（默认闭合，用户展开过则保持展开）。
-  _boxOscApplyCollapsed();
-  setTimeout(() => { try { loadBoxOscStocks(false, h.date || todayStr()); } catch (e) { } }, 60);
-  setTimeout(() => { try { loadBoxOscHist(false); } catch (e) { } }, 120);
+  // 月线MACD翻红个股（替代原「箱体震荡个股」）：卡片刚渲染出来自动取（后台日频缓存；不点也能看到）
+  _mmrApplyCollapsed();
+  setTimeout(() => { try { loadMonthlyMacdRedStocks(false, h.date || todayStr()); } catch (e) { } }, 60);
 
   // 分页/重渲染后恢复此前展开的板块（避免跳页收起），并重填已缓存的技术标签
   if (hunterOpenSectors.size) {
@@ -16018,6 +16301,7 @@ async function refreshOBNow() {
 let _obLast = null;      // 最近一次体检结果（多窗口看盘的选股列表用它）
 function renderOB(ob) {
   if (ob && ob.stocks && ob.stocks.length) _obLast = ob;   // 多窗口看盘的选股列表用它
+  if (_isScrolling()) { _deferHeavy("ob", () => renderOB(ob)); return; }
   const el = document.getElementById("obBody");
   if (!ob || !ob.stocks || !ob.stocks.length) {
     el.innerHTML = `<div class="empty">${ob && ob.pending
@@ -16038,7 +16322,7 @@ function renderOB(ob) {
   const _pb = (state.payload && state.payload.position_builder) || {};
   const _condLabels = _pb.cond_labels || {};
   const rows = ob.stocks.map(s => {
-    if (s.error) return `<tr><td colspan="20" class="cell-dim">${esc(s.code)}: ${esc(s.error)}</td></tr>`;
+    if (s.error) return `<tr><td colspan="21" class="cell-dim">${esc(s.code)}: ${esc(s.error)}</td></tr>`;
     const ob_ = s.overbought || {};
     const vd = s.verdict || {};           // 2026-10-09：30min 综合判定 {level,label,reason}
     const dv = s.divergence || {};        // 30min {type,bars_ago}（进 tooltip）
@@ -16872,6 +17156,368 @@ async function refreshDailyReview() {
   loadReviewHistory();
 }
 
+/* ================= 资金面（ETF 资金流向，2026-12-17 参考 lishenqi.vip/#/fund） =================
+   数据：backend `load_etf_fund_panel`（core/etf_flow.py）——东财 push2 ETF 快照 + 本机逐日归档。
+   后端 SWR：TTL 180s（> 本页 60s 轮询）；js_api 线程零网络。本页只在可见时轮询/重试。 */
+const ETFFLOW_POLL_MS = 60000;
+let efData = null;
+let efScope = "stock";       // stock=股票型ETF（宽基/策略/行业主题）| all=全部ETF
+let efPeriod = 22;           // 历史图显示最近 N 个归档交易日
+let efMetric = "net";        // 历史图指标：net 主力净流入 | amount 总成交额 | scale 总规模
+let efSort = "net";          // net | out | net5 | net10 | pct | amount | scale
+let efTimer = null;
+let efBusy = false;
+let efRetryTimer = null;
+let efRetryN = 0;
+
+function _efActive() {
+  const tab = document.getElementById("tab-fund");
+  return !!(tab && tab.classList.contains("active"));
+}
+function _efScopeKey() { return efScope === "all" ? "all" : "stock"; }
+function _efSummary() {
+  if (!efData) return {};
+  return (efScope === "all" ? efData.summary_all : efData.summary_stock) || {};
+}
+function _efCats() {
+  if (!efData) return [];
+  return (efScope === "all" ? efData.categories_all : efData.categories_stock) || [];
+}
+function _efSigned(v, d) {
+  if (v == null || isNaN(Number(v))) return "—";
+  const n = Number(v);
+  return (n > 0 ? "+" : "") + fmt(n, d == null ? 2 : d);
+}
+function _efEsc(v) { return esc(String(v == null ? "" : v)); }
+function _efScheduleRetry(ms) {
+  if (efRetryTimer || efRetryN >= 12) return;
+  efRetryTimer = setTimeout(() => {
+    efRetryTimer = null;
+    efRetryN++;
+    if (_efActive()) loadEtfFund(false);
+  }, ms || 2500);
+}
+function _efEnsureTimer() {
+  if (!efTimer) efTimer = setInterval(etfFundTick, ETFFLOW_POLL_MS);
+}
+function etfFundTick() {
+  if (!_efActive() || document.visibilityState === "hidden") return;
+  loadEtfFund(false);
+}
+
+async function loadEtfFund(force) {
+  if (efBusy) return;
+  efBusy = true;
+  try {
+    const d = await apiCall("load_etf_fund_panel", !!force);
+    if (d && d.available) {
+      efData = d;
+      efRetryN = 0;
+      renderEtfFund();
+      if (d.refreshing) _efScheduleRetry(2500);
+    } else {
+      if (!efData) renderEtfFundEmpty(d || {});
+      else renderEtfFund();
+      if (d && d.warming) _efScheduleRetry(2000);
+      else if (d && d.error) {
+        const el = document.getElementById("efCards");
+        if (el && !efData) el.innerHTML = `<div class="empty">加载失败：${_efEsc(d.error)}</div>`;
+      }
+    }
+  } catch (e) {
+    if (!efData) renderEtfFundEmpty({ error: String((e && e.message) || e) });
+  } finally {
+    efBusy = false;
+  }
+}
+
+function renderEtfFundEmpty(d) {
+  const meta = document.getElementById("efMeta");
+  if (meta) meta.textContent = (d && d.warming) ? "首次加载全市场 ETF 数据中（约 10~12 秒）…" : "";
+  const cards = document.getElementById("efCards");
+  if (cards) cards.innerHTML = `<div class="empty">${d && d.error ? "加载失败：" + _efEsc(d.error) : "加载中…"}</div>`;
+  const rb = document.getElementById("efRankBody");
+  if (rb) rb.innerHTML = '<tr><td colspan="11" class="empty">加载中…</td></tr>';
+}
+function setEfScope(sc) {
+  if (sc !== "stock" && sc !== "all") return;
+  efScope = sc;
+  renderEtfFund();
+}
+function setEfPeriod(p) {
+  efPeriod = Number(p) || 22;
+  renderEtfFund();
+}
+function setEfMetric(m) {
+  if (!["net", "amount", "scale"].includes(m)) return;
+  efMetric = m;
+  renderEtfFund();
+}
+function setEfSort(k) {
+  efSort = k || "net";
+  renderEfRank();
+  _efSortUI();
+}
+function _efSortUI() {
+  document.querySelectorAll("#efSortTabs button[data-efs]").forEach(b => {
+    b.classList.toggle("primary", b.dataset.efs === efSort);
+  });
+  const bs = document.getElementById("efScopeStock"), ba = document.getElementById("efScopeAll");
+  if (bs) bs.classList.toggle("primary", efScope === "stock");
+  if (ba) ba.classList.toggle("primary", efScope === "all");
+  document.querySelectorAll("#etf-fund button[data-efp]").forEach(b => {
+    b.classList.toggle("primary", Number(b.dataset.efp) === Number(efPeriod));
+  });
+  document.querySelectorAll("#etf-fund button[data-efm]").forEach(b => {
+    b.classList.toggle("primary", b.dataset.efm === efMetric);
+  });
+}
+
+function renderEtfFund() {
+  _efSortUI();
+  if (!efData || !efData.available) { renderEtfFundEmpty(efData || {}); return; }
+  const s = _efSummary();
+  const meta = document.getElementById("efMeta");
+  if (meta) {
+    const bits = [`数据日 <b>${_efEsc(efData.asof || "—")}</b>`,
+      `更新 ${_efEsc(efData.updated_at || "—")}`,
+      `全市场 ${fmt(efData.n_funds || 0, 0)} 只（股票型 ${fmt(efData.n_stock || 0, 0)}）`,
+      `每日历史已归档 ${fmt(efData.history_days || (efData.history || []).length, 0)} 日`];
+    if (efData.refreshing) bits.push('<span class="warn">后台刷新中…</span>');
+    else if (efData.stale) bits.push('<span class="warn">缓存（待刷新）</span>');
+    if (efData.refresh_error) bits.push(`<span class="warn" title="${_efEsc(efData.refresh_error)}">刷新失败，保留上一版</span>`);
+    meta.innerHTML = bits.join(" · ");
+  }
+  // ── 主要指标卡 ──
+  const cardsEl = document.getElementById("efCards");
+  if (cardsEl) {
+    const card = (k, v, u, cls, sub) =>
+      `<div class="ef-card"><div class="ef-k">${k}</div>`
+      + `<div class="ef-v ${cls || ""}">${v}${u ? `<span class="ef-u">${u}</span>` : ""}</div>`
+      + `<div class="ef-sub">${sub || ""}</div></div>`;
+    const net = Number(s.net) || 0, net5 = Number(s.net5) || 0, net10 = Number(s.net10) || 0;
+    cardsEl.innerHTML = [
+      card("主力净流入（今日）", _efSigned(net, 2), "亿", clsOf(net), `超大单+大单 · 净流入 ${fmt(s.pos || 0, 0)} / 净流出 ${fmt(s.neg || 0, 0)} 只`),
+      card("5日主力净流入", _efSigned(net5, 2), "亿", clsOf(net5), `近 5 个交易日累计`),
+      card("10日主力净流入", _efSigned(net10, 2), "亿", clsOf(net10), `近 10 个交易日累计`),
+      card("净流入只数", `${fmt(s.pos || 0, 0)} / ${fmt(s.n || 0, 0)}`, "只", "neutral", `上涨 ${fmt(s.up || 0, 0)} · 下跌 ${fmt(s.down || 0, 0)}`),
+      card("总成交额", fmt(s.amount || 0, 2), "亿", "neutral", "当日 ETF 成交额合计"),
+      card("总规模", fmt(s.scale || 0, 2), "亿", "neutral", "份额×价 合计（f20）"),
+    ].join("");
+  }
+  drawEfChart();
+  drawEfCat();
+  renderEfRank();
+}
+
+function drawEfChart() {
+  const box = document.getElementById("efChart");
+  if (!box || !efData) return;
+  const key = _efScopeKey();
+  const hist = (efData.history || []).map(h => ({
+    date: String(h.date || ""), ...(h[key] || {}),
+  }));
+  const arr = hist.slice(-efPeriod);
+  const title = document.getElementById("efChartTitle");
+  const sub = document.getElementById("efChartSub");
+  const meta = {
+    net: { title: "每日主力净流入", unit: "亿元", color: v => v == null ? "#9ca3af" : v >= 0 ? "#e8531f" : "#229652" },
+    amount: { title: "每日总成交额", unit: "亿元", color: () => "#388bfd" },
+    scale: { title: "每日总规模", unit: "亿元", color: () => "#d29922" },
+  }[efMetric] || { title: "每日主力净流入", unit: "亿元", color: () => "#e8531f" };
+  if (title) title.textContent = meta.title;
+  if (sub) sub.textContent = `${efScope === "all" ? "全部ETF" : "股票型ETF"} · ${meta.unit} · 按数据日`;
+  const note = document.getElementById("efChartNote");
+  const totalDays = (efData.history_days || hist.length || 0);
+  if (note) {
+    note.innerHTML = totalDays < 2
+      ? `本机逐日归档：已记录 ${totalDays} 个交易日 —— 公开接口无全市场 ETF 每日历史序列，从打开本页起逐日累积（当前为当日数据，盘中/收盘后会覆盖当日）。`
+      : `本机逐日归档：已记录 ${totalDays} 个交易日（显示最近 ${arr.length} 日）；当日行在盘中/收盘后按最新快照覆盖。`;
+  }
+  if (!arr.length) {
+    echClear("efChart");
+    return;
+  }
+  const labels = arr.map(x => String(x.date || "").slice(5));
+  const rawVals = arr.map(x => x[efMetric]);
+  const vals = rawVals.map(v => (v == null || isNaN(Number(v))) ? null : Number(v));
+  const isNet = efMetric === "net";
+  const colors = vals.map(v => meta.color(v));
+  const isLine = efMetric !== "net";
+  const opt = {
+    animation: false,
+    grid: { left: 58, right: 18, top: 18, bottom: 26 },
+    tooltip: {
+      trigger: "axis", confine: true,
+      backgroundColor: "rgba(255,255,255,.98)", borderColor: "#d3d9e3", borderWidth: 1,
+      textStyle: { color: "#1f2937", fontSize: 12 },
+      formatter: ps => {
+        if (!ps || !ps.length) return "";
+        const i = ps[0].dataIndex, x = arr[i] || {};
+        const cls = v => Number(v) >= 0 ? "#e8531f" : "#229652";
+        return `<b>${_efEsc(x.date)}</b><br>`
+          + `主力净流入 <b style="color:${cls(x.net)}">${_efSigned(x.net, 2)} 亿</b>`
+          + (x.net5 != null ? `<br>5日合计 ${_efSigned(x.net5, 2)} 亿` : "")
+          + (x.net10 != null ? `<br>10日合计 ${_efSigned(x.net10, 2)} 亿` : "")
+          + (x.amount != null ? `<br>成交额 ${fmt(x.amount, 2)} 亿` : "")
+          + (x.scale != null ? `<br>总规模 ${fmt(x.scale, 2)} 亿` : "");
+      },
+    },
+    xAxis: {
+      type: "category", data: labels,
+      axisTick: { show: false }, axisLine: { lineStyle: { color: "#d3d9e3" } },
+      axisLabel: { color: "#6b7280", fontSize: 10, hideOverlap: true },
+    },
+    yAxis: {
+      type: "value",
+      axisLabel: { color: "#6b7280", fontSize: 10, formatter: v => `${v}亿` },
+      splitLine: { lineStyle: { color: "#eef1f5" } },
+    },
+    series: [isLine ? {
+      name: meta.title, type: "line", smooth: false, symbol: "circle", symbolSize: 4,
+      data: vals.map((v, i) => ({ value: v, itemStyle: { color: colors[i] } })),
+      lineStyle: { color: meta.color(0), width: 1.8 },
+      areaStyle: { color: meta.color(0), opacity: 0.10 },
+      connectNulls: false,
+    } : {
+      name: meta.title, type: "bar", barMaxWidth: 20,
+      data: vals.map((v, i) => ({ value: v, itemStyle: { color: colors[i] } })),
+      label: {
+        show: arr.length <= 22, position: "top", fontSize: 9, color: "#6b7280",
+        formatter: p => (p.value == null ? "" : _efSigned(p.value, 1)),
+      },
+      markLine: {
+        silent: true, symbol: "none", label: { show: false },
+        lineStyle: { color: "#94a3b8", type: "solid", width: 1 },
+        data: [{ yAxis: 0 }],
+      },
+    }],
+  };
+  echRender("efChart", opt);
+}
+
+function drawEfCat() {
+  const cats = _efCats();
+  const box = document.getElementById("efCatChart");
+  const body = document.getElementById("efCatBody");
+  if (!box) return;
+  if (!cats.length) {
+    echClear("efCatChart");
+    if (body) body.innerHTML = "";
+    return;
+  }
+  const ordered = cats.slice().sort((a, b) => (Number(b.net) || 0) - (Number(a.net) || 0));
+  const opt = {
+    animation: false,
+    grid: { left: 74, right: 70, top: 10, bottom: 22 },
+    tooltip: {
+      trigger: "axis", axisPointer: { type: "shadow" }, confine: true,
+      backgroundColor: "rgba(255,255,255,.98)", borderColor: "#d3d9e3", borderWidth: 1,
+      textStyle: { color: "#1f2937", fontSize: 12 },
+      formatter: ps => {
+        if (!ps || !ps.length) return "";
+        const i = ps[0].dataIndex, c = ordered[i] || {};
+        const cls = v => Number(v) >= 0 ? "#e8531f" : "#229652";
+        return `<b>${_efEsc(c.name)}</b>（${fmt(c.n || 0, 0)} 只）<br>`
+          + `今日 <b style="color:${cls(c.net)}">${_efSigned(c.net, 2)} 亿</b><br>`
+          + `5日 ${_efSigned(c.net5, 2)} 亿 · 10日 ${_efSigned(c.net10, 2)} 亿<br>`
+          + `成交额 ${fmt(c.amount, 2)} 亿 · 规模 ${fmt(c.scale, 2)} 亿`;
+      },
+    },
+    xAxis: {
+      type: "value",
+      axisLabel: { color: "#6b7280", fontSize: 10, formatter: v => `${v}亿` },
+      splitLine: { lineStyle: { color: "#eef1f5" } },
+    },
+    yAxis: {
+      type: "category", inverse: true, data: ordered.map(c => c.name),
+      axisTick: { show: false }, axisLine: { lineStyle: { color: "#d3d9e3" } },
+      axisLabel: { color: "#1f2937", fontSize: 11 },
+    },
+    series: [{
+      type: "bar", barMaxWidth: 18,
+      data: ordered.map(c => ({
+        value: Number(c.net) || 0,
+        itemStyle: { color: (Number(c.net) || 0) >= 0 ? "#e8531f" : "#229652" },
+      })),
+      label: {
+        show: true, position: "right", fontSize: 10, color: "#6b7280",
+        formatter: p => _efSigned(p.value, 1) + "亿",
+      },
+    }],
+  };
+  echRender("efCatChart", opt);
+  if (body) {
+    body.innerHTML = `<table><thead><tr><th>分类</th><th class="num">只数</th><th class="num">今日净流入(亿)</th>`
+      + `<th class="num">5日(亿)</th><th class="num">10日(亿)</th><th class="num">成交额(亿)</th><th class="num">规模(亿)</th></tr></thead><tbody>`
+      + ordered.map(c => `<tr><td>${_efEsc(c.name)}</td><td class="num">${fmt(c.n, 0)}</td>`
+        + `<td class="num ${clsOf(c.net)}">${_efSigned(c.net, 2)}</td>`
+        + `<td class="num ${clsOf(c.net5)}">${_efSigned(c.net5, 2)}</td>`
+        + `<td class="num ${clsOf(c.net10)}">${_efSigned(c.net10, 2)}</td>`
+        + `<td class="num cell-dim">${fmt(c.amount, 2)}</td>`
+        + `<td class="num cell-dim">${fmt(c.scale, 2)}</td></tr>`).join("")
+      + `</tbody></table>`;
+  }
+}
+
+function renderEfRank() {
+  const body = document.getElementById("efRankBody");
+  if (!body) return;
+  if (!efData || !efData.available) {
+    body.innerHTML = '<tr><td colspan="11" class="empty">暂无数据</td></tr>';
+    return;
+  }
+  const q = String((document.getElementById("efSearch") || {}).value || "").trim().toLowerCase();
+  let rows = (efData.rows || []).slice();
+  if (efScope === "stock") rows = rows.filter(r => ["宽基", "策略", "行业主题"].includes(r.cat));
+  if (q) rows = rows.filter(r => String(r.code || "").toLowerCase().includes(q)
+    || String(r.name || "").toLowerCase().includes(q));
+  const key = efSort, num = k => Number(k) || 0;
+  if (key === "out") rows.sort((a, b) => num(a.net) - num(b.net));
+  else if (key === "net") rows.sort((a, b) => num(b.net) - num(a.net));
+  else if (key === "net5") rows.sort((a, b) => num(b.net5) - num(a.net5));
+  else if (key === "net10") rows.sort((a, b) => num(b.net10) - num(a.net10));
+  else if (key === "pct") rows.sort((a, b) => num(b.pct) - num(a.pct));
+  else if (key === "amount") rows.sort((a, b) => num(b.amount) - num(a.amount));
+  else if (key === "scale") rows.sort((a, b) => num(b.scale) - num(a.scale));
+  const shown = rows.slice(0, 150);
+  const sub = document.getElementById("efRankSub");
+  if (sub) {
+    const labels = { net: "按今日主力净流入降序", out: "按今日主力净流出从多到少", net5: "按5日净额降序",
+      net10: "按10日净额降序", pct: "按当日涨跌幅降序", amount: "按成交额降序", scale: "按规模降序" };
+    sub.textContent = `${labels[key] || ""} · ${efScope === "all" ? "全部ETF" : "股票型ETF"} · 命中 ${rows.length} 只（显示前 ${shown.length}）`;
+  }
+  if (!shown.length) {
+    body.innerHTML = '<tr><td colspan="11" class="empty">无匹配的 ETF</td></tr>';
+    return;
+  }
+  const pctCell = v => {
+    const n = Number(v);
+    if (v == null || isNaN(n)) return "—";
+    return `<span class="${clsOf(n)}">${n > 0 ? "+" : ""}${fmt(n, 2)}%</span>`;
+  };
+  const netCell = v => `<span class="${clsOf(v)}">${_efSigned(v, 2)}</span>`;
+  body.innerHTML = shown.map((r, i) => {
+    const code = _efEsc(r.code), name = _efEsc(r.name);
+    return `<tr>
+      <td class="cell-dim">${i + 1}</td>
+      <td><a class="ef-rank-name" href="javascript:void(0)"
+             onclick="openStockChart('${code}','${name.replace(/'/g, "&#39;")}')"
+             title="点击打开 K 线图">${name}</a>
+          <span class="mono cell-dim" style="font-size:10px">${code}</span></td>
+      <td><span class="ef-cat-tag">${_efEsc(r.cat || "—")}</span></td>
+      <td class="num">${fmt(r.price, 3)}</td>
+      <td class="num">${pctCell(r.pct)}</td>
+      <td class="num"><b>${netCell(r.net)}</b></td>
+      <td class="num ${clsOf(r.net_pct)}">${r.net_pct == null ? "—" : (Number(r.net_pct) > 0 ? "+" : "") + fmt(r.net_pct, 2) + "%"}</td>
+      <td class="num">${netCell(r.net5)}</td>
+      <td class="num">${netCell(r.net10)}</td>
+      <td class="num cell-dim">${fmt(r.amount, 2)}</td>
+      <td class="num cell-dim">${fmt(r.scale, 2)}</td>
+    </tr>`;
+  }).join("");
+}
+
 /* ================= Tab 切换 ================= */
 function switchTab(tab) {
   document.querySelectorAll(".tab-page").forEach(p => p.classList.remove("active"));
@@ -16893,6 +17539,11 @@ function switchTab(tab) {
       // renderHunter 覆盖**；而"切到猎手页不自动跑扫描"（owner 需求6）⇒ 首次进页根本没渲染过，
       // 连带「🚀 突破箱体」这张独立卡片也不见了。这里在缺卡片时补渲染一次空态（含该卡片）。
       if (!document.getElementById("hunterBreakoutBody")) renderHunter(window._hunterData || null);
+    }
+    if (tab === "fund") {
+      ["efChart", "efCatChart"].forEach(id => {
+        try { const inst = echInstances[id]; if (inst) inst.resize(); } catch (e) { }
+      });
     }
     if (tab === "signals") {
       _turnoverSizeRetryN = 0; drawTurnoverHist();
@@ -16922,6 +17573,8 @@ function switchTab(tab) {
   if (tab === "archive") renderDailyReview();
   // 图表分析：交割单台账懒加载（未导入过则只显示「点导入」提示，不弹窗）
   if (tab === "charts") loadTradeHistory();
+  // 资金面（2026-12-17）：首次进页/切回立即拉；后端 SWR 缓存直返，后台按 TTL 刷新
+  if (tab === "fund") { _efEnsureTimer(); loadEtfFund(false); }
   // P4-3 切到自动盘：加载 t_io/bridge 状态 + 每日选股记录
   if (tab === "auto") {
     loadAutoStatus();
@@ -17515,6 +18168,11 @@ async function loadSmw() {
 }
 
 function renderSmw() {
+  if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画
+    _ensureEcharts().then(() => renderSmw())
+      .catch(e => console.error("[图表] 板块指标(单窗) echarts 加载失败：", e));
+    return;
+  }
   const el = document.getElementById("smwChart");
   if (!el || !_smwData) return;
   const secs = _smwData.sectors || [];
@@ -18163,7 +18821,8 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261216a26", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261218a43", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
   // 用户第一次开 K 线即热。requestIdleCallback 缺席时退化 setTimeout；失败静默不碍启动。
@@ -18403,7 +19062,8 @@ document.addEventListener("DOMContentLoaded", () => {
   catch (e) { _bootMode = ""; }
   const _bootEntry = () => ((_bootMode === "turnover") ? turnoverEnterWindowMode()
     : (_bootMode === "intraday") ? intradayEnterWindowMode()
-    : (_bootMode === "sector_ma") ? sectorMaEnterWindowMode() : init());
+    : (_bootMode === "sector_ma") ? sectorMaEnterWindowMode()
+    : (_bootMode === "multi") ? mwWindowIdleBoot() : init());
   if (_apiReady()) {
     _bootEntry();
     return;
@@ -18508,14 +19168,9 @@ let _mwPools = { shelter: [], abnormal: [] };
    换票 / 重开窗口时清空（见 `mwPick` 与 `_mwBuildCells`）。 */
 let mwZoom = [];
 
-/* 2026-12-16 owner：「多窗口看盘中，如果上方最近的一个均线被突破了，该均线连续闪烁」。
-   状态：key = `${code}|${period}` → {keys:{maKey:1}}（maKey: 日线 ma5/ma13/... 或周期线 p0..p4）。
-   判定：用上一根收盘 prev 与最新价 cur，找 prev 上方最近的一条可见均线；
-   若 cur > 该线 → 记入 keys 并开始连续闪烁；跌破该线（cur <= 线值）→ 熄灭。 */
-let _mwFlashState = {};
-let _mwFlashPhase = false;
-let _mwFlashTimer = null;
-let _mwFlashCells = {};   // 格下标 → {inst, stateKey, dailyIdx, mkData}
+/* 2026-12-17 owner：「取消多窗口看盘中的均线闪烁 太闪眼了」——
+   上方最近均线突破闪烁整套状态/定时器/叠层已删除；这里只保留 MACD 正柱闪烁的格元信息。 */
+let _mwFlashCells = {};   // 格下标 → {inst, stateKey, macdPos, macdIdx, macdVal}
 let _mwWarmTimer = null;  // 2026-12-16：首帧/新格 warming ⇒ 快速补拍（600ms）定时器
 let _mwWarmCount = 0;     // 连续 warming 补拍次数上限（防坏码永久 600ms 重试）
 
@@ -18528,6 +19183,15 @@ function _mwBindZoom(i, inst) {
       if (typeof z.start === "number" && typeof z.end === "number") {
         mwZoom[i] = { start: z.start, end: z.end };
       }
+      // 缩放改变了 MACD 柱像素位置 ⇒ 重放闪烁高亮框
+      try {
+        const _run = () => {
+          const c = _mwFlashCells[i];
+          if (c && c.inst === inst) _mwMacdPulsePlace(i, c);
+        };
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(_run);
+        else setTimeout(_run, 0);
+      } catch (e2) { /* 忽略 */ }
     });
   } catch (e) { /* 桩环境忽略 */ }
 }
@@ -18635,6 +19299,7 @@ function mwSetPeriod(p) {
   try { apiCall("save_multi_watch", null, null, p).catch(() => {}); } catch (e) { /* 老后端 */ }
   mwZoom = [];
   mwFrameSig = {};       // 2026-11-05：帧 sig 是按周期的 ⇒ 换周期必须重取整帧
+  _mwCancelPendingRenders();
   _mwPeriodUI();
   _mwKickTick();
 }
@@ -18706,6 +19371,7 @@ async function openMultiWatch() {
   _mwBuildCells();
   _mwPeriodUI();
   _mwBindDrag(win);
+  _mwBindInteractWatch();
   _mwRefreshBoxes(true);
   mwTick();
   if (mwTimer) clearInterval(mwTimer);
@@ -18869,6 +19535,19 @@ async function mwTurnTick() {
    图表/选股/刷新全部复用现有代码，没有第二份实现。 */
 let MW_WINDOW_MODE = false;
 
+/* 2026-12-17（GUI 卡顿）：独立多窗口看盘窗走 `?mode=multi` —— 不跑主界面 init/轮询，
+   只等后端 loaded 事件调 `mwEnterWindowMode(codes, opts)` 进入看盘模式（main 窗口仍
+   正常跑自己的 10s live bundle；看盘窗只跑 4s load_multi_chart + 10s 小卡）。
+   若后端 loaded 事件没在 2.5s 内到达，退化为空票列表进入看盘模式（不让窗口白屏）。 */
+function mwWindowIdleBoot() {
+  try { document.body.classList.add("mw-winmode"); } catch (e) { /* 忽略 */ }
+  setTimeout(() => {
+    if (!MW_WINDOW_MODE) {
+      try { mwEnterWindowMode([], {}); } catch (e) { /* 忽略 */ }
+    }
+  }, 2500);
+}
+
 async function mwEnterWindowMode(codes, opts) {
   if (MW_WINDOW_MODE) return;
   MW_WINDOW_MODE = true;
@@ -18940,6 +19619,7 @@ function closeMultiWatch() {
     if (mwTurnTimer) { clearInterval(mwTurnTimer); mwTurnTimer = null; }
     if (mwSectorTimer) { clearInterval(mwSectorTimer); mwSectorTimer = null; }
     if (mwSectorKick) { clearTimeout(mwSectorKick); mwSectorKick = null; }   // P1-9 错峰首拍
+    _mwCancelPendingRenders();
     _mwFlashStopTimer();           // 2026-12-16：关窗停闪烁定时器
     if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
     try { window.pywebview.api.close_multi_window(); } catch (e) { /* 忽略 */ }
@@ -18951,6 +19631,7 @@ function closeMultiWatch() {
   if (mwTurnTimer) { clearInterval(mwTurnTimer); mwTurnTimer = null; }
   if (mwSectorTimer) { clearInterval(mwSectorTimer); mwSectorTimer = null; }
   if (mwSectorKick) { clearTimeout(mwSectorKick); mwSectorKick = null; }   // P1-9 错峰首拍
+  _mwCancelPendingRenders();
   _mwFlashStopTimer();             // 2026-12-16：关窗停闪烁定时器
   if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
   if (mwRO) { try { mwRO.disconnect(); } catch (e) { /* 忽略 */ } mwRO = null; }
@@ -19020,6 +19701,7 @@ function _mwResizeCharts() {
       if (el && el.clientWidth && el.clientHeight) i.resize();
     } catch (e) { /* 忽略 */ }
   });
+  try { _mwMacdPulsePlaceAll(); } catch (e) { /* 忽略 */ }
 }
 
 function mwToggleMax() {
@@ -19118,6 +19800,7 @@ function _mwBuildCells() {
   mwInsts = [];
   mwZoom = [];                 // 重开窗口 / 重建格子 ⇒ 缩放归位（换票同理，见 mwPick）
   mwSig = [];                  // 渲染签名一并清空 ⇒ 重建后必定重画一次
+  _mwCancelPendingRenders();   // 2026-12-17：作废旧格待画的帧（gen 递增）
   _mwFlashStopTimer();         // 2026-12-16：格子重建 ⇒ 停闪烁定时器、清旧的格元信息
   if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
   const hs = _mwHoldings();
@@ -19198,6 +19881,7 @@ function mwPick(i, raw) {
   mwCodes[i] = code;
   mwZoom[i] = null;            // 换票 ⇒ 缩放归位（上一只票的窗口对这只没意义）
   mwSig[i] = "";               // 换票必须重画
+  delete _mwPendingRender[i]; // 作废换票前排队中的旧图
   delete mwFrameSig[code];     // 换回同一只票时也要重取整帧
   _mwSaveCodes();
   // 下拉回填成规范码；手输的任意票不在下拉候选里 ⇒ 补一个临时项
@@ -19377,155 +20061,70 @@ function _mwBoxMarkAreas(code, dates) {
   } catch (e) { return []; }
 }
 
-/* ===== 多窗口·上方最近均线突破闪烁（2026-12-16 owner） ===== */
-/* 当前格「可见的」均线：min5/min10/min15 显示日线 MA 横线（dma）；其余周期显示本周期 MA 曲线（s.mas）。 */
-function _mwFlashLines(s, dma) {
-  const out = [];
-  const _p = (typeof mwPeriod === "string") ? mwPeriod : "min5";
-  if (_p === "min5" || _p === "min10" || _p === "min15") {
-    if (dma) {
-      for (const k of ["ma5", "ma13", "ma21", "ma34", "ma55", "ma89", "ma144"]) {
-        const y = Number(dma[k]);
-        if (isFinite(y) && y > 0) out.push({ key: k, y });
-      }
-    }
-    return out;
+/* 2026-12-17：MACD 最新柱为正的持续闪烁 —— 用叠在 ECharts 画布上方的 **CSS 高亮框**
+   （`opacity` 关键帧 350ms 亮/暗交替，合成器执行、零 JS 重绘）替代每 350ms full setOption。
+   位置由 `convertToPixel` 按 MACD 子图坐标算出；缩放/改尺寸/数据更新时重放。 */
+function _mwMacdPulseNode(i, inst, c) {
+  if (c && c.pulseEl && c.pulseEl.isConnected) return c.pulseEl;
+  const dom = inst && inst.getDom ? inst.getDom() : null;
+  if (!dom) return null;
+  let el = dom.querySelector(":scope > .mw-macd-pulse");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "mw-macd-pulse";
+    dom.appendChild(el);
   }
-  if (s && Array.isArray(s.mas) && s.mas.length) {
-    s.mas.forEach((arr, i) => {
-      if (!Array.isArray(arr)) return;
-      let y = null;
-      for (let j = arr.length - 1; j >= 0; j--) {
-        if (arr[j] != null && isFinite(Number(arr[j]))) { y = Number(arr[j]); break; }
-      }
-      if (y != null && y > 0) out.push({ key: "p" + i, y });
-    });
-  } else if (s && Array.isArray(s.ma5)) {
-    const arr = s.ma5;
-    let y = null;
-    for (let j = arr.length - 1; j >= 0; j--) {
-      if (arr[j] != null && isFinite(Number(arr[j]))) { y = Number(arr[j]); break; }
-    }
-    if (y != null && y > 0) out.push({ key: "p0", y });
-  }
-  return out;
+  if (c) c.pulseEl = el;
+  return el;
 }
 
-function _mwFlashUpdate(it, s) {
+function _mwMacdPulsePlace(i, c) {
+  if (!c || !c.inst) return;
+  const inst = c.inst;
+  const el = _mwMacdPulseNode(i, inst, c);
+  if (!el) return;
+  const ok = !!c.macdPos && c.macdIdx >= 0 && isFinite(Number(c.macdVal));
+  if (!ok) { if (el.style.display !== "none") el.style.display = "none"; return; }
   try {
-    const code = String((it && it.code) || "");
-    const p = (typeof mwPeriod === "string") ? mwPeriod : "min5";
-    const sk = code + "|" + p;
-    const st = _mwFlashState[sk] || (_mwFlashState[sk] = { keys: {} });
-    const ohlc = (s && s.ohlc) || [];
-    if (ohlc.length < 2) return;
-    const prev = Number(ohlc[ohlc.length - 2][1]);
-    const lastC = Number(ohlc[ohlc.length - 1][1]);
-    const qp = Number((it && it.quote && it.quote.price) || 0);
-    const cur = qp > 0 ? qp : lastC;                  // 最新价：优先实时快照价
-    const lines = _mwFlashLines(s, it && it.dma);
-    const map = {};
-    lines.forEach(l => { map[l.key] = l; });
-    Object.keys(st.keys || {}).forEach(k => {
-      const l = map[k];
-      if (!l || !(cur > l.y)) delete st.keys[k];      // 跌破 ⇒ 熄灭
-    });
-    if (prev > 0 && cur > 0) {
-      let best = null;                                 // prev 上方最近的一条
-      for (const l of lines) {
-        if (l.y > prev && (best == null || l.y < best.y)) best = l;
-      }
-      if (best && cur > best.y) st.keys[best.key] = 1; // 被突破 ⇒ 开始闪烁
+    const idx = c.macdIdx;
+    const x = inst.convertToPixel({ xAxisIndex: 2 }, idx);
+    const y0 = inst.convertToPixel({ yAxisIndex: 2 }, 0);
+    const y1 = inst.convertToPixel({ yAxisIndex: 2 }, Number(c.macdVal));
+    if (![x, y0, y1].every(v => typeof v === "number" && isFinite(v))) {
+      el.style.display = "none";
+      return;
     }
-  } catch (e) { /* 闪烁只是提示，绝不拖垮图 */ }
-}
-
-function _mwFlashTick() {
-  _mwFlashPhase = !_mwFlashPhase;
-  let any = false;
-  Object.keys(_mwFlashCells).forEach(k => {
-    const c = _mwFlashCells[k];
-    if (!c || !c.inst) return;
-    const st = _mwFlashState[c.stateKey];
-    const keys = (st && st.keys) || {};
-    const dks = [], pks = [];
-    Object.keys(keys).forEach(kk => { if (kk.charAt(0) === "p") pks.push(kk); else dks.push(kk); });
-    const macdOn = !!c.macdPos && c.macdIdx >= 0
-      && Array.isArray(c.macdData) && c.macdData.length > c.macdIdx;
-    if (!dks.length && !pks.length && !macdOn) return;
-    any = true;
+    let gap = 4;
     try {
-      if (dks.length && c.mkData && c.dailyIdx) {
-        const flIdx = {};
-        dks.forEach(kk => { const ix = c.dailyIdx[kk]; if (ix != null) flIdx[ix] = 1; });
-        if (Object.keys(flIdx).length) {
-          const nd = c.mkData.map((item, ix) => {
-            if (!flIdx[ix] || !item) return item;
-            const cp = Object.assign({}, item);
-            const ls = Object.assign({}, item.lineStyle || {});
-            ls.width = _mwFlashPhase ? 2.8 : 1.0;
-            ls.opacity = _mwFlashPhase ? 1 : 0.2;
-            ls.shadowBlur = _mwFlashPhase ? 8 : 1;
-            cp.lineStyle = ls;
-            if (item.label) cp.label = Object.assign({}, item.label, { opacity: _mwFlashPhase ? 1 : 0.35 });
-            return cp;
-          });
-          c.inst.setOption({ series: [{ id: "mw_k",
-            markLine: { silent: true, symbol: "none", data: nd } }] }, { lazyUpdate: true });
-        }
-      }
-      if (pks.length) {
-        const ser = pks.map(kk => {
-          const pi = Number(kk.slice(1));
-          const col = (typeof MA_COLORS !== "undefined" && MA_COLORS[pi]) || "#e3b341";
-          return { id: "mw_ma" + pi,
-                   lineStyle: { color: col, width: _mwFlashPhase ? 2.8 : 1.1,
-                                opacity: _mwFlashPhase ? 1 : 0.2 },
-                   itemStyle: { color: col, opacity: _mwFlashPhase ? 1 : 0.2 } };
-        });
-        c.inst.setOption({ series: ser }, { lazyUpdate: true });
-      }
-      // 2026-12-16 owner：「当 MACD 量能柱为正的时候需要有持续闪烁」「效果更明显」——
-      // 最新一根 MACD 柱为正（hist > 0）时，该柱随 `_mwFlashPhase` 强对比闪烁
-      // （亮：亮红 + 亮黄描边 + 红光晕；暗：暗红半透明），350ms 交替；翻负即停。
-      if (macdOn) {
-        const nd = c.macdData.map((item, ix) => {
-          if (ix !== c.macdIdx || !item) return item;
-          return Object.assign({}, item, { itemStyle: _mwFlashPhase
-            ? { color: "#ff3b30", borderColor: "#ffe600", borderWidth: 2,
-                shadowColor: "#ff3b30", shadowBlur: 16, opacity: 1 }
-            : { color: "#6b1d1a", borderColor: "rgba(255,230,0,.12)", borderWidth: 1,
-                shadowBlur: 0, opacity: 0.3 } });
-        });
-        c.inst.setOption({ series: [{ id: "mw_macd_hist", data: nd }] }, { lazyUpdate: true });
-      }
-    } catch (e) { /* 静默 */ }
-  });
-  if (!any) {
-    if (_mwFlashTimer) { clearInterval(_mwFlashTimer); _mwFlashTimer = null; }
-    _mwFlashPhase = false;
+      const xp = inst.convertToPixel({ xAxisIndex: 2 }, idx - 1);
+      if (typeof xp === "number" && isFinite(xp)) gap = Math.abs(x - xp);
+    } catch (e) { /* 单根数据时用兜底宽度 */ }
+    const bw = Math.max(4, Math.min(8, gap * 0.7));
+    const top = Math.min(y0, y1);
+    const h = Math.max(2, Math.abs(y1 - y0));
+    el.style.left = (x - bw / 2) + "px";
+    el.style.top = top + "px";
+    el.style.width = bw + "px";
+    el.style.height = h + "px";
+    el.style.display = "block";
+  } catch (e) {
+    el.style.display = "none";
   }
 }
 
-function _mwFlashEnsureTimer() {
-  let any = false;
+function _mwMacdPulsePlaceAll() {
   Object.keys(_mwFlashCells).forEach(k => {
     const c = _mwFlashCells[k];
-    if (!c || !c.inst) return;
-    const st = _mwFlashState[c.stateKey];
-    if ((st && st.keys && Object.keys(st.keys).length) || c.macdPos) any = true;
+    if (c) _mwMacdPulsePlace(k, c);
   });
-  if (any) {
-    if (!_mwFlashTimer) _mwFlashTimer = setInterval(_mwFlashTick, 350);
-  } else if (_mwFlashTimer) {
-    clearInterval(_mwFlashTimer); _mwFlashTimer = null; _mwFlashPhase = false;
-  }
 }
 
 function _mwFlashStopTimer() {
-  if (_mwFlashTimer) { clearInterval(_mwFlashTimer); _mwFlashTimer = null; }
+  Object.keys(_mwFlashCells).forEach(k => {
+    const c = _mwFlashCells[k];
+    if (c && c.pulseEl) { try { c.pulseEl.remove(); } catch (e) { /* 忽略 */ } }
+  });
   _mwFlashCells = {};
-  _mwFlashPhase = false;
 }
 
 function _mwOption(s, dma, levels, trades, zoom, code, mf) {
@@ -19533,12 +20132,6 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   // 2026-12-06：买卖点默认关（与单图同一口径：元素不存在也按关处理）
   const _mwShowGaps = (document.getElementById("tgGaps") || {}).checked !== false;
   const _mwShowTrades = (document.getElementById("tgTrades") || {}).checked === true;
-  // 2026-12-16：上方最近均线被突破后的闪烁状态（由 mwTick 的 `_mwFlashUpdate` 维护）
-  const _flSt = (typeof _mwFlashState !== "undefined" && _mwFlashState)
-    ? _mwFlashState[String(code || "") + "|" + String((typeof mwPeriod !== "undefined") ? mwPeriod : "min5")]
-    : null;
-  const _flKeys = (_flSt && _flSt.keys) || {};
-  const _flOn = (typeof _mwFlashPhase !== "undefined") ? !!_mwFlashPhase : false;
   const gaps = _mwShowGaps ? buildGapAreas(s.ohlc, s.dates, 15, 0.003, 8) : [];   // 最近 15 自然日的缺口，一格最多 8 块
   // 2026-10-28 owner：主图画框提醒也要进多窗口（蓝实线框，与缺口的红绿虚线区分）
   const _mwBoxes2 = _mwBoxMarkAreas(code, s.dates);
@@ -19547,16 +20140,13 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
      实线 2.2px + 同色微光 + 加粗胶囊标签（各自线色作底色，浅色底用深字保证对比度）。
      区分只靠颜色与标签文字；标签位置错开：MA5 在线上方、MA10/MA20 在线下方。
      ⚠️ 绘制顺序见下方 `_lines`：MA5 最后画（压过 MA10/20、支撑压力、POC）。 */
-  const _dmaLine = (y, color, txt, lab, fl) => (y == null || !isFinite(y)) ? null : {
+  const _dmaLine = (y, color, txt, lab) => (y == null || !isFinite(y)) ? null : {
     yAxis: y,
     // 2026-12-14 owner：「加粗的状态很难看到K线的变化」——日线均线横线原先 2.2px+6px 光晕，
     // 在 9 宫格里几乎盖住 K 线实体；收细到 1.5px、光晕降到 2，颜色/标签仍可辨识。
-    // 2026-12-16：`fl` = 该线被突破后的闪烁态（亮/暗交替，由 `_mwFlashTick` 翻转 `_mwFlashPhase`）。
-    lineStyle: fl
-      ? { color, type: "solid", width: _flOn ? 2.8 : 1.0, opacity: _flOn ? 1 : 0.2,
-          shadowColor: color, shadowBlur: _flOn ? 8 : 1 }
-      : { color, type: "solid", width: 1.5, opacity: 1,
-          shadowColor: color, shadowBlur: 2 },
+    // 2026-12-17：均线突破闪烁已按 owner 要求取消（太闪眼），常亮 1.5px。
+    lineStyle: { color, type: "solid", width: 1.5, opacity: 1,
+                 shadowColor: color, shadowBlur: 2 },
     label: {
       show: !(lab && lab.showLabel === false),
       formatter: `${txt} ${Number(y).toFixed(2)}`,
@@ -19564,7 +20154,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       fontSize: 10, fontWeight: 700,
       backgroundColor: (lab && lab.bg) || color,
       padding: [1, 3], borderRadius: 3,
-      opacity: fl ? (_flOn ? 1 : 0.35) : 1,
+      opacity: 1,
       // MA5 标签在线**上方**，MA10/20/30/60 在线**下方**；distance 让贴近的几条错开
       position: (lab && lab.pos) || "insideStartBottom",
       distance: (lab && lab.dist) || 0,
@@ -19615,19 +20205,17 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     // 5/13/21 与长周期 55/89/144 **总是画**（用户明确要看长均线在上方时的位置）；
     // 只有 MA34 保留"贴近才画"，避免中周期线在远处乱入。
     .filter(d => ["ma5", "ma13", "ma21", "ma55", "ma89", "ma144"].includes(d.key)
-                 || _near(d.y) || !!_flKeys[d.key]);   // 突破闪烁中的线强制显示
+                 || _near(d.y));
   // MA5/10/20 标签在**左**列、MA30/60 在**右**列 ⇒ 价格贴近时两组标签也不会挤在一起。
   let _ma5Line = null;
   const _dmaData = [];
-  const _dmaEntries = [];       // [key, markLine entry] —— 闪烁定时器按 key 找 markLine 下标
   _present.forEach(d => {
     const ln = _dmaLine(d.y, d.color, d.txt, {
       bg: d.bg, fg: "#ffffff", pos: d.pos, dist: d.dist,
-    }, !!_flKeys[d.key]);
+    });
     if (!ln) return;
     if (d.key === "ma5") _ma5Line = ln;
     else _dmaData.push(ln);
-    _dmaEntries.push([d.key, ln]);
   });
   // 支撑/压力位（2026-10-21 owner：多窗口也要画）。颜色与单图一致：支撑绿、压力红。
   // 标签放**右侧**（日线MA 的标签在左），两拨不打架；每方向最多 2 条（格子里地方小）。
@@ -19814,7 +20402,7 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
        · 柱顶一个白边红三角；**最近一次翻红**再加一条竖向虚线 + 「翻红」小标签。
      小格子里 45px 高的 MACD 窗也能一眼看到。 */
   const _hist = Array.isArray(_macd.hist) ? _macd.hist : [];
-  // 2026-12-16：最新一根 MACD 柱为正 ⇒ 持续闪烁（见 `_mwFlashTick`）
+  // 2026-12-16：最新一根 MACD 柱为正 ⇒ 持续闪烁（见 `_mwMacdPulsePlace`）
   const _histLast = _hist.length ? Number(_hist[_hist.length - 1]) : NaN;
   const _macdPos = isFinite(_histLast) && _histLast > 0;
   const _flips = [];
@@ -19824,13 +20412,20 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   }
   const _flipLast = _flips.length ? _flips[_flips.length - 1] : -1;
   const _flipSet = new Set(_flips);
-  const _histSer = _hist.map((v, i) => ({
-    value: v,
-    itemStyle: _flipSet.has(i)
-      ? { color: "#ff3b30", borderColor: "#ffffff", borderWidth: 1 }
-      : { color: Number(v) >= 0 ? "#ff3d3d" : "#ffffff" },
-  }));
-  // 2026-12-16：markLine 数据提前组装（K线 markLine 与闪烁定时器的 dailyIdx 映射共用同一份对象）
+  const _histSer = _hist.map((v, i) => {
+    // 2026-12-17：最新一根为正 ⇒ 底层柱先画成暗红，叠在上面的 `.mw-macd-pulse`
+    // 高亮框靠 CSS opacity 亮/暗交替（暗相应真暗，不能被底层亮红盖回来）。
+    if (_macdPos && i === _hist.length - 1) {
+      return { value: v, itemStyle: { color: "#5a1714" } };
+    }
+    return {
+      value: v,
+      itemStyle: _flipSet.has(i)
+        ? { color: "#ff3b30", borderColor: "#ffffff", borderWidth: 1 }
+        : { color: Number(v) >= 0 ? "#ff3d3d" : "#ffffff" },
+    };
+  });
+  // markLine 数据（K线主图）：日线/支撑压力/密集区 POC/日分隔线
   const _mkData = _lines.concat(_vpLine ? [_vpLine] : [], _ma5Line ? [_ma5Line] : [], _daySep);
   const _opt = {
     animation: false, backgroundColor: "#1c1d21",
@@ -19983,15 +20578,10 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         ? []
         : ((Array.isArray(s.mas) && s.mas.length)
           ? s.mas.map((arr, i) => {
-              const _fl = !!_flKeys["p" + i];
               const _col = MA_COLORS[i] || "#e3b341";
-              const o = line(arr, _col, (_fl && _flOn) ? 2.8 : 1.1);
+              const o = line(arr, _col, 1.1);
               o.id = "mw_ma" + i;
               o.name = `MA${[5, 13, 21, 34, 55][i] || ""}`;
-              if (_fl) {
-                if (_flOn) { o.lineStyle.shadowColor = _col; o.lineStyle.shadowBlur = 6; }
-                else { o.lineStyle.opacity = 0.2; o.itemStyle.opacity = 0.2; }
-              }
               return o;
             })
           : [Object.assign(line(s.ma5, "#e3b341", 1.2), { id: "mw_ma0" })])),
@@ -20097,19 +20687,11 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       ] : []),
     ],
   };
-  // 2026-12-16：把日线均线 markLine 下标映射 + MACD 柱闪烁信息挂在非枚举属性上
-  // （ECharts 序列化看不到），供 `_mwFlashTick` 闪烁时只改对应样式。
+  // 2026-12-16：把 MACD 柱闪烁信息挂在非枚举属性上（ECharts 序列化看不到），
+  // 供 CSS 高亮框 `_mwMacdPulsePlace` 定位；均线闪烁已取消（2026-12-17）。
   try {
-    const _dailyIdx = {};
-    if (Object.keys(_flKeys).length) {
-      _dmaEntries.forEach(([k, ln]) => {
-        const ix = _mkData.indexOf(ln);
-        if (ix >= 0) _dailyIdx[k] = ix;
-      });
-    }
     Object.defineProperty(_opt, "__mwFlash", {
-      value: { dailyIdx: _dailyIdx, mkData: _mkData,
-               macd: { pos: _macdPos, idx: _hist.length - 1, data: _histSer } },
+      value: { macd: { pos: _macdPos, idx: _hist.length - 1, val: _histLast, data: _histSer } },
       enumerable: false });
   } catch (e) { /* 忽略 */ }
   return _opt;
@@ -20141,6 +20723,128 @@ function _mwSigOf(it, i) {
 /* 2026-11-05：贴关键均线的「站稳概率」标记 —— 只有 5 分钟周期后端才给。
    颜色：≥38% 红（历史上更可能站上）、30~38% 黄、<30% 灰。
    ⚠️ 只表示「能否站上均线」，不是买入信号：实验里各档的 30 分钟收益几乎无差。 */
+/* ===== 2026-12-17 多窗口渲染调度（架构级）=====
+   实测（CDP）：单张 ECharts full setOption 26~37ms；一帧里 3~6 张连续同步重画 =
+   96~180ms 长任务，拖慢拖动/缩放/十字光标；`await _mwRefreshBoxes()` 又把每 10s 的桥往返
+   叠进主帧。改为：mwTick 只做「取数 + 轻量价格 DOM」，图渲染进队列：每格一个任务、
+   requestIdleCallback 空闲时一次只画一格（最新一帧覆盖旧任务），用户 pointerdown/wheel
+   交互期间暂停，交互结束再补画。 */
+let _mwRenderGen = 0;
+const _mwPendingRender = {};
+let _mwDrainScheduled = false;
+let _mwInteractUntil = 0;
+let _mwPointerDown = false;
+
+function _mwNoteInteraction() { _mwInteractUntil = performance.now() + 260; }
+function _mwNotePointerDown() { _mwPointerDown = true; _mwNoteInteraction(); }
+function _mwNotePointerUp() { _mwPointerDown = false; _mwInteractUntil = performance.now() + 200; }
+function _mwNotePointerMove() { if (_mwPointerDown) _mwNoteInteraction(); }
+function _mwBindInteractWatch() {
+  const el = document.getElementById("multiWatchWin");
+  if (el && !el._mwInteractBound) {
+    el._mwInteractBound = true;
+    const opt = { passive: true, capture: true };
+    el.addEventListener("pointerdown", _mwNotePointerDown, opt);
+    el.addEventListener("wheel", _mwNoteInteraction, opt);
+    el.addEventListener("touchstart", _mwNotePointerDown, opt);
+    el.addEventListener("touchend", _mwNotePointerUp, opt);
+    el.addEventListener("pointermove", _mwNotePointerMove, { passive: true });
+  }
+  if (!window._mwInteractGlobalBound) {
+    window._mwInteractGlobalBound = true;
+    window.addEventListener("pointerup", _mwNotePointerUp, { passive: true });
+    window.addEventListener("pointercancel", _mwNotePointerUp, { passive: true });
+  }
+}
+function _mwCancelPendingRenders() {
+  _mwRenderGen++;
+  Object.keys(_mwPendingRender).forEach(k => { delete _mwPendingRender[k]; });
+  _mwDrainScheduled = false;
+  _mwInteractUntil = 0;
+}
+function _mwScheduleRenderDrain() {
+  if (_mwDrainScheduled) return;
+  _mwDrainScheduled = true;
+  const _run = () => { _mwDrainScheduled = false; _mwDrainStep(); };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(_run, { timeout: 160 });
+  else setTimeout(_run, 16);
+}
+function _mwDrainStep() {
+  if (document.visibilityState === "hidden") { setTimeout(_mwScheduleRenderDrain, 500); return; }
+  if (performance.now() < _mwInteractUntil) {   // 用户正在拖/缩放/滚轮：先稳住交互
+    setTimeout(_mwScheduleRenderDrain, 120);
+    return;
+  }
+  let pick = null;
+  const keys = Object.keys(_mwPendingRender);
+  for (const k of keys) {
+    const job = _mwPendingRender[k];
+    if (!job) continue;
+    if (job.gen !== _mwRenderGen) { delete _mwPendingRender[k]; continue; }
+    delete _mwPendingRender[k];
+    pick = { i: Number(k), job };
+    break;
+  }
+  if (!pick) return;
+  if (document.visibilityState === "hidden") { _mwPendingRender[pick.i] = pick.job; return; }
+  try { _mwRenderCell(pick.i, pick.job); } catch (e) { /* 静默 */ }
+  if (Object.keys(_mwPendingRender).length) _mwScheduleRenderDrain();
+}
+
+function _mwRenderCell(i, job) {
+  if (!job || job.gen !== _mwRenderGen) return;
+  const it = job.it, s = job.s || {};
+  // 排队期间用户可能改票 / 切周期 ⇒ 旧帧直接丢弃
+  const curCode = _mwNormCode(mwCodes[i] || "");
+  if (!curCode || curCode !== _mwNormCode(job.code || "") || job.period !== mwPeriod) return;
+  let inst = mwInsts[i];
+  if (!inst) {
+    const el = document.getElementById("mwChart" + i);
+    if (!el || !window.echarts) {   // 图库还没就绪：触发按需加载 + 清签名让下一拍重入队（不丢数据）
+      _ensureEcharts().catch(() => {});
+      mwSig[i] = "";
+      return;
+    }
+    inst = mwInsts[i] = echarts.init(el);
+    _mwBindZoom(i, inst);
+    _mwBindCrosshair();   // 懒建出的格也要补上跨格同步
+  }
+  try {
+    // 把该格当前的缩放窗口喂回去 —— `notMerge:true` 会把上一步的 dataZoom 一起清掉
+    const _opt = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code, it.ma5flag);
+    inst.setOption(_opt, { notMerge: true });
+    const _fm = _opt.__mwFlash;
+    const _mfwm = (_fm && _fm.macd) || {};
+    _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
+                         macdPos: !!_mfwm.pos,
+                         macdIdx: (_mfwm.idx != null ? _mfwm.idx : -1),
+                         macdVal: _mfwm.val, macdData: _mfwm.data || [] };
+    try { _mwMacdPulsePlace(i, _mwFlashCells[i]); } catch (e) { /* 忽略 */ }
+  } catch (e) {
+    // 2026-11-25：不再静默 —— 先把错误摆出来，再**关掉量差指标重画一次**保证有图
+    try {
+      console.error("[多窗口] 渲染失败:", e);
+      try { _diagReport("mw_render_error", 0,
+        String(e && e.message ? e.message : e).slice(0, 160)); } catch (_) { }
+      _paToast("多窗口渲染失败：" + (e && e.message ? e.message : e), "err");
+      window._mwVolCmpFallback = true;
+      const _opt2 = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
+                              it.ma5flag);
+      inst.setOption(_opt2, { notMerge: true });
+      const _fm2 = _opt2.__mwFlash;
+      const _mfwm2 = (_fm2 && _fm2.macd) || {};
+      _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
+                           macdPos: !!_mfwm2.pos,
+                           macdIdx: (_mfwm2.idx != null ? _mfwm2.idx : -1),
+                           macdVal: _mfwm2.val, macdData: _mfwm2.data || [] };
+      try { _mwMacdPulsePlace(i, _mwFlashCells[i]); } catch (e) { /* 忽略 */ }
+    } catch (e2) {
+      try { _paToast("多窗口渲染失败（回退后仍失败）：" + (e2 && e2.message ? e2.message : e2), "err"); } catch (_) { }
+      mwSig[i] = "";
+    }
+  }
+}
+
 async function mwTick() {
   // 单飞：上一轮没回来就别叠。但**超时不再死等**——GUI 主线程卡死时 apiCall 永不
   // resolve（2026-12-14 实测），旧逻辑会让 mwBusy 永久 true、多窗口从此不再更新。
@@ -20150,6 +20854,9 @@ async function mwTick() {
   }
   // 窗口最小化/切后台时跳过：6 只票每轮 ~6s 的计算量，没必要喂给看不见的窗口
   if (document.visibilityState === "hidden") return;
+  // 2026-12-17：在任一看盘窗里打开个股 K 线弹窗（全屏盖住多窗口）时暂停背景轮询/重绘；
+  // 关闭弹窗时 closeStockChart 会 _mwKickTick() 立即补一拍。
+  if (chartModalOpen) return;
   // 2026-11-05：浮层已关掉就别空跑（独立原生窗口模式没有这个浮层，跳过该判断）
   const _win = document.getElementById("multiWatchWin");
   if (!MW_WINDOW_MODE && _win && _win.style.display === "none") return;
@@ -20161,7 +20868,8 @@ async function mwTick() {
   mwBusyAt = Date.now();
   let _mwNeedWarm = false;
   try {
-    await _mwRefreshBoxes();          // 画框：10s 节流，拿不到就沿用上一次
+    // 2026-12-17：画框刷新改为后台不阻塞主帧（每 10s 节流；新框下一拍进入 markArea）
+    _mwRefreshBoxes();
     const _known = {};
     codes.forEach(c => { if (mwFrameSig[c]) _known[c] = mwFrameSig[c]; });
     const r = await apiCall("load_multi_chart", codes, mwPeriod, MW_TAIL, _known);
@@ -20202,67 +20910,21 @@ async function mwTick() {
       if (!it.ok) return;
       const s = it.series || {};
       if (!s.dates || !s.dates.length) return;
-      // 2026-12-16：更新「上方最近均线被突破」的闪烁状态（在 sig 比较之前，状态变了要重画）
-      _mwFlashUpdate(it, s);
-      const _fSt = _mwFlashState[String(it.code || "") + "|" + mwPeriod];
-      const _fSalt = (_fSt && _fSt.keys) ? Object.keys(_fSt.keys).sort().join(",") : "";
-      // 2026-12-16：MACD 最新柱正负状态也进渲染签名（翻正/翻负要立刻重画/停闪）
+      // 2026-12-17：均线闪烁已取消（owner：太闪眼）；仅保留 MACD 最新柱正负状态进签名
       const _mhArr = (s.macd && Array.isArray(s.macd.hist)) ? s.macd.hist : [];
       const _mLast = _mhArr.length ? Number(_mhArr[_mhArr.length - 1]) : NaN;
       const _macdPosSig = (isFinite(_mLast) && _mLast > 0) ? "1" : "0";
-      // 数据/缩放/画框/闪烁状态/MACD 正负都没变 ⇒ 不重建（盘前盘后这是绝大多数情况）
-      const _sig = _mwSigOf(it, i) + "|fl:" + _fSalt + "|mp:" + _macdPosSig;
+      // 数据/缩放/画框/MACD 正负都没变 ⇒ 不重建（盘前盘后这是绝大多数情况）
+      const _sig = _mwSigOf(it, i) + "|mp:" + _macdPosSig;
       if (_sig === mwSig[i]) return;
-      let inst = mwInsts[i];
-      if (!inst) {
-        const el = document.getElementById("mwChart" + i);
-        if (!el || !window.echarts) return;
-        inst = mwInsts[i] = echarts.init(el);
-        _mwBindZoom(i, inst);
-        _mwBindCrosshair();   // 懒建出的格也要补上跨格同步
-      }
-      try {
-        // 把该格当前的缩放窗口喂回去 —— `notMerge:true` 会把上一步的 dataZoom 一起清掉
-        const _opt = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
-                               it.ma5flag);
-        inst.setOption(_opt, { notMerge: true });
-        const _fm = _opt.__mwFlash;
-        const _mfwm = (_fm && _fm.macd) || {};
-        _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
-                             dailyIdx: (_fm && _fm.dailyIdx) || {},
-                             mkData: (_fm && _fm.mkData) || [],
-                             macdPos: !!_mfwm.pos,
-                             macdIdx: (_mfwm.idx != null ? _mfwm.idx : -1),
-                             macdData: _mfwm.data || [] };
-        mwSig[i] = _sig;
-      } catch (e) {
-        // 2026-11-25：不再静默 —— 先把错误摆出来，再**关掉量差指标重画一次**保证有图
-        try {
-          console.error("[多窗口] 渲染失败:", e);
-          try { _diagReport("mw_render_error", 0,
-            String(e && e.message ? e.message : e).slice(0, 160)); } catch (_) { }
-          _paToast("多窗口渲染失败：" + (e && e.message ? e.message : e), "err");
-          window._mwVolCmpFallback = true;
-          const _opt2 = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code,
-                                  it.ma5flag);
-          inst.setOption(_opt2, { notMerge: true });
-          const _fm2 = _opt2.__mwFlash;
-          const _mfwm2 = (_fm2 && _fm2.macd) || {};
-          _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,
-                               dailyIdx: (_fm2 && _fm2.dailyIdx) || {},
-                               mkData: (_fm2 && _fm2.mkData) || [],
-                               macdPos: !!_mfwm2.pos,
-                               macdIdx: (_mfwm2.idx != null ? _mfwm2.idx : -1),
-                               macdData: _mfwm2.data || [] };
-          mwSig[i] = _sig;
-        } catch (e2) {
-          try { _paToast("多窗口渲染失败（回退后仍失败）：" + (e2 && e2.message ? e2.message : e2), "err"); } catch (_) { }
-        }
-      }
+      mwSig[i] = _sig;
+      // 入队：同格只保留最新一帧；真正 setOption 在空闲/交互结束后一次一格执行
+      _mwPendingRender[i] = { gen: _mwRenderGen, code: it.code, period: mwPeriod,
+                              sig: _sig, it, s };
+      _mwScheduleRenderDrain();
     });
   } catch (e) { /* 静默：下一跳重试 */ }
   finally {
-    try { _mwFlashEnsureTimer(); } catch (e) { /* 忽略 */ }
     mwBusy = false;
     if (!_mwNeedWarm) _mwWarmCount = 0;
     if (_mwNeedWarm && !_mwWarmTimer && _mwWarmCount < 20

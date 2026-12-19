@@ -75,17 +75,22 @@ def _cond_labels_keys() -> set:
 
 
 def _hunter_conds_keys() -> set:
-    """从 `_hunter_build_conformance` 里取出 `conds = {...}` 字面量的键。"""
+    """从 `_hunter_build_conformance[_locked]` 里取出 `conds = {...}` 字面量的键。
+
+    2026-12-16 串行化拆分：锁入口 `_hunter_build_conformance` 委托给
+    `_hunter_build_conformance_locked`，conds 字面量在后者体内。
+    """
     tree = ast.parse(_TGUI_SRC)
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "_hunter_build_conformance":
+        if isinstance(node, ast.FunctionDef) and node.name in (
+                "_hunter_build_conformance", "_hunter_build_conformance_locked"):
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Assign):
                     tgt = sub.targets[0]
                     if isinstance(tgt, ast.Name) and tgt.id == "conds" \
                             and isinstance(sub.value, ast.Dict):
                         return {k.value for k in sub.value.keys if isinstance(k, ast.Constant)}
-    raise AssertionError("_hunter_build_conformance 里找不到 conds 字面量")
+    raise AssertionError("_hunter_build_conformance[_locked] 里找不到 conds 字面量")
 
 
 class TestHunterCondsKeysMatchSource(unittest.TestCase):

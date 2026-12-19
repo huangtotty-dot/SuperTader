@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime
+from unittest import mock
 
 sys.stdout.reconfigure(encoding="utf-8")
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -27,6 +28,23 @@ from oversold_gap_confirm import hooks  # noqa: E402
 class _RT:
     def __init__(self, book_dir):
         self.book_dir = book_dir
+
+
+def _status(requested, valid):
+    missing = sorted(set(requested) - set(valid))
+    return {
+        "requested": list(requested), "requested_count": len(requested),
+        "valid": list(valid), "valid_count": len(valid),
+        "incomplete": missing, "missing": missing, "invalid": {}, "duplicates": [],
+        "errors": [], "row_errors": [], "had_failure": bool(missing),
+        "source": "gm.history",
+        "window": {"frequency": "1800s", "adjust": "ADJUST_PREV",
+                   "fields": "symbol,eob,open,high,low,close,volume,amount"},
+    }
+
+
+def _params():
+    return {"top_n": 4, "gap_cap": 0.08, "tcombo": True, "temp": 37.5}
 
 
 class TestGateSample(unittest.TestCase):
@@ -51,13 +69,14 @@ class TestGateSample(unittest.TestCase):
     def test_write_persists_bars_and_metadata(self):
         now = datetime(2026, 12, 14, 10, 0, 3)
         bars = {"300097": {"open": 7.80, "high": 7.90, "low": 7.78, "close": 7.85,
-                           "volume": 123456.0, "amount": 9700000.0}}
+                           "volume": 123456.0, "amount": 970000.0}}
         pc = {"300097": 7.64}
         ma = {"300097": 8.20}
         board = {"300097": "机器人"}
         ok = hooks._persist_gate_sample(
             _RT(self.book), now, bars, pc, ma, board, "range",
-            {"attempts": 1, "retry_rounds": 0, "incomplete": []})
+            _status(["300097"], ["300097"]), params=_params(),
+            board_gate={"allowed": ["300097"], "blocked": [], "unavailable": []})
         self.assertTrue(ok)
         fp = hooks.gate_sample_path(self.book, "2026-12-14")
         with open(fp, encoding="utf-8") as f:
@@ -68,6 +87,41 @@ class TestGateSample(unittest.TestCase):
         self.assertAlmostEqual(d["bars"]["300097"]["close"], 7.85)
         self.assertAlmostEqual(d["candidates"]["300097"]["prev_close"], 7.64)
         self.assertEqual(d["candidates"]["300097"]["board"], "机器人")
+        self.assertEqual(d["schema"], 2)
+        self.assertTrue(d["coverage"]["complete"])
+        self.assertEqual(d["execution_params"], _params())
+        self.assertEqual(d["board_gate"]["allowed"], ["300097"])
+
+    def test_partial_bars_still_persist_every_candidate_and_fail_coverage(self):
+        now = datetime(2026, 12, 14, 10, 0, 3)
+        codes = ["300097", "600000"]
+        bars = {"300097": {"open": 7.80, "high": 7.90, "low": 7.78, "close": 7.85,
+                           "volume": 123456.0, "amount": 970000.0}}
+        ok = hooks._persist_gate_sample(
+            _RT(self.book), now, bars,
+            {"300097": 7.64, "600000": 10.0}, {"300097": 8.2, "600000": 11.0},
+            {"300097": "机器人", "600000": "测试"}, "range",
+            _status(codes, ["300097"]), params=_params())
+        self.assertTrue(ok)
+        with open(hooks.gate_sample_path(self.book, "2026-12-14"), encoding="utf-8") as f:
+            d = json.load(f)
+        self.assertEqual(set(d["candidates"]), set(codes))
+        self.assertEqual(set(d["bars"]), {"300097"})
+        self.assertFalse(d["coverage"]["complete"])
+        self.assertEqual(d["coverage"]["missing_bars"], ["600000"])
+        self.assertEqual(d["coverage"]["final_incomplete"], ["600000"])
+
+    def test_total_fetch_failure_keeps_metadata_with_no_bars(self):
+        now = datetime(2026, 12, 14, 10, 0, 3)
+        codes = ["300097", "600000"]
+        self.assertTrue(hooks._persist_gate_sample(
+            _RT(self.book), now, {}, dict.fromkeys(codes, 10.0), dict.fromkeys(codes, 11.0),
+            dict.fromkeys(codes, "测试"), "range", _status(codes, []), params=_params()))
+        with open(hooks.gate_sample_path(self.book, "2026-12-14"), encoding="utf-8") as f:
+            d = json.load(f)
+        self.assertEqual(set(d["candidates"]), set(codes))
+        self.assertEqual(d["bars"], {})
+        self.assertFalse(d["coverage"]["complete"])
 
     def test_write_is_atomic_no_tmp_left(self):
         now = datetime(2026, 12, 14, 10, 0, 3)
@@ -82,6 +136,12 @@ class TestGateSample(unittest.TestCase):
         # book_dir 为空串 → 路径无效 → 返回 False，但绝不抛
         self.assertFalse(hooks._persist_gate_sample(
             _RT(""), now, {}, {}, {}, {}, None, {}))
+
+    def test_replace_failure_returns_false_without_throwing(self):
+        now = datetime(2026, 12, 14, 10, 0, 3)
+        with mock.patch.object(hooks.os, "replace", side_effect=OSError("disk offline")):
+            self.assertFalse(hooks._persist_gate_sample(
+                _RT(self.book), now, {}, {}, {}, {}, "range", {}))
 
 
 if __name__ == "__main__":

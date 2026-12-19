@@ -330,14 +330,37 @@ def _calc_support_resistance(daily):
         if not pd.isna(val):
             add(float(val), label, base_strength)
     # 前高/前低（120日局部极值）
+    # 2026-12-17 性能：原来逐行 `recent.iloc[idx]`（pandas 标量访问 ~1ms/次 × 120 行 ≈ 150ms/只；
+    # 多窗口 9 格首载在 js_api 线程上就是 >1s 卡顿）→ 改用 numpy 数组一次取列，语义逐位一致
+    # （窗口 [idx-3, idx+3] 内最高/最低且 >0）。
     recent = d.tail(120)
-    for idx in range(5, len(recent) - 1):
-        r = recent.iloc[idx]
-        win = recent.iloc[max(0, idx - 3):idx + 4]
-        if r["high"] == win["high"].max() and float(r["high"]) > 0:
-            add(float(r["high"]), "前高", 2)
-        if r["low"] == win["low"].min() and float(r["low"]) > 0:
-            add(float(r["low"]), "前低", 2)
+    import numpy as _np
+    try:
+        highs = recent["high"].to_numpy(dtype=float)
+        lows = recent["low"].to_numpy(dtype=float)
+    except Exception:
+        highs = lows = None
+    if highs is not None and lows is not None:
+        n_r = len(recent)
+        for idx in range(5, n_r - 1):
+            h = float(highs[idx]) if highs[idx] == highs[idx] else 0.0
+            lo = float(lows[idx]) if lows[idx] == lows[idx] else 0.0
+            w_hi = highs[max(0, idx - 3):idx + 4]
+            w_lo = lows[max(0, idx - 3):idx + 4]
+            w_hi = w_hi[w_hi == w_hi]
+            w_lo = w_lo[w_lo == w_lo]
+            if h > 0 and len(w_hi) and h == float(w_hi.max()):
+                add(h, "前高", 2)
+            if lo > 0 and len(w_lo) and lo == float(w_lo.min()):
+                add(lo, "前低", 2)
+    else:
+        for idx in range(5, len(recent) - 1):
+            r = recent.iloc[idx]
+            win = recent.iloc[max(0, idx - 3):idx + 4]
+            if r["high"] == win["high"].max() and float(r["high"]) > 0:
+                add(float(r["high"]), "前高", 2)
+            if r["low"] == win["low"].min() and float(r["low"]) > 0:
+                add(float(r["low"]), "前低", 2)
     # 量密集区（成交量大的价位，参考性强）
     top_vol = d.nlargest(8, "volume")
     for _, r in top_vol.iterrows():
