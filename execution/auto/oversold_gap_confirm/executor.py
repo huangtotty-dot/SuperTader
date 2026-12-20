@@ -1008,6 +1008,8 @@ def _execute_sell_decisions(gateway, open_pos: dict, positions: dict, decisions:
                 "reason": s["reason"], "entry_date": s.get("entry_date"),
                 "entry_price": s.get("entry_price"), "dev20": s.get("dev20"),
                 "days_held": s.get("days_held"), "price": s.get("price"),
+                # 2026-12-20 A-8 持续观察：留痕本次判定所用 pop 目标与温度档，供每日复盘核对
+                "pop_target": s.get("pop_target"), "temp": (rec or {}).get("temp"),
                 "qty_placed": 0, "status": "skipped", "filled_qty": 0,
                 "filled_price": None, "fee_est": 0.0, "message": ""}
         if s["reason"] in ("hold", "t1_same_day", "no_price", "not_next_day") or rec is None:
