@@ -84,9 +84,15 @@ DEFAULTS = {
     "hold_days": 5,                 # 卖侧：持有满 N 交易日到期平仓（exp6/7 死拿5天 horizon）
     "stop_pct": 0.05,               # 卖侧：深超跌 close 止损线（−5%）
     "stop_deep_dev20": -0.07,       # 卖侧：dev20 < 此值才挂止损（SL5只深，owner 拍板）
-    "pop_target_pct": 0.03,         # 卖侧：次日早盘冲高卖目标（+3%，exp11 说可 1~10% 调）
+    "pop_target_pct": 0.03,         # 非 Tcombo 回退单目标（保留旧口径）
+    # 2026-12-20 owner 直投生产：早盘 pop 目标三档统一下调至 -0.5%（概率稳妥档）。
+    # 历史 53 笔：+1.422pp、cluster_t=3.08、20bp 后 +1.351pp、最差 -1.99pp；
+    # 30分钟扩样57笔：+1.210pp、cluster_t=2.86；回滚可把三档改回 0.02/0.03/0.05。
+    "pop_target_weak": -0.005,
+    "pop_target_mid": -0.005,
+    "pop_target_hot": -0.005,
     "gap_cap": 0.08,                # 买侧：开盘跳空上限（G8，2026-11-26 owner 直投；None=关闭）
-    "tcombo": True,                 # 卖侧：温度分层出场（弱势 pop+2%/3日/SL-3%普适，强势 pop+5%）
+    "tcombo": True,                 # 卖侧：温度分层出场（pop目标三档-0.5%；弱3日/-3%普适，强5日/SL5只深）
     "sell_enabled": True,           # 卖侧总闸（只动掘金模拟盘，随 paper_enabled 一起开关）
 }
 
@@ -121,13 +127,23 @@ def _latest_sent_ma():
     return val
 
 
-def layered_exit_params(temp):
+def layered_exit_params(temp, pop_targets=None):
     """Tcombo 温度分层 → (pop_target, hold_days, stop_pct, stop_universal)。
 
-      · temp ≤ 40（弱势）：反弹短命快进快出 —— pop+2% / 3 日到期 / −3% **普适**止损
-      · temp > 60（强势）：余温长让利奔跑   —— pop+5% / 5 日 / SL5 只深（现行）
-      · 其余 / None      ：现行规则        —— pop+3% / 5 日 / SL5 只深
+    2026-12-20 owner 直投生产：早盘 pop 目标三档统一下调为 -0.5%
+    （DEFAULTS["pop_target_weak/mid/hot"]），hold_days/止损分层保持不变：
+      · temp ≤ 40（弱势）：pop 目标 -0.5% / 3 日到期 / −3% **普适**止损
+      · temp > 60（强势）：pop 目标 -0.5% / 5 日 / SL5 只深
+      · 其余 / None      ：pop 目标 -0.5% / 5 日 / SL5 只深
+    pop_targets 可显式传入 (weak, mid, hot) 进行回滚/测试。
     """
+    if pop_targets is not None:
+        weak_t, mid_t, hot_t = (float(pop_targets[0]), float(pop_targets[1]),
+                                float(pop_targets[2]))
+    else:
+        weak_t = float(DEFAULTS.get("pop_target_weak", DEFAULTS["pop_target_pct"]))
+        mid_t = float(DEFAULTS.get("pop_target_mid", DEFAULTS["pop_target_pct"]))
+        hot_t = float(DEFAULTS.get("pop_target_hot", DEFAULTS["pop_target_pct"]))
     if temp is not None:
         try:
             t = float(temp)
@@ -135,11 +151,10 @@ def layered_exit_params(temp):
             _swallow("exec.oversold_gap_confirm.executor.layered_exit_params")
         else:
             if t <= 40:
-                return 0.02, 3, 0.03, True
+                return weak_t, 3, 0.03, True
             if t > 60:
-                return 0.05, 5, 0.05, False
-    return (DEFAULTS["pop_target_pct"], DEFAULTS["hold_days"],
-            DEFAULTS["stop_pct"], False)
+                return hot_t, 5, 0.05, False
+    return (mid_t, DEFAULTS["hold_days"], DEFAULTS["stop_pct"], False)
 
 
 def code_of(symbol) -> str:
@@ -1164,15 +1179,16 @@ def run_sell_exec(gateway, date: str, prices: dict,
 
 def build_morning_sell_plan(book_open: dict, morning_highs: dict, today: str,
                             target_pct: float = DEFAULTS["pop_target_pct"],
-                            tcombo: bool = False) -> list:
+                            tcombo: bool = False, pop_targets=None) -> list:
     """D+1 早盘冲高卖决策（纯函数，可单测）。
 
     只对「次日」持仓判定：entry_date != today 且 days_held == 0（= 第一个可卖早盘；
     days_held 由 14:50 止损检查每天推进一次，早盘时仍是 0）。早盘最高 >= entry_price×(1+target)
     → 冲高卖。浅/中/深都适用（这是止盈不是止损）。返回决策列表。
-    Tcombo（2026-11-26 owner 直投）：tcombo=True 且持仓带 temp 标签时按
-    `layered_exit_params` 取逐票目标——弱势档（temp≤40）pop+2% 快跑、
-    强势档（temp>60）pop+5% 让利、mid/未知档维持 target_pct。
+    Tcombo（2026-11-26 owner 直投，2026-12-20 下调 pop 目标）：tcombo=True 时
+    按 `layered_exit_params` 取逐票目标——弱/中/强三档 pop 目标默认均为 -0.5%，
+    hold_days/止损仍按弱(3日/-3%普适)、强(5日/SL5只深)、中(5日/SL5只深)分层。
+    tcombo=False 时保持旧单目标 target_pct=osc_pop_target_pct。
     """
     plan = []
     for code, rec in sorted((book_open or {}).items()):
@@ -1182,8 +1198,8 @@ def build_morning_sell_plan(book_open: dict, morning_highs: dict, today: str,
         days_held = int(rec.get("days_held") or 0)
         hi = float(morning_highs.get(code) or 0)
         tp = float(target_pct)
-        if tcombo and rec.get("temp") is not None:
-            tp = float(layered_exit_params(rec.get("temp"))[0])
+        if tcombo:
+            tp = float(layered_exit_params(rec.get("temp"), pop_targets)[0])
         row = {"code": code, "entry_date": entry_date, "entry_price": entry_price,
                "days_held": days_held, "price": hi, "dev20": rec.get("dev20"),
                "pop_target": tp, "reason": "hold"}
@@ -1221,9 +1237,12 @@ def run_morning_sell_exec(gateway, date: str, morning_highs: dict,
               if sell_scope_codes is not None else None)
     _plan_open = ({c: v for c, v in open_pos.items() if c in _scope}
                   if _scope is not None else open_pos)
-    plan = build_morning_sell_plan(_plan_open, morning_highs, str(date),
-                                   target_pct=float(cfg["pop_target_pct"]),
-                                   tcombo=bool(cfg.get("tcombo", DEFAULTS["tcombo"])))
+    plan = build_morning_sell_plan(
+        _plan_open, morning_highs, str(date),
+        target_pct=float(cfg["pop_target_pct"]),
+        tcombo=bool(cfg.get("tcombo", DEFAULTS["tcombo"])),
+        pop_targets=(cfg.get("pop_target_weak"), cfg.get("pop_target_mid"),
+                     cfg.get("pop_target_hot")))
     log(f"[WS] {date} 早盘冲高检查 账本={len(open_pos)}只 "
         f"决策={[(s['code'], s['reason']) for s in plan]}")
 

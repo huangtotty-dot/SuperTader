@@ -66,10 +66,11 @@ class GateStateTests(unittest.TestCase):
         self.assertTrue(strict["2026-11-09"]["trigger"])
 
     def test_t_combo_three_bands_unchanged(self):
-        self.assertEqual(layered_exit_params(40), (0.02, 3, 0.03, True))
-        self.assertEqual(layered_exit_params(50), (0.03, 5, 0.05, False))
-        self.assertEqual(layered_exit_params(61), (0.05, 5, 0.05, False))
-        self.assertEqual(layered_exit_params(None), (0.03, 5, 0.05, False))
+        # 2026-12-20 owner 直投：pop 目标三档统一 -0.5%；hold/stop 分层不变
+        self.assertEqual(layered_exit_params(40), (-0.005, 3, 0.03, True))
+        self.assertEqual(layered_exit_params(50), (-0.005, 5, 0.05, False))
+        self.assertEqual(layered_exit_params(61), (-0.005, 5, 0.05, False))
+        self.assertEqual(layered_exit_params(None), (-0.005, 5, 0.05, False))
 
     def test_eod_only_changes_next_trading_day(self):
         calendar = ["2026-11-02", "2026-11-03", "2026-11-04"]

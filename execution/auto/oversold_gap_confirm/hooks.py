@@ -2400,6 +2400,13 @@ def try_morning_sell(rt, context, now, today) -> int:
     _book = rt.book_dir
     _params = {
         "pop_target_pct": float(rt.param("osc_pop_target_pct", 0.03)),
+        # 2026-12-20 owner 直投生产：早盘 pop 目标三档统一下调至 -0.5%
+        "pop_target_weak": float(rt.param("osc_pop_target_weak",
+                                          executor.DEFAULTS["pop_target_weak"])),
+        "pop_target_mid": float(rt.param("osc_pop_target_mid",
+                                         executor.DEFAULTS["pop_target_mid"])),
+        "pop_target_hot": float(rt.param("osc_pop_target_hot",
+                                         executor.DEFAULTS["pop_target_hot"])),
         "tcombo": str(rt.param("osc_pack_v2", "1")).strip() == "1",
         "order_poll_rounds": int(rt.param("osc_order_poll_rounds", 3)),
         "order_poll_sleep_sec": float(rt.param("osc_order_poll_sleep_sec", 2.0)),

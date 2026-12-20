@@ -79,32 +79,42 @@ class TestTcomboExitLayering(unittest.TestCase):
     """② Tcombo：temp 标签驱动出场分层。"""
 
     def test_layered_exit_params(self):
-        self.assertEqual(executor.layered_exit_params(25.0), (0.02, 3, 0.03, True))
-        self.assertEqual(executor.layered_exit_params(40.0), (0.02, 3, 0.03, True))
-        self.assertEqual(executor.layered_exit_params(55.0), (0.03, 5, 0.05, False))
-        self.assertEqual(executor.layered_exit_params(70.0), (0.05, 5, 0.05, False))
-        self.assertEqual(executor.layered_exit_params(None), (0.03, 5, 0.05, False))
+        # 2026-12-20 owner 直投：早盘 pop 目标三档统一下调至 -0.5%；hold/stop 分层不变
+        self.assertEqual(executor.layered_exit_params(25.0), (-0.005, 3, 0.03, True))
+        self.assertEqual(executor.layered_exit_params(40.0), (-0.005, 3, 0.03, True))
+        self.assertEqual(executor.layered_exit_params(55.0), (-0.005, 5, 0.05, False))
+        self.assertEqual(executor.layered_exit_params(70.0), (-0.005, 5, 0.05, False))
+        self.assertEqual(executor.layered_exit_params(None), (-0.005, 5, 0.05, False))
+        # 显式 pop_targets 可回滚到旧 2/3/5 分层
+        self.assertEqual(executor.layered_exit_params(25.0, (0.02, 0.03, 0.05)),
+                         (0.02, 3, 0.03, True))
+        self.assertEqual(executor.layered_exit_params(70.0, (0.02, 0.03, 0.05)),
+                         (0.05, 5, 0.05, False))
 
     def _book(self, temp):
         return {"X": {"entry_date": "2026-11-25", "entry_price": 10.0,
                       "dev20": -0.03, "days_held": 0, "temp": temp}}
 
     def test_morning_pop_target_by_temp(self):
-        highs = {"X": 10.25}     # +2.5%：mid 档(+3%)不卖，弱势档(+2%)卖
         d = "2026-11-26"
-        weak = executor.build_morning_sell_plan(self._book(25.0), highs, d, tcombo=True)
-        mid = executor.build_morning_sell_plan(self._book(55.0), highs, d, tcombo=True)
-        self.assertEqual(weak[0]["reason"], "pop_sell")
-        self.assertEqual(weak[0]["pop_target"], 0.02)
-        self.assertEqual(mid[0]["reason"], "hold")
-        self.assertEqual(mid[0]["pop_target"], 0.03)
-        # 强势档 +5%：+2.5% 不卖
-        strong = executor.build_morning_sell_plan(self._book(70.0), highs, d, tcombo=True)
-        self.assertEqual(strong[0]["reason"], "hold")
-        self.assertEqual(strong[0]["pop_target"], 0.05)
-        # tcombo 关闭：回到单目标（兼容旧账本/回滚）
-        off = executor.build_morning_sell_plan(self._book(25.0), highs, d, tcombo=False)
+        # 新生产档：弱/中/强 pop 目标均为 -0.5%（门槛 9.95）
+        hit = {"X": 9.96}
+        for temp in (25.0, 55.0, 70.0, None):
+            res = executor.build_morning_sell_plan(self._book(temp), hit, d, tcombo=True)
+            self.assertEqual(res[0]["reason"], "pop_sell")
+            self.assertEqual(res[0]["pop_target"], -0.005)
+        miss = {"X": 9.94}
+        for temp in (25.0, 55.0, 70.0, None):
+            res = executor.build_morning_sell_plan(self._book(temp), miss, d, tcombo=True)
+            self.assertEqual(res[0]["reason"], "hold")
+        # tcombo 关闭：回到单目标 +3%（兼容回滚）
+        off = executor.build_morning_sell_plan(self._book(25.0), {"X": 10.25}, d, tcombo=False)
         self.assertEqual(off[0]["reason"], "hold")
+        # 显式 pop_targets 可按旧分层回滚/配置
+        old = executor.build_morning_sell_plan(
+            self._book(25.0), {"X": 10.25}, d, tcombo=True, pop_targets=(0.02, 0.03, 0.05))
+        self.assertEqual(old[0]["reason"], "pop_sell")
+        self.assertEqual(old[0]["pop_target"], 0.02)
 
     def test_afternoon_weak_fast_stop_and_expiry(self):
         # 弱势档：-3% 普适止损（dev20=-0.03 不是深票，旧规则不挂止损）

@@ -465,7 +465,7 @@ def trade_outcome(sig: dict, bars: dict, calendar: list) -> dict:
     entry_day = sig["entry_date"]
     entry = sig["entry_price"]
     code_bars = bars.get(sig["code"], {})
-    pop, hold, stop, universal = layered_exit_params(sig.get("prod_temp"))
+    pop, hold, stop, universal = layered_exit_params(sig.get("prod_temp"), pop_targets=(0.02, 0.03, 0.05))
     deep = sig.get("dev20") is not None and sig["dev20"] < DEEP_DEV20
     result = {"signal_id": signal_id(sig), "closed": False, "censored": True,
               "entry_date": entry_day, "entry_price": entry,
@@ -676,7 +676,7 @@ def simulate_portfolio(signals: list, bars: dict, calendar: list,
             bar = bars.get(code, {}).get(day)
             if age != 1 or bar is None:
                 continue
-            pop = layered_exit_params(rec.get("prod_temp"))[0]
+            pop = layered_exit_params(rec.get("prod_temp"), pop_targets=(0.02, 0.03, 0.05))[0]
             target = rec["entry_price"] * (1.0 + pop)
             if bar["open"] >= target or bar["high"] >= target:
                 sell(code, rec["qty"], bar["open"] if bar["open"] >= target else target,
@@ -766,7 +766,7 @@ def simulate_portfolio(signals: list, bars: dict, calendar: list,
                 counts["close_no_price"] += 1
                 continue
             age = cal_pos[day] - cal_pos[rec["entry_date"]]
-            _pop, hold, stop, universal = layered_exit_params(rec.get("prod_temp"))
+            _pop, hold, stop, universal = layered_exit_params(rec.get("prod_temp"), pop_targets=(0.02, 0.03, 0.05))
             deep = rec.get("dev20") is not None and rec["dev20"] < DEEP_DEV20
             if age >= hold:
                 sell(code, rec["qty"], bar["close"], day, "horizon_expired")

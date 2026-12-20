@@ -207,7 +207,7 @@ def simulate_b_portfolio(signals: list, bars: dict, calendar: list, arm: str,
             bar = (bars.get(code) or {}).get(day)
             if age != 1 or bar is None:
                 continue
-            pop = layered_exit_params(rec.get("prod_temp"))[0]
+            pop = layered_exit_params(rec.get("prod_temp"), pop_targets=(0.02, 0.03, 0.05))[0]
             target = rec["entry_price"] * (1.0 + pop)
             if bar["open"] >= target or bar["high"] >= target:
                 sell(code, rec["qty"], bar["open"] if bar["open"] >= target else target,
@@ -340,7 +340,7 @@ def simulate_b_portfolio(signals: list, bars: dict, calendar: list, arm: str,
                 counts["exit_bar_missing_keep_open"] += 1
                 continue
             age = cal_pos[day] - cal_pos[rec["entry_date"]]
-            _pop, hold, stop, universal = layered_exit_params(rec.get("prod_temp"))
+            _pop, hold, stop, universal = layered_exit_params(rec.get("prod_temp"), pop_targets=(0.02, 0.03, 0.05))
             deep = rec.get("dev20") is not None and rec["dev20"] < DEEP_DEV20
             if age >= hold:
                 sell(code, rec["qty"], bar["close"], day, "horizon_expired")

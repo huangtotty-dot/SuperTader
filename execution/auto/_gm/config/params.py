@@ -282,7 +282,11 @@ PARAMS = {
     "osc_stop_pct": 0.05,            # 深超跌 close 止损线（−5%）
     "osc_stop_deep_dev20": -0.07,    # dev20 < 此值才挂止损（SL5只深）
     "osc_hold_days": 5,              # 持有满 N 交易日到期平仓（死拿5天 horizon）
-    "osc_pop_target_pct": 0.03,      # 次日早盘冲高卖目标（+3%，止盈非止损）
+    "osc_pop_target_pct": 0.03,      # 非 Tcombo 回退/探测旧目标（+3%）
+    # 2026-12-20 owner 直投生产：Tcombo 早盘 pop 目标三档统一下调至 -0.5%（概率稳妥档）
+    "osc_pop_target_weak": -0.005,
+    "osc_pop_target_mid": -0.005,
+    "osc_pop_target_hot": -0.005,
     "osc_morning_sell_time_hhmm": 1000,  # 早盘冲高卖检查时点（10:00，与买侧同刻）
     "osc_sell_time_hhmm": 1450,      # 收盘止损检查时点（14:50）
     # ── 预挂目标限价 S0 影子探测（2026-10-19，只记录不下单）──
