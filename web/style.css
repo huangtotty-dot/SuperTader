@@ -1156,3 +1156,80 @@ tr.mark-red td:first-child { color: var(--red); font-weight: 700; }
 .idx-leader-grid .il-nm .focus-moon-badge { margin-left: 0; }
 .idx-leader-grid .il-nm .wm-logo .focus-ago,
 .idx-leader-grid .il-nm .focus-moon-badge .focus-ago { font-size: 8px; margin-left: 0; }
+
+/* ===== 自动盘 · 市场风格轮动器（2026-12-20）=====
+   16 个风格方格（4×4）：每格 = 风格名 + 匹配度 0-100 + 排名/日变化 + 驱动指标；
+   当前最匹配（rank 1）金色描边高亮；OSC 适配度为研究参考徽标（不是买卖信号）。 */
+.style-rotator-head {
+  display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;
+  font-size: 12px; line-height: 1.65;
+}
+.str-topline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.str-best {
+  display: inline-flex; align-items: baseline; gap: 6px;
+  padding: 4px 10px; border-radius: 8px; font-weight: 700;
+  background: rgba(232, 83, 31, .10); border: 1px solid rgba(232, 83, 31, .35);
+  color: var(--accent);
+}
+.str-best b { font-size: 18px; font-family: var(--mono); }
+.str-top3 { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.str-chip {
+  display: inline-block; padding: 1px 7px; border-radius: 20px;
+  border: 1px solid var(--border-soft); background: var(--bg-card);
+  color: var(--text-dim); font-size: 11px; white-space: nowrap;
+}
+.str-chip b { color: var(--text); font-family: var(--mono); }
+.str-metrics { display: flex; flex-wrap: wrap; gap: 5px 10px; color: var(--text-dim); font-size: 11px; }
+.str-metrics span b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.str-legend { color: var(--text-faint); font-size: 11px; }
+
+.style-rotator-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px;
+}
+@media (max-width: 1180px) { .style-rotator-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .style-rotator-grid { grid-template-columns: 1fr; } }
+
+.str-tile {
+  position: relative; min-height: 126px; padding: 9px 10px 8px;
+  border-radius: 10px; border: 1px solid var(--border-soft);
+  background: linear-gradient(158deg, rgba(255,255,255,.96), rgba(246,248,252,.90));
+  box-shadow: 0 2px 8px rgba(40,60,90,.06);
+  transition: border-color .15s, transform .15s, box-shadow .15s;
+  overflow: hidden;
+}
+.str-tile:hover { transform: translateY(-1px); border-color: var(--accent); box-shadow: 0 5px 14px rgba(40,60,90,.11); }
+.str-tile.is-top {
+  border: 2px solid var(--accent);
+  background: linear-gradient(158deg, #fffaf5, #fff1e6);
+  box-shadow: 0 6px 18px rgba(232, 83, 31, .20);
+}
+.str-tile.is-top::after {
+  content: "当前最匹配"; position: absolute; top: 0; right: 0;
+  padding: 2px 8px; font-size: 10px; font-weight: 700; color: #fff;
+  background: var(--accent); border-bottom-left-radius: 8px;
+}
+.str-tile-top { display: flex; align-items: center; gap: 5px; padding-right: 4px; }
+.str-tile.is-top .str-tile-top { padding-right: 70px; }
+.str-name { font-weight: 700; font-size: 13px; color: var(--text); white-space: nowrap; }
+.str-fit {
+  font-size: 10px; padding: 0 5px; border-radius: 8px; white-space: nowrap;
+  border: 1px solid var(--border-soft); color: var(--text-dim); background: var(--bg-soft);
+}
+.str-fit.fit-high { color: #b42318; border-color: rgba(232, 83, 31, .45); background: rgba(232, 83, 31, .10); font-weight: 700; }
+.str-fit.fit-mid { color: #8a5a00; border-color: rgba(201, 126, 0, .40); background: rgba(201, 126, 0, .10); }
+.str-fit.fit-low { color: var(--text-faint); }
+.str-score-row { display: flex; align-items: baseline; gap: 6px; margin-top: 5px; }
+.str-score { font-size: 24px; line-height: 1; font-weight: 800; font-family: var(--mono); color: var(--text); }
+.str-score.sc-hot { color: #c2410c; }
+.str-score.sc-warm { color: #2a6fdb; }
+.str-score.sc-cool { color: #6b7280; }
+.str-score-unit { font-size: 10px; color: var(--text-faint); }
+.str-rank { margin-left: auto; font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+.str-trend-up { color: #b42318; font-weight: 700; }
+.str-trend-down { color: #1f7a45; font-weight: 700; }
+.str-bar { height: 4px; border-radius: 3px; background: var(--bg-soft); margin: 5px 0 5px; overflow: hidden; }
+.str-bar > i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #8fb7e8, #e8531f); }
+.str-tile.is-top .str-bar > i { background: linear-gradient(90deg, #f6a623, #e8531f); }
+.str-desc { font-size: 10px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.str-drivers { margin-top: 3px; font-size: 10px; color: var(--text-faint); line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

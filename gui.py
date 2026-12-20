@@ -1920,6 +1920,18 @@ _AUTO_PNL_TTL = 120.0
 _AUTO_COST_CACHE = {"ts": 0.0, "data": None}
 _AUTO_COST_TTL = 120.0     # 2026-10-20：同 _AUTO_PNL_TTL（全量 fill 重算 3~5s）
 
+# 2026-12-20：自动盘「市场风格轮动器」——按周更新（每周取最后交易日打分）。
+# 后台单飞加载指数日线 + 板块广度 + 涨跌停宽度，算出最近 40 周的风格快照；
+# js_api 线程只读内存/磁盘缓存 + 返回所选周，零网络、零秒级重算。
+# TTL=3600s > auto 10s 轮询（铁律①已登记 _TTL_REGISTRY）。
+_STYLE_ROTATOR_TTL = 3600.0
+_STYLE_ROTATOR_CACHE = {"ts": 0.0, "date": None, "inputs": None, "weekly": None,
+                        "running": False, "error": None, "disk_tried": False}
+_STYLE_ROTATOR_LOCK = threading.Lock()
+_STYLE_ROTATOR_DIR = BASE / "t_io" / "cache" / "market_style_rotator"
+_STYLE_ROTATOR_INPUTS_FP = _STYLE_ROTATOR_DIR / "inputs.json"
+_STYLE_ROTATOR_HISTORY_FP = _STYLE_ROTATOR_DIR / "history.json"
+
 
 def _read_auto_fills():
     """按时间序读出 t_io/bridge/events_*.jsonl 里全部 fill 事件。
@@ -17339,6 +17351,148 @@ class Api:
         out["events"] = dict(ev_st["counts"])
         out["latest"] = list(ev_st["latest"])
         return _clean(out)
+
+    def load_market_style_rotator(self, force=False, week=None):
+        """自动盘「市场风格轮动器」（周度口径，2026-12-20）。
+
+        · 16 个风格方格独立打分 0-100；按周计算（每周最后一个交易日），返回该周 top/top3/排名/周环比；
+        · 后台单飞加载指数日线 + 38 板块广度 + 涨跌停宽度，算出最近 40 周快照并落盘；
+        · 可选参数 `week`（如 "2026-W27"）查看历史周；默认最新一周；
+        · js_api 线程只读缓存 + 毫秒级组装，零同步网络；TTL=3600s > auto 10s 轮询，
+          已登记 `tests/phase3/test_architecture_guards.py::_TTL_REGISTRY`。
+        """
+        import time as _t
+        today = datetime.now().strftime("%Y-%m-%d")
+        now = _t.time()
+        c = _STYLE_ROTATOR_CACHE
+        with _STYLE_ROTATOR_LOCK:
+            inputs = c.get("inputs")
+            weekly = c.get("weekly")
+            ts = float(c.get("ts") or 0.0)
+            # 冷启动先尝试读上次落盘输入（首屏不空等），weekly 仍需后台现算
+            if inputs is None and not c.get("disk_tried"):
+                c["disk_tried"] = True
+                try:
+                    disk = json.loads(_STYLE_ROTATOR_INPUTS_FP.read_text(encoding="utf-8"))
+                    if (isinstance(disk, dict) and isinstance(disk.get("index_series"), dict)
+                            and disk.get("index_series")):
+                        inputs = disk
+                        c["inputs"] = inputs
+                        c["date"] = disk.get("loaded_date")
+                except Exception:
+                    pass
+            stale = bool(inputs is None or weekly is None or c.get("date") != today
+                         or (now - ts) >= _STYLE_ROTATOR_TTL)
+            run_bg = (stale or bool(force)) and not c.get("running")
+            if run_bg:
+                c["running"] = True
+
+        if run_bg:
+            def _bg():
+                import time as _bt
+                try:
+                    from core import market_style_rotator as _msr
+                    inp = _msr.load_inputs(allow_fetch=True)
+                    inp["loaded_date"] = today
+                    try:
+                        _STYLE_ROTATOR_DIR.mkdir(parents=True, exist_ok=True)
+                        tmp = _STYLE_ROTATOR_INPUTS_FP.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(_clean(inp), ensure_ascii=False), encoding="utf-8")
+                        os.replace(tmp, _STYLE_ROTATOR_INPUTS_FP)
+                    except Exception:
+                        _swallow("gui.style_rotator.save_inputs")
+                    weekly_res = _msr.compute_weekly_style_rotator(inp, weeks=40)
+                    # 周度历史台账（week → 榜首/各风格分数/指标），保留最近 120 周
+                    try:
+                        if weekly_res.get("available"):
+                            hist = {}
+                            try:
+                                old = json.loads(_STYLE_ROTATOR_HISTORY_FP.read_text(encoding="utf-8"))
+                                if isinstance(old, dict):
+                                    # 周度台账只保留 week 键（兼容清理旧日度试验键）
+                                    hist = {k: v for k, v in old.items() if "-W" in str(k)}
+                            except Exception:
+                                hist = {}
+                            for w in weekly_res.get("weeks") or []:
+                                wk = str(w.get("week") or "")
+                                if not wk:
+                                    continue
+                                hist[wk] = {
+                                    "week": wk,
+                                    "week_start": w.get("week_start"),
+                                    "week_end": w.get("week_end"),
+                                    "as_of": w.get("as_of"),
+                                    "top": w.get("top"),
+                                    "top3": w.get("top3"),
+                                    "scores": w.get("scores") or {},
+                                    "generated_at": _bt.strftime("%Y-%m-%d %H:%M:%S"),
+                                }
+                            for k in sorted(hist)[:-120]:
+                                hist.pop(k, None)
+                            _STYLE_ROTATOR_DIR.mkdir(parents=True, exist_ok=True)
+                            tmp_h = _STYLE_ROTATOR_HISTORY_FP.with_suffix(".tmp")
+                            tmp_h.write_text(json.dumps(_clean(hist), ensure_ascii=False), encoding="utf-8")
+                            os.replace(tmp_h, _STYLE_ROTATOR_HISTORY_FP)
+                    except Exception:
+                        _swallow("gui.style_rotator.history")
+                    with _STYLE_ROTATOR_LOCK:
+                        c.update({"inputs": inp, "weekly": weekly_res,
+                                  "ts": _bt.time(), "date": today, "error": None})
+                except Exception as e:
+                    with _STYLE_ROTATOR_LOCK:
+                        c["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+                finally:
+                    with _STYLE_ROTATOR_LOCK:
+                        c["running"] = False
+            threading.Thread(target=_bg, name="style-rotator-swr", daemon=True).start()
+
+        with _STYLE_ROTATOR_LOCK:
+            inputs = c.get("inputs")
+            weekly = c.get("weekly")
+            running = bool(c.get("running"))
+            err = c.get("error")
+            stale_disk = bool(c.get("date") != today)
+        if not inputs or not weekly or not weekly.get("available"):
+            return _clean({"schema": "market-style-rotator.weekly.v1", "mode": "weekly",
+                           "available": False, "warming": True, "styles": [], "weeks": [],
+                           "error": err or "",
+                           "message": "市场风格周度指标计算中（后台加载指数/板块数据）"})
+        details = weekly.get("details") or {}
+        req_week = str(week).strip() if week else ""
+        latest_week = str(weekly.get("week") or "")
+        sel_week = req_week if (req_week and req_week in details) else latest_week
+        det = dict(details.get(sel_week) or {})
+        det.pop("details", None)
+        # 2026-12-20 GUI 卡死优化：周摘要只下发前端下拉需要的字段（week/日期/榜首），
+        # 不再把 40 周×16 风格分数/ top3 每次 10s 轮询都推过桥（39KB→~12KB）。
+        weeks_summary = [{
+            "week": w.get("week"), "week_start": w.get("week_start"),
+            "week_end": w.get("week_end"), "as_of": w.get("as_of"),
+            "top": w.get("top"),
+        } for w in (weekly.get("weeks") or [])]
+        det.update({
+            "schema": "market-style-rotator.weekly.v1",
+            "mode": "weekly",
+            "update_mode": "weekly",
+            "week": sel_week,
+            "week_start": det.get("week_start") or next(
+                (w.get("week_start") for w in weeks_summary if w.get("week") == sel_week), ""),
+            "week_end": det.get("week_end") or next(
+                (w.get("week_end") for w in weeks_summary if w.get("week") == sel_week), ""),
+            "week_as_of": det.get("as_of"),
+            "in_progress": bool(sel_week == latest_week and weekly.get("in_progress")),
+            "latest_week": latest_week,
+            "weeks": weeks_summary,
+            "refreshing": running,
+            "stale": stale_disk,
+        })
+        # styles 给前端渲染用：去掉内部打分明细 components（体积大且不显示）
+        if isinstance(det.get("styles"), list):
+            det["styles"] = [{k: v for k, v in s.items() if k != "components"}
+                             for s in det["styles"]]
+        if err:
+            det["bg_error"] = err
+        return _clean(det)
 
     def load_auto_pnl(self, fills_sig=None, fills_limit=None):
         """自动盘盈亏账单（2026-10-10 需求5）：按 code 用 fill.pos_after 归零切分

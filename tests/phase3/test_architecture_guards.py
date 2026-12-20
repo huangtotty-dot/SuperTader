@@ -136,6 +136,11 @@ _TTL_REGISTRY = [
          exempt=("P1-3 起为到期 SWR：旧值立返 + 后台单飞重算（全量 fill 重算 3~5s "
                  "不进调用线程）——TTL 到期不阻塞调用方，无相位病，登记豁免。"
                  "（120s > 10s 本也满足错位关系。）")),
+    dict(endpoint="load_market_style_rotator", ttl_name="_STYLE_ROTATOR_TTL",
+         ttl_re=r"_STYLE_ROTATOR_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r'_startStaggered\("styleRotation"[\s\S]{0,300}?,\s*(\d+)\s*,\s*\d+\s*\)',
+         exempt=None),                       # 3600s > 600s：周度指标后台单飞重算；
+                                             # 2026-12-20 卡死优化：移出 auto 10s 拍，改 auto tab 10min 低频轮询
     dict(endpoint="load_market_turnover（成交额窗口）", ttl_name="_TURNOVER_TTL",
          ttl_re=r"_TURNOVER_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"TURNOVER_WIN_PERIOD_MS\s*=\s*(\d+)",

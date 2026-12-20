@@ -8397,6 +8397,138 @@ function deleteScreenerPreset() {
 }
 
 /* ---- P4-3 自动盘页：读 t_io/bridge ---- */
+/* ===== 自动盘 · 市场风格轮动器（2026-12-20）=====
+   后端 load_market_style_rotator：日频指标后台单飞计算 + 盘中实时叠加指数；
+   16 个风格方格（4×4），每格显示匹配度/排名/日变化/驱动指标。 */
+let _styleRotatorRetryTimer = null, _styleRotatorRetryN = 0;
+function onStyleRotatorWeekChange() {
+  const sel = document.getElementById("styleRotatorWeek");
+  if (sel && sel.value) loadMarketStyleRotator(false, sel.value);
+}
+async function loadMarketStyleRotator(force, week) {
+  if (force) {
+    _styleRotatorRetryN = 0;
+    if (_styleRotatorRetryTimer) { clearTimeout(_styleRotatorRetryTimer); _styleRotatorRetryTimer = null; }
+  }
+  let wk = (week !== undefined) ? week : null;
+  if (wk === null || wk === undefined) {
+    const sel0 = document.getElementById("styleRotatorWeek");
+    if (sel0 && sel0.value) wk = sel0.value;
+  }
+  let d = null;
+  try {
+    d = await apiCall("load_market_style_rotator", !!force, wk || null);
+  } catch (e) {
+    const head = document.getElementById("styleRotatorHead");
+    if (head) head.innerHTML = `<div class="empty">市场风格轮动器读取失败：${esc(e && e.message || e)}</div>`;
+    return;
+  }
+  if (d && d.warming && _styleRotatorRetryN < 8) {
+    _styleRotatorRetryN++;
+    if (!_styleRotatorRetryTimer) {
+      _styleRotatorRetryTimer = setTimeout(() => {
+        _styleRotatorRetryTimer = null;
+        loadMarketStyleRotator(false, wk || null);
+      }, 1200);
+    }
+  }
+  renderMarketStyleRotator(d);
+}
+
+function _strFitClass(fit) {
+  const t = String(fit || "");
+  if (t.includes("高")) return "fit-high";
+  if (t.includes("低")) return "fit-low";
+  return "fit-mid";
+}
+
+let _styleRotatorRenderSig = "", _styleRotatorWeeksSig = "";
+function renderMarketStyleRotator(d) {
+  const head = document.getElementById("styleRotatorHead");
+  const grid = document.getElementById("styleRotatorGrid");
+  if (!head || !grid) return;
+  if (!d || !d.available) {
+    head.innerHTML = `<div class="empty">${esc((d && (d.message || d.error)) || "市场风格指标计算中...")}</div>`;
+    grid.innerHTML = "";
+    _styleRotatorRenderSig = "";
+    return;
+  }
+  const t = d.top || {}, m = d.metrics || {};
+  const weeks = d.weeks || [];
+  // 同一周且分数未变化 ⇒ 不重建 DOM（避免 10s/低频轮询无谓重绘；WebView2 卡死优化）
+  const sig = [d.week || "", d.top && d.top.key, d.top && d.top.score,
+    (d.styles || []).map(s => `${s.key}:${s.score}:${s.delta}`).join(","),
+    d.data_as_of || "", d.week_as_of || ""].join("|");
+  if (sig === _styleRotatorRenderSig) return;
+  _styleRotatorRenderSig = sig;
+  const selW = document.getElementById("styleRotatorWeek");
+  if (selW) {
+    if (weeks.length) {
+      const wSig = weeks.map(w => `${w.week}|${(w.top && w.top.name) || ""}`).join(",");
+      if (wSig !== _styleRotatorWeeksSig) {
+        _styleRotatorWeeksSig = wSig;
+        selW.innerHTML = weeks.slice().reverse().map(w => {
+          const tname = (w.top && w.top.name) || "";
+          const d1 = String(w.week_start || "").slice(5), d2 = String(w.week_end || "").slice(5);
+          return `<option value="${esc(w.week)}">${esc(w.week)} (${esc(d1)}~${esc(d2)}) · ${esc(tname)}</option>`;
+        }).join("");
+      }
+      selW.value = d.week || "";
+      selW.style.display = "";
+    } else {
+      selW.style.display = "none";
+    }
+  }
+  const isLatest = !d.latest_week || d.week === d.latest_week;
+  const bestLabel = (isLatest && d.in_progress) ? "本周最匹配" : (isLatest ? "最近一周最匹配" : "该周最匹配");
+  const sgn = (v, dgt) => (v == null || isNaN(Number(v)) ? "—" : (Number(v) >= 0 ? "+" : "") + Number(v).toFixed(dgt == null ? 2 : dgt));
+  const top3 = (d.top3 || []).map(x => `<span class="str-chip">${esc(x.name)} <b>${fmt(x.score, 1)}</b></span>`).join("");
+  const chips = [
+    `上证 1日 <b>${sgn(m.index_ret1, 2)}%</b>`,
+    `5日 <b>${sgn(m.index_ret5, 2)}%</b>`,
+    `20日 <b>${sgn(m.index_ret20, 2)}%</b>`,
+    `20日波动 <b>${fmt(m.vol20, 2)}%</b>`,
+    `板块广度(>MA20) <b>${fmt(m.sector_pct20, 1)}</b> <span style="opacity:.7">(${fmt(m.sector_n, 0)}板块, 5日Δ${sgn(m.sector_chg20_5d, 1)})</span>`,
+    `小盘-大盘5日 <b>${sgn(m.small_vs_large_5, 2)}pp</b>`,
+    `成长-上证5日 <b>${sgn(m.growth_vs_sh_5, 2)}pp</b>`,
+    `涨停/跌停 <b>${m.zt_count == null ? "—" : m.zt_count}/${m.dt_count == null ? "—" : m.dt_count}</b>`,
+    `炸板率 <b>${m.zb_rate == null ? "—" : (Number(m.zb_rate) * 100).toFixed(0) + "%"}</b>`,
+    `情绪热度 <b>${sgn(m.spec_heat, 2)}</b>`,
+    `大盘状态 <b>${esc(m.regime || "—")}</b>`,
+  ].join("");
+  const wkRange = (d.week_start && d.week_end) ? `${d.week_start}～${d.week_end}` : "";
+  head.innerHTML = `
+    <div class="str-topline">
+      <span class="str-best">${bestLabel}：${esc(t.name || "—")} <b>${fmt(t.score, 1)}</b> 分${t.lead != null ? ` · 领先 ${fmt(t.lead, 1)}` : ""}${t.osc_fit ? `<span class="str-fit ${_strFitClass(t.osc_fit)}" style="margin-left:4px">OSC ${esc(t.osc_fit)}</span>` : ""}</span>
+      <span class="str-top3">${top3}</span>
+    </div>
+    <div class="str-metrics">${chips}</div>
+    <div class="str-legend">周度视图 ${esc(d.week || "—")}${wkRange ? "（" + esc(wkRange) + "）" : ""} · 数据截至 ${esc(d.week_as_of || d.as_of || "—")} · ${d.in_progress ? "本周进行中，周末形成快照" : "已收盘周度快照"} · ${esc(d.note || "")}</div>`;
+  const tiles = (d.styles || []).map(s => {
+    const score = Number(s.score || 0);
+    const scCls = score >= 65 ? "sc-hot" : score >= 55 ? "sc-warm" : "sc-cool";
+    const delta = s.delta == null ? "—" : (Number(s.delta) >= 0 ? "+" : "") + Number(s.delta).toFixed(1);
+    const trCls = s.trend === "升温" ? "str-trend-up" : (s.trend === "降温" ? "str-trend-down" : "");
+    const drv = (s.drivers || []).map(x => esc(x)).join(" · ");
+    const tip = `${s.name}｜${s.desc || ""}｜匹配度 ${fmt(s.score, 1)}（排名 ${s.rank}）｜周环比 ${delta} ${s.trend || ""}｜驱动 ${drv}`;
+    return `<div class="str-tile${s.is_top ? " is-top" : ""}" title="${esc(tip)}">
+      <div class="str-tile-top">
+        <span class="str-name">${esc(s.name)}</span>
+        <span class="str-fit ${_strFitClass(s.osc_fit)}" title="OSC 研究适配参考（非买卖信号）">OSC ${esc(s.osc_fit || "—")}</span>
+      </div>
+      <div class="str-score-row">
+        <span class="str-score ${scCls}">${fmt(s.score, 1)}</span>
+        <span class="str-score-unit">匹配度</span>
+        <span class="str-rank">#${s.rank || "—"} · 周<span class="${trCls}">${delta}</span></span>
+      </div>
+      <div class="str-bar"><i style="width:${Math.max(0, Math.min(100, score))}%"></i></div>
+      <div class="str-desc">${esc(s.desc || "")}</div>
+      <div class="str-drivers">${drv || "—"}</div>
+    </div>`;
+  }).join("");
+  grid.innerHTML = tiles;
+}
+
 async function loadAutoStatus() {
   try {
     const d = await apiCall("load_auto_status");
@@ -9422,13 +9554,21 @@ function _chartIdxDebug(ev) {
 }
 
 function _chartDayFromEvent(ev) {
-  // ① 优先：`updateAxisPointer` 记下的**光标所在交易日**（ECharts 自己算的，不碰像素）
-  if (_chartHoverDay) return _chartHoverDay;
-  // ② 兜底：像素换算
-  const idx = _chartIdxFromEvent(ev);
-  if (idx < 0) return null;
   const pd = (stockChartData && stockChartData.period_data || {}).daily || {};
-  return String((pd.dates || [])[idx] || "").slice(0, 10) || null;
+  const dates = pd.dates || [];
+  // ① 先按本次事件坐标换算（最准确；避免 _chartHoverDay 陈旧导致双击开错日期）
+  try {
+    const idx = _chartIdxFromEvent(ev);
+    if (idx >= 0 && idx < dates.length) {
+      const d = String(dates[idx] || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+    }
+  } catch (e) { /* 回退到轴指针记录 */ }
+  // ② 兜底：`updateAxisPointer` 记下的光标所在交易日（ECharts 自己算的，不碰像素）
+  if (_chartHoverDay && dates.some(x => String(x).slice(0, 10) === _chartHoverDay)) {
+    return _chartHoverDay;
+  }
+  return null;
 }
 
 /* 出问题时**在弹窗里显示**，不再静默吞掉（之前就是吞了才"完全没反应"查不出原因）。 */
@@ -9517,8 +9657,16 @@ let _chartHoverDay = null;
   document.addEventListener("mousemove", (ev) => {
     const el = document.getElementById("stockChart");
     if (!el || !stockChartCode || !el.contains(ev.target)) return;
-    const d = _chartDayFromEvent(ev);
-    if (d) _chartHoverDay = d;
+    // 直接按像素换算更新，避免再走 _chartDayFromEvent 的 hover 短路造成旧日期锁死
+    try {
+      const idx = _chartIdxFromEvent(ev);
+      const pd = (stockChartData && stockChartData.period_data || {}).daily || {};
+      const ds = pd.dates || [];
+      if (idx >= 0 && idx < ds.length) {
+        const d = String(ds[idx] || "").slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d)) _chartHoverDay = d;
+      }
+    } catch (e) { /* 忽略 */ }
   }, true);
 })();
 
@@ -9886,6 +10034,7 @@ async function openStockChart(code, name) {
   if (_mBox && !_mBox.classList.contains("modal-max")) _mBox.classList.add("modal-max");
   chartModalOpen = true;
   _msrClear();                 // 换票：上一只的测量框作废
+  _chartHoverDay = null;       // 2026-12-20：换票清掉上一只的悬停交易日，避免双击开错日期
   stockChartCode = code;
   // 换票：先清掉上一只的价位线，再把本票的读进来（markLine 在首帧渲染时就要有）
   priceAlerts = []; priceAlertsCode = null;
@@ -10246,6 +10395,7 @@ function closeStockChart() {
 function switchStockPeriod(p) {
   if (_replayCursor != null) _replayExit();   // 回放游标是「本周期第几根」，换周期就作废
   stockChartPeriod = p;
+  _chartHoverDay = null;                    // 周期换了，悬停交易日失效（避免非日K双击用到旧日期）
   stockChartZoom = null;                    // 周期换了，根数尺度不同，旧缩放作废
   // 多空分布是**某根 10 分 K 线**的结论 ⇒ 周期一换就作废（别让旧数字挂在新周期上）
   const _flowEl = document.getElementById("stockFlow");
@@ -17578,6 +17728,7 @@ function switchTab(tab) {
   // P4-3 切到自动盘：加载 t_io/bridge 状态 + 每日选股记录
   if (tab === "auto") {
     loadAutoStatus();
+    loadMarketStyleRotator(false);                              // 市场风格轮动器（日频指标 + 盘中实时叠加）
     loadOscDay(true);                                           // 每日选股记录（日期跟随全局选中日，强制刷新）
     if (state.autoLedger) renderAutoLedger(state.autoLedger);   // 已有数据先渲染，避免空白
     // 2026-10-24：逐股盈亏账单已挪进本页 ⇒ 切进来立刻拉一次（后端 120s 缓存，便宜），
@@ -17792,7 +17943,7 @@ function startPoll() {
   pollTimer = setTimeout(tick, 60000);
 }
 function stopLivePoll() {
-  ["live", "console", "auto", "buyConfirm"].forEach(_stopStaggered);
+  ["live", "console", "auto", "buyConfirm", "styleRotation"].forEach(_stopStaggered);
   document.getElementById("liveTag").style.display = "none";
 }
 function startLivePoll() {
@@ -17819,6 +17970,14 @@ function startLivePoll() {
     // 2026-10-10: auto tab 也要流水/每日盈亏
     return Promise.all([loadAutoStatus(), loadAutoPnl()]);
   }, 10000, 2200);
+  // 2026-12-20 卡死优化：市场风格轮动器是周度口径，不再跟 10s auto 拍重绘；
+  // 仅在自动盘 tab 激活时每 10 分钟低频刷新（切 tab / 手动刷新仍立即拉）。
+  _startStaggered("styleRotation", () => {
+    if (chartModalOpen) return;
+    const act = document.querySelector(".sidebar-item.active");
+    if (!act || act.dataset.tab !== "auto") return;
+    return loadMarketStyleRotator(false);
+  }, 600000, 7500);
   // 人工确认闸（2026-10-28）：**不再单独轮询** —— 已并入 `poll_live_bundle`，
   // 跟着 10s 的 live 拍一起回来（频率不变、少一次常驻桥往返）。这里只先拉一次首屏。
   pollBuyConfirm();
@@ -18821,7 +18980,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261218a43", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261220d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
@@ -19154,6 +19313,9 @@ const MW_BUSY_TIMEOUT_MS = 15000;
    4s 一跳、6 格全量重画，盘前/盘后数据根本不变，没必要反复走 ECharts（notMerge 重建）；
    跳过渲染后 JS 主线程空出来，pywebview 的返回通道也不堵（这是"多窗口卡死"的主因之一）。 */
 let mwSig = [];
+/* 2026-12-20：双击多窗口日 K 某根 → 当日 5 分钟分时。保存每格最近一帧数据（含日期/OHLC）与悬停日。 */
+let mwSeriesData = [];
+let mwHoverDay = [];
 /* 2026-11-05：每只票**后端帧签名**（sig）—— 传给后端，没变就不回序列（省 ~30KB/格/跳）。 */
 let mwFrameSig = {};
 // 2026-11-04：多窗口记忆（后端共享状态）——独立原生窗口与主窗口 origin 可能不同，
@@ -19282,7 +19444,8 @@ function _mwLoadPeriod() {
 
 function _mwPeriodUI() {
   const el = document.getElementById("mwSubTitle");
-  if (el) el.textContent = `${MW_PERIOD_LABEL[mwPeriod] || "5分"} K · 每 4 秒刷新`;
+  if (el) el.textContent = `${MW_PERIOD_LABEL[mwPeriod] || "5分"} K · 每 4 秒刷新`
+    + (mwPeriod === "day" ? " · 双击日K看当日分时" : "");
   ["min5", "min10", "min15", "min30", "min60", "min120", "day", "week"].forEach(p => {
     const b = document.getElementById("mwPer" + p);
     if (b) b.classList.toggle("primary", mwPeriod === p);
@@ -19298,6 +19461,7 @@ function mwSetPeriod(p) {
   try { localStorage.setItem(MW_LS_PERIOD, p); } catch (e) { /* 忽略 */ }
   try { apiCall("save_multi_watch", null, null, p).catch(() => {}); } catch (e) { /* 老后端 */ }
   mwZoom = [];
+  mwSeriesData = []; mwHoverDay = [];   // 2026-12-20：换周期清掉旧日K数据/悬停日
   mwFrameSig = {};       // 2026-11-05：帧 sig 是按周期的 ⇒ 换周期必须重取整帧
   _mwCancelPendingRenders();
   _mwPeriodUI();
@@ -19792,6 +19956,56 @@ function mwOpenChart(i) {
   openStockChart(c, _mwNameOf(c));
 }
 
+/* 2026-12-20 owner：「双击K线图的日线可以点出来当日的分时图」——多窗口日线同样支持。
+   与单图同一套：document 级捕获监听（ECharts 重绘/重建不会丢），只认日线（mwPeriod==="day"），
+   从事件坐标换算交易日（失败回退 updateAxisPointer 记录的 mwHoverDay）。 */
+function _mwDayFromEvent(i, ev) {
+  try {
+    const el = document.getElementById("mwChart" + i);
+    const inst = mwInsts[i];
+    const s = mwSeriesData[i] || {};
+    const ds = s.dates || [];
+    if (!el || !inst || !ds.length) return null;
+    const r = el.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    let v = inst.convertFromPixel({ xAxisIndex: 0 }, [x, y]);
+    if (Array.isArray(v)) v = v[0];
+    if (typeof v === "number" && v >= -0.5 && v <= ds.length - 0.5) {
+      const day = String(ds[Math.max(0, Math.min(ds.length - 1, Math.round(v)))] || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+    }
+    if (typeof v === "string") {
+      const d = v.slice(0, 10);
+      if (ds.some(z => String(z).slice(0, 10) === d)) return d;
+    }
+    const hd = mwHoverDay[i];
+    if (hd && ds.some(z => String(z).slice(0, 10) === hd)) return hd;
+  } catch (e) { /* 忽略 */ }
+  return null;
+}
+(function _installMwChartDblClick() {
+  if (window.__mwChartDblClickInstalled) return;
+  window.__mwChartDblClickInstalled = true;
+  document.addEventListener("dblclick", (ev) => {
+    try {
+      if (mwPeriod !== "day") return;
+      const t = ev.target;
+      const cell = t && t.closest ? t.closest(".mw-cell") : null;
+      if (!cell) return;
+      const chartEl = cell.querySelector(".mw-chart");
+      if (!chartEl || !(chartEl === t || chartEl.contains(t))) return;
+      const m = String(chartEl.id || "").match(/^mwChart(\d+)$/);
+      if (!m) return;
+      const i = Number(m[1]);
+      const code = _mwNormCode(mwCodes[i] || "");
+      if (!code) return;
+      const day = _mwDayFromEvent(i, ev);
+      if (!day) return;
+      openDayIntraday(code, _mwNameOf(code), day);
+    } catch (e) { /* 静默：双击辅助手势 */ }
+  }, true);
+})();
+
 function _mwBuildCells() {
   const host = document.getElementById("multiWatchGrid");
   if (!host) return;
@@ -19800,6 +20014,7 @@ function _mwBuildCells() {
   mwInsts = [];
   mwZoom = [];                 // 重开窗口 / 重建格子 ⇒ 缩放归位（换票同理，见 mwPick）
   mwSig = [];                  // 渲染签名一并清空 ⇒ 重建后必定重画一次
+  mwSeriesData = []; mwHoverDay = [];
   _mwCancelPendingRenders();   // 2026-12-17：作废旧格待画的帧（gen 递增）
   _mwFlashStopTimer();         // 2026-12-16：格子重建 ⇒ 停闪烁定时器、清旧的格元信息
   if (_mwWarmTimer) { clearTimeout(_mwWarmTimer); _mwWarmTimer = null; }
@@ -19881,6 +20096,7 @@ function mwPick(i, raw) {
   mwCodes[i] = code;
   mwZoom[i] = null;            // 换票 ⇒ 缩放归位（上一只票的窗口对这只没意义）
   mwSig[i] = "";               // 换票必须重画
+  mwSeriesData[i] = null; mwHoverDay[i] = null;
   delete _mwPendingRender[i]; // 作废换票前排队中的旧图
   delete mwFrameSig[code];     // 换回同一只票时也要重取整帧
   _mwSaveCodes();
@@ -19951,6 +20167,23 @@ function _mwBindCrosshair() {
     const inst = mwInsts[i];
     if (!inst || inst.__mwXhairBound) continue;
     inst.__mwXhairBound = true;
+    try {
+      inst.on("updateAxisPointer", (ev) => {
+        try {
+          const ax = (ev && ev.axesInfo || [])[0];
+          if (!ax || ax.value == null) return;
+          const s = mwSeriesData[i] || {};
+          const ds = s.dates || [];
+          let day = "";
+          if (typeof ax.value === "string") day = ax.value.slice(0, 10);
+          else if (typeof ax.value === "number") {
+            const v = Math.round(ax.value);
+            if (v >= 0 && v < ds.length) day = String(ds[v]).slice(0, 10);
+          }
+          if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) mwHoverDay[i] = day;
+        } catch (e) { /* 忽略 */ }
+      });
+    } catch (e) { /* 忽略 */ }
     inst.on("updateAxisPointer", (ev) => {
       if (_mwXhairBusy) return;
       const g = document.getElementById("tgMwXhair");
@@ -20813,6 +21046,7 @@ function _mwRenderCell(i, job) {
     // 把该格当前的缩放窗口喂回去 —— `notMerge:true` 会把上一步的 dataZoom 一起清掉
     const _opt = _mwOption(s, it.dma, it.levels, it.trades, mwZoom[i], it.code, it.ma5flag);
     inst.setOption(_opt, { notMerge: true });
+    mwSeriesData[i] = s;          // 2026-12-20：双击日K查看当日分时用
     const _fm = _opt.__mwFlash;
     const _mfwm = (_fm && _fm.macd) || {};
     _mwFlashCells[i] = { inst, stateKey: String(it.code || "") + "|" + mwPeriod,

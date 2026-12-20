@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trader pannel</title>
-<link rel="stylesheet" href="style.css?v=20261217h">
+<link rel="stylesheet" href="style.css?v=20261220d">
 </head>
 <body>
 <header class="topbar">
@@ -681,6 +681,16 @@
 
   <!-- ====== Tab 8: 自动盘（P4-3，读 t_io/bridge） ====== -->
   <div class="tab-page" id="tab-auto">
+    <div class="section" id="auto-style-rotator">
+      <h2>🧭 市场风格轮动器
+        <span class="cell-dim" style="font-size:12px;font-weight:normal">16 个风格方格 · 按周更新（每周最后交易日打分）</span>
+        <select id="styleRotatorWeek" class="date-sel" style="margin-left:6px;display:none"
+                onchange="onStyleRotatorWeekChange()" title="选择历史周查看该周市场风格"></select>
+        <button class="mini-btn" onclick="loadMarketStyleRotator(true)" title="立即重新计算风格指标（后台加载指数/板块数据，调用线程不阻塞）">↻ 刷新</button>
+      </h2>
+      <div id="styleRotatorHead" class="style-rotator-head"><div class="empty">加载市场风格指标中...</div></div>
+      <div id="styleRotatorGrid" class="style-rotator-grid"></div>
+    </div>
     <div class="section">
       <h2>自动盘状态
         <span class="cell-dim" style="font-size:12px;font-weight:normal">读 t_io/bridge 事件总线 · heartbeat 由 auto 侧写入</span>
@@ -847,6 +857,10 @@
       <div class="help-sec"><b>【10 分钟】</b>
         · 由 <b>5 分钟两两配对合成</b>（tushare 无原生 10 分钟）：每日 24 根，桶边界 09:40 / 09:50 … 15:00<br>
         · 与建仓表/持仓股的「仓位结构」列<b>同一个合成函数</b>（剔除 09:30 竞价棒），10min 阶段与止损口径一致</div>
+      <div class="help-sec"><b class="warn">【双击日K看当日分时】</b>
+        · 在<b>日K</b>视图双击任意一根 K 线的实体/影线 → 弹出该交易日的 <b>5 分钟分时图</b>
+          （含当日累计 VWAP、昨收 0 轴、当日日线均线、MACD）；
+        · 多窗口看盘切到<b>日</b>周期时同样支持双击；历史日期 5 分钟数据不足时会如实提示原因</div>
       <div class="help-sec"><b class="warn">【鼠标悬停 / 点击一根 K 线，各字段怎么读】</b>
         · <b>开·高·低·收·涨跌</b>：这一根自己的四个价，涨跌是相对<b>上一根收盘</b><br>
         · <b>成交</b>：这一根的手数（1 手 = 100 股）<br>
@@ -873,7 +887,7 @@
     <div id="stockFlow" class="chart-help" style="display:none">
       <div id="stockFlowBody"></div>
     </div>
-    <div id="stockChart" class="echart stock-chart"></div>
+    <div id="stockChart" class="echart stock-chart" title="双击日K的任意一根 → 查看该交易日 5 分钟分时（含 VWAP / 当日日均线 / MACD）"></div>
   </div>
 </div>
 
@@ -1057,6 +1071,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261218a43"></script>
+<script src="app.js?v=20261220d"></script>
 </body>
 </html>
