@@ -1,81 +1,6 @@
 {
-  "updated_at": "2026-12-21 10:00:06",
+  "updated_at": "2026-12-21 14:50:09",
   "open": {
-    "300220": {
-      "entry_date": "2026-12-14",
-      "entry_price": 8.6767,
-      "qty": 600,
-      "dev20": 0.021521,
-      "gap": 0.09571788413098226,
-      "board": "机器人",
-      "temp": 53.3,
-      "days_held": 4,
-      "last_check_date": "2026-12-18",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-18"
-      },
-      "dev20_stale_prescreen": -0.078405,
-      "dev20_note": "2026-12-15 owner 豁免 SL5：原 dev20 由陈旧昨收（7.94，真实 8.52）算出；真实 MA20=8.3405，真实 dev20=+2.15%，不满足 SL5 只深（dev20<-7%）；只按 12-19 到期退出"
-    },
-    "300097": {
-      "entry_date": "2026-12-14",
-      "entry_price": 7.85,
-      "qty": 10800,
-      "dev20": -0.050159,
-      "gap": 0.07397260273972606,
-      "board": "机器人",
-      "temp": 53.3,
-      "days_held": 4,
-      "last_check_date": "2026-12-18",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-18"
-      },
-      "prev_close": 7.3,
-      "ma20": 7.6855,
-      "dev20_recovered_by": "w51_dev20_repair_20261218"
-    },
-    "301276": {
-      "entry_date": "2026-12-14",
-      "entry_price": 15.03,
-      "qty": 300,
-      "dev20": -0.023866,
-      "gap": 0.07239176721078766,
-      "board": "大消费",
-      "temp": 53.3,
-      "days_held": 4,
-      "last_check_date": "2026-12-18",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-18"
-      },
-      "prev_close": 14.09,
-      "ma20": 14.4345,
-      "dev20_recovered_by": "w51_dev20_repair_20261218"
-    },
-    "603839": {
-      "entry_date": "2026-12-14",
-      "entry_price": 5.58,
-      "qty": 100,
-      "dev20": -0.01518,
-      "gap": 0.05827067669172914,
-      "board": "大消费",
-      "temp": 53.3,
-      "days_held": 4,
-      "last_check_date": "2026-12-18",
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-18"
-      },
-      "prev_close": 5.32,
-      "ma20": 5.402000000000001,
-      "dev20_recovered_by": "w51_dev20_repair_20261218"
-    },
     "603776": {
       "entry_date": "2026-12-17",
       "entry_price": 17.3,
@@ -84,12 +9,12 @@
       "gap": 0.020820939916716297,
       "board": "汽车",
       "temp": 30.6,
-      "days_held": 1,
-      "last_check_date": "2026-12-18",
+      "days_held": 2,
+      "last_check_date": "2026-12-21",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-18"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-21"
       },
       "prev_close": 16.81,
       "ma20": 16.9925,
@@ -108,8 +33,8 @@
       "board": "地产",
       "temp": null,
       "temp_missing_reason": "historical_sent_ma_not_archived_no_fabrication",
-      "days_held": 1,
-      "last_check_date": "2026-12-18",
+      "days_held": 2,
+      "last_check_date": "2026-12-21",
       "buy_fee": 5.0,
       "buy_fee_source": "fills_fee",
       "order_id": "85deb640-f9bf-11f1-8783-00163e022aa6",
@@ -125,7 +50,12 @@
       "recovered_by": "w51_recover_002963_20261218",
       "recovery_note": "从真实账户持仓与12-17 OSC成交证据恢复；不补造历史fill事件，不补发12-18已错过D+1委托；事故日期2026-12-18漏检记录保留，后续卖窗按真实entry_date重新计算",
       "missed_sell_window": "2026-12-18 D+1已漏检（仅记录，不补发历史卖单）",
-      "risk_field_missing": null
+      "risk_field_missing": null,
+      "days_held_calendar_fixed": {
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-21"
+      }
     }
   },
   "closed": {
@@ -1294,6 +1224,105 @@
       "exit_qty": 500,
       "exit_reason": "pop_sell",
       "exit_fee": 5.0,
+      "closed_by": "fill_event"
+    },
+    "301276": {
+      "entry_date": "2026-12-14",
+      "entry_price": 15.03,
+      "qty": 300,
+      "dev20": -0.023866,
+      "gap": 0.07239176721078766,
+      "board": "大消费",
+      "temp": 53.3,
+      "days_held": 5,
+      "last_check_date": "2026-12-21",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-21"
+      },
+      "prev_close": 14.09,
+      "ma20": 14.4345,
+      "dev20_recovered_by": "w51_dev20_repair_20261218",
+      "exit_date": "2026-12-21",
+      "exit_price": 15.25,
+      "exit_qty": 300,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 5.535750076523982,
+      "closed_by": "fill_event"
+    },
+    "603839": {
+      "entry_date": "2026-12-14",
+      "entry_price": 5.58,
+      "qty": 100,
+      "dev20": -0.01518,
+      "gap": 0.05827067669172914,
+      "board": "大消费",
+      "temp": 53.3,
+      "days_held": 5,
+      "last_check_date": "2026-12-21",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-21"
+      },
+      "prev_close": 5.32,
+      "ma20": 5.402000000000001,
+      "dev20_recovered_by": "w51_dev20_repair_20261218",
+      "exit_date": "2026-12-21",
+      "exit_price": 5.489999771118164,
+      "exit_qty": 100,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 5.0,
+      "closed_by": "fill_event"
+    },
+    "300097": {
+      "entry_date": "2026-12-14",
+      "entry_price": 7.85,
+      "qty": 10800,
+      "dev20": -0.050159,
+      "gap": 0.07397260273972606,
+      "board": "机器人",
+      "temp": 53.3,
+      "days_held": 5,
+      "last_check_date": "2026-12-21",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-21"
+      },
+      "prev_close": 7.3,
+      "ma20": 7.6855,
+      "dev20_recovered_by": "w51_dev20_repair_20261218",
+      "exit_date": "2026-12-21",
+      "exit_price": 7.480000019073486,
+      "exit_qty": 10800,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 97.74864160049022,
+      "closed_by": "fill_event"
+    },
+    "300220": {
+      "entry_date": "2026-12-14",
+      "entry_price": 8.6767,
+      "qty": 600,
+      "dev20": 0.021521,
+      "gap": 0.09571788413098226,
+      "board": "机器人",
+      "temp": 53.3,
+      "days_held": 5,
+      "last_check_date": "2026-12-21",
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-21"
+      },
+      "dev20_stale_prescreen": -0.078405,
+      "dev20_note": "2026-12-15 owner 豁免 SL5：原 dev20 由陈旧昨收（7.94，真实 8.52）算出；真实 MA20=8.3405，真实 dev20=+2.15%，不满足 SL5 只深（dev20<-7%）；只按 12-19 到期退出",
+      "exit_date": "2026-12-21",
+      "exit_price": 8.729999542236328,
+      "exit_qty": 600,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 6.3379797552772565,
       "closed_by": "fill_event"
     }
   },
