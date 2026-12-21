@@ -18980,7 +18980,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261220d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261221a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
@@ -19254,7 +19254,7 @@ document.addEventListener("DOMContentLoaded", () => {
 /* ══════════════════════════════════════════════════════════════════════
    多窗口看盘（2026-10-21 owner）
    「持仓 30 分钟风险体检」上的按钮 → 3×2 六宫格，每格自选一只票的 **5 分 K**，
-   开着就每 4 秒刷新一次（收盘后后端不再出网，自然降频）。
+   开着就每 2 秒刷新一次（收盘后后端不再出网，自然降频）。
 
    数据走 `load_multi_chart(codes, "min5", 90)`：一次请求拿 6 只票的实时尾，
    每只**只回 90 根**（单图是 3200 根深档）⇒ 6 格一轮约 60KB，而不是 6×100KB。
@@ -19276,7 +19276,7 @@ const MW_PERIOD_LABEL = { min5: "5分", min10: "10分", min15: "15分", min30: "
   min60: "60分", min120: "120分", day: "日", week: "周" };
 let mwPeriod = "min5";
 let _mwRemotePeriod = null;
-const MW_PERIOD_MS = 4000;      // 刷新间隔：九宫格 9 只 × 每轮 ~130ms 计算，4s 是 CPU 与实时性的折中（2026-10-21 抗卡顿）
+const MW_PERIOD_MS = 2000;      // 2026-12-21 owner「能不能再快些」：4s→2s；K线帧仍按后端4.6s缓存，现价走快速价格通道
 // 2026-10-25：48 → 96。48 根 5 分钟 = 正好一个交易日 ⇒ 窗口里没有"前一日收盘"，
 // 新加的「0 轴（昨收）」会整条为空（VWAP 不受影响）。96 根 = 2 个交易日，
 // 今天那条 0 轴才拿得到基准；代价是每格多 ~48 根，9 格也就多几十 KB。
@@ -19325,7 +19325,7 @@ let _mwRemoteCodes = null, _mwRemoteLayout = null;
    开窗时刷新一次即可（池子变动不频繁；用户在池里加票后重开窗口就生效）。 */
 let _mwPools = { shelter: [], abnormal: [] };
 /* 2026-10-26 owner：「可以通过鼠标滚轮放大或者缩小」——每格独立的 dataZoom 状态。
-   ⚠️ 必须**存在外面**：`mwTick` 每 4 秒用 `notMerge:true` 重画一次，
+   ⚠️ 必须**存在外面**：`mwTick` 每 2 秒用 `notMerge:true` 重画一次，
       不把 start/end 重新喂进去，用户滚出来的缩放每一跳都会被冲掉。
    换票 / 重开窗口时清空（见 `mwPick` 与 `_mwBuildCells`）。 */
 let mwZoom = [];
@@ -19444,7 +19444,9 @@ function _mwLoadPeriod() {
 
 function _mwPeriodUI() {
   const el = document.getElementById("mwSubTitle");
-  if (el) el.textContent = `${MW_PERIOD_LABEL[mwPeriod] || "5分"} K · 每 4 秒刷新`
+  const _sec = MW_PERIOD_MS / 1000;
+  const _secTxt = Number.isInteger(_sec) ? String(_sec) : _sec.toFixed(1);
+  if (el) el.textContent = `${MW_PERIOD_LABEL[mwPeriod] || "5分"} K · 每 ${_secTxt} 秒刷新`
     + (mwPeriod === "day" ? " · 双击日K看当日分时" : "");
   ["min5", "min10", "min15", "min30", "min60", "min120", "day", "week"].forEach(p => {
     const b = document.getElementById("mwPer" + p);
@@ -21138,7 +21140,7 @@ async function mwTick() {
           html += ` <span class="cell-dim" style="font-size:10px"`
             + ` title="5日线走平：前4日 MA5 振幅 ${_mf.flat_range}%（≤2%），今日斜率 ${_mf.slope1}%/日">5日线走平</span>`;
         }
-        px.innerHTML = html;
+        if (px._mwHtml !== html) { px._mwHtml = html; px.innerHTML = html; }
       }
       if (it.unchanged) return;                 // 后端帧没变（瘦帧）：价格已更新，图不动
       if (!it.ok) return;

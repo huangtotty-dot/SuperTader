@@ -2543,11 +2543,9 @@ _CHART_LIVE_MAX = 200
 # 六宫格不复用单图的实时尾：那条现在建立在 3 个月深档（近 3000 根）上，~1s/只，
 # 6 只并发全卡 GIL ⇒ 一帧几十秒，界面上就是"K 线几乎不更新"。这里另开一套只算
 # K 线/MA5/成交额（120 根）。
-# P1-8（2026-10-25）：TTL 4.0 → 4.6。前端 mwTick 4s 一跳（app.js MW_PERIOD_MS），
-# TTL == 轮询周期时相位对齐：每拍 age 都顶在过期边界 ⇒ 9 只全部重算（~1.2s 网络+CPU/轮），
-# 是九宫格常开时盘中最大的固定后台负载。TTL 略大于轮询周期后，worker 完成（~1.2s）的帧
-# 在下一拍仍新鲜（age ≈ 4-1.2 = 2.8 < 4.6），隔一拍才过期 ⇒ 重算频率减半（~8s 一轮），
-# worker 仍按 SWR 顺手刷新，前端无感、不用动。
+# P1-8（2026-10-25）：TTL 4.0 → 4.6。前端 mwTick 现为 2s 一跳（2026-12-21，
+# app.js MW_PERIOD_MS=2000）；K 线帧 TTL 保持 4.6s 隔拍重算，现价另走快速价格通道
+# （_MW_QUOTE_FRESH_AGE=1.5s / 后台 1.0s 单飞刷新），不再等 K 线帧。
 _MW_CACHE: dict = {}
 _MW_RUN: dict = {}
 _MW_LOCK = threading.Lock()
@@ -2561,6 +2559,12 @@ _MW_TTL = 4.6
 # （6 只 × 网络）纯属白烧，还会和 GUI 的其它计算抢 GIL、把 pywebview 返回通道堵死。
 _MW_TTL_QUIET = 60.0
 _MW_TTL_AUCTION = 10.0     # 09:15-09:30 集合竞价：价格在动、K 线不动 ⇒ 别用 60s，也别 4.6s
+# 2026-12-21 owner「能不能再快些」：多窗口现价独立于 K 线帧（帧仍 4.6s 重算）
+# 前端 4s→2s 轮询；快速价格展示允许 15s 旧值兜底，超过 1.5s 就触发后台刷新，
+# 后台单飞最小间隔 1.0s（< 2s 轮询，保证每拍能刷到新价；旧值 2.0s 会与 2s 轮询错拍漏拍）。
+_MW_QUOTE_FRESH_AGE = 1.5
+_MW_QUOTE_DISPLAY_AGE = 15.0
+_MW_QUOTE_MIN_INTERVAL = 1.0
 
 def _mw_ttl_now() -> float:
     """当前该用的分钟帧 TTL（交易 4.6s / 竞价 10s / 其余 60s）。"""
@@ -10834,29 +10838,56 @@ class Api:
         if not isinstance(known_sigs, dict):
             known_sigs = {}
         # 2026-12-14 owner：「多窗口价格更新太慢」——价格不再等 K 线帧（帧 TTL 4.6s ⇒
-        # 实际约 8s 才换一个数）。这里加**快速价格通道**：每拍只读 QuoteBus 共享档
-        # （`peek_quotes` 零网络，max_age 2.5s < 前端 4s 轮询 ⇒ 拍内去重、每拍都是新价），
-        # 缺失/过期的码由后台单飞批量 `get_quotes` 补（js_api 线程零网络，铁律②）。
-        # 指数不进 bus（裸码寻址会串到个股，见 _fetch_live_quote 注释）⇒ 指数仍用帧内报价。
+        # 实际约 8s 才换一个数）。这里加**快速价格通道**：每拍读进程内最新快照缓存
+        # （后台刷新写入，包含个股与指数）+ QuoteBus 共享档兜底；盘中展示允许 15s 旧值，
+        # 但超过 1.5s（< 前端 2s 轮询）即触发后台单飞刷新（js_api 线程零网络，铁律②）。
+        # 2026-12-21 owner「能不能再快些」：前端 4s→2s；后台刷新写本地快照，下一拍
+        # 立即显示新价，不再受 K 线帧 TTL 限制；指数用 _fetch_live_quote 同步进同一快照。
         _all_codes = [str(c).split("_")[0].strip() for c in (codes or [])[:12]]
         _all_codes = [c for c in _all_codes if c]
-        _fast_q = {}
         try:
-            from core.market_data.quote_bus import peek_quotes as _peek_q
+            _in_sess = bool(_in_trading_session())
+        except Exception:
+            _in_sess = False
+        _fast_q = {}
+        _now_q = _time_mod.time()
+        _display_age = _MW_QUOTE_DISPLAY_AGE if _in_sess else 300.0
+        try:
+            with Api._MW_LIVE_Q_LOCK:
+                _local_q = dict(Api._MW_LIVE_Q)
+            for c in _all_codes:
+                ent = _local_q.get(c)
+                if ent and (_now_q - float(ent[0] or 0.0)) <= _display_age:
+                    _fast_q[c] = dict(ent[1] or {})
+            _peek_q = None
+            try:
+                from core.market_data.quote_bus import peek_quotes as _peek_q
+            except Exception:
+                _peek_q = None
             _bus_codes = [c for c in _all_codes if not _index_code(c)]
-            if _bus_codes:
-                # 盘中：2.5s 新鲜窗（< 前端 4s 轮询 ⇒ 每拍都是新价）；盘外：300s
-                # （收盘价即可，且**不**起后台刷新，避免闭市后每 4s 空打一次腾讯）。
+            _bus_age = _MW_QUOTE_FRESH_AGE if _in_sess else 300.0
+            _fresh_q = {}
+            if _peek_q is not None and _bus_codes:
                 try:
-                    _in_sess = bool(_in_trading_session())
+                    _fresh_q = _peek_q(_bus_codes, max_age_sec=_bus_age) or {}
                 except Exception:
-                    _in_sess = False
-                _fast_q = _peek_q(_bus_codes, max_age_sec=(2.5 if _in_sess else 300.0)) or {}
-                if _in_sess:
-                    _miss_q = [c for c in _bus_codes
-                               if not (_fast_q.get(c) or {}).get("price")]
-                    if _miss_q:
-                        self._kick_mw_quote_refresh(_miss_q)
+                    _fresh_q = {}
+                for _c, _q in _fresh_q.items():
+                    if _c not in _fast_q and isinstance(_q, dict):
+                        _fast_q[_c] = _q
+            if _in_sess:
+                _stale_codes = []
+                for _c in _all_codes:
+                    _ent = _local_q.get(_c)
+                    _fresh_local = bool(
+                        _ent and (_now_q - float(_ent[0] or 0.0)) <= _MW_QUOTE_FRESH_AGE)
+                    if _index_code(_c):
+                        if not _fresh_local:
+                            _stale_codes.append(_c)
+                    elif (not _fresh_local) and not ((_fresh_q.get(_c) or {}).get("price")):
+                        _stale_codes.append(_c)
+                if _stale_codes:
+                    self._kick_mw_quote_refresh(_stale_codes)
         except Exception:
             _fast_q = {}
         for c in (codes or [])[:12]:
@@ -10936,25 +10967,63 @@ class Api:
                               "error": f"{type(e).__name__}: {str(e)[:60]}"})
         return {"items": items, "period": _p}
 
-    # 多窗口快速价格通道：后台单飞批量刷 QuoteBus（2026-12-14）。min 间隔 2s 防抖。
+    # 多窗口快速价格通道：后台单飞批量刷 QuoteBus/本地快照（2026-12-14）。
+    # 2026-12-21：min 间隔 2s→1.0s，配合前端 2s 轮询；个股走 QuoteBus，指数走已有
+    # 带前缀的 _fetch_live_quote，结果统一写入进程内鲜价缓存供下一拍展示。
     _MWQ_LOCK = threading.Lock()
     _MWQ_RUN: dict = {"running": False, "ts": 0.0}
+    _MW_LIVE_Q_LOCK = threading.Lock()
+    _MW_LIVE_Q: dict = {}
 
     def _kick_mw_quote_refresh(self, codes):
-        """后台单飞批量刷 QuoteBus 共享档（js_api 线程零网络，铁律②）。"""
+        """后台单飞批量刷快速价格缓存（js_api 线程零网络，铁律②）。"""
         if not codes:
             return
         now = _time_mod.time()
         with Api._MWQ_LOCK:
-            if Api._MWQ_RUN["running"] or (now - float(Api._MWQ_RUN.get("ts") or 0.0)) < 2.0:
+            if Api._MWQ_RUN["running"] or (now - float(Api._MWQ_RUN.get("ts") or 0.0)) < _MW_QUOTE_MIN_INTERVAL:
                 return
             Api._MWQ_RUN["running"] = True
             Api._MWQ_RUN["ts"] = now
 
         def _bg(_cs=list(codes)):
             try:
-                from core.market_data.quote_bus import get_quotes as _gq
-                _gq(_cs, max_age_sec=0.0)      # 强制刷新这几只（批量一次快照）
+                _stock, _idx = [], []
+                for _c in _cs:
+                    (_idx if _index_code(_c) else _stock).append(_c)
+                _got = {}
+                if _stock:
+                    try:
+                        from core.market_data.quote_bus import get_quotes as _gq
+                        _res = _gq(_stock, max_age_sec=0.0) or {}
+                        for _c, _q in _res.items():
+                            if isinstance(_q, dict) and _q.get("price"):
+                                _got[str(_c)] = {"price": _q.get("price"),
+                                                 "pct": _q.get("pct"),
+                                                 "pre_close": _q.get("pre_close")}
+                    except Exception:
+                        _swallow("gui._kick_mw_quote_refresh")
+                for _c in _idx:
+                    try:
+                        _q = self._fetch_live_quote(_c) or {}
+                    except Exception:
+                        _q = {}
+                    if isinstance(_q, dict) and _q.get("price"):
+                        _got[_c] = {"price": _q.get("price"),
+                                    "pct": _q.get("change_pct"),
+                                    "pre_close": _q.get("pre_close")}
+                if _got:
+                    _ts = _time_mod.time()
+                    with Api._MW_LIVE_Q_LOCK:
+                        for _c, _q in _got.items():
+                            Api._MW_LIVE_Q[_c] = (_ts, _q)
+                        if len(Api._MW_LIVE_Q) > 200:
+                            _cut = sorted(
+                                Api._MW_LIVE_Q.items(),
+                                key=lambda kv: float((kv[1] or (0,))[0] or 0.0),
+                                reverse=True)
+                            Api._MW_LIVE_Q.clear()
+                            Api._MW_LIVE_Q.update(dict(_cut[:120]))
             except Exception:
                 _swallow("gui._kick_mw_quote_refresh")
             finally:
@@ -10989,7 +11058,7 @@ class Api:
 
         只算 K 线 / MA5 / 成交额，**不碰** MACD/RSI/BOLL/黄金分割/深档 ——
         细胞只有 1/6 屏宽，48 根就够，深档的代价（~1s/只 × 6 只并发）直接把它拖成"不动"。
-        TTL 见 `_MW_TTL`（4.6s，须略大于前端 4s 轮询，否则相位对齐每拍全量重算，见 P1-8）。
+        TTL 见 `_MW_TTL`（4.6s；现价由前端 2s 轮询的快速价格通道刷新，K 线帧仍按 4.6s 隔拍重算）。
         """
         _c = str(code).split("_")[0]
         _p = period if period in self._MW_PERIODS else "min5"
@@ -11427,7 +11496,8 @@ class Api:
 
         2026-11-22 P1-5：改走进程级 **QuoteBus**（共享档+跨进程锁+stale 兜底）——
         九宫格 9 格 × 4s 轮询原来每格直连腾讯（≈2 rps），现与 gui/main.py/猎手 watcher
-        共用同一份快照。`max_age=4s` 与 `_MW_TTL=4.6` 协调（一拍内 9 格共享一跳）。
+        共用同一份快照。`max_age=4s` 与 `_MW_TTL=4.6` 协调（一拍内 9 格共享一跳）；
+        2026-12-21 起现价优先由本地 `_MW_LIVE_Q` 鲜价缓存提供（后台 1s 节流刷新）。
         bus 异常/取空 ⇒ 回退腾讯直调（fail-open，同 P0-6 ma5_pullback 的模式：
         core/ma5_pullback.py 的 snapshot_fn）。
         """

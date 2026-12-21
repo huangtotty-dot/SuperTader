@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>trader pannel</title>
-<link rel="stylesheet" href="style.css?v=20261220d">
+<link rel="stylesheet" href="style.css?v=20261221a">
 </head>
 <body>
 <header class="topbar">
@@ -990,7 +990,7 @@
      看盘时照样能操作后面的 GUI；标题栏可拖动，右下角可缩放。 -->
 <div id="multiWatchWin" class="mw-win" style="display:none">
   <div class="mw-title" id="mwTitle">
-    <span>🔲 多窗口看盘 <span class="cell-dim" id="mwSubTitle" style="font-size:11px;font-weight:400">5分 K · 每 4 秒刷新</span></span>
+    <span>🔲 多窗口看盘 <span class="cell-dim" id="mwSubTitle" style="font-size:11px;font-weight:400">5分 K · 每 2 秒刷新</span></span>
     <!-- 2026-11-17 owner：「放到我画框的地方」—— 标题栏中段行内显示，**不再盖住 K 线**。
          口径沿用原桌面浮窗（已删）：分子=腾讯指数实时快照三腿（10 秒级，含正在走的 5min bar）；
          分母=上一交易日**同时刻**累计（后端 `prev_cum` 按秒插值）。 -->
@@ -1071,6 +1071,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261220d"></script>
+<script src="app.js?v=20261221a"></script>
 </body>
 </html>

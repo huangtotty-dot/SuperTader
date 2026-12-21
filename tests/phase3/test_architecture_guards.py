@@ -85,7 +85,7 @@ _TTL_REGISTRY = [
     dict(endpoint="load_multi_chart（九宫格）", ttl_name="_MW_TTL",
          ttl_re=r"_MW_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r"MW_PERIOD_MS\s*=\s*(\d+)",
-         exempt=None),                       # 4.6s > 4s
+         exempt=None),                       # 4.6s > 2s（2026-12-21 前端 4s→2s）
     dict(endpoint="load_quotes", ttl_name="_QUOTES_SWR_FRESH",
          ttl_re=r"_QUOTES_SWR_FRESH\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=_LIVE_BUNDLE_RE,            # 顶部行情条经 poll_live_bundle 随 10s live 拍回来

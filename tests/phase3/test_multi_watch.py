@@ -74,6 +74,73 @@ class TestLoadMultiChart:
         assert r["items"][0]["ok"] is False and "error" in r["items"][0]
 
 
+class TestFastPriceChannel:
+    """2026-12-21 owner「能不能再快些」：2s 轮询 + 本地鲜价缓存（个股/指数同一通道）。
+
+    1) 快照未超过 1.5s ⇒ 直接展示且不触发后台刷新；
+    2) 旧快照在 15s 展示窗内 ⇒ 仍立即展示最新值（SWR），同时触发后台刷新；
+    3) 指数也走本地快照，不再被 K 线帧 4.6s TTL 拖到 ~8s；
+    4) 后台单飞刷新同时更新个股 QuoteBus 快照与指数报价。
+    """
+
+    def test_local_fast_quote_overrides_frame_and_triggers_background(self, monkeypatch):
+        import time as _t
+        import core.market_data.quote_bus as QB
+        api = gui.Api()
+        monkeypatch.setattr(gui.Api, "_MW_LIVE_Q", {})
+        monkeypatch.setattr(gui.Api, "_MWQ_RUN", {"running": False, "ts": 0.0})
+        monkeypatch.setattr(gui, "_in_trading_session", lambda: True)
+        monkeypatch.setattr(QB, "peek_quotes", lambda codes, max_age_sec=None: {})
+        fr = _frame(120)
+        fr["sig"] = "sig"
+        monkeypatch.setattr(api, "_mw_frame", lambda c, period="min5": (fr, "fresh"))
+        kicks = []
+        monkeypatch.setattr(api, "_kick_mw_quote_refresh",
+                            lambda codes: kicks.append(list(codes)))
+
+        gui.Api._MW_LIVE_Q["600000"] = (_t.time(), {"price": 12.34, "pct": 1.5,
+                                                    "pre_close": 12.0})
+        r = api.load_multi_chart(["600000"], "min5", 90)
+        assert r["items"][0]["quote"]["price"] == 12.34
+        assert r["items"][0]["quote"]["change_pct"] == 1.5
+        assert kicks == [], "1.5s 内快照新鲜不应触发后台刷新"
+
+        gui.Api._MW_LIVE_Q["600000"] = (_t.time() - 10.0,
+                                        {"price": 12.34, "pct": 1.5})
+        r = api.load_multi_chart(["600000"], "min5", 90)
+        assert r["items"][0]["quote"]["price"] == 12.34, "展示层保留最新旧值（SWR）"
+        assert kicks and "600000" in kicks[-1], "过期应触发后台刷新"
+
+        gui.Api._MW_LIVE_Q["sh000001"] = (_t.time() - 10.0,
+                                          {"price": 3456.7, "pct": 0.4})
+        r = api.load_multi_chart(["sh000001"], "min5", 90)
+        assert r["items"][0]["quote"]["price"] == 3456.7, "指数也走本地鲜价缓存"
+        assert "sh000001" in kicks[-1]
+
+    def test_background_kick_updates_local_cache_stock_and_index(self, monkeypatch):
+        import time as _t
+        import core.market_data.quote_bus as QB
+        api = gui.Api()
+        monkeypatch.setattr(gui.Api, "_MW_LIVE_Q", {})
+        monkeypatch.setattr(gui.Api, "_MWQ_RUN", {"running": False, "ts": 0.0})
+        monkeypatch.setattr(
+            QB, "get_quotes",
+            lambda codes, max_age_sec=0.0: {
+                "600000": {"price": 12.3, "pct": 1.2, "pre_close": 12.0}})
+        monkeypatch.setattr(
+            api, "_fetch_live_quote",
+            lambda base: {"price": 3000.5, "change_pct": 0.5, "pre_close": 2985.0})
+        api._kick_mw_quote_refresh(["600000", "sh000001"])
+        deadline = _t.time() + 2.0
+        while gui.Api._MWQ_RUN.get("running") and _t.time() < deadline:
+            _t.sleep(0.01)
+        got = dict(gui.Api._MW_LIVE_Q)
+        assert got["600000"][1]["price"] == 12.3
+        assert got["600000"][1]["pct"] == 1.2
+        assert got["sh000001"][1]["price"] == 3000.5
+        assert got["sh000001"][1]["pct"] == 0.5
+
+
 class TestSlimUnchanged:
     """2026-11-05：后端帧没变（sig 相同）⇒ 只回价格/均线，**不回序列**。
 
@@ -324,7 +391,7 @@ class TestFrontend:
         assert '"#ffffff"' in _JS and '"#ffd000"' in _JS and '"#ef39b2"' in _JS
 
     def test_realtime_polling(self):
-        assert "MW_PERIOD_MS = 4000" in _JS
+        assert "MW_PERIOD_MS = 2000" in _JS
         assert "mwTimer = setInterval(mwTick, MW_PERIOD_MS)" in _JS
         # 2026-10-21 起每格画 96 根（两个交易日）；更早是 48 根
         assert "MW_TAIL = 96" in _JS
