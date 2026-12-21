@@ -468,8 +468,12 @@ def _scan_reclaim(codes, state, date=None, *, jy, daily_many, market_of, probe_o
                 concepts = stock_concepts(info, em_boards=em_boards(code))
                 if concepts:
                     csrc = "em"
+            try:
+                _ind = stock_industry(info, code)          # 带代码：可命中代码级行业修正
+            except TypeError:
+                _ind = stock_industry(info)                # 兼容旧可调用签名
             hits.append({"code": code, "name": nm,
-                         "industry": stock_industry(info),
+                         "industry": _ind,
                          "concepts": concepts, "concepts_source": csrc,
                          "concept_descs": concept_descs(info, concepts),
                          "tags": [{"label": "站上5日线", "color": "up"}], **hit})

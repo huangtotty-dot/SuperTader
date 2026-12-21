@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-18 22:26:48",
+  "updated_at": "2026-12-21 10:00:06",
   "open": {
     "300220": {
       "entry_date": "2026-12-14",
@@ -94,17 +94,6 @@
       "prev_close": 16.81,
       "ma20": 16.9925,
       "dev20_recovered_by": "w51_dev20_repair_20261218"
-    },
-    "300310": {
-      "entry_date": "2026-12-18",
-      "entry_price": 4.57,
-      "qty": 500,
-      "dev20": -0.003045,
-      "gap": 0.03393665158371051,
-      "board": "光通信",
-      "temp": 29.4,
-      "days_held": 0,
-      "last_check_date": null
     },
     "002963": {
       "entry_date": "2026-12-17",
@@ -1288,6 +1277,23 @@
       "exit_qty": 200,
       "exit_reason": "horizon_expired",
       "exit_fee": 118.11657094965997,
+      "closed_by": "fill_event"
+    },
+    "300310": {
+      "entry_date": "2026-12-18",
+      "entry_price": 4.57,
+      "qty": 500,
+      "dev20": -0.003045,
+      "gap": 0.03393665158371051,
+      "board": "光通信",
+      "temp": 29.4,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-21",
+      "exit_price": 4.599999904632568,
+      "exit_qty": 500,
+      "exit_reason": "pop_sell",
+      "exit_fee": 5.0,
       "closed_by": "fill_event"
     }
   },

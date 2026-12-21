@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 import pandas as pd
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -547,6 +548,802 @@ class TestOscBuyDataChain(unittest.TestCase):
             self.assertEqual(status["attempts"], 2)
 
 
+class TestOscBuyDataEvidence(unittest.TestCase):
+    """A. 原始非法行结构化留证（2026-12-21 任务书第四节）。"""
+
+    def test_vwap_out_of_range_preserves_raw_fields_and_derived_vwap(self):
+        code, symbol = "688130", "SHSE.688130"
+        row = {
+            "symbol": symbol, "eob": pd.Timestamp(NOW),
+            "open": np.float64(10.0), "high": np.float64(10.5),
+            "low": np.float64(9.5), "close": np.float64(10.0),
+            "volume": np.int64(1000), "amount": np.float64(100000.0),
+        }
+        out, invalid, duplicates, row_errors, evidence = hooks._parse_10am_response_detailed(
+            [row], [code], NOW, symbol_to_code={symbol: code},
+            attempt=3, round_idx=2, chunk_idx=0)
+        self.assertEqual(out, {})
+        self.assertEqual(invalid, {code: ["vwap_out_of_range"]})
+        self.assertEqual(duplicates, [])
+        self.assertEqual(row_errors, [])
+        entries = evidence["invalid"][code]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry["attempt"], 3)
+        self.assertEqual(entry["round"], 2)
+        self.assertEqual(entry["chunk"], 0)
+        self.assertEqual(entry["row_index"], 0)
+        self.assertEqual(entry["code"], code)
+        self.assertEqual(entry["symbol"], symbol)
+        self.assertEqual(entry["reasons"], ["vwap_out_of_range"])
+        self.assertEqual(set(entry["raw"]), set(hooks._OSC_10AM_FIELDS))
+        self.assertEqual(entry["raw"]["eob"], NOW.strftime("%Y-%m-%d %H:%M:%S"))
+        self.assertAlmostEqual(entry["raw"]["volume"], 1000.0)
+        self.assertAlmostEqual(entry["raw"]["amount"], 100000.0)
+        self.assertAlmostEqual(entry["derived"]["vwap"], 100.0)
+        self.assertEqual(evidence["row_counts"], {code: 1})
+        json.dumps(evidence, ensure_ascii=False, allow_nan=False)
+
+        # 四元组兼容入口仍可用。
+        out4, invalid4, duplicates4, row_errors4 = hooks._parse_10am_response(
+            [row], [code], NOW, symbol_to_code={symbol: code})
+        self.assertEqual((out4, invalid4, duplicates4, row_errors4),
+                         (out, invalid, duplicates, row_errors))
+
+    def test_multiple_invalid_codes_keep_separate_evidence(self):
+        codes = ["600001", "600002"]
+        rows = [
+            _row(_symbol("600001"), amount=99000.0),       # vwap_out_of_range
+            _row(_symbol("600002"), close=float("nan")),   # non_finite:close
+        ]
+        out, invalid, _, _, evidence = hooks._parse_10am_response_detailed(
+            pd.DataFrame(rows), codes, NOW,
+            symbol_to_code={_symbol(c): c for c in codes},
+            attempt=1, round_idx=0, chunk_idx=0)
+        self.assertEqual(out, {})
+        self.assertIn("vwap_out_of_range", invalid["600001"])
+        self.assertIn("non_finite:close", invalid["600002"])
+        self.assertEqual(set(evidence["invalid"]), set(codes))
+        e1 = evidence["invalid"]["600001"][0]
+        e2 = evidence["invalid"]["600002"][0]
+        self.assertEqual(e1["code"], "600001")
+        self.assertEqual(e2["code"], "600002")
+        self.assertEqual(e1["reasons"], invalid["600001"])
+        self.assertEqual(e2["reasons"], invalid["600002"])
+        self.assertAlmostEqual(e1["raw"]["amount"], 99000.0)
+        self.assertIsNone(e2["raw"]["close"])
+        self.assertAlmostEqual(e1["derived"]["vwap"], 99.0)
+        self.assertAlmostEqual(e2["derived"]["vwap"], 11.4)
+        json.dumps(evidence, ensure_ascii=False, allow_nan=False)
+
+    def test_duplicate_rows_preserve_all_target_raw_rows(self):
+        code, symbol = "600003", _symbol("600003")
+        rows = [
+            _row(symbol, close=11.5, amount=11400.0),
+            _row(symbol, close=11.6, amount=11600.0),
+        ]
+        out, invalid, duplicates, _, evidence = hooks._parse_10am_response_detailed(
+            rows, [code], NOW, symbol_to_code={symbol: code},
+            attempt=1, round_idx=0, chunk_idx=0)
+        self.assertEqual(out, {})
+        self.assertEqual(duplicates, [code])
+        self.assertEqual(invalid[code], ["duplicate_rows"])
+        entries = evidence["invalid"][code]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual([e["row_index"] for e in entries], [0, 1])
+        self.assertEqual([e["raw"]["close"] for e in entries], [11.5, 11.6])
+        self.assertEqual([e["raw"]["amount"] for e in entries], [11400.0, 11600.0])
+        self.assertTrue(all(e["reasons"] == ["duplicate_rows"] for e in entries))
+        self.assertEqual(evidence["row_counts"][code], 2)
+        json.dumps(evidence, ensure_ascii=False, allow_nan=False)
+
+    def test_nan_inf_and_numpy_scalars_are_strict_json_safe(self):
+        code, symbol = "600004", _symbol("600004")
+        row = _row(symbol, open=np.float64(11.0), high=np.float64(11.8),
+                   low=np.float64(10.1), close=np.nan,
+                   volume=np.int64(1000), amount=np.inf)
+        out, invalid, _, _, evidence = hooks._parse_10am_response_detailed(
+            [row], [code], NOW, symbol_to_code={symbol: code},
+            attempt=2, round_idx=1, chunk_idx=0)
+        self.assertEqual(out, {})
+        self.assertIn("non_finite:close", invalid[code])
+        self.assertIn("non_finite:amount", invalid[code])
+        entry = evidence["invalid"][code][0]
+        self.assertIsNone(entry["raw"]["close"])
+        self.assertIsNone(entry["raw"]["amount"])
+        self.assertEqual(entry["raw"]["open"], 11.0)
+        self.assertEqual(entry["raw"]["volume"], 1000)
+        dumped = json.dumps(evidence, ensure_ascii=False, allow_nan=False)
+        for token in ("NaN", "Infinity", "-Infinity"):
+            self.assertNotIn(token, dumped)
+
+    def test_unattributable_row_errors_keep_fields_row_index_and_reason(self):
+        rows = [
+            "not-a-mapping",
+            {"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5,
+             "volume": 100.0, "amount": 150.0},        # no symbol
+            _row(_symbol("999999")),                  # not requested
+        ]
+        out, invalid, _, row_errors, evidence = hooks._parse_10am_response_detailed(
+            rows, ["600001"], NOW, symbol_to_code={_symbol("600001"): "600001"},
+            attempt=1, round_idx=0, chunk_idx=0)
+        self.assertEqual(out, {})
+        self.assertEqual(invalid, {})
+        self.assertEqual([r["reason"] for r in row_errors],
+                         ["row_not_mapping", "missing_field:symbol",
+                          "symbol_not_requested"])
+        self.assertTrue(all(r.get("row_index") is not None for r in row_errors))
+        self.assertIn("value", row_errors[0]["raw"])
+        self.assertEqual(row_errors[1]["raw"]["open"], 1.0)
+        self.assertEqual(row_errors[2]["raw"]["symbol"], _symbol("999999"))
+        self.assertEqual(len(evidence["row_errors"]), 3)
+        for rec, entry in zip(row_errors, evidence["row_errors"]):
+            self.assertEqual(entry["row_index"], rec["row_index"])
+            self.assertEqual(entry["reasons"], [rec["reason"]])
+            self.assertIn("raw", entry)
+        json.dumps(evidence, ensure_ascii=False, allow_nan=False)
+
+    def test_fetch_status_retains_round_evidence_and_final_invalid_rows(self):
+        bad, good = "688130", "600001"
+
+        def history(**kwargs):
+            rows = []
+            for sym in kwargs["symbol"]:
+                code = str(sym).split(".")[-1]
+                if code == bad:
+                    rows.append(_row(sym, amount=99000.0))
+                else:
+                    rows.append(_row(sym))
+            return pd.DataFrame(rows)
+
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, history, {"osc_buy_data_retry_rounds": 1})
+            _, status = hooks.fetch_10am_bars(rt, [bad, good], NOW)
+        self.assertEqual(status["invalid"], {bad: ["vwap_out_of_range"]})
+        self.assertEqual(status["invalid_row_counts"], {bad: 1})
+        self.assertEqual(status["disposition"], "continue_with_isolation")
+        self.assertEqual(status["isolated"], {bad: ["vwap_out_of_range"]})
+        self.assertEqual(status["isolated_count"], 1)
+        self.assertEqual(len(status["evidence"]), 2, "首轮+重试轮均保留原始留证")
+        self.assertEqual({e["attempt"] for e in status["evidence"]}, {1, 2})
+        self.assertTrue(status["invalid_evidence"][bad])
+        self.assertTrue(status["attempt_details"][0]["invalid_evidence"][bad])
+        self.assertTrue(status["attempt_details"][1]["invalid_evidence"][bad])
+        json.dumps(status, ensure_ascii=False, allow_nan=False)
+
+
+class TestOscBuyDataDisposition(unittest.TestCase):
+    """B. 集中处置纯函数（任务书 3.1／3.2）。"""
+
+    @staticmethod
+    def _status(requested, valid, incomplete=None, invalid=None, missing=None,
+                duplicates=None, row_errors=None, errors=None, **extra):
+        if incomplete is None:
+            incomplete = [c for c in requested if c not in valid]
+        status = {
+            "requested": list(requested), "requested_count": len(requested),
+            "valid": list(valid), "valid_count": len(valid),
+            "incomplete": list(incomplete), "missing": list(missing or []),
+            "invalid": dict(invalid or {}), "duplicates": list(duplicates or []),
+            "row_errors": list(row_errors or []), "errors": list(errors or []),
+        }
+        status.update(extra)
+        return status
+
+    def test_single_whitelist_invalid_plus_valid_isolates(self):
+        st = self._status(["600001", "688130"], ["600001"],
+                          invalid={"688130": ["vwap_out_of_range"]},
+                          invalid_row_counts={"688130": 1})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "continue_with_isolation")
+        self.assertEqual(res["reason"], "none")
+        self.assertEqual(res["isolated"], {"688130": ["vwap_out_of_range"]})
+        self.assertEqual(res["eligible_codes"], ["600001"])
+        self.assertEqual(res["blocking_invalid"], {})
+        self.assertEqual(res["blocking_global"], [])
+
+    def test_multiple_whitelist_invalid_codes_isolated_individually(self):
+        st = self._status(
+            ["600001", "688130", "688131"], ["600001"],
+            invalid={"688130": ["vwap_out_of_range"],
+                     "688131": ["ohlc_not_positive", "non_finite:amount"]},
+            invalid_row_counts={"688130": 1, "688131": 1})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "continue_with_isolation")
+        self.assertEqual(set(res["isolated"]), {"688130", "688131"})
+        self.assertEqual(res["eligible_codes"], ["600001"])
+        self.assertEqual(res["blocking_global"], [])
+
+    def test_whitelist_invalid_with_missing_blocks(self):
+        st = self._status(["600001", "688130", "603183"], ["600001"],
+                          invalid={"688130": ["vwap_out_of_range"]},
+                          invalid_row_counts={"688130": 1},
+                          missing=["603183"])
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_incomplete")
+        self.assertEqual(res["isolated"], {})
+        self.assertEqual(res["eligible_codes"], [])
+        self.assertIn("missing_bars:603183", res["blocking_global"])
+
+    def test_whitelist_invalid_with_time_error_blocks(self):
+        st = self._status(["600001", "688130"], ["600001"],
+                          invalid={"688130": ["vwap_out_of_range", "stale_date"]},
+                          invalid_row_counts={"688130": 1})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_invalid")
+        self.assertIn("688130", res["blocking_invalid"])
+        self.assertEqual(res["isolated"], {})
+
+    def test_whitelist_invalid_with_duplicate_blocks(self):
+        st = self._status(["600001", "600002", "688130"], ["600001"],
+                          invalid={"600002": ["duplicate_rows"],
+                                   "688130": ["vwap_out_of_range"]},
+                          duplicates=["600002"],
+                          invalid_row_counts={"688130": 1, "600002": 2})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_invalid")
+        self.assertIn("600002", res["blocking_invalid"])
+        self.assertEqual(res["isolated"], {})
+
+    def test_whitelist_invalid_with_missing_field_blocks(self):
+        st = self._status(["600001", "688130"], ["600001"],
+                          invalid={"688130": ["missing_field:high"]},
+                          invalid_row_counts={"688130": 1})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_invalid")
+        self.assertIn("688130", res["blocking_invalid"])
+
+    def test_whitelist_invalid_with_row_error_blocks(self):
+        st = self._status(["600001", "688130"], ["600001"],
+                          invalid={"688130": ["vwap_out_of_range"]},
+                          invalid_row_counts={"688130": 1},
+                          row_errors=[{"row_index": 2, "reason": "row_not_mapping"}])
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_invalid")
+        self.assertIn("row_errors", res["blocking_global"])
+        self.assertIn("row_error:row_not_mapping", res["blocking_global"])
+
+    def test_all_candidates_whitelist_invalid_no_valid_bars_blocks_as_data_invalid(self):
+        st = self._status(["688130"], [], invalid={"688130": ["vwap_out_of_range"]},
+                          invalid_row_counts={"688130": 1})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_invalid")
+        self.assertEqual(res["isolated"], {})
+        self.assertEqual(res["eligible_codes"], [])
+        self.assertIn("no_valid_bars", res["blocking_global"])
+
+    def test_unregistered_new_reason_blocks_and_prefix_requires_numeric_field(self):
+        for reasons in (["brand_new_reason"], ["non_numeric:eob"], ["non_finite:foo"]):
+            with self.subTest(reasons=reasons):
+                st = self._status(["600001", "688130"], ["600001"],
+                                  invalid={"688130": reasons},
+                                  invalid_row_counts={"688130": 1})
+                res = hooks.classify_buy_data_disposition(st)
+                self.assertEqual(res["decision"], "block")
+                self.assertEqual(res["reason"], "data_invalid")
+                self.assertIn("688130", res["blocking_invalid"])
+
+    def test_historical_anomaly_fully_recovered_is_not_blocked(self):
+        st = self._status(["600001", "688130"], ["600001", "688130"],
+                          invalid={}, row_errors=[],
+                          errors=[{"error": "timeout"}], had_failure=True,
+                          blocking_row_errors=[])
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "continue_complete")
+        self.assertEqual(res["reason"], "none")
+        self.assertEqual(res["isolated"], {})
+        self.assertEqual(res["eligible_codes"], ["600001", "688130"])
+        self.assertEqual(res["blocking_global"], [])
+
+    def test_historical_row_errors_without_blocking_flag_are_recovered(self):
+        st = self._status(["600001"], ["600001"],
+                          row_errors=[{"reason": "invalid_dataframe"}],
+                          blocking_row_errors=[], had_failure=True)
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "continue_complete")
+        self.assertEqual(res["blocking_global"], [])
+
+    def test_whitelist_requires_unique_target_row_metadata(self):
+        st = self._status(["600001", "688130"], ["600001"],
+                          invalid={"688130": ["vwap_out_of_range"]},
+                          invalid_row_counts={"688130": 2})
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_invalid")
+        self.assertIn("target_row_not_unique", res["blocking_invalid"]["688130"])
+
+    def test_missing_or_invalid_unique_target_row_proof_blocks(self):
+        base = {"requested": ["600001", "688130"], "requested_count": 2,
+                "valid": ["600001"], "valid_count": 1,
+                "incomplete": ["688130"], "missing": [],
+                "invalid": {"688130": ["vwap_out_of_range"]},
+                "duplicates": [], "row_errors": [], "errors": []}
+        cases = [
+            ("field_missing", {}),
+            ("counts_none", {"invalid_row_counts": None}),
+            ("code_missing", {"invalid_row_counts": {"600999": 1}}),
+            ("value_none", {"invalid_row_counts": {"688130": None}}),
+            ("value_string", {"invalid_row_counts": {"688130": "1"}}),
+            ("value_bool", {"invalid_row_counts": {"688130": True}}),
+        ]
+        for label, extra in cases:
+            with self.subTest(case=label):
+                st = dict(base, **extra)
+                res = hooks.classify_buy_data_disposition(st)
+                self.assertEqual(res["decision"], "block")
+                self.assertEqual(res["isolated"], {})
+                self.assertEqual(res["eligible_codes"], [])
+                self.assertIn("unique_target_row_unproven",
+                              res["blocking_invalid"]["688130"])
+        for value in (0, 2, 1.5, float("nan")):
+            with self.subTest(value=value):
+                st = dict(base, invalid_row_counts={"688130": value})
+                res = hooks.classify_buy_data_disposition(st)
+                self.assertEqual(res["decision"], "block")
+                self.assertEqual(res["isolated"], {})
+                self.assertIn("target_row_not_unique",
+                              res["blocking_invalid"]["688130"])
+        ok = dict(base, invalid_row_counts={"688130": 1})
+        res = hooks.classify_buy_data_disposition(ok)
+        self.assertEqual(res["decision"], "continue_with_isolation")
+        self.assertEqual(res["blocking_global"], [])
+
+    def test_budget_exhausted_with_whitelist_invalid_must_block(self):
+        st = self._status(
+            ["600001", "688130"], ["600001"],
+            invalid={"688130": ["vwap_out_of_range"]},
+            invalid_row_counts={"688130": 1},
+            stop_reason="time_budget")
+        res = hooks.classify_buy_data_disposition(st)
+        self.assertEqual(res["decision"], "block")
+        self.assertEqual(res["reason"], "data_incomplete")
+        self.assertEqual(res["isolated"], {})
+        self.assertEqual(res["eligible_codes"], [])
+        self.assertIn("stop_reason:time_budget", res["blocking_global"])
+
+    def test_unexplained_incomplete_and_set_conflicts_block(self):
+        base = self._status(
+            ["600001", "688130"], ["600001"],
+            invalid={"688130": ["vwap_out_of_range"]},
+            invalid_row_counts={"688130": 1})
+        cases = {
+            "unknown_incomplete": dict(
+                base, incomplete=["688130", "600002"]),
+            "incomplete_but_valid": dict(
+                base, incomplete=["688130", "600001"]),
+            "missing_but_valid": dict(
+                base, incomplete=["688130"], missing=["600001"]),
+            "missing_but_invalid": dict(
+                base, incomplete=["688130"], missing=["688130"]),
+            "unexpected_missing": dict(
+                base, incomplete=["688130"], missing=["600002"]),
+            "unexpected_valid": dict(base, valid=["600001", "600002"]),
+        }
+        for label, st in cases.items():
+            with self.subTest(case=label):
+                res = hooks.classify_buy_data_disposition(st)
+                self.assertEqual(res["decision"], "block")
+                self.assertEqual(res["reason"], "data_invalid")
+                self.assertEqual(res["isolated"], {})
+                self.assertEqual(res["eligible_codes"], [])
+                self.assertTrue(res["blocking_global"])
+
+
+class TestOscBuyDataIsolationIntegration(unittest.TestCase):
+    """C. try_buy() 集成（任务书 3.2／3.3／4.2／5）。"""
+
+    def setUp(self):
+        hooks.reset_day(DAY)
+        self.addCleanup(hooks.reset_day, DAY)
+        self._gate = mock.patch.object(
+            hooks, "_board_buy_candidates",
+            side_effect=lambda context, codes, now: {
+                "allowed": list(codes), "blocked": [], "unavailable": []})
+        self._gate.start()
+        self.addCleanup(self._gate.stop)
+        self._sample_path = mock.patch.object(
+            hooks, "gate_sample_path",
+            side_effect=lambda book_dir, date: (str(Path(book_dir, "gate_samples", date + ".json"))
+                                                if book_dir else None))
+        self._sample_path.start()
+        self.addCleanup(self._sample_path.stop)
+
+    def _candidates(self, codes=CODES, ma20=12.0):
+        hooks._STATE["candidates"] = {
+            c: {"prev_close": 10.0, "ma20": ma20, "board": "测试", "name": c}
+            for c in codes}
+
+    def _history(self, bad, missing=(), bad_kwargs=None):
+        bad_kwargs = bad_kwargs or {"amount": 99000.0}
+
+        def history(**kwargs):
+            rows = []
+            for sym in kwargs["symbol"]:
+                code = str(sym).split(".")[-1]
+                if code == bad:
+                    rows.append(_row(sym, **bad_kwargs))
+                elif code in missing:
+                    continue
+                else:
+                    rows.append(_row(sym))
+            return pd.DataFrame(rows)
+        return history
+
+    def test_12_21_shape_isolates_688130_and_executor_sees_only_valid(self):
+        bad, good1, good2, good3 = "688130", "600001", "600002", "600003"
+        codes = (bad, good1, good2, good3)
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history(bad), {"osc_buy_data_retry_sleep_sec": 0.0})
+            self._candidates(codes)
+            calls = []
+            real_run = hooks.executor.run_buy_exec
+
+            def recording_exec(gateway, date, **kwargs):
+                calls.append(kwargs)
+                return real_run(gateway, date, **kwargs)
+
+            with mock.patch.object(hooks.executor, "run_buy_exec",
+                                   side_effect=recording_exec):
+                placed = hooks.try_buy(rt, None, NOW)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(set(calls[0]["bars"]), {good1, good2, good3})
+            self.assertEqual(set(calls[0]["prev_close"]), {good1, good2, good3})
+            self.assertEqual(set(calls[0]["ma20"]), {good1, good2, good3})
+            self.assertEqual(set(calls[0]["board"]), {good1, good2, good3})
+            self.assertNotIn(bad, calls[0]["names"])
+            self.assertNotIn(bad, calls[0]["bars"])
+            self.assertGreaterEqual(placed, 1)
+
+            fills = _read_json(td, "fills_%s.json" % DAY)
+            report = _read_json(td, "exec_report_%s.json" % DAY)
+            state = _read_json(td, "day_state_%s.json" % DAY)
+            for bucket in ("picks", "spares", "buys"):
+                self.assertNotIn(bad, [r.get("code") for r in fills[bucket]])
+            self.assertNotIn(bad, [r.get("code") for r in state["pending"]])
+            self.assertNotIn(bad, [r.get("code") for r in state["spares"]])
+            self.assertNotIn(bad, [o[0] for o in rt.gw.placed])
+            self.assertEqual(report["summary"], fills["summary"])
+            status = fills["summary"]["data_status"]
+            self.assertEqual(status["isolated"], {bad: ["vwap_out_of_range"]})
+            self.assertEqual(status["isolated_count"], 1)
+            self.assertEqual(status["disposition"], "continue_with_isolation")
+            self.assertEqual(status["disposition_reason"], "none")
+            self.assertEqual(status["blocking_global"], [])
+            self.assertEqual(status["blocking_invalid"], {})
+            self.assertEqual(set(status["eligible_codes"]), {good1, good2, good3})
+            self.assertTrue(status["invalid_evidence"][bad])
+            self.assertTrue(status["evidence"])
+            self.assertTrue(state["buy_done"])
+
+            audits = [a for a in rt.audits if a.get("event") == "osc_buy_data"]
+            self.assertEqual(len(audits), 1)
+            self.assertEqual(audits[0]["data_status"]["isolated"],
+                             {bad: ["vwap_out_of_range"]})
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(len(sample["candidates"]), 4)
+            self.assertEqual(set(sample["bars"]), {good1, good2, good3})
+            self.assertFalse(sample["coverage"]["complete"])
+            self.assertEqual(sample["isolated"], {bad: ["vwap_out_of_range"]})
+            self.assertEqual(sample["isolated_count"], 1)
+            self.assertEqual(sample["disposition"], "continue_with_isolation")
+            self.assertEqual(sample["disposition_reason"], "none")
+            self.assertEqual(set(sample["eligible_codes"]), {good1, good2, good3})
+
+            self.assertEqual([r["kind"] for r in rt.risks], ["osc_buy_data_isolated"])
+            detail = json.loads(rt.risks[0]["detail"])
+            self.assertEqual(detail["candidates"], 4)
+            self.assertEqual(detail["valid"], 3)
+            self.assertEqual(detail["isolated_count"], 1)
+            self.assertEqual(detail["isolated"], {bad: ["vwap_out_of_range"]})
+            self.assertEqual(detail["disposition"], "continue_with_isolation")
+            self.assertIsNone(detail["skip_reason"])
+
+    def test_budget_exhausted_real_fetch_status_blocks(self):
+        bad, good = "688130", "600001"
+
+        class Clock:
+            value = 0.0
+
+            def __call__(self):
+                return self.value
+
+            def sleep(self, sec):
+                self.value += sec
+
+        clock = Clock()
+
+        def history(**kwargs):
+            clock.value += 6.0  # 首轮后时钟越过 budget=5.0
+            rows = []
+            for sym in kwargs["symbol"]:
+                code = str(sym).split(".")[-1]
+                rows.append(_row(sym, amount=99000.0) if code == bad else _row(sym))
+            return pd.DataFrame(rows)
+
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, history, {
+                "osc_buy_data_retry_rounds": 2,
+                "osc_buy_data_retry_sleep_sec": 0.0,
+                "osc_buy_data_time_budget_sec": 5.0,
+            })
+            bars, status = hooks.fetch_10am_bars(
+                rt, [bad, good], NOW, monotonic=clock, sleep_fn=clock.sleep)
+        self.assertEqual(set(bars), {good})
+        self.assertEqual(status["stop_reason"], "time_budget")
+        self.assertEqual(status["invalid"], {bad: ["vwap_out_of_range"]})
+        self.assertEqual(status["invalid_row_counts"], {bad: 1})
+        self.assertEqual(status["disposition"], "block")
+        self.assertEqual(status["disposition_reason"], "data_incomplete")
+        self.assertEqual(status["isolated"], {})
+        self.assertEqual(status["isolated_count"], 0)
+        self.assertIn("stop_reason:time_budget", status["blocking_global"])
+        json.dumps(status, ensure_ascii=False, allow_nan=False)
+
+    def test_budget_exhausted_try_buy_zero_orders(self):
+        bad, good = "688130", "600001"
+
+        class Clock:
+            value = 0.0
+
+            def __call__(self):
+                return self.value
+
+        clock = Clock()
+
+        def history(**kwargs):
+            clock.value += 6.0
+            rows = []
+            for sym in kwargs["symbol"]:
+                code = str(sym).split(".")[-1]
+                rows.append(_row(sym, amount=99000.0) if code == bad else _row(sym))
+            return pd.DataFrame(rows)
+
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, history, {
+                "osc_buy_data_retry_rounds": 2,
+                "osc_buy_data_retry_sleep_sec": 0.0,
+                "osc_buy_data_time_budget_sec": 5.0,
+            })
+            self._candidates((bad, good))
+            with mock.patch.object(hooks._time, "monotonic",
+                                   side_effect=lambda: clock.value), \
+                    mock.patch.object(hooks.executor, "run_buy_exec") as run:
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            run.assert_not_called()
+            fills, _, _ = _assert_zero_artifacts(self, td, "data_incomplete")
+            status = fills["summary"]["data_status"]
+            self.assertEqual(status["stop_reason"], "time_budget")
+            self.assertEqual(status["disposition"], "block")
+            self.assertEqual(status["disposition_reason"], "data_incomplete")
+            self.assertEqual(status["isolated"], {})
+            self.assertIn("stop_reason:time_budget", status["blocking_global"])
+            self.assertEqual(rt.gw.placed, [])
+            self.assertEqual([r["kind"] for r in rt.risks], ["osc_buy_data_failure"])
+
+    def test_12_16_shape_white_invalid_plus_missing_stays_zero_orders(self):
+        bad, missing, good = "688130", "603183", "600001"
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history(bad, missing=(missing,)),
+                     {"osc_buy_data_retry_sleep_sec": 0.0})
+            self._candidates((bad, missing, good))
+            with mock.patch.object(hooks.executor, "run_buy_exec") as run:
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            run.assert_not_called()
+            fills, _, _ = _assert_zero_artifacts(self, td, "data_incomplete")
+            status = fills["summary"]["data_status"]
+            self.assertEqual(status["disposition"], "block")
+            self.assertEqual(status["disposition_reason"], "data_incomplete")
+            self.assertEqual(status["isolated"], {})
+            self.assertEqual(status["isolated_count"], 0)
+            self.assertEqual(status["isolatable"], {bad: ["vwap_out_of_range"]})
+            self.assertIn("missing_bars:" + missing, status["blocking_global"])
+            self.assertTrue(status["invalid_evidence"][bad])
+            self.assertEqual(rt.gw.placed, [])
+            self.assertEqual([r["kind"] for r in rt.risks], ["osc_buy_data_failure"])
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(
+                encoding="utf-8"))
+            self.assertFalse(sample["coverage"]["complete"])
+            self.assertEqual(sample["disposition"], "block")
+            self.assertEqual(sample["disposition_reason"], "data_incomplete")
+
+    def test_non_whitelist_invalid_shapes_keep_executor_uncalled(self):
+        cases = {
+            "stale_date": {"eob": NOW - dt.timedelta(days=1)},
+            "eob_not_1000": {"eob": NOW.replace(hour=9, minute=59)},
+            "missing_field": {"__missing__": "high"},
+            "duplicate_rows": {"__duplicate__": True},
+            "row_error": {"__extra_row__": True},
+        }
+        for label, spec in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as td:
+                hooks.reset_day(DAY)
+                bad, good = "600009", "600001"
+                if label == "row_error":
+                    codes = (good,)
+                    bad_kwargs = None
+                else:
+                    codes = (good, bad)
+                    bad_kwargs = spec
+                with mock.patch.object(hooks.executor, "run_buy_exec") as run:
+                    if label == "duplicate_rows":
+                        def history(**kwargs):
+                            rows = []
+                            for sym in kwargs["symbol"]:
+                                code = str(sym).split(".")[-1]
+                                if code == good:
+                                    rows.append(_row(sym))
+                                else:
+                                    rows.append(_row(sym, close=11.5))
+                                    rows.append(_row(sym, close=11.6, amount=11600.0))
+                            return pd.DataFrame(rows)
+                    elif label == "row_error":
+                        def history(**kwargs):
+                            rows = [_row(sym) for sym in kwargs["symbol"]]
+                            rows.append(_row(_symbol("999999")))  # 非请求集坏行
+                            return pd.DataFrame(rows)
+                    elif label == "missing_field":
+                        def history(**kwargs):
+                            rows = []
+                            for sym in kwargs["symbol"]:
+                                r = _row(sym)
+                                # 整个 high 字段缺失（DataFrame 列不存在）；
+                                # 不能只把格值 NaN 化——显式 NaN 属 non_finite 白名单。
+                                r.pop("high")
+                                rows.append(r)
+                            return pd.DataFrame(rows)
+                    else:
+                        history = self._history(bad, bad_kwargs=bad_kwargs)
+                    rt = _RT(td, history, {"osc_buy_data_retry_rounds": 0})
+                    self._candidates(codes)
+                    self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+                run.assert_not_called()
+                fills = _read_json(td, "fills_%s.json" % DAY)
+                self.assertEqual(fills["note"], "data_invalid", label)
+                self.assertEqual(fills["summary"]["data_status"]["disposition"], "block")
+                self.assertEqual(fills["summary"]["data_status"]["isolated"], {})
+                self.assertEqual(rt.gw.placed, [])
+
+    def test_all_whitelist_invalid_no_valid_bars_is_data_invalid_not_no_picks(self):
+        bad = "688130"
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history(bad), {"osc_buy_data_retry_rounds": 0})
+            self._candidates((bad,))
+            with mock.patch.object(hooks.executor, "run_buy_exec") as run:
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            run.assert_not_called()
+            fills, _, _ = _assert_zero_artifacts(self, td, "data_invalid")
+            status = fills["summary"]["data_status"]
+            self.assertEqual(status["disposition"], "block")
+            self.assertEqual(status["disposition_reason"], "data_invalid")
+            self.assertEqual(status["isolated"], {})
+            self.assertEqual(status["isolatable"], {bad: ["vwap_out_of_range"]})
+            self.assertIn("no_valid_bars", status["blocking_global"])
+            self.assertNotEqual(fills["note"], "no_picks")
+
+    def test_isolation_continue_same_bar_and_restart_never_refetch_or_reorder(self):
+        bad, good = "688130", "600001"
+        codes = (bad, good)
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history(bad), {"osc_buy_data_retry_sleep_sec": 0.0})
+            self._candidates(codes)
+            calls = []
+
+            def fake_exec(gateway, date, **kwargs):
+                calls.append(kwargs)
+                return ex._write_fills(date, "live", NOW.isoformat(), [], [],
+                                       gateway.get_cash(), 0.0, dict(ex.DEFAULTS), td,
+                                       note="no_picks")
+
+            with mock.patch.object(hooks.executor, "run_buy_exec", side_effect=fake_exec):
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+                fetch_calls = len(rt.calls)
+                self.assertEqual(len(calls), 1)
+                hooks._STATE["prepare"] = True
+                hooks.on_bar(rt, None, NOW + dt.timedelta(minutes=1), DAY,
+                             (NOW + dt.timedelta(minutes=1)).time())
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(rt.calls), fetch_calls)
+                # 模拟进程重启，仅保留磁盘状态。
+                hooks.reset_day(DAY)
+                self._candidates(codes)
+                hooks._STATE["prepare"] = True
+                hooks.on_bar(rt, None, NOW + dt.timedelta(minutes=2), DAY,
+                             (NOW + dt.timedelta(minutes=2)).time())
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(rt.calls), fetch_calls)
+            self.assertEqual(rt.gw.placed, [])
+            self.assertTrue(hooks._STATE["buy_done"])
+
+    def test_day_state_persist_failure_on_isolation_continue_keeps_warning(self):
+        bad, good = "688130", "600001"
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history(bad), {"osc_buy_data_retry_rounds": 0})
+            self._candidates((bad, good))
+
+            def fake_exec(gateway, date, **kwargs):
+                return ex._write_fills(date, "live", NOW.isoformat(), [], [],
+                                       gateway.get_cash(), 0.0, dict(ex.DEFAULTS), td,
+                                       note="no_picks",
+                                       data_status=kwargs.get("data_status"))
+
+            with mock.patch.object(hooks.executor, "run_buy_exec", side_effect=fake_exec), \
+                    mock.patch.object(hooks, "save_day_state", return_value=False):
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            self.assertFalse(Path(td, "day_state_%s.json" % DAY).exists())
+            kinds = [r["kind"] for r in rt.risks]
+            self.assertIn("osc_buy_data_isolated", kinds)
+            self.assertIn("osc_day_state_persist_failed", kinds)
+            warn = next(r for r in rt.risks if r["kind"] == "osc_day_state_persist_failed")
+            self.assertIn("重启防重无保证", warn["detail"])
+            fills = _read_json(td, "fills_%s.json" % DAY)
+            self.assertEqual(fills["summary"]["data_status"]["disposition"],
+                             "continue_with_isolation")
+
+    def test_gate_sample_failure_does_not_change_isolation_disposition(self):
+        bad, good = "688130", "600001"
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history(bad), {"osc_buy_data_retry_rounds": 0})
+            self._candidates((bad, good))
+            def fake_exec(gateway, date, **kwargs):
+                return ex._write_fills(date, "live", NOW.isoformat(), [], [],
+                                       gateway.get_cash(), 0.0, dict(ex.DEFAULTS), td,
+                                       note="no_picks",
+                                       data_status=kwargs.get("data_status"))
+
+            with mock.patch.object(hooks, "_persist_gate_sample",
+                                   side_effect=OSError("snapshot disk offline")), \
+                    mock.patch.object(hooks.executor, "run_buy_exec",
+                                      side_effect=fake_exec) as run:
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            run.assert_called_once()
+            fills = _read_json(td, "fills_%s.json" % DAY)
+            status = fills["summary"]["data_status"]
+            self.assertEqual(status["disposition"], "continue_with_isolation")
+            self.assertEqual(status["isolated"], {bad: ["vwap_out_of_range"]})
+            self.assertEqual([r["kind"] for r in rt.risks], ["osc_buy_data_isolated"])
+
+    def test_early_whitelist_invalid_recovered_emits_recovered_not_isolated(self):
+        bad, other = "600001", "600002"
+        rounds = {"n": 0}
+
+        def history(**kwargs):
+            rounds["n"] += 1
+            rows = []
+            for sym in kwargs["symbol"]:
+                code = str(sym).split(".")[-1]
+                if rounds["n"] == 1 and code == bad:
+                    rows.append(_row(sym, amount=99000.0))
+                else:
+                    rows.append(_row(sym))
+            return pd.DataFrame(rows)
+
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, history, {"osc_buy_data_retry_rounds": 1})
+            self._candidates((bad, other))
+            with mock.patch.object(hooks.executor, "run_buy_exec",
+                                   return_value=ex._write_fills(
+                                       DAY, "live", NOW.isoformat(), [], [],
+                                       1000000.0, 0.0, dict(ex.DEFAULTS), td,
+                                       note="no_picks")) as run:
+                hooks.try_buy(rt, None, NOW)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(set(run.call_args.kwargs["bars"]), {bad, other})
+            self.assertEqual([r["kind"] for r in rt.risks],
+                             ["osc_buy_data_recovered"])
+            status = next(a["data_status"] for a in rt.audits
+                          if a.get("event") == "osc_buy_data")
+            self.assertEqual(status["disposition"], "continue_complete")
+            self.assertEqual(status["isolated"], {})
+            self.assertIn(bad, status["invalid_history"])
+
+
 class TestOscBuyDataWatcher(unittest.TestCase):
     def setUp(self):
         self.watcher = importlib.import_module("watcher")
@@ -601,6 +1398,53 @@ class TestOscBuyDataWatcher(unittest.TestCase):
         self.assertIn("重启防重无保证", body)
         self.assertNotIn("已落盘", body)
         self.assertNotIn("day_state 保存成功", body)
+
+    def _iso_rec(self, incident="2026-12-21T10:00:00"):
+        return {"event": "risk", "time": incident, "code": "",
+                "kind": "osc_buy_data_isolated",
+                "detail": json.dumps({
+                    "incident": incident, "candidates": 359, "valid": 358,
+                    "retry_rounds": 2, "attempts": 3, "source": "gm.history",
+                    "backup": "not_qualified",
+                    "isolated": {"688130": ["vwap_out_of_range"]},
+                    "isolated_count": 1,
+                    "disposition": "continue_with_isolation",
+                    "skip_reason": None}, ensure_ascii=False)}
+
+    def test_isolation_card_title_level_content_and_not_recovery_or_zero_orders(self):
+        rec = self._iso_rec()
+        with mock.patch.object(self.watcher, "_push", return_value=True) as send:
+            self.assertTrue(self.watcher.handle_event(rec))
+        title, body, level = send.call_args.args
+        self.assertIn("隔离", title)
+        self.assertNotIn("恢复", title)
+        self.assertNotIn("故障", title)
+        self.assertEqual(level, "orange")
+        for text in ("候选数：359", "有效数：358", "隔离数：1",
+                     "688130（vwap_out_of_range）", "重试次数：2 轮",
+                     "GM 请求 3 次", "来源：gm.history", "最终处置：",
+                     "异常股票已禁止入场，其余合法候选继续；原始数据仍不完整。"):
+            self.assertIn(text, body)
+        self.assertNotIn("零委托", body)
+        self.assertNotIn("数据完整，继续既有买侧筛选/执行", body)
+        self.assertNotIn("数据恢复", body)
+
+    def test_isolation_card_dedup_failed_retry_and_kind_isolation(self):
+        iso = self._iso_rec("2026-12-21T10:00:03")
+        fail = self._rec("osc_buy_data_failure", "2026-12-21T10:00:03")
+        with mock.patch.object(self.watcher, "_push", return_value=True) as send:
+            self.assertTrue(self.watcher.handle_event(iso))
+            self.assertFalse(self.watcher.handle_event(iso), "同 incident 隔离卡只推一次")
+            self.assertTrue(self.watcher.handle_event(fail), "不同 kind 不得互相去重")
+        self.assertEqual(send.call_count, 2)
+        # 发送失败不写防重，允许重试。
+        self.watcher._seen_signals.clear()
+        self.watcher._last_push.clear()
+        rec = self._iso_rec("2026-12-21T10:00:04")
+        with mock.patch.object(self.watcher, "_push", side_effect=[False, True]) as send:
+            self.assertFalse(self.watcher.handle_event(rec))
+            self.assertTrue(self.watcher.handle_event(rec))
+        self.assertEqual(send.call_count, 2)
 
     def test_failed_send_is_not_deduped_and_can_retry(self):
         rec = self._rec("osc_buy_data_failure", "2026-12-02T10:00:01")

@@ -606,10 +606,10 @@ def _ensure_singleton():
 
 # ── OSC 买侧数据链专用卡 ──
 def _push_osc_buy_data(rec: dict) -> bool:
-    """OSC 数据故障/恢复专用分支；同一 incident 成功推送一次，失败允许重试。
+    """OSC 数据故障/恢复/单票隔离专用分支；同一 incident 成功推送一次，失败允许重试。
 
-    去重键显式包含 kind：同一时点的 failure 与 recovered 是不同事件，绝不互相吞掉。
-    沿用 `_should_push` / `_mark_pushed` 的“发送成功才标记”语义。
+    去重键显式包含 kind：同一时点的 failure / recovered / isolated 是不同事件，
+    绝不互相吞掉。沿用 `_should_push` / `_mark_pushed` 的“发送成功才标记”语义。
     """
     kind = str(rec.get("kind") or "")
     try:
@@ -623,9 +623,29 @@ def _push_osc_buy_data(rec: dict) -> bool:
     if not _should_push(kind, dedup_key):
         return False
     failed = kind == "osc_buy_data_failure"
-    title = ("🚨 OSC买侧数据故障｜掘金模拟盘" if failed
-             else "✅ OSC买侧数据恢复｜掘金模拟盘")
+    isolated_kind = kind == "osc_buy_data_isolated"
+    if failed:
+        title = "🚨 OSC买侧数据故障｜掘金模拟盘"
+    elif isolated_kind:
+        title = "🟧 OSC买侧单票异常隔离｜掘金模拟盘"
+    else:
+        title = "✅ OSC买侧数据恢复｜掘金模拟盘"
     reason = str(payload.get("skip_reason") or "unknown")
+    isolated = payload.get("isolated")
+    isolated = isolated if isinstance(isolated, dict) else {}
+    isolated_parts = []
+    for raw_code in sorted(isolated, key=str):
+        reasons = isolated.get(raw_code)
+        if isinstance(reasons, (list, tuple)):
+            rs = "/".join(str(r) for r in reasons)
+        else:
+            rs = str(reasons or "")
+        code = str(raw_code)
+        isolated_parts.append(f"{code}（{rs}）" if rs else code)
+    try:
+        isolated_count = int(payload.get("isolated_count"))
+    except (TypeError, ValueError, OverflowError):
+        isolated_count = len(isolated)
     if failed:
         persisted = payload.get("day_state_persisted")
         if persisted is True:
@@ -635,18 +655,45 @@ def _push_osc_buy_data(rec: dict) -> bool:
         else:
             persist_text = "day_state 保存结果未确认，需人工核查"
         disposition = f"零委托（{reason}）；{persist_text}"
+        content = (
+            f"候选数：{payload.get('candidates', '?')}\n"
+            f"有效数：{payload.get('valid', '?')}\n"
+            f"重试次数：{payload.get('retry_rounds', 0)} 轮"
+            f"（GM 请求 {payload.get('attempts', '?')} 次）\n"
+            f"来源：{payload.get('source', 'gm.history')}"
+            f"｜备用源：{payload.get('backup', 'not_qualified')}\n"
+            f"最终处置：{disposition}"
+        )
+        level = "red"
+    elif isolated_kind:
+        iso_text = "、".join(isolated_parts) if isolated_parts else "无（见审计）"
+        disposition = ("continue_with_isolation；异常股票已禁止入场，其余合法候选继续；"
+                       "原始数据仍不完整。")
+        content = (
+            f"候选数：{payload.get('candidates', '?')}\n"
+            f"有效数：{payload.get('valid', '?')}\n"
+            f"隔离数：{isolated_count}\n"
+            f"隔离代码及原因：{iso_text}\n"
+            f"重试次数：{payload.get('retry_rounds', 0)} 轮"
+            f"（GM 请求 {payload.get('attempts', '?')} 次）\n"
+            f"来源：{payload.get('source', 'gm.history')}"
+            f"｜备用源：{payload.get('backup', 'not_qualified')}\n"
+            f"最终处置：{disposition}"
+        )
+        level = "orange"
     else:
         disposition = "数据完整，继续既有买侧筛选/执行"
-    content = (
-        f"候选数：{payload.get('candidates', '?')}\n"
-        f"有效数：{payload.get('valid', '?')}\n"
-        f"重试次数：{payload.get('retry_rounds', 0)} 轮"
-        f"（GM 请求 {payload.get('attempts', '?')} 次）\n"
-        f"来源：{payload.get('source', 'gm.history')}"
-        f"｜备用源：{payload.get('backup', 'not_qualified')}\n"
-        f"最终处置：{disposition}"
-    )
-    if not _push(title, content, "red" if failed else "green"):
+        content = (
+            f"候选数：{payload.get('candidates', '?')}\n"
+            f"有效数：{payload.get('valid', '?')}\n"
+            f"重试次数：{payload.get('retry_rounds', 0)} 轮"
+            f"（GM 请求 {payload.get('attempts', '?')} 次）\n"
+            f"来源：{payload.get('source', 'gm.history')}"
+            f"｜备用源：{payload.get('backup', 'not_qualified')}\n"
+            f"最终处置：{disposition}"
+        )
+        level = "green"
+    if not _push(title, content, level):
         return False
     _mark_pushed(kind, dedup_key)
     return True
@@ -802,7 +849,8 @@ def handle_event(rec: dict):
         kind = rec.get("kind", "")
         if kind in ("osc_cash_release_unconfirmed", "osc_cash_release_recovered"):
             return _push_osc_cash_release(rec)
-        if kind in ("osc_buy_data_failure", "osc_buy_data_recovered"):
+        if kind in ("osc_buy_data_failure", "osc_buy_data_recovered",
+                    "osc_buy_data_isolated"):
             return _push_osc_buy_data(rec)
         if kind == "kill_switch":
             _push(f"🛑 KILL_SWITCH — {label}", rec.get("detail", ""), "red")

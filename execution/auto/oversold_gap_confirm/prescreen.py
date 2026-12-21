@@ -231,7 +231,8 @@ def resolve_expected_prev(date, last_dates, calendar=None):
 
 
 def premarket_candidates(top_n: int, date: str = None, provider=None,
-                         full_market: bool = True, stats: dict = None) -> dict:
+                         full_market: bool = True, stats: dict = None,
+                         progress=None) -> dict:
     """盘前超跌候选 → {code: {'prev_close','ma20','board','name'}}。
 
     `stats`（可选）= 调用方传入的 dict，本函数把昨收新鲜度的计数写进去供留痕：
@@ -254,6 +255,15 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
     不等于上一交易日的票一律剔除。
     """
     from collections import Counter
+
+    def _progress(msg):
+        if progress is None:
+            return
+        try:
+            progress(str(msg))
+        except Exception:
+            _swallow("exec.oversold_gap_confirm.prescreen.progress")
+
     if provider is None:
         try:
             provider = default_provider()
@@ -269,12 +279,21 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
     codes = _codes_with_board(board_map)
     if not codes:
         return {}
+    _t_prog = _dt.datetime.now()
+    _n_batch = (len(codes) + _BATCH - 1) // _BATCH
+    _progress("[OSC][进度] 预筛: 宇宙 %d 只，分 %d 批拉取日线（每批≤%d只 × %d根）..."
+              % (len(codes), _n_batch, _BATCH, _DAYS))
     frames = {}
     for i in range(0, len(codes), _BATCH):
+        batch = codes[i:i + _BATCH]
         try:
-            frames.update(provider.daily_many(codes[i:i + _BATCH], days=_DAYS) or {})
+            frames.update(provider.daily_many(batch, days=_DAYS) or {})
         except Exception:
             _swallow("exec.oversold_gap_confirm.prescreen.premarket_candidates")  # 原静默吞点：计数化（P1-6 三批），行为等价
+        _done_n = min(i + _BATCH, len(codes))
+        _progress("[OSC][进度] 预筛: 日线 %d/%d（%d%%，已返回 %d 只，耗时 %.1fs）"
+                  % (_done_n, len(codes), round(_done_n * 100.0 / max(1, len(codes))),
+                     len(frames), (_dt.datetime.now() - _t_prog).total_seconds()))
 
     _today = str(date)[:10] if date else _dt.datetime.now().strftime("%Y-%m-%d")
 
@@ -296,6 +315,7 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
         if len(past) < 2:
             continue
         raw[c] = (past, str(dates[_done].iloc[-1]))
+    _progress("[OSC][进度] 预筛: 日线解析完成 %d 只有效，校验昨收新鲜度..." % len(raw))
     _cal = _calendar_trading_days()
     _expected, _cal_prev, _freshest = resolve_expected_prev(
         _today, [d for _, d in raw.values()], _cal)
@@ -337,6 +357,9 @@ def premarket_candidates(top_n: int, date: str = None, provider=None,
     # 可复现；名次仍会随家数变化而变，但变得有依据（板块名为 Counter 键、天然唯一）。
     ranked = sorted(lu.items(), key=lambda kv: (-kv[1], kv[0]))
     hot = {b for b, n in ranked[:int(top_n)] if n > 0}
+    _progress("[OSC][进度] 预筛: 大涨家数排名 → 热门板块 %s"
+              % (" / ".join("%s(%d)" % (b, n) for b, n in ranked[:int(top_n)])
+                 or "无"))
     if not hot:
         return {}
 

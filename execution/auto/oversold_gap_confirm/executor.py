@@ -1399,7 +1399,8 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
                  exclude_codes=None, code_committed=None, names: dict | None = None,
                  prescreen_meta: dict | None = None,
                  cash_floor: float | None = None, cash_target: float | None = None,
-                 require_cash_target: bool = False, persist_decision: bool = True) -> dict:
+                 require_cash_target: bool = False, persist_decision: bool = True,
+                 data_status: dict | None = None) -> dict:
     """超跌跳空确认 10:00 买侧执行主流程。返回 fills dict（同时落盘）。
 
     fail-closed：决策核因缺数据/min_pool 不足返回空 picks ⇒ 当日不下单（不抛异常）。
@@ -1449,7 +1450,7 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
         except Exception:
             cash0 = 0.0
         return _write_fills(date, mode, started, [], [], cash0, 0.0, cfg, book_dir,
-                            note="no_picks", spares=spares)
+                            note="no_picks", spares=spares, data_status=data_status)
 
     cash0, _cash_ok, _cm = _wait_for_available_cash(
         gateway, cash_target, cfg, sleep_fn, log, date,
@@ -1457,7 +1458,8 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
     if not _cash_ok:
         _reason = _cm.get("cash_wait_reason") or "cash_recovery_unconfirmed"
         return _write_fills(date, mode, started, [], picks, cash0, 0.0, cfg, book_dir,
-                            note=_reason, spares=spares, skip_reason=_reason, cash_meta=_cm)
+                            note=_reason, spares=spares, skip_reason=_reason, cash_meta=_cm,
+                            data_status=data_status)
     positions = {code_of(k) or str(k): {"qty": int((v or {}).get("qty") or 0),
                                         "available": int((v or {}).get("available") or 0),
                                         "cost": float((v or {}).get("cost") or 0)}
@@ -1500,7 +1502,8 @@ def run_buy_exec(gateway, date: str, prev_close: dict, ma20: dict, bars: dict,
         log(f"[WS] ⛔ 买入上界审计异常，后续 BUY 已 fail-closed: {budget_issues}")
 
     fills = _write_fills(date, mode, started, buys_out, picks, cash0, total_placed,
-                         cfg, book_dir, spares=spares, cash_meta=_cm)
+                         cfg, book_dir, spares=spares, cash_meta=_cm,
+                         data_status=data_status)
     if not dry_run:
         try:
             # 恢复出的旧委托只回填 fills，不再次加进 positions；仅本轮新记录入账。

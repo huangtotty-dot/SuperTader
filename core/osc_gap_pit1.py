@@ -122,6 +122,7 @@ def build_gate_coverage(candidates, bars, data_status) -> dict:
     if any(set_differences.values()):
         problems.append("candidate_bar_requested_set_mismatch")
     complete = bool(expected) and not invalid_bars and not invalid_metadata and not problems
+    isolated = status.get("isolated") if isinstance(status.get("isolated"), dict) else {}
     return {
         "complete": complete,
         "expected_count": len(expected),
@@ -136,6 +137,10 @@ def build_gate_coverage(candidates, bars, data_status) -> dict:
         "final_missing": sorted(missing),
         "final_invalid": final_invalid,
         "final_duplicates": sorted(duplicates),
+        # 原始覆盖完整性与风控隔离分开表达；隔离不把 complete 洗成 True。
+        "isolated": {str(k): list(v or []) for k, v in isolated.items()},
+        "isolated_count": len(isolated),
+        "disposition": status.get("disposition"),
         "problems": problems,
         # 曾经重试/异常但最终齐全可恢复；历史错误单独保留，不误判为最终缺数。
         "had_failure_recovered": bool(status.get("had_failure")) and complete,

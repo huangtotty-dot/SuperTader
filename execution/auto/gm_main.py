@@ -974,6 +974,19 @@ def init(context):
     os.makedirs(BRIDGE_DIR, exist_ok=True)
     print(f"[init] 事件桥: {BRIDGE_DIR}")
     print(f"[init] 策略初始化完成: {len(symbols)} 只标的")
+    # 控制台运行总览（2026-12-21）：把今日调度/开关/参数/持仓/候选/下一动作一次性说清。
+    try:
+        context._osc_console_ctx = {
+            "watcher_alive": bool(ops_guard.watcher_alive()),
+            "log_file": os.path.join(
+                PROJECT_DIR, "logs", "strategy_%s.log" % datetime.now().strftime("%Y%m%d")),
+        }
+        for _cl in osc.hooks.console_startup_lines(
+                OSC_RT, datetime.now(), datetime.now().date(),
+                context=context, symbols_n=len(symbols)):
+            _safe_log(_cl)
+    except Exception:
+        _swallow("exec.gm_main.init.console_summary")
 
 
 def _code_to_gm(code: str) -> str:
@@ -1182,6 +1195,23 @@ def _ir_audit_input_degraded(now, symbol, ctx):
         _swallow("exec.gm_main._ir_audit_input_degraded")  # 原静默吞点：计数化（P1-6 三批），行为等价
 
 
+_CONSOLE_SESSION_MARKS = set()
+
+
+def _console_mark_once(context, today, name, line):
+    """午休/收盘/恢复阶段提示当日只打印一次；只展示，不影响交易。"""
+    key = (str(today), str(name))
+    if key in _CONSOLE_SESSION_MARKS:
+        return False
+    _CONSOLE_SESSION_MARKS.add(key)
+    if line:
+        try:
+            _safe_log(line)
+        except Exception:
+            _swallow("exec.gm_main._console_mark_once")
+    return True
+
+
 def on_bar(context, bars):
     now = context.now if hasattr(context, "now") else datetime.now()
     import utils.helpers as uh
@@ -1204,8 +1234,20 @@ def on_bar(context, bars):
     # 双向看门狗：watcher 心跳缺失/过期自动重生（0806 红日整改）
     ops_guard.ensure_watcher(PROJECT_DIR)
 
-    if t < dtime(9, 30) or (dtime(11, 30) < t < dtime(13, 0)) or t > dtime(15, 0):
+    if t < dtime(9, 30):
         return
+    if dtime(11, 30) < t < dtime(13, 0):
+        _console_mark_once(context, today, "lunch",
+                           osc.hooks.console_session_line(OSC_RT, now, today, "lunch"))
+        return
+    if t > dtime(15, 0):
+        _console_mark_once(context, today, "close",
+                           osc.hooks.console_session_line(OSC_RT, now, today, "close"))
+        return
+    if (dtime(13, 0) <= t <= dtime(15, 0)
+            and (str(today), "lunch") in _CONSOLE_SESSION_MARKS):
+        _console_mark_once(context, today, "resume",
+                           osc.hooks.console_session_line(OSC_RT, now, today, "resume"))
 
     # ── D4: 大盘态势 + 分板态势（每交易日一次；必须先于 OSC 钩子） ──
     # 迟到启动首根 bar 直接落在 10:00 时，也要先刷新 regime，再让买侧消费，避免沿用 init 的 range。
@@ -1324,6 +1366,18 @@ def on_bar(context, bars):
     # ── 唯一策略：超跌跳空确认的四时点钩子（09:31 预筛 / 10:00 早盘卖 → 10:00 买 / 14:50 卖）──
     # 时间窗 · 每日一次 · MODE_LIVE 闸 · 逐钩子异常隔离**都在策略包内**（hooks.on_bar），
     # 宿主不再持有任何策略状态。详见 execution/auto/oversold_gap_confirm/。
+    try:
+        # 控制台状态行只读快照：现金/账户持仓来自 5 分钟缓存，watcher 存活一次 stat。
+        context._osc_console_ctx = {
+            "cash": _HB_CACHE.get("cash") if isinstance(_HB_CACHE, dict) else None,
+            "account_positions": (len(_HB_CACHE.get("positions") or {})
+                                  if isinstance(_HB_CACHE, dict) else None),
+            "watcher_alive": bool(ops_guard.watcher_alive()),
+            "bar_symbols": len(bars) if isinstance(bars, (list, tuple)) else 0,
+            "regime": getattr(context, "last_index_regime", None),
+        }
+    except Exception:
+        _swallow("exec.gm_main.on_bar.console_ctx")
     osc.on_bar(OSC_RT, context, now, today, t)
 
     global _WB_DONE_DATE
@@ -1401,6 +1455,9 @@ def on_bar(context, bars):
 
     # ⚠️ 2026-10-12：逐票循环（bar 累积 / `_ogr_pc_cache` / 旧引擎决策链）已随旧引擎删除。
     #    超跌跳空确认链路不读 `bar_cache`（自取 1800s/60s 棒），故此处不再累积任何 per-bar 状态。
+    if t >= dtime(15, 0):
+        _console_mark_once(context, today, "close",
+                           osc.hooks.console_session_line(OSC_RT, now, today, "close"))
 
 
 def _strategy_ordered_today(code: str) -> bool:
