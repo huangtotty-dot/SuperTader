@@ -919,10 +919,13 @@ def _daily_rows(code):
                 try:
                     from core.market_data.facade import get_provider
                     from core.market_data.tencent_provider import save_index_daily_cache
+                    _today = datetime.now().strftime("%Y-%m-%d")
                     _df = get_provider().index_daily(
-                        _c, days=800, end_date=datetime.now().strftime("%Y-%m-%d"))
+                        _c, days=800, end_date=_today)
                     if _df is not None and not _df.empty:
-                        save_index_daily_cache(_c, _df)
+                        save_index_daily_cache(
+                            _c, _df, source=_df.attrs.get("source"),
+                            end_date=_today, forming_date=_today)
                         _dma_cache.pop(_c, None)
                 except Exception:
                     pass

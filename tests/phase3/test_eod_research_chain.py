@@ -81,6 +81,14 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertEqual(report["steps"][-1]["status"], "not_requested")
         self.assertIn("osc_exit_eod_audit", report["sequence"])
         self.assertIn("osc_decision_regime_eod", report["sequence"])
+        self.assertIn("run_id", report)
+        self.assertEqual(report["trigger"], "manual_cache_validation")
+        self.assertEqual(report["callback_status"], "ready")
+        self.assertEqual(report["breadth"]["series_end"], self.day)
+        self.assertTrue(report["breadth"]["includes_as_of"])
+        self.assertEqual(report["breadth"]["coverage"], 2500)
+        attempts = list((self.root / Chain.OUT_REL / "attempts" / self.day).glob("*.json"))
+        self.assertEqual(len(attempts), 1)
         latest = json.loads((self.root / Chain.OUT_REL / "latest.json").read_text(encoding="utf-8"))
         self.assertEqual(latest["as_of"], self.day)
 
@@ -227,6 +235,118 @@ class TestEodResearchChain(unittest.TestCase):
         composite.assert_not_called()
 
 
+class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.day = "2026-12-04"
+        fp = self.root / "t_io" / "cache" / "breadth_daily.json"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        self.breadth_fp = fp
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _breadth(self, ready=True):
+        payload = {
+            "schema": 1, "as_of": self.day, "includes_as_of": ready,
+            "built_at": "2026-12-04 16:53:59",
+            "series": {self.day: [1200, 1200, 100, 2500]},
+        }
+        self.breadth_fp.write_text(json.dumps(payload), encoding="utf-8")
+
+    def test_blocked_attempt_preserved_after_later_success(self):
+        self._breadth(ready=False)
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        r1 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        self.assertEqual(r1["status"], "blocked_stale")
+        self.assertEqual(r1["data_status"], "blocked_stale")
+        self.assertEqual(r1["breadth"]["includes_as_of"], False)
+        comp.assert_not_called()
+        self._breadth(ready=True)
+        r2 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp,
+                                     trigger="auto_breadth_callback")
+        self.assertEqual(r2["status"], "succeeded")
+        self.assertNotEqual(r1["run_id"], r2["run_id"])
+        self.assertEqual(r2["trigger"], "auto_breadth_callback")
+        attempts = sorted((self.root / Chain.OUT_REL / "attempts" / self.day).glob("*.json"))
+        self.assertEqual(len(attempts), 2)
+        statuses = sorted(json.loads(p.read_text(encoding="utf-8"))["status"] for p in attempts)
+        self.assertEqual(statuses, ["blocked_stale", "succeeded"])
+        self.assertEqual(comp.call_count, 1)
+        self.assertEqual(hyp.call_count, 1)
+
+    def test_duplicate_success_callback_does_not_rerun(self):
+        self._breadth()
+        calls = []
+        def comp(day, root):
+            calls.append("comp")
+            return {"status": "ready", "target_status": "ready", "as_of": day}
+        def hyp(day, root):
+            calls.append("hyp")
+            return {"status": "ready", "target_status": "ready", "as_of": day}
+        r1 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        chain_fp = self.root / Chain.OUT_REL / f"chain_{self.day}.json"
+        before = chain_fp.read_text(encoding="utf-8")
+        r2 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        self.assertTrue(r2.get("reused_existing_success"))
+        self.assertEqual(r2["run_id"], r1["run_id"])
+        self.assertEqual(calls, ["comp", "hyp"])
+        self.assertEqual(chain_fp.read_text(encoding="utf-8"), before)
+        attempts = sorted((self.root / Chain.OUT_REL / "attempts" / self.day).glob("*.json"))
+        self.assertEqual(len(attempts), 2)
+        statuses = sorted(json.loads(p.read_text(encoding="utf-8"))["status"] for p in attempts)
+        self.assertEqual(statuses, ["duplicate_skipped", "succeeded"])
+
+    def test_concurrent_lock_blocks_overwrite(self):
+        self._breadth()
+        lock = Chain._chain_lock_path(self.root, self.day)
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("other", encoding="utf-8")
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        r = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                    composite_runner=comp, hypothesis_runner=mock.Mock())
+        self.assertEqual(r["status"], "busy_concurrent_skipped")
+        comp.assert_not_called()
+        self.assertFalse((self.root / Chain.OUT_REL / f"chain_{self.day}.json").exists())
+
+    def test_waiting_state_markers_and_cli_does_not_drive_chain(self):
+        from core import eod_tasks as Tasks
+        import io
+        from contextlib import redirect_stdout
+        # 修复运行中（跨进程标记）→ CLI 只输出 pending，不创建最终 chain/attempt
+        rp = self.root / "t_io" / "logs" / f"repair_today_bar_{self.day.replace('-', '')}.running.json"
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(json.dumps({"date": self.day, "pid": 1}), encoding="utf-8")
+        w = Chain.waiting_state(self.day, self.root)
+        self.assertEqual(w["reason"], "today_bar_repair_running_cross_process")
+        old_root = Chain.ROOT
+        buf = io.StringIO()
+        try:
+            Chain.ROOT = self.root
+            with mock.patch.object(Tasks, "_today_bar_repair_state", {"date": "", "status": "idle"}), \
+                    redirect_stdout(buf):
+                rc = Chain.main(["--date", self.day])
+        finally:
+            Chain.ROOT = old_root
+        self.assertEqual(rc, 0)
+        self.assertIn('"status": "pending"', buf.getvalue())
+        self.assertFalse((self.root / Chain.OUT_REL / f"chain_{self.day}.json").exists())
+        rp.unlink()
+        # breadth 运行标记同样触发 waiting
+        bm = Path(str(self.breadth_fp) + ".running")
+        bm.write_text("{}", encoding="utf-8")
+        w2 = Chain.waiting_state(self.day, self.root)
+        self.assertEqual(w2["reason"], "breadth_eod_running_cross_process")
+        bm.unlink()
+        self.assertIsNone(Chain.waiting_state(self.day, self.root))
+
+
 class TestRepairBreadthCallback(unittest.TestCase):
     def test_repair_hook_runs_research_only_from_breadth_completion_callback(self):
         day = "2026-12-04"
@@ -242,7 +362,8 @@ class TestRepairBreadthCallback(unittest.TestCase):
                     "finished_at": "2026-12-04T16:55:00"}) as run:
                 callback({"status": "ready", "includes_as_of": True})
             run.assert_called_once_with(day, breadth_result={
-                "status": "ready", "includes_as_of": True})
+                "status": "ready", "includes_as_of": True},
+                trigger="auto_breadth_callback")
             self.assertEqual(Tasks._today_bar_repair_state["research_eod"]["status"],
                              "succeeded")
 

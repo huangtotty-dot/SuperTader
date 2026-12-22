@@ -46,7 +46,8 @@ from core.eod_review import (
     _maybe_run_retention_patrol,
 )
 from core.eod_tasks import (
-    _maybe_run_sentiment_eod, _maybe_run_tdx_calibrate, _maybe_run_today_bar_repair,
+    _maybe_run_s1_daily_update, _maybe_run_sentiment_eod, _maybe_run_tdx_calibrate,
+    _maybe_run_today_bar_repair,
 )
 from core.position_scan import _maybe_run_position_builder, _maybe_run_position_builder_intraday
 from core.ma_alerts import (
@@ -108,6 +109,8 @@ def scan_once(engine):
             _maybe_run_sentiment_eod(now)              # 2026-10-19: 15:30 后当日 EOD 落库（跨日 S 图当天更新）
         with _ScanStage("⑩通达信日线校准"):
             _maybe_run_tdx_calibrate(now)              # 2026-10-30: 15:40 后用通达信 .day 校准日线缓存
+        with _ScanStage("⑩b S1数据日更(后台单飞)"):
+            _maybe_run_s1_daily_update(now)            # 2026-12-22: 15:45 后只起独立 runner，不同步跑全量 S1
 
         if now.weekday() >= 5 or t < dtime(9, 30) or (dtime(11, 30) < t < dtime(13, 0)) or t > dtime(15, 0):
             if _last_idle_log is None or (_now() - _last_idle_log).total_seconds() >= PARAMS["idle_log_minutes"] * 60:

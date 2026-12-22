@@ -563,6 +563,61 @@ class MarketDataFacade:
         except (TypeError, ValueError):
             return False
 
+    @staticmethod
+    def _index_amount_complete(df: pd.DataFrame, target: str) -> bool:
+        """严格 EOD 用：目标日成交额不得是腾讯兜底 amount=volume 的伪值。"""
+        import math
+        if df is None or df.empty or not target or "date" not in df.columns:
+            return False
+        rows = df[df["date"].astype(str).str[:10] == str(target)[:10]]
+        if rows.empty:
+            return False
+        try:
+            row = rows.iloc[-1]
+            vol = float(row.get("volume") or 0)
+            amt = float(row.get("amount") or 0)
+        except (TypeError, ValueError):
+            return False
+        if not (math.isfinite(vol) and math.isfinite(amt)) or amt <= 0 or vol <= 0:
+            return False
+        # 腾讯指数日线无 amount 时 _idx_ensure_cols 退化为 amount=volume；
+        # 严格 EOD 遇到这种伪成交额时应先试东财（带真实 amount）。
+        return abs(amt - vol) > max(1.0, 1e-6 * max(abs(vol), abs(amt)))
+
+    @staticmethod
+    def _supplement_index_amount_from_quote(df: pd.DataFrame, index: str, target: str) -> bool:
+        """腾讯历史行 OHLCV 已有效但 amount 退化为 volume 时，用 quote 快照交叉核验补充成交额。
+
+        仅当 quote 的日期、OHLC、volume 与历史行逐项一致才补；quote 单独快照不单独升格为 EOD。
+        """
+        try:
+            import math
+            from .tencent_provider import quote_daily_bar
+            rows = df[df["date"].astype(str).str[:10] == str(target)[:10]]
+            if rows.empty:
+                return False
+            bar = quote_daily_bar(index)
+            if not bar or str(bar.get("date"))[:10] != str(target)[:10]:
+                return False
+            idx = rows.index[-1]
+            row = df.loc[idx]
+            def close_enough(a, b, tol):
+                return abs(float(a) - float(b)) <= tol
+            px_tol = max(1e-3, 1e-4 * abs(float(row["close"])))
+            for k in ("open", "high", "low", "close"):
+                if not close_enough(bar.get(k), row[k], px_tol):
+                    return False
+            if not close_enough(bar.get("volume"), row["volume"],
+                                max(1.0, 1e-4 * abs(float(row["volume"])))):
+                return False
+            amt = float(bar.get("amount") or 0)
+            if not math.isfinite(amt) or amt <= 0:
+                return False
+            df.loc[idx, "amount"] = amt
+            return True
+        except Exception:
+            return False
+
     def index_daily(self, index: str = "sh000001", days: int = 800, end_date: str = None,
                     require_date: bool = False) -> pd.DataFrame:
         """指数日线；``require_date=True`` 时目标日缺失/占位会触发备用源。
@@ -580,14 +635,20 @@ class MarketDataFacade:
                         if end_date is None:
                             df = self._maybe_append_index_forming(df, index)
                             from .tencent_provider import save_index_daily_cache
-                            save_index_daily_cache(index, df)
+                            save_index_daily_cache(
+                                index, df, source="gm",
+                                forming_date=datetime.now().strftime("%Y-%m-%d"))
                         self._gm_ok_reset()
                         return self._mark(df, "gm")
             except Exception as e:
                 self._note_gm_down("index_daily", index, e)
         df = self._tx.index_daily(index, days, end_date)
-        # 非空旧缓存不等于目标日可用；严格模式下占位行同样必须切换备用源。
-        if (require_date and not self._index_date_valid(df, end_date)) or df is None or df.empty:
+        # 非空旧缓存不等于目标日可用；严格模式下占位行/伪成交额同样必须切换备用源。
+        tx_bad = bool(require_date and (
+            not self._index_date_valid(df, end_date)
+            or (end_date and not self._index_amount_complete(df, end_date))))
+        if tx_bad or df is None or df.empty:
+            em_ok = False
             try:
                 from .em_index import index_daily_em
                 _em = index_daily_em(index, days, end_date)
@@ -596,12 +657,21 @@ class MarketDataFacade:
                     if end_date is None:
                         try:
                             from .tencent_provider import save_index_daily_cache
-                            save_index_daily_cache(index, _em)
+                            save_index_daily_cache(
+                                index, _em, source="eastmoney",
+                                forming_date=datetime.now().strftime("%Y-%m-%d"))
                         except Exception:
                             pass
-                    return self._mark(_em, "eastmoney")
+                    # 东财备用源同样需真实成交额；若仍退化为 volume 则继续用历史行+quote核验
+                    if not require_date or not end_date or self._index_amount_complete(_em, end_date):
+                        return self._mark(_em, "eastmoney")
             except Exception:
                 pass
+            # 东财不可用时：若腾讯历史行 OHLCV 已有效、仅 amount 伪值，则 quote 交叉核验补 amount
+            if (end_date and self._index_date_valid(df, end_date)
+                    and not self._index_amount_complete(df, end_date)
+                    and self._supplement_index_amount_from_quote(df, index, end_date)):
+                df.attrs["amount_crosscheck"] = "tencent_quote"
         return self._mark(df, df.attrs.get("source", "tencent")) if df is not None else pd.DataFrame()
 
     def _pre_close_of(self, symbol: str, today: str):

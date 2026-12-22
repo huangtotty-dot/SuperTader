@@ -147,6 +147,26 @@ def _today() -> str:
     return datetime.now().strftime("%Y%m%d")
 
 
+def _running_marker_fp() -> str:
+    return str(_CACHE_FP) + ".running"
+
+
+def _set_running_marker(day: str) -> None:
+    try:
+        with open(_running_marker_fp(), "w", encoding="utf-8") as f:
+            json.dump({"date": str(day)[:10], "pid": os.getpid(),
+                       "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}, f)
+    except Exception:
+        pass
+
+
+def _clear_running_marker() -> None:
+    try:
+        os.remove(_running_marker_fp())
+    except Exception:
+        pass
+
+
 def _kick_build(expected_date: str | None = None, include_as_of: bool = False,
                 eod_verified: bool = False, on_complete=None) -> None:
     """后台单飞重建；``on_complete`` 只在后台收到真实构建结果后调用。
@@ -184,6 +204,7 @@ def _kick_build(expected_date: str | None = None, include_as_of: bool = False,
             with _lock:
                 _state["running"] = False
                 pending_eod = _state.pop("eod_pending", None)
+            _clear_running_marker()
         if on_complete is not None:
             try:
                 on_complete(result)
@@ -211,6 +232,7 @@ def refresh_eod(as_of: str, on_complete=None) -> bool:
         _state["eod_callbacks"] = callbacks
         if _state.get("running"):
             _state["eod_pending"] = day
+            _set_running_marker(day)
             return False
         _state["running"] = True
         mine = [cb for d, cb in callbacks if d == day]
@@ -227,6 +249,7 @@ def refresh_eod(as_of: str, on_complete=None) -> bool:
     kwargs = {"include_as_of": True, "eod_verified": True}
     if callback is not None:
         kwargs["on_complete"] = callback
+    _set_running_marker(day)
     _kick_build(day, **kwargs)
     return True
 

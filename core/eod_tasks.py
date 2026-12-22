@@ -207,7 +207,8 @@ def _refresh_breadth_after_repair(date_str: str) -> dict:
         def _after_breadth(result):
             try:
                 from core.eod_research_chain import run_after_breadth
-                report = run_after_breadth(date_str, breadth_result=result)
+                report = run_after_breadth(date_str, breadth_result=result,
+                                           trigger="auto_breadth_callback")
                 _today_bar_repair_state["research_eod"] = {
                     "status": report.get("status"), "data_status": report.get("data_status"),
                     "as_of": date_str, "finished_at": report.get("finished_at")}
@@ -224,6 +225,28 @@ def _refresh_breadth_after_repair(date_str: str) -> dict:
         return {"status": "failed", "date": date_str, "error": str(e)[:200]}
 
 
+def _repair_running_marker(date_str: str) -> str:
+    return os.path.join(_ROOT, "t_io", "logs",
+                        f"repair_today_bar_{str(date_str).replace('-', '')}.running.json")
+
+
+def _set_repair_running(date_str: str) -> None:
+    try:
+        os.makedirs(os.path.dirname(_repair_running_marker(date_str)), exist_ok=True)
+        with open(_repair_running_marker(date_str), "w", encoding="utf-8") as f:
+            json.dump({"date": date_str, "pid": os.getpid(),
+                       "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}, f)
+    except Exception:
+        pass
+
+
+def _clear_repair_running(date_str: str) -> None:
+    try:
+        os.remove(_repair_running_marker(date_str))
+    except Exception:
+        pass
+
+
 def _maybe_run_today_bar_repair(now: datetime) -> None:
     """15:12 后修复今日行；running/succeeded/failed 三态供复盘与预下载等待。"""
     try:
@@ -236,6 +259,7 @@ def _maybe_run_today_bar_repair(now: datetime) -> None:
         if _st.get("date") == today and _now().timestamp() < float(_st.get("next_try") or 0):
             return
         _st.update({"date": today, "status": "running", "next_try": 0.0})
+        _set_repair_running(today)
 
         def _work():
             try:
@@ -253,11 +277,28 @@ def _maybe_run_today_bar_repair(now: datetime) -> None:
             except Exception as e:
                 _st.update({"status": "failed", "next_try": _now().timestamp() + 600})
                 log.warning("今日行校验修复失败（600s 后重试）：%s", e)
+            finally:
+                _clear_repair_running(today)
 
         _threading.Thread(target=_work, daemon=True, name="today-bar-repair").start()
     except Exception as e:
         _today_bar_repair_state.update({"status": "failed", "next_try": _now().timestamp() + 600})
         log.warning("今日行修复调度失败（600s 后重试）：%s", e)
+
+
+def _maybe_run_s1_daily_update(now: datetime) -> dict:
+    """15:45 后轻量钩子：只启动独立后台单飞 S1 runner；绝不同步执行全量 S1。"""
+    try:
+        from core.s1_daily_scheduler import maybe_start_daily_update
+        res = maybe_start_daily_update(now=now)
+        if res.get("status") == "spawned":
+            log.info("S1 数据日更后台 runner 已启动: %s", res)
+        elif res.get("status") == "failed":
+            log.warning("S1 数据日更后台 runner 启动失败: %s", res)
+        return res
+    except Exception as e:
+        log.warning("S1 数据日更后台调度异常: %s", e)
+        return {"status": "failed", "error": str(e)[:200]}
 
 
 def _maybe_run_sentiment_eod(now: datetime) -> None:

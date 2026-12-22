@@ -88,6 +88,82 @@ def _log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+def _pid_alive(pid) -> bool:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        import psutil
+        return bool(psutil.pid_exists(pid))
+    except Exception:
+        if os.name == "nt":
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:
+            return False
+
+
+def _read_lock_file(fp: Path) -> dict:
+    try:
+        d = json.loads(Path(fp).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _lock_alive(fp: Path) -> dict | None:
+    info = _read_lock_file(fp)
+    if info and _pid_alive(info.get("pid")):
+        return info
+    return None
+
+
+def _acquire_update_lock(owner: str) -> dict:
+    """手工/自动 S1 all 互斥锁；自动 runner 持 runner.lock，手工 all 不得并发。"""
+    INCR.mkdir(parents=True, exist_ok=True)
+    rfp = INCR / "s1_daily_runner.lock"
+    if owner != "auto":
+        rinfo = _lock_alive(rfp)
+        if rinfo:
+            return {"ok": False, "reason": "auto_runner_running", "pid": rinfo.get("pid")}
+        if _pid_alive(_read_lock_file(rfp).get("pid")):
+            return {"ok": False, "reason": "auto_runner_running",
+                    "pid": _read_lock_file(rfp).get("pid")}
+    fp = INCR / "s1_update.lock"
+    info = _lock_alive(fp)
+    if info and int(info.get("pid") or 0) != os.getpid():
+        return {"ok": False, "reason": "update_running", "pid": info.get("pid"),
+                "owner": info.get("owner")}
+    try:
+        if fp.exists():
+            fp.unlink()
+        fd = os.open(str(fp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        token = {"pid": os.getpid(), "owner": owner,
+                 "started_at": time.strftime("%F %T")}
+        os.write(fd, json.dumps(token).encode("utf-8"))
+        os.close(fd)
+        return {"ok": True, "path": str(fp), **token}
+    except FileExistsError:
+        return {"ok": False, "reason": "update_running"}
+    except Exception as e:
+        return {"ok": False, "reason": f"lock_error:{type(e).__name__}:{str(e)[:100]}"}
+
+
+def _release_update_lock(token: dict) -> None:
+    try:
+        fp = Path(token.get("path") or (INCR / "s1_update.lock"))
+        info = _read_lock_file(fp)
+        if not info or int(info.get("pid") or 0) == int(token.get("pid") or -1):
+            fp.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def _load_report() -> dict:
     if REPORT.exists():
         return json.loads(REPORT.read_text(encoding="utf-8"))
@@ -149,11 +225,95 @@ def cmd_probe(_args) -> None:
 # ---------------------------------------------------------------------------
 # backup
 # ---------------------------------------------------------------------------
+def _scores_max_date(fp: Path):
+    try:
+        if not fp.exists():
+            return None
+        d = pd.read_parquet(fp, columns=["date"])["date"]
+        if len(d) == 0:
+            return None
+        return pd.to_datetime(d.max()).normalize()
+    except Exception:
+        return None
+
+
+def _nav_max_date(fp: Path):
+    try:
+        if not fp.exists():
+            return None
+        d = pd.read_csv(fp, index_col=0, parse_dates=True).index
+        if len(d) == 0:
+            return None
+        return pd.Timestamp(d.max()).normalize().tz_localize(None)
+    except Exception:
+        return None
+
+
+def _backup_actual_dates(bdir: Path) -> dict:
+    bdir = Path(bdir)
+    sc = _scores_max_date(bdir / "scores.parquet")
+    nv = _nav_max_date(bdir / "nav_s1_eq_N4_M8_H1_A.csv")
+    return {
+        "scores_max": str(sc.date()) if sc is not None else None,
+        "nav_max": str(nv.date()) if nv is not None else None,
+    }
+
+
+def _validate_backup_against_cutoff(bdir: Path, cutoff: pd.Timestamp) -> dict:
+    """选中 baseline 备份的 scores/nav 实际末端必须等于基准日；否则 fail-fast。"""
+    tag = pd.Timestamp(cutoff).strftime("%Y-%m-%d")
+    actual = _backup_actual_dates(bdir)
+    ok = (actual["scores_max"] == tag and actual["nav_max"] == tag)
+    if not ok:
+        raise RuntimeError(
+            f"baseline备份实际末端与选定基准日不一致: baseline={tag}, "
+            f"scores_max={actual['scores_max']}, nav_max={actual['nav_max']}, dir={bdir}")
+    return actual
+
+
+def _checkpoint_inventory(cutoff: pd.Timestamp) -> dict:
+    """区分可续跑进度与失败残留；备份阶段不得删除任何断点文件。"""
+    resumable, residue = [], []
+    for p in sorted(INCR.glob("shard_*.progress.jsonl")):
+        sh = p.name[: -len(".progress.jsonl")]
+        latest = _progress_latest(sh)
+        statuses = {str((v or {}).get("status")) for v in latest.values()}
+        item = {"file": p.name, "shard": sh, "n": len(latest)}
+        if any(s in _FETCH_SUCCESS for s in statuses):
+            resumable.append(item)
+        else:
+            residue.append(item)
+    for p in sorted(INCR.glob("shard_*.newrows.parquet")):
+        sh = p.name[: -len(".newrows.parquet")]
+        marker = INCR / f"{sh}.done.json"
+        done_current = False
+        if marker.exists():
+            try:
+                done_current = json.loads(marker.read_text(encoding="utf-8")).get("cutoff") == str(cutoff.date())
+            except Exception:
+                done_current = False
+        item = {"file": p.name, "shard": sh, "done_current": done_current}
+        (residue if done_current else resumable).append(item)
+    return {"resumable": resumable, "failed_residue": residue,
+            "deleted": False}
+
+
 def cmd_backup(_args) -> None:
     cutoff = detect_cutoff()
     tag = cutoff.strftime("%Y-%m-%d")
-    # 新一轮更新：清空上一轮的重叠校验归档（done 标记按 cutoff 自过期）
-    (INCR / "overlap_summary.jsonl").unlink(missing_ok=True)
+    # 断点 inventory 先审计：可续跑 progress/partial 一律保留；旧 overlap 归档改名不删除
+    checkpoints = _checkpoint_inventory(cutoff)
+    old_overlap = INCR / "overlap_summary.jsonl"
+    archived_overlap = None
+    if old_overlap.exists():
+        adir = INCR / "archive"
+        adir.mkdir(parents=True, exist_ok=True)
+        dst = adir / f"overlap_summary_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
+        shutil.move(str(old_overlap), str(dst))
+        try:
+            archived_overlap = str(dst.relative_to(ROOT))
+        except Exception:
+            archived_overlap = str(dst)
     bdir = RESULTS / f"baseline_{tag}"
     bdir.mkdir(parents=True, exist_ok=True)
     copied = []
@@ -172,10 +332,27 @@ def cmd_backup(_args) -> None:
         dst = XSEC / "panel_aux" / f"universe_backup_{tag}.parquet"
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(uni, dst)
-        copied.append(str(dst.relative_to(ROOT)))
-    _log(f"[backup] 基准日={tag}，已备份 {len(copied)} 项 -> {bdir} 等")
+        try:
+            copied.append(str(dst.relative_to(ROOT)))
+        except Exception:
+            copied.append(str(dst))
     rep = _load_report()
-    rep["backup"] = dict(cutoff=tag, dir=str(bdir), files=copied)
+    try:
+        actual = _validate_backup_against_cutoff(bdir, cutoff)
+    except Exception as e:
+        rep["backup"] = dict(cutoff=tag, dir=str(bdir), files=copied,
+                             actual=_backup_actual_dates(bdir),
+                             fail_fast="baseline_date_mismatch",
+                             error=str(e)[:300], checkpoints=checkpoints,
+                             archived_overlap=archived_overlap)
+        _save_report(rep)
+        _log(f"[backup] FAIL-FAST: {e}")
+        raise SystemExit(f"[backup] {e}")
+    _log(f"[backup] 基准日={tag}，已备份 {len(copied)} 项 -> {bdir} 等；"
+         f"实际末端 scores={actual['scores_max']} nav={actual['nav_max']}")
+    rep["backup"] = dict(cutoff=tag, dir=str(bdir), files=copied,
+                         actual=actual, checkpoints=checkpoints,
+                         archived_overlap=archived_overlap)
     _save_report(rep)
 
 
@@ -297,8 +474,14 @@ def baseline_cutoff() -> pd.Timestamp:
 
 
 def cmd_fetch(args) -> dict:
-    gm = _gm_api()
     cutoff = baseline_cutoff()
+    bdir = RESULTS / f"baseline_{cutoff.strftime('%Y-%m-%d')}"
+    try:
+        _validate_backup_against_cutoff(bdir, cutoff)
+    except Exception as e:
+        _log(f"[fetch] FAIL-FAST: {e}")
+        raise SystemExit(f"[fetch] {e}")
+    gm = _gm_api()
     cutoff64 = np.datetime64(cutoff)
     adjust_mode = gm.ADJUST_PREV
     uni = pd.read_parquet(PANEL / "universe.parquet")
@@ -809,27 +992,40 @@ def cmd_ic_refresh(args) -> None:
 # all
 # ---------------------------------------------------------------------------
 def cmd_all(args) -> None:
-    cmd_probe(args)
-    cmd_backup(args)
-    cmd_universe(args)
-    _block_ic_status("s1_update_running", "S1 面板更新中，旧 IC 状态已失效")
-    # fetch 可能需要多轮（单轮受 --max-seconds 限制）
-    for rnd in range(1, args.fetch_rounds + 1):
-        completion = cmd_fetch(args)
-        if completion["complete"]:
-            break
-        _log(f"[all] fetch 第 {rnd} 轮结束，仍剩 {len(completion['remaining'])} 只，继续下一轮")
-    else:
-        rep = _load_report()
-        completion = (rep.get("fetch") or {}).get("completion") or {}
-        raise SystemExit("[all] fetch 未完成，禁止进入 factors/derived/verify："
-                         f"remaining={len(completion.get('remaining') or [])}, "
-                         f"failed={completion.get('failed_symbols')}, "
-                         f"nodata={completion.get('unverified_nodata_symbols')}")
-    cmd_factors(args)
-    cmd_derived(args)
-    cmd_verify(args)
-    cmd_ic_refresh(args)
+    owner = "auto" if os.environ.get("S1_DAILY_AUTO") == "1" else "manual"
+    lock = _acquire_update_lock(owner)
+    if not lock.get("ok"):
+        _log(f"[all] 互斥闭锁：{lock}")
+        raise SystemExit(f"[all] 另一 S1 更新正在运行或互斥失败：{lock}")
+    try:
+        cmd_probe(args)
+        cmd_backup(args)
+        cmd_universe(args)
+        _block_ic_status("s1_update_running", "S1 面板更新中，旧 IC 状态已失效")
+        # fetch 可能需要多轮（单轮受 --max-seconds 限制）
+        for rnd in range(1, args.fetch_rounds + 1):
+            completion = cmd_fetch(args)
+            if completion["complete"]:
+                break
+            _log(f"[all] fetch 第 {rnd} 轮结束，仍剩 {len(completion['remaining'])} 只，继续下一轮")
+        else:
+            rep = _load_report()
+            completion = (rep.get("fetch") or {}).get("completion") or {}
+            raise SystemExit("[all] fetch 未完成，禁止进入 factors/derived/verify："
+                             f"remaining={len(completion.get('remaining') or [])}, "
+                             f"failed={completion.get('failed_symbols')}, "
+                             f"nodata={completion.get('unverified_nodata_symbols')}")
+        if (not completion.get("complete")
+                or completion.get("failed_symbols")
+                or completion.get("unverified_nodata_symbols")):
+            raise SystemExit("[all] fetch 未完全闭合（complete/failed/nodata 闸），禁止进入下游："
+                             f"{completion}")
+        cmd_factors(args)
+        cmd_derived(args)
+        cmd_verify(args)
+        cmd_ic_refresh(args)
+    finally:
+        _release_update_lock(lock)
 
 
 def main() -> None:

@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_REL = Path("t_io") / "validation" / "eod_research_chain"
@@ -36,7 +38,7 @@ def breadth_freshness(as_of: str, root=ROOT) -> dict:
     day = str(as_of or "")[:10]
     fp = root / "t_io" / "cache" / "breadth_daily.json"
     out = {"status": "stale", "data_status": "stale", "as_of": day,
-           "path": str(fp), "reasons": []}
+           "path": str(fp), "reasons": [], "includes_as_of": None}
     reasons = out["reasons"]
     if len(day) != 10:
         reasons.append("invalid_as_of")
@@ -70,6 +72,7 @@ def breadth_freshness(as_of: str, root=ROOT) -> dict:
         reasons.append("target_row_invalid")
     out.update({"built_at": payload.get("built_at"), "series_end": end,
                 "coverage": coverage, "n_days": len(series)})
+    out["includes_as_of"] = bool(payload.get("includes_as_of"))
     if not reasons:
         out.update({"status": "ready", "data_status": "ready"})
     return out
@@ -167,16 +170,145 @@ def _persist_report(root: Path, report: dict) -> None:
     atomic_json(out_dir / "latest.json", report)
 
 
+def _attempt_path(root: Path, day: str, run_id: str) -> Path:
+    return root / OUT_REL / "attempts" / str(day) / f"{run_id}.json"
+
+
+def _write_attempt(root: Path, report: dict) -> None:
+    """每次尝试独立落盘，后续成功覆盖 chain/latest 后仍可还原此前阻断。"""
+    from scripts.ops.rebuild_composite_temp import atomic_json
+    try:
+        payload = dict(report)
+        payload.setdefault("error", None)
+        atomic_json(_attempt_path(root, report["as_of"], report["run_id"]), payload)
+    except Exception:
+        pass
+
+
+def _chain_lock_path(root: Path, day: str) -> Path:
+    return root / OUT_REL / "locks" / f"{day}.lock"
+
+
+def _acquire_chain_lock(root: Path, day: str, run_id: str) -> bool:
+    import os as _os
+    import time as _time
+    fp = _chain_lock_path(root, day)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = _os.open(str(fp), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY)
+        _os.write(fd, f"{_os.getpid()} {run_id} {_time.time()}".encode())
+        _os.close(fd)
+        return True
+    except FileExistsError:
+        try:
+            age = _time.time() - fp.stat().st_mtime
+            if age > 600:
+                fp.unlink(missing_ok=True)
+                fd = _os.open(str(fp), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY)
+                _os.write(fd, f"{_os.getpid()} {run_id} {_time.time()}".encode())
+                _os.close(fd)
+                return True
+        except Exception:
+            pass
+        return False
+
+
+def _release_chain_lock(root: Path, day: str) -> None:
+    try:
+        _chain_lock_path(root, day).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def waiting_state(as_of: str, root=ROOT) -> dict | None:
+    """人工 CLI 用的只读等待判定：今日行修复或 breadth EOD 构建仍在跑时返回等待原因。"""
+    import time as _time
+    root = Path(root)
+    day = str(as_of or "")[:10]
+    try:
+        from core.eod_tasks import _today_bar_repair_state
+        if (_today_bar_repair_state.get("date") == day
+                and _today_bar_repair_state.get("status") == "running"):
+            return {"reason": "today_bar_repair_running", "date": day}
+    except Exception:
+        pass
+    try:
+        from core import breadth_daily as _bd
+        if _bd._state.get("running") or _bd._state.get("eod_callbacks"):
+            return {"reason": "breadth_eod_running", "date": day}
+    except Exception:
+        pass
+    # 跨进程运行标记（eod_tasks / breadth_daily 写入，完成即删）
+    try:
+        rp = root / "t_io" / "logs" / f"repair_today_bar_{day.replace('-', '')}.running.json"
+        if rp.exists() and _time.time() - rp.stat().st_mtime < 3600:
+            return {"reason": "today_bar_repair_running_cross_process", "date": day}
+    except Exception:
+        pass
+    try:
+        fp = root / "t_io" / "cache" / "breadth_daily.json.running"
+        if fp.exists() and _time.time() - fp.stat().st_mtime < 3600:
+            return {"reason": "breadth_eod_running_cross_process", "date": day}
+    except Exception:
+        pass
+    return None
+
+
 def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       composite_runner=None, hypothesis_runner=None,
                       recap_file=None, apply_board=False, shadow_runner=None,
                       osc_exit_eod_runner=None, osc_regime_eod_runner=None,
-                      osc_fundamental_shadow_runner=None) -> dict:
-    """执行固定顺序链；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。"""
+                      osc_fundamental_shadow_runner=None,
+                      trigger=None, force=False) -> dict:
+    """执行固定顺序链；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。
+
+    2026-12-22：同自然日已有成功产物时重复回调不再重跑/覆盖；每次真实尝试追加
+    attempts/{date}/{run_id}.json；running 状态加日锁防并发覆盖。"""
     root = Path(root)
     day = str(as_of or "")[:10]
-    report = {"schema": 1, "as_of": day, "started_at": _now(),
-              "status": "running", "steps": [],
+    callback_status = str((breadth_result or {}).get("status") or "manual_cache_validation")
+    trigger = str(trigger or "manual_cache_validation")
+    run_id = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}"
+
+    # 幂等：已成功/部分成功的当日最终产物直接复用；重复回调不重跑下游、不覆盖成新成功记录
+    existing_fp = root / OUT_REL / f"chain_{day}.json"
+    try:
+        if (not force) and existing_fp.exists():
+            existing = _read_json(existing_fp)
+            if isinstance(existing, dict) and existing.get("status") in ("succeeded", "partial_na"):
+                dup = {"schema": 1, "run_id": run_id, "trigger": trigger,
+                       "callback_status": callback_status, "as_of": day,
+                       "started_at": _now(), "finished_at": _now(),
+                       "status": "duplicate_skipped", "data_status": existing.get("data_status"),
+                       "reused_run_id": existing.get("run_id"),
+                       "steps": [], "sequence": []}
+                _write_attempt(root, dup)
+                out = dict(existing)
+                out["reused_existing_success"] = True
+                return out
+    except Exception:
+        pass
+
+    if not _acquire_chain_lock(root, day, run_id):
+        busy = {"schema": 1, "run_id": run_id, "trigger": trigger,
+                "callback_status": callback_status, "as_of": day,
+                "started_at": _now(), "finished_at": _now(),
+                "status": "busy_concurrent_skipped", "data_status": "busy",
+                "error": "chain_lock_busy", "steps": [], "sequence": []}
+        _write_attempt(root, busy)
+        return busy
+
+    fresh0 = breadth_freshness(day, root)
+    report = {"schema": 1, "run_id": run_id, "trigger": trigger,
+              "callback_status": callback_status, "as_of": day,
+              "started_at": _now(), "finished_at": None,
+              "status": "running", "data_status": "pending",
+              "breadth": {"series_end": fresh0.get("series_end"),
+                          "includes_as_of": fresh0.get("includes_as_of"),
+                          "coverage": fresh0.get("coverage"),
+                          "status": fresh0.get("status"),
+                          "callback_status": callback_status},
+              "steps": [],
               "sequence": ["eod_cache", "breadth", "composite", "h6_shadow_plan",
                            "osc_accel_shadow", "osc_fundamental_shadow",
                            "osc_exit_eod_audit", "osc_decision_regime_eod",
@@ -186,13 +318,25 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
     def finish(status):
         report["status"] = status
         report["finished_at"] = _now()
-        _persist_report(root, report)
+        if status == "blocked_stale":
+            report["data_status"] = "blocked_stale"
+        elif status == "failed":
+            report["data_status"] = "failed"
+        try:
+            _write_attempt(root, report)
+            _persist_report(root, report)
+        finally:
+            _release_chain_lock(root, day)
         return report
 
-    callback_status = str((breadth_result or {}).get("status") or "manual_cache_validation")
     steps.append({"name": "eod_cache", "status": "succeeded", "at": _now(),
                   "detail": "breadth 仅可由今日行修复成功钩子包含当日；随后再核验落盘内容"})
     fresh = breadth_freshness(day, root)
+    report["breadth"] = {"series_end": fresh.get("series_end"),
+                         "includes_as_of": fresh.get("includes_as_of"),
+                         "coverage": fresh.get("coverage"),
+                         "status": fresh.get("status"),
+                         "callback_status": callback_status}
     steps.append({"name": "breadth", "status": fresh["status"], "at": _now(),
                   "callback_status": callback_status, "detail": fresh})
     if callback_status not in ("ready", "manual_cache_validation") or fresh["status"] != "ready":
@@ -297,8 +441,14 @@ def main(argv=None):
     ap.add_argument("--recap-file", default=None, help="可选：当日板块简图 JSON，日期必须一致")
     ap.add_argument("--apply-board", action="store_true", help="显式允许既有入库器追加板块标签")
     args = ap.parse_args(argv)
+    wait = waiting_state(args.date, ROOT)
+    if wait is not None:
+        print(json.dumps({"as_of": str(args.date)[:10], "status": "pending",
+                          "waiting": True, **wait},
+                         ensure_ascii=False, indent=1))
+        return 0
     report = run_after_breadth(args.date, root=ROOT, recap_file=args.recap_file,
-                               apply_board=args.apply_board)
+                               apply_board=args.apply_board, trigger="manual_cli")
     print(json.dumps(report, ensure_ascii=False, indent=1))
     return 0 if report["status"] in ("succeeded", "partial_na") else 2
 

@@ -97,14 +97,29 @@ def force_refresh_index(index: str, date: str = None):
     else:
         source = (df.attrs.get("source") if df is not None else None) or "empty"
     has_target = bool(date and df is not None and not df.empty
-                      and (df["date"].astype(str).str[:10] == date).any())
+                      and MarketDataFacade._index_date_valid(df, date))
     if date and not has_target:
         qdf, qnote = _quote_patch_index(idx, date)
         if qdf is not None:
             return qdf, qnote + ";目标日待独立源核验"
         return df, f"{idx}:benchmark_unavailable,目标日={date},source={source}"
     last = str(df.iloc[-1]["date"]) if df is not None and not df.empty else "无数据"
-    return df, f"{idx}:source={source},目标日={date or '未指定'},末行={last}"
+    cache_note = ""
+    if date and has_target:
+        try:
+            from core.market_data.tencent_provider import merge_index_daily_cache
+            merged = merge_index_daily_cache(
+                idx, df, source=source, eod_verified_dates=[date],
+                end_date=date, cache_dir=_KLINE_DIR)
+            if merged.get("written"):
+                cache_note = (f",cache_rows={merged.get('n_rows')}"
+                              f",cache_added={merged.get('n_added')}"
+                              f",cache_updated={merged.get('n_updated')}")
+            else:
+                cache_note = f",cache_not_written={merged.get('status')}"
+        except Exception as exc:
+            cache_note = f",cache_merge_error={type(exc).__name__}:{str(exc)[:100]}"
+    return df, f"{idx}:source={source},目标日={date or '未指定'},末行={last}{cache_note}"
 
 
 def _quote_patch_index(idx: str, date: str):
@@ -117,6 +132,12 @@ def _quote_patch_index(idx: str, date: str):
     except Exception:
         return None, None
     if not bar or bar.get("date") != date:
+        return None, None
+    try:
+        vals = [float(bar.get(k) or 0) for k in ("open", "high", "low", "close", "volume")]
+        if min(vals) <= 0 or not all(math.isfinite(v) for v in vals):
+            return None, None
+    except Exception:
         return None, None
     row = _quote_patch_cache_file(os.path.join(_KLINE_DIR, f"index_{idx}.json"), bar, date)
     if row is None:
@@ -142,6 +163,13 @@ def _quote_patch_cache_file(cache_fp: str, bar: dict, date: str):
         rows.append(row)
         rows.sort(key=lambda r: str(r.get("date")))
         d["rows"] = rows
+        # 单条 quote 快照不是完整 EOD 证明：覆盖该日时撤销既有 eod_verified
+        ver = d.get("eod_verified")
+        if isinstance(ver, dict):
+            ver.pop(date, None)
+            d["eod_verified"] = ver
+        elif isinstance(ver, list):
+            d["eod_verified"] = [x for x in ver if str(x)[:10] != str(date)[:10]]
         d["saved_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S") + " quote_patch"
         tmp = cache_fp + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:

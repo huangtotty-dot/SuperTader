@@ -16,9 +16,11 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
 
 import pandas as pd
-import requests
+
+from .http_pool import pooled_get
 
 _URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 _HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
@@ -51,10 +53,12 @@ def index_daily_em(sym: str, days: int = 310, end_date: str | None = None,
         "lmt": str(max(int(days), 30)),
     }
     try:
-        r = requests.get(_URL, params=params, headers=_HEADERS, timeout=timeout)
-        if r.status_code != 200 or not r.content:
+        host = _URL.split("/")[2]
+        path = "/" + "/".join(_URL.split("/")[3:]) + "?" + urllib.parse.urlencode(params)
+        txt = pooled_get(host, path, float(timeout), _HEADERS, encoding="utf-8")
+        if not txt:
             return pd.DataFrame(columns=_COLS)
-        data = json.loads(r.content.decode("utf-8", errors="replace"))
+        data = json.loads(txt)
         klines = ((data or {}).get("data") or {}).get("klines") or []
     except Exception:
         return pd.DataFrame(columns=_COLS)

@@ -5,6 +5,7 @@ _live_quote_forming），不改变行为，只加契约断言与 attrs["source"]
 缓存格式不变式：t_io/cache/daily_kline/*.json 保持 {date, saved_at, rows:[...]}。
 """
 import json
+import math
 import os
 import urllib.parse
 import urllib.request
@@ -368,19 +369,161 @@ def merge_daily_cache(code: str, df, cap: int = 800, forming_date: str = None):
         pass
 
 
-def save_index_daily_cache(index: str, df):
-    """写指数日线缓存（含 amount 列）。"""
-    if df is None or df.empty:
-        return
+def _valid_index_cache_row(rec) -> dict | None:
+    """只接受可核验的指数日线行；零量/占位/非有限价格一律拒绝。"""
+    try:
+        d = str(rec.get("date") or "")[:10]
+        if len(d) != 10:
+            return None
+        o = float(rec.get("open"))
+        h = float(rec.get("high"))
+        l = float(rec.get("low"))
+        c = float(rec.get("close"))
+        v = float(rec.get("volume"))
+        a = float(rec.get("amount"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if not all(math.isfinite(x) for x in (o, h, l, c, v, a)):
+        return None
+    if min(o, h, l, c) <= 0 or v <= 0 or a < 0:
+        return None
+    if h < l or not (l <= o <= h and l <= c <= h):
+        return None
+    if len({o, h, l, c}) == 1 and v <= 0:
+        return None
+    return {"date": d, "open": o, "high": h, "low": l, "close": c,
+            "volume": v, "amount": a}
+
+
+def merge_index_daily_cache(index: str, df, *, source: str | None = None,
+                            eod_verified_dates=None, end_date: str | None = None,
+                            forming_dates=None, cache_dir=None) -> dict:
+    """安全合并指数日线缓存：按日期去重、不缩短既有历史、原子写、保留成交额。
+
+    - 只合并合法行；零量占位/非有限价格/缺字段行拒绝，不写盘；
+    - ``end_date`` 限制新写入行不得晚于该日期（历史调用不写未来数据）；
+    - 只有显式传入 ``eod_verified_dates`` 且该日行合法时才登记 ``eod_verified``；
+    - ``forming_dates`` 只用于未验证的盘中行，且不会覆盖已 EOD 验证日；
+    - 既有行中的额外字段（如 src）尽量保留，新行写 row 7 字段。
+    """
     idx = str(index).lower()
-    recs = [{"date": r.date, "open": float(r.open), "close": float(r.close),
-             "high": float(r.high), "low": float(r.low), "volume": float(r.volume),
-             "amount": float(r.amount)} for r in df.itertuples()]
+    base = str(cache_dir) if cache_dir else _DAILY_CACHE_DIR
+    fp = os.path.join(base, f"index_{idx}.json")
+    existing = _read_json(fp) if os.path.exists(fp) else {}
+    if not isinstance(existing, dict):
+        existing = {}
+    merged = {}
+    for r in existing.get("rows") or []:
+        if not isinstance(r, dict):
+            continue
+        d = str(r.get("date") or "")[:10]
+        if d:
+            merged[d] = dict(r)
+    incoming = 0
+    added = updated = rejected = 0
+    if df is not None and not df.empty:
+        try:
+            records = df.to_dict("records")
+        except Exception:
+            records = []
+        for raw in records:
+            incoming += 1
+            d = str((raw or {}).get("date") or "")[:10]
+            if end_date and d and d > str(end_date)[:10]:
+                rejected += 1
+                continue
+            row = _valid_index_cache_row(raw or {})
+            if row is None:
+                rejected += 1
+                continue
+            existed = d in merged
+            keep = dict(merged.get(d) or {})
+            # 腾讯历史无 amount 时会退化为 amount=volume；不得拿伪成交额覆盖既有真实 amount
+            try:
+                fake_amt = abs(float(row["amount"]) - float(row["volume"])) <= max(
+                    1.0, 1e-6 * max(abs(float(row["amount"])), abs(float(row["volume"]))))
+                if fake_amt and existed:
+                    old_amt = float(keep.get("amount") or 0)
+                    old_vol = float(keep.get("volume") or 0)
+                    if old_amt > 0 and abs(old_amt - old_vol) > max(
+                            1.0, 1e-6 * max(abs(old_amt), abs(old_vol))):
+                        row["amount"] = old_amt
+            except (TypeError, ValueError, KeyError):
+                pass
+            keep.update(row)
+            merged[d] = keep
+            if existed:
+                updated += 1
+            else:
+                added += 1
+    rows = [merged[k] for k in sorted(merged)]
+    # eod_verified 保留既有真值，只追加显式传入且行合法的日期（不得是未来行）
+    verified = set()
+    raw_ver = existing.get("eod_verified") or []
+    if isinstance(raw_ver, dict):
+        verified = {str(k)[:10] for k, v in raw_ver.items() if v}
+    elif isinstance(raw_ver, list):
+        verified = {str(x)[:10] for x in raw_ver if str(x)[:10] in merged}
+    if eod_verified_dates:
+        if isinstance(eod_verified_dates, str):
+            eod_verified_dates = [eod_verified_dates]
+        for d in eod_verified_dates:
+            ds = str(d)[:10]
+            if (ds in merged and (not end_date or ds <= str(end_date)[:10])
+                    and _valid_index_cache_row(merged[ds]) is not None):
+                verified.add(ds)
+    forming = set()
+    raw_forming = existing.get("forming") or []
+    if isinstance(raw_forming, (list, set, tuple)):
+        forming = {str(x)[:10] for x in raw_forming if str(x)[:10] in merged}
+    if forming_dates:
+        if isinstance(forming_dates, str):
+            forming_dates = [forming_dates]
+        for d in forming_dates:
+            ds = str(d)[:10]
+            if ds in merged and not (end_date and ds > str(end_date)[:10]):
+                forming.add(ds)
+    forming -= verified
+    if not rows:
+        return {"status": "no_valid_rows", "path": fp, "written": False,
+                "n_rows": 0, "n_added": 0, "n_updated": 0, "n_rejected": rejected,
+                "first_date": None, "last_date": None,
+                "eod_verified": sorted(verified), "forming": sorted(forming)}
+    payload = dict(existing)
+    payload.update({
+        "date": datetime.now().strftime("%Y-%m-%d"),
+        "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "source": source or existing.get("source") or "merge",
+        "rows": rows,
+        "eod_verified": sorted(verified),
+        "forming": sorted(forming),
+    })
     try:
         from core.utils import write_json_atomic
-        write_json_atomic(os.path.join(_DAILY_CACHE_DIR, f"index_{idx}.json"), {"rows": recs})
-    except Exception:
-        pass
+        write_json_atomic(fp, payload)
+    except Exception as e:
+        return {"status": "write_failed", "path": fp, "written": False,
+                "error": f"{type(e).__name__}: {str(e)[:160]}",
+                "n_rows": len(rows), "n_rejected": rejected}
+    return {
+        "status": "ok", "path": fp, "written": True,
+        "n_rows": len(rows), "n_added": added, "n_updated": updated,
+        "n_rejected": rejected, "n_incoming": incoming,
+        "first_date": rows[0]["date"], "last_date": rows[-1]["date"],
+        "eod_verified": sorted(verified), "forming": sorted(forming),
+    }
+
+
+def save_index_daily_cache(index: str, df, *, source: str | None = None,
+                           end_date: str | None = None,
+                           forming_date: str | None = None):
+    """兼容旧调用：安全合并（不截短历史、不丢 amount/元数据），返回合并摘要。"""
+    if df is None or df.empty:
+        return {"status": "no_rows", "written": False}
+    src = source or (df.attrs.get("source") if hasattr(df, "attrs") else None) or "unknown"
+    return merge_index_daily_cache(
+        index, df, source=src, end_date=end_date,
+        forming_dates=[forming_date] if forming_date else None)
 
 
 def _clear_proxy():
