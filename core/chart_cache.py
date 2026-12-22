@@ -50,8 +50,19 @@ PREFETCH_CURRENT_GAP_DAYS = 5
 
 
 def _read_json(fp, default=None):
-    from core.utils import read_json
-    return read_json(fp, default)
+    """轻量 JSON 读取（stdlib json）。
+
+    ⚠️ 2026-12-22 GUI 技术标签冷启动阻塞：原实现 `from core.utils import read_json`
+    只为读一个 JSON，却触发 core.utils 顶层 `import pandas`（冷进程 ~0.9s），
+    且发生在 `load_stock_tags_batch → _ma5_streak_info → chart_cache` 的 js_api
+    调用线程上。与 core.utils.read_json 语义逐字一致（UTF-8、异常返回 default），
+    但绝不把 pandas 拉进热路径。
+    """
+    try:
+        with open(fp, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
 
 
 # ---------------------------------------------------------------------------
