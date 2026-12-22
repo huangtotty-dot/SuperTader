@@ -97,7 +97,7 @@ def force_refresh_index(index: str, date: str = None):
     else:
         source = (df.attrs.get("source") if df is not None else None) or "empty"
     has_target = bool(date and df is not None and not df.empty
-                      and MarketDataFacade._index_date_valid(df, date))
+                      and MarketDataFacade._index_eod_valid(df, date))
     if date and not has_target:
         qdf, qnote = _quote_patch_index(idx, date)
         if qdf is not None:

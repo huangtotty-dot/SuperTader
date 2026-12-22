@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """EOD 研究链顺序、新鲜度与 NA 闭锁（全离线、临时目录）。"""
 import json
+import os
+import time
 from pathlib import Path
 import sys
 import tempfile
@@ -302,6 +304,55 @@ class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         statuses = sorted(json.loads(p.read_text(encoding="utf-8"))["status"] for p in attempts)
         self.assertEqual(statuses, ["duplicate_skipped", "succeeded"])
+
+    def test_active_old_lock_is_not_preempted(self):
+        self._breadth()
+        fp = Chain._chain_lock_path(self.root, self.day)
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps({"pid": os.getpid(), "run_id": "active-old",
+                                  "created_at": 1, "heartbeat": 1}), encoding="utf-8")
+        os.utime(fp, (time.time() - 3600, time.time() - 3600))
+        r = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                    composite_runner=mock.Mock(), hypothesis_runner=mock.Mock())
+        self.assertEqual(r["status"], "busy_concurrent_skipped")
+        self.assertIn('"run_id": "active-old"', fp.read_text(encoding="utf-8").replace(" ", " "))
+
+    def test_dead_lock_is_recovered_and_release_checks_token(self):
+        self._breadth()
+        fp = Chain._chain_lock_path(self.root, self.day)
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps({"pid": 999999, "run_id": "dead",
+                                  "created_at": 1, "heartbeat": 1}), encoding="utf-8")
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        with mock.patch.object(Chain, "_pid_alive", side_effect=lambda pid: int(pid) == os.getpid()):
+            r = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                        composite_runner=comp, hypothesis_runner=hyp)
+        self.assertEqual(r["status"], "succeeded")
+        self.assertFalse(fp.exists())
+        # 持锁 token 不匹配时不得误删新持锁方的锁
+        fp.write_text(json.dumps({"pid": os.getpid(), "run_id": "new-owner",
+                                  "heartbeat": time.time()}), encoding="utf-8")
+        Chain._release_chain_lock({"path": str(fp), "pid": os.getpid(), "run_id": "old-owner"})
+        self.assertTrue(fp.exists())
+        Chain._release_chain_lock({"path": str(fp), "pid": os.getpid(), "run_id": "new-owner"})
+        self.assertFalse(fp.exists())
+
+    def test_heartbeat_updates_lock_payload(self):
+        fp = self._root_tmp() / "locks" / "x.lock"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps({"pid": os.getpid(), "run_id": "hb",
+                                  "heartbeat": 1.0}), encoding="utf-8")
+        stop, th = Chain._start_chain_heartbeat(
+            {"path": str(fp), "pid": os.getpid(), "run_id": "hb"}, interval=0.25)
+        time.sleep(0.55)
+        stop.set()
+        th.join(timeout=1.0)
+        info = json.loads(fp.read_text(encoding="utf-8"))
+        self.assertGreater(info["heartbeat"], 1.0)
+
+    def _root_tmp(self):
+        return Path(self._tmp.name)
 
     def test_concurrent_lock_blocks_overwrite(self):
         self._breadth()

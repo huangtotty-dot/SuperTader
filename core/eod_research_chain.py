@@ -17,6 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,33 +190,139 @@ def _chain_lock_path(root: Path, day: str) -> Path:
     return root / OUT_REL / "locks" / f"{day}.lock"
 
 
-def _acquire_chain_lock(root: Path, day: str, run_id: str) -> bool:
-    import os as _os
+_CHAIN_LOCK_HEARTBEAT_SEC = 30.0
+_CHAIN_LOCK_STALE_SEC = 180.0
+
+
+def _pid_alive(pid) -> bool:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        import psutil
+        return bool(psutil.pid_exists(pid))
+    except Exception:
+        if os.name == "nt":
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:
+            return False
+
+
+def _read_lock_payload(fp: Path) -> dict:
+    try:
+        d = json.loads(Path(fp).read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return d
+    except Exception:
+        pass
+    try:
+        parts = Path(fp).read_text(encoding="utf-8").strip().split()
+        if parts:
+            return {"pid": int(parts[0]) if parts[0].isdigit() else None,
+                    "run_id": parts[1] if len(parts) > 1 else None,
+                    "heartbeat": float(parts[2]) if len(parts) > 2 else None}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    path = Path(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _acquire_chain_lock(root: Path, day: str, run_id: str, now=None):
+    """返回持锁 token 或 None。
+
+    活跃进程持锁（即使锁龄超过旧 600s 阈值、或心跳暂未更新）绝不抢占；
+    pid 已死才允许回收；无 pid 的旧格式只能在超过陈旧阈值后回收。
+    """
     import time as _time
     fp = _chain_lock_path(root, day)
     fp.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = _os.open(str(fp), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY)
-        _os.write(fd, f"{_os.getpid()} {run_id} {_time.time()}".encode())
-        _os.close(fd)
-        return True
-    except FileExistsError:
+    now = float(now if now is not None else _time.time())
+    payload = {"pid": os.getpid(), "run_id": run_id,
+               "created_at": now, "heartbeat": now}
+    for _ in range(3):
         try:
-            age = _time.time() - fp.stat().st_mtime
-            if age > 600:
+            fd = os.open(str(fp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, json.dumps(payload).encode("utf-8"))
+            finally:
+                os.close(fd)
+            return {"path": str(fp), "pid": os.getpid(), "run_id": run_id}
+        except FileExistsError:
+            info = _read_lock_payload(fp)
+            pid = info.get("pid")
+            if pid and _pid_alive(pid):
+                return None
+            if not pid:
+                try:
+                    age = _time.time() - fp.stat().st_mtime
+                except Exception:
+                    age = 1e9
+                if age <= _CHAIN_LOCK_STALE_SEC:
+                    return None
+            try:
                 fp.unlink(missing_ok=True)
-                fd = _os.open(str(fp), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY)
-                _os.write(fd, f"{_os.getpid()} {run_id} {_time.time()}".encode())
-                _os.close(fd)
-                return True
-        except Exception:
-            pass
-        return False
+            except Exception:
+                return None
+    return None
 
 
-def _release_chain_lock(root: Path, day: str) -> None:
+def _start_chain_heartbeat(token: dict, interval=None):
+    stop = threading.Event()
+    iv = float(interval if interval is not None else _CHAIN_LOCK_HEARTBEAT_SEC)
+    fp = Path(token["path"])
+
+    def _loop():
+        while not stop.wait(max(0.2, iv)):
+            info = _read_lock_payload(fp)
+            if (info.get("pid") != token["pid"]
+                    or info.get("run_id") != token["run_id"]):
+                break
+            info["heartbeat"] = time.time()
+            try:
+                _write_json_atomic(fp, info)
+            except Exception:
+                pass
+
+    th = threading.Thread(target=_loop, daemon=True, name="eod-chain-lock-hb")
+    th.start()
+    return stop, th
+
+
+def _stop_chain_heartbeat(hb) -> None:
+    if not hb:
+        return
+    stop, th = hb
+    stop.set()
     try:
-        _chain_lock_path(root, day).unlink(missing_ok=True)
+        th.join(timeout=1.0)
+    except Exception:
+        pass
+
+
+def _release_chain_lock(token) -> None:
+    """校验 pid+run_id 后释放；绝不误删新持锁方的锁。兼容旧签名(root, day)。"""
+    try:
+        if isinstance(token, (str, Path)):
+            Path(token).unlink(missing_ok=True)
+            return
+        if not isinstance(token, dict):
+            return
+        fp = Path(token.get("path") or "")
+        info = _read_lock_payload(fp)
+        if info.get("pid") == token.get("pid") and info.get("run_id") == token.get("run_id"):
+            fp.unlink(missing_ok=True)
     except Exception:
         pass
 
@@ -289,7 +396,8 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
     except Exception:
         pass
 
-    if not _acquire_chain_lock(root, day, run_id):
+    lock_token = _acquire_chain_lock(root, day, run_id)
+    if lock_token is None:
         busy = {"schema": 1, "run_id": run_id, "trigger": trigger,
                 "callback_status": callback_status, "as_of": day,
                 "started_at": _now(), "finished_at": _now(),
@@ -297,6 +405,7 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                 "error": "chain_lock_busy", "steps": [], "sequence": []}
         _write_attempt(root, busy)
         return busy
+    hb = _start_chain_heartbeat(lock_token)
 
     fresh0 = breadth_freshness(day, root)
     report = {"schema": 1, "run_id": run_id, "trigger": trigger,
@@ -326,7 +435,8 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
             _write_attempt(root, report)
             _persist_report(root, report)
         finally:
-            _release_chain_lock(root, day)
+            _stop_chain_heartbeat(hb)
+            _release_chain_lock(lock_token)
         return report
 
     steps.append({"name": "eod_cache", "status": "succeeded", "at": _now(),

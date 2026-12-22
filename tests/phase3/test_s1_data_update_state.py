@@ -253,6 +253,21 @@ class TestS1DailyScheduler(unittest.TestCase):
         self.assertEqual(res["status"], "already_running")
         self.assertEqual(called, [])
 
+    def test_stale_runner_lock_is_reclaimed_not_permanent_deadlock(self):
+        self.incr.mkdir(parents=True)
+        (self.incr / "s1_daily_runner.lock").write_text(
+            json.dumps({"pid": 999999, "date": self.day}), encoding="utf-8")
+        def upd(s):
+            s["panel_end"] = self.day
+            s["ic"] = {"data_status": "ready", "panel_end": self.day}
+        fn, calls = self._fake_popen(rc=0, update=upd)
+        with mock.patch.object(Sch, "pid_alive", return_value=False):
+            res = Sch.run_daily_update(root=self.root, as_of=self.day, popen_fn=fn,
+                                       block_fn=lambda root, msg: self.blocked.append(msg))
+        self.assertEqual(res["status"], "succeeded")
+        self.assertEqual(len(calls), 1)
+        self.assertFalse((self.incr / "s1_daily_runner.lock").exists())
+
     def test_manual_update_lock_blocks_auto(self):
         self.incr.mkdir(parents=True)
         (self.incr / "s1_update.lock").write_text(

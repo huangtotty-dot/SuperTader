@@ -585,6 +585,12 @@ class MarketDataFacade:
         return abs(amt - vol) > max(1.0, 1e-6 * max(abs(vol), abs(amt)))
 
     @staticmethod
+    def _index_eod_valid(df: pd.DataFrame, target: str) -> bool:
+        """严格 EOD 验真：目标日 OHLCV 有效且成交额真实完整（非 amount=volume 伪值）。"""
+        return (MarketDataFacade._index_date_valid(df, target)
+                and MarketDataFacade._index_amount_complete(df, target))
+
+    @staticmethod
     def _supplement_index_amount_from_quote(df: pd.DataFrame, index: str, target: str) -> bool:
         """腾讯历史行 OHLCV 已有效但 amount 退化为 volume 时，用 quote 快照交叉核验补充成交额。
 
@@ -613,8 +619,11 @@ class MarketDataFacade:
             amt = float(bar.get("amount") or 0)
             if not math.isfinite(amt) or amt <= 0:
                 return False
-            df.loc[idx, "amount"] = amt
-            return True
+            # 先统一为浮点列：int64 amount 直接写浮点会 ValueError/TypeError 并被吞掉
+            df["amount"] = pd.to_numeric(df["amount"], errors="coerce").astype(float)
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce").astype(float)
+            df.loc[idx, "amount"] = float(amt)
+            return bool(MarketDataFacade._index_amount_complete(df, target))
         except Exception:
             return False
 
@@ -628,8 +637,8 @@ class MarketDataFacade:
             try:
                 df = self._gm_call("index_daily", self._gm.index_daily, index, days, end_date)
                 if df is not None and not df.empty:
-                    if require_date and not self._index_date_valid(df, end_date):
-                        log.warning("GM 指数日线缺目标日或目标日为占位行(%s,%s) → 尝试腾讯/东财", index, end_date)
+                    if require_date and not self._index_eod_valid(df, end_date):
+                        log.warning("GM 指数日线缺目标日/占位/成交额不完整(%s,%s) → 尝试腾讯/东财", index, end_date)
                         self._gm_ok_reset()   # 连接本身健康，只是内容不满足目标日
                     else:
                         if end_date is None:
@@ -644,16 +653,14 @@ class MarketDataFacade:
                 self._note_gm_down("index_daily", index, e)
         df = self._tx.index_daily(index, days, end_date)
         # 非空旧缓存不等于目标日可用；严格模式下占位行/伪成交额同样必须切换备用源。
-        tx_bad = bool(require_date and (
-            not self._index_date_valid(df, end_date)
-            or (end_date and not self._index_amount_complete(df, end_date))))
+        tx_bad = bool(require_date and not self._index_eod_valid(df, end_date))
         if tx_bad or df is None or df.empty:
             em_ok = False
             try:
                 from .em_index import index_daily_em
                 _em = index_daily_em(index, days, end_date)
                 if _em is not None and not _em.empty \
-                        and (not require_date or self._index_date_valid(_em, end_date)):
+                        and (not require_date or self._index_eod_valid(_em, end_date)):
                     if end_date is None:
                         try:
                             from .tencent_provider import save_index_daily_cache

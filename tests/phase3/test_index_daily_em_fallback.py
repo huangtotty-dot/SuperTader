@@ -13,6 +13,7 @@
 运行：python -m pytest tests/phase3/test_index_daily_em_fallback.py -q
 """
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -126,6 +127,37 @@ class TestFacadeFallback(unittest.TestCase):
         self.assertAlmostEqual(float(df["amount"].iloc[-1]), 650231688071.30, places=2)
         self.assertEqual(df.attrs.get("amount_crosscheck"), "tencent_quote")
         self.assertTrue(prov._index_amount_complete(df, "2026-11-18"))
+
+    def test_quote_amount_supplement_handles_int64_amount_dtype(self):
+        prov = MarketDataFacade()
+        prov._gm = mock.Mock()
+        fake = pd.DataFrame([dict(self._row(amount=423934832))])
+        fake["amount"] = fake["amount"].astype("int64")
+        fake["volume"] = fake["volume"].astype("int64")
+        self.assertEqual(str(fake["amount"].dtype), "int64")
+        bar = dict(self._row(amount=650231688071.30))
+        with mock.patch.object(prov, "_gm_ok", return_value=False), \
+                mock.patch.object(prov._tx, "index_daily", return_value=fake), \
+                mock.patch.object(em_index, "index_daily_em", return_value=pd.DataFrame()), \
+                mock.patch("core.market_data.tencent_provider.quote_daily_bar", return_value=bar):
+            df = prov.index_daily("sh000300", days=10, end_date="2026-11-18", require_date=True)
+        self.assertAlmostEqual(float(df["amount"].iloc[-1]), 650231688071.30, places=2)
+        self.assertTrue(prov._index_amount_complete(df, "2026-11-18"))
+        self.assertTrue(prov._index_eod_valid(df, "2026-11-18"))
+
+    def test_quote_crosscheck_failure_keeps_eod_invalid(self):
+        prov = MarketDataFacade()
+        prov._gm = mock.Mock()
+        fake = pd.DataFrame([dict(self._row(amount=423934832))])
+        bad_bar = dict(self._row(amount=650231688071.30))
+        bad_bar["close"] = 1.0
+        with mock.patch.object(prov, "_gm_ok", return_value=False), \
+                mock.patch.object(prov._tx, "index_daily", return_value=fake), \
+                mock.patch.object(em_index, "index_daily_em", return_value=pd.DataFrame()), \
+                mock.patch("core.market_data.tencent_provider.quote_daily_bar", return_value=bad_bar):
+            df = prov.index_daily("sh000300", days=10, end_date="2026-11-18", require_date=True)
+        self.assertFalse(prov._index_amount_complete(df, "2026-11-18"))
+        self.assertFalse(prov._index_eod_valid(df, "2026-11-18"))
 
     def test_gm_missing_target_cannot_short_circuit_backup(self):
         prov = MarketDataFacade()
@@ -267,6 +299,41 @@ class TestIndexCacheMerge(unittest.TestCase):
         row = [r for r in got["rows"] if r["date"] == "2026-12-16"][0]
         self.assertEqual(row["amount"], 300)
 
+    def test_concurrent_merges_do_not_lose_new_dates(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from core.market_data import tencent_provider as TP
+        dates = ["2026-12-17", "2026-12-18", "2026-12-19", "2026-12-21"]
+        def worker(d):
+            df = self._df([self._row(d, close=10.0 + int(d[-2:]) / 100.0)])
+            return TP.merge_index_daily_cache("sh000300", df, source="gm",
+                                              cache_dir=self.cache_dir)
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            res = list(ex.map(worker, dates))
+        self.assertTrue(all(x.get("status") == "ok" for x in res), res)
+        got = json.loads(self.fp.read_text(encoding="utf-8"))
+        got_dates = {r["date"] for r in got["rows"]}
+        for d in dates:
+            self.assertIn(d, got_dates)
+        self.assertEqual(len(got["rows"]), 2 + len(dates))
+
+    def test_alive_cache_lock_times_out_and_dead_lock_recovers(self):
+        from core.market_data import tencent_provider as TP
+        lock_fp = self.cache_dir / ".index_sh000300.cache.lock"
+        lock_fp.write_text(json.dumps({"pid": os.getpid(), "token": "other"}),
+                           encoding="utf-8")
+        out = TP.merge_index_daily_cache("sh000300", self._df([self._row()]),
+                                         cache_dir=self.cache_dir, lock_timeout=0.1)
+        self.assertEqual(out["status"], "lock_timeout")
+        lock_fp.write_text(json.dumps({"pid": 999999, "token": "dead"}),
+                           encoding="utf-8")
+        with mock.patch.object(TP, "_cache_pid_alive", return_value=False):
+            out2 = TP.merge_index_daily_cache("sh000300", self._df([self._row()]),
+                                              cache_dir=self.cache_dir, lock_timeout=2.0)
+        self.assertEqual(out2["status"], "ok")
+        self.assertFalse(lock_fp.exists())
+        dates = [r["date"] for r in json.loads(self.fp.read_text(encoding="utf-8"))["rows"]]
+        self.assertIn("2026-12-22", dates)
+
     def test_repeat_merge_no_duplicate_and_forming_not_verified(self):
         from core.market_data import tencent_provider as TP
         df = self._df([self._row("2026-12-22", close=8.0)])
@@ -310,6 +377,31 @@ class TestForceRefreshIndexWriteback(unittest.TestCase):
             self.assertEqual(data["rows"][-1]["amount"], 5000)
             self.assertEqual(data["eod_verified"], ["2026-12-22"])
             self.assertEqual(len(data["rows"]), 3)
+
+    def test_fake_amount_target_not_written_or_verified(self):
+        from scripts import equity_daily as ED
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            fp = cache / "index_sh000300.json"
+            fp.write_text(json.dumps({"rows": [
+                {"date": "2026-12-15", "open": 1, "high": 2, "low": 0.5, "close": 1.5,
+                 "volume": 100, "amount": 200}]}), encoding="utf-8")
+            df = pd.DataFrame([
+                {"date": "2026-12-15", "open": 1, "high": 2, "low": 0.5, "close": 1.5,
+                 "volume": 100, "amount": 200},
+                {"date": "2026-12-22", "open": 4000, "high": 4010, "low": 3990,
+                 "close": 4005, "volume": 1000, "amount": 1000},
+            ])
+            df.attrs["source"] = "tencent"
+            with mock.patch.object(ED, "_KLINE_DIR", str(cache)), \
+                    mock.patch("core.market_data.facade.MarketDataFacade.index_daily",
+                               return_value=df), \
+                    mock.patch.object(ED, "_quote_patch_index", return_value=(None, None)):
+                got, note = ED.force_refresh_index("sh000300", "2026-12-22")
+            self.assertIn("benchmark_unavailable", note)
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            self.assertEqual(len(data["rows"]), 1)
+            self.assertNotIn("2026-12-22", data.get("eod_verified") or [])
 
     def test_placeholder_target_not_written(self):
         from scripts import equity_daily as ED

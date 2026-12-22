@@ -215,17 +215,36 @@ def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT
         return {"status": "up_to_date", "date": day, "panel_end": cur_panel}
 
     runner_lock = incr / "s1_daily_runner.lock"
-    alive = _lock_alive(runner_lock)
-    if alive:
-        return {"status": "already_running", "date": day, "pid": alive.get("pid")}
-    try:
-        fd = os.open(str(runner_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, json.dumps({"pid": os.getpid(), "date": day,
-                                 "started_at": _now_s()}).encode("utf-8"))
-        os.close(fd)
-    except FileExistsError:
-        return {"status": "already_running", "date": day}
-    token = {"path": str(runner_lock), "pid": os.getpid()}
+    # 单飞锁：活跃持锁者才 already_running；死进程陈旧锁必须回收后重试，不能永久阻断
+    token = None
+    for _try in range(5):
+        alive = _lock_alive(runner_lock)
+        if alive:
+            return {"status": "already_running", "date": day, "pid": alive.get("pid")}
+        try:
+            if runner_lock.exists():
+                runner_lock.unlink()
+        except FileNotFoundError:
+            pass
+        except Exception:
+            time.sleep(0.02)
+            continue
+        try:
+            fd = os.open(str(runner_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, json.dumps({"pid": os.getpid(), "date": day,
+                                         "started_at": _now_s()}).encode("utf-8"))
+            finally:
+                os.close(fd)
+            token = {"path": str(runner_lock), "pid": os.getpid()}
+            break
+        except FileExistsError:
+            time.sleep(0.02)
+            continue
+    if token is None:
+        alive = _lock_alive(runner_lock)
+        return {"status": "already_running", "date": day,
+                "pid": (alive or {}).get("pid")}
 
     try:
         upd = incr / "s1_update.lock"

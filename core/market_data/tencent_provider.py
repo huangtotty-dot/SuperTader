@@ -7,8 +7,11 @@ _live_quote_forming），不改变行为，只加契约断言与 attrs["source"]
 import json
 import math
 import os
+import threading
+import time
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -395,9 +398,9 @@ def _valid_index_cache_row(rec) -> dict | None:
             "volume": v, "amount": a}
 
 
-def merge_index_daily_cache(index: str, df, *, source: str | None = None,
-                            eod_verified_dates=None, end_date: str | None = None,
-                            forming_dates=None, cache_dir=None) -> dict:
+def _merge_index_daily_cache_locked(index: str, df, *, source: str | None = None,
+                                    eod_verified_dates=None, end_date: str | None = None,
+                                    forming_dates=None, cache_dir=None) -> dict:
     """安全合并指数日线缓存：按日期去重、不缩短既有历史、原子写、保留成交额。
 
     - 只合并合法行；零量占位/非有限价格/缺字段行拒绝，不写盘；
@@ -512,6 +515,119 @@ def merge_index_daily_cache(index: str, df, *, source: str | None = None,
         "first_date": rows[0]["date"], "last_date": rows[-1]["date"],
         "eod_verified": sorted(verified), "forming": sorted(forming),
     }
+
+
+_INDEX_CACHE_LOCKS: dict = {}
+_INDEX_CACHE_LOCKS_GUARD = threading.Lock()
+_INDEX_CACHE_LOCK_STALE_SEC = 120.0
+
+
+def _cache_pid_alive(pid) -> bool:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        import psutil
+        return bool(psutil.pid_exists(pid))
+    except Exception:
+        if os.name == "nt":
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:
+            return False
+
+
+def _index_cache_lock_handle(base: str, idx: str, timeout: float = 15.0):
+    """同一指数缓存的跨线程 + 跨进程写锁；返回 (lock_fp, token, tlock)。"""
+    key = (os.path.abspath(base), idx)
+    with _INDEX_CACHE_LOCKS_GUARD:
+        tlock = _INDEX_CACHE_LOCKS.setdefault(key, threading.Lock())
+    tlock.acquire()
+    os.makedirs(base, exist_ok=True)
+    lock_fp = os.path.join(base, f".index_{idx}.cache.lock")
+    token = f"{os.getpid()}:{threading.get_ident()}:{uuid.uuid4().hex[:8]}"
+    deadline = time.time() + float(timeout)
+    try:
+        while True:
+            try:
+                fd = os.open(lock_fp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, json.dumps({"pid": os.getpid(), "token": token,
+                                             "ts": time.time()}).encode("utf-8"))
+                finally:
+                    os.close(fd)
+                return lock_fp, token, tlock
+            except FileExistsError:
+                info = _read_json(lock_fp) if os.path.exists(lock_fp) else {}
+                pid = info.get("pid") if isinstance(info, dict) else None
+                try:
+                    age = time.time() - os.path.getmtime(lock_fp)
+                except Exception:
+                    age = 1e9
+                alive = bool(pid and _cache_pid_alive(pid))
+                if (not alive and (pid or age > _INDEX_CACHE_LOCK_STALE_SEC)):
+                    try:
+                        os.unlink(lock_fp)
+                    except Exception:
+                        pass
+                    continue
+                if not pid and age > _INDEX_CACHE_LOCK_STALE_SEC:
+                    try:
+                        os.unlink(lock_fp)
+                    except Exception:
+                        pass
+                    continue
+                if time.time() >= deadline:
+                    raise TimeoutError("index_cache_lock_timeout")
+                time.sleep(0.02)
+    except Exception:
+        tlock.release()
+        raise
+
+
+def _index_cache_lock_release(handle) -> None:
+    lock_fp, token, tlock = handle
+    try:
+        info = _read_json(lock_fp) if os.path.exists(lock_fp) else {}
+        if isinstance(info, dict) and info.get("token") == token:
+            try:
+                os.unlink(lock_fp)
+            except Exception:
+                pass
+    finally:
+        try:
+            tlock.release()
+        except Exception:
+            pass
+
+
+def merge_index_daily_cache(index: str, df, *, source: str | None = None,
+                            eod_verified_dates=None, end_date: str | None = None,
+                            forming_dates=None, cache_dir=None,
+                            lock_timeout: float = 15.0) -> dict:
+    """加同指数写锁的读改写合并（跨线程/跨进程串行，避免并发新增日期互相覆盖）。"""
+    idx = str(index).lower()
+    base = str(cache_dir) if cache_dir else _DAILY_CACHE_DIR
+    try:
+        handle = _index_cache_lock_handle(base, idx, timeout=float(lock_timeout))
+    except TimeoutError:
+        return {"status": "lock_timeout", "written": False,
+                "path": os.path.join(base, f"index_{idx}.json")}
+    except Exception as e:
+        return {"status": "lock_failed", "written": False,
+                "error": f"{type(e).__name__}: {str(e)[:120]}",
+                "path": os.path.join(base, f"index_{idx}.json")}
+    try:
+        return _merge_index_daily_cache_locked(
+            index, df, source=source, eod_verified_dates=eod_verified_dates,
+            end_date=end_date, forming_dates=forming_dates, cache_dir=cache_dir)
+    finally:
+        _index_cache_lock_release(handle)
 
 
 def save_index_daily_cache(index: str, df, *, source: str | None = None,
