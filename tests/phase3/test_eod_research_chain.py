@@ -126,6 +126,21 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertEqual(step["status"], "no_action")
         hypothesis.assert_called_once()
 
+    def test_fundamental_shadow_failure_isolated_and_sequence_declared(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis,
+            osc_fundamental_shadow_runner=mock.Mock(side_effect=RuntimeError("fund shadow boom")))
+        self.assertEqual(report["status"], "succeeded")
+        self.assertNotIn("error", report)
+        self.assertIn("osc_fundamental_shadow", report["sequence"])
+        step = next(s for s in report["steps"] if s["name"] == "osc_fundamental_shadow")
+        self.assertEqual(step["status"], "failed")
+        hypothesis.assert_called_once()
+
     def test_shadow_failure_isolated_and_never_changes_research_status(self):
         self._breadth()
         calls = []
