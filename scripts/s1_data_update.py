@@ -124,33 +124,40 @@ def _lock_alive(fp: Path) -> dict | None:
 
 
 def _acquire_update_lock(owner: str) -> dict:
-    """手工/自动 S1 all 互斥锁；自动 runner 持 runner.lock，手工 all 不得并发。"""
+    """手工/自动 S1 all 互斥锁（OS 级文件锁 fail-closed）。"""
+    from core.os_file_lock import OSFileLock
     INCR.mkdir(parents=True, exist_ok=True)
     rfp = INCR / "s1_daily_runner.lock"
     if owner != "auto":
         rinfo = _lock_alive(rfp)
         if rinfo:
             return {"ok": False, "reason": "auto_runner_running", "pid": rinfo.get("pid")}
-        if _pid_alive(_read_lock_file(rfp).get("pid")):
-            return {"ok": False, "reason": "auto_runner_running",
-                    "pid": _read_lock_file(rfp).get("pid")}
     fp = INCR / "s1_update.lock"
     info = _lock_alive(fp)
     if info and int(info.get("pid") or 0) != os.getpid():
         return {"ok": False, "reason": "update_running", "pid": info.get("pid"),
                 "owner": info.get("owner")}
+    oslock = OSFileLock(INCR / "s1_update.oslock", timeout=0.0)
+    if not oslock.acquire(0.0):
+        return {"ok": False, "reason": "update_lock_busy"}
     try:
-        if fp.exists():
-            fp.unlink()
-        fd = os.open(str(fp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        info2 = _lock_alive(fp)
+        if info2 and int(info2.get("pid") or 0) != os.getpid():
+            oslock.release()
+            return {"ok": False, "reason": "update_running", "pid": info2.get("pid"),
+                    "owner": info2.get("owner")}
         token = {"pid": os.getpid(), "owner": owner,
-                 "started_at": time.strftime("%F %T")}
-        os.write(fd, json.dumps(token).encode("utf-8"))
-        os.close(fd)
-        return {"ok": True, "path": str(fp), **token}
-    except FileExistsError:
-        return {"ok": False, "reason": "update_running"}
+                 "started_at": time.strftime("%F %T"),
+                 "token": f"{os.getpid()}:{time.time_ns()}"}
+        tmp = fp.with_name(f".{fp.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(token, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, fp)
+        return {"ok": True, "path": str(fp), "oslock": oslock, **token}
     except Exception as e:
+        try:
+            oslock.release()
+        except Exception:
+            pass
         return {"ok": False, "reason": f"lock_error:{type(e).__name__}:{str(e)[:100]}"}
 
 
@@ -158,10 +165,20 @@ def _release_update_lock(token: dict) -> None:
     try:
         fp = Path(token.get("path") or (INCR / "s1_update.lock"))
         info = _read_lock_file(fp)
-        if not info or int(info.get("pid") or 0) == int(token.get("pid") or -1):
+        if not info:
+            fp.unlink(missing_ok=True)
+        elif token.get("token") and info.get("token") == token.get("token"):
+            fp.unlink(missing_ok=True)
+        elif not info.get("token") and int(info.get("pid") or 0) == int(token.get("pid") or -1):
             fp.unlink(missing_ok=True)
     except Exception:
         pass
+    finally:
+        try:
+            if isinstance(token, dict) and token.get("oslock") is not None:
+                token["oslock"].release()
+        except Exception:
+            pass
 
 
 def _load_report() -> dict:

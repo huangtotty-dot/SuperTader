@@ -2,6 +2,7 @@
 """EOD 研究链顺序、新鲜度与 NA 闭锁（全离线、临时目录）。"""
 import json
 import os
+import threading
 import time
 from pathlib import Path
 import sys
@@ -337,6 +338,32 @@ class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
         self.assertTrue(fp.exists())
         Chain._release_chain_lock({"path": str(fp), "pid": os.getpid(), "run_id": "new-owner"})
         self.assertFalse(fp.exists())
+
+    def test_double_reclaimer_only_one_acquires(self):
+        fp = Chain._chain_lock_path(self.root, self.day)
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps({"pid": 999999, "run_id": "dead",
+                                  "created_at": 1, "heartbeat": 1}), encoding="utf-8")
+        barrier = threading.Barrier(2)
+        results = []
+
+        def worker(rid):
+            barrier.wait()
+            tok = Chain._acquire_chain_lock(self.root, self.day, rid)
+            results.append(tok)
+            if tok:
+                time.sleep(0.3)
+                Chain._release_chain_lock(tok)
+
+        # 始终视为死进程：只有 OS 级排他锁能保证双回收方仅一方成功
+        with mock.patch.object(Chain, "_pid_alive", return_value=False):
+            ths = [threading.Thread(target=worker, args=(f"r{i}",)) for i in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join(timeout=5)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(sum(1 for x in results if x is not None), 1)
 
     def test_heartbeat_updates_lock_payload(self):
         fp = self._root_tmp() / "locks" / "x.lock"

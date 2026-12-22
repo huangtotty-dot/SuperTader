@@ -2,6 +2,8 @@
 """S1 日更完成状态与 IC 依赖闸（全离线，不写生产 panel/status）。"""
 import json
 import os
+import threading
+import time
 from pathlib import Path
 import sys
 import tempfile
@@ -84,6 +86,29 @@ class TestAllStageGate(unittest.TestCase):
         derived.assert_not_called()
         verify.assert_not_called()
         ic.assert_not_called()
+
+    def test_double_reclaimer_update_lock_only_one_succeeds(self):
+        (S1.INCR / "s1_update.lock").write_text(
+            json.dumps({"pid": 999999, "owner": "dead"}), encoding="utf-8")
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def worker():
+            barrier.wait()
+            token = S1._acquire_update_lock("manual")
+            outcomes.append(token)
+            if token.get("ok"):
+                time.sleep(0.3)
+                S1._release_update_lock(token)
+
+        with mock.patch.object(S1, "_pid_alive", return_value=False):
+            ths = [threading.Thread(target=worker) for _ in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join(timeout=5)
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(sum(1 for x in outcomes if x.get("ok")), 1)
 
     def test_manual_all_refuses_when_auto_runner_lock_alive(self):
         (S1.INCR / "s1_daily_runner.lock").write_text(
@@ -252,6 +277,29 @@ class TestS1DailyScheduler(unittest.TestCase):
                                    popen_fn=lambda *a, **k: called.append(1))
         self.assertEqual(res["status"], "already_running")
         self.assertEqual(called, [])
+
+    def test_double_reclaimer_runner_lock_only_one_succeeds(self):
+        self.incr.mkdir(parents=True)
+        (self.incr / "s1_daily_runner.lock").write_text(
+            json.dumps({"pid": 999999, "date": self.day}), encoding="utf-8")
+        barrier = threading.Barrier(2)
+        holders = []
+
+        def worker():
+            barrier.wait()
+            tok = Sch._acquire_runner_lock(self.incr, self.day)
+            if tok:
+                holders.append(tok)
+                time.sleep(0.3)
+                Sch._release_runner_lock(tok)
+
+        with mock.patch.object(Sch, "pid_alive", return_value=False):
+            ths = [threading.Thread(target=worker) for _ in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join(timeout=5)
+        self.assertEqual(len(holders), 1)
 
     def test_stale_runner_lock_is_reclaimed_not_permanent_deadlock(self):
         self.incr.mkdir(parents=True)

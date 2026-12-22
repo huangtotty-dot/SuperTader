@@ -16,6 +16,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -333,6 +335,35 @@ class TestIndexCacheMerge(unittest.TestCase):
         self.assertFalse(lock_fp.exists())
         dates = [r["date"] for r in json.loads(self.fp.read_text(encoding="utf-8"))["rows"]]
         self.assertIn("2026-12-22", dates)
+
+    def test_double_reclaimer_only_one_lock_holder(self):
+        from core.market_data import tencent_provider as TP
+        lock_fp = self.cache_dir / ".index_sh000300.cache.lock"
+        lock_fp.write_text(json.dumps({"pid": 999999, "token": "dead"}),
+                           encoding="utf-8")
+        barrier = threading.Barrier(2)
+        holders, errors = [], []
+
+        def worker(i):
+            barrier.wait()
+            try:
+                h = TP._index_cache_lock_handle(str(self.cache_dir), "sh000300",
+                                                timeout=0.15)
+                holders.append(h)
+                time.sleep(0.3)
+                TP._index_cache_lock_release(h)
+            except TimeoutError as e:
+                errors.append(str(e))
+
+        with mock.patch.object(TP, "_cache_pid_alive", return_value=False):
+            ths = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join(timeout=5)
+        self.assertEqual(len(holders), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertFalse(lock_fp.exists())
 
     def test_repeat_merge_no_duplicate_and_forming_not_verified(self):
         from core.market_data import tencent_provider as TP

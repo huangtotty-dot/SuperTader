@@ -190,6 +190,10 @@ def _chain_lock_path(root: Path, day: str) -> Path:
     return root / OUT_REL / "locks" / f"{day}.lock"
 
 
+def _chain_oslock_path(root: Path, day: str) -> Path:
+    return root / OUT_REL / "locks" / f"{day}.oslock"
+
+
 _CHAIN_LOCK_HEARTBEAT_SEC = 30.0
 _CHAIN_LOCK_STALE_SEC = 180.0
 
@@ -240,42 +244,54 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
 
 
 def _acquire_chain_lock(root: Path, day: str, run_id: str, now=None):
-    """返回持锁 token 或 None。
+    """返回持锁 token 或 None（OS 级文件锁 fail-closed）。
 
     活跃进程持锁（即使锁龄超过旧 600s 阈值、或心跳暂未更新）绝不抢占；
-    pid 已死才允许回收；无 pid 的旧格式只能在超过陈旧阈值后回收。
+    pid 已死时两个进程并发回收也只有一个能拿到 OS 锁：绝不在拿 OS 锁前 unlink 逻辑锁。
     """
     import time as _time
+    from core.os_file_lock import OSFileLock
     fp = _chain_lock_path(root, day)
     fp.parent.mkdir(parents=True, exist_ok=True)
     now = float(now if now is not None else _time.time())
-    payload = {"pid": os.getpid(), "run_id": run_id,
-               "created_at": now, "heartbeat": now}
-    for _ in range(3):
+    info = _read_lock_payload(fp)
+    pid = info.get("pid") if info else None
+    if pid and _pid_alive(pid):
+        return None
+    if not pid and fp.exists():
         try:
-            fd = os.open(str(fp), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, json.dumps(payload).encode("utf-8"))
-            finally:
-                os.close(fd)
-            return {"path": str(fp), "pid": os.getpid(), "run_id": run_id}
-        except FileExistsError:
-            info = _read_lock_payload(fp)
-            pid = info.get("pid")
-            if pid and _pid_alive(pid):
+            if _time.time() - fp.stat().st_mtime <= _CHAIN_LOCK_STALE_SEC:
                 return None
-            if not pid:
-                try:
-                    age = _time.time() - fp.stat().st_mtime
-                except Exception:
-                    age = 1e9
-                if age <= _CHAIN_LOCK_STALE_SEC:
+        except Exception:
+            return None
+    oslock = OSFileLock(_chain_oslock_path(root, day), timeout=0.0)
+    if not oslock.acquire(0.0):
+        return None
+    try:
+        info = _read_lock_payload(fp)
+        pid = info.get("pid") if info else None
+        if pid and _pid_alive(pid):
+            oslock.release()
+            return None
+        if not pid and fp.exists():
+            try:
+                if _time.time() - fp.stat().st_mtime <= _CHAIN_LOCK_STALE_SEC:
+                    oslock.release()
                     return None
-            try:
-                fp.unlink(missing_ok=True)
             except Exception:
+                oslock.release()
                 return None
-    return None
+        payload = {"pid": os.getpid(), "run_id": run_id,
+                   "created_at": now, "heartbeat": now}
+        _write_json_atomic(fp, payload)
+        return {"path": str(fp), "pid": os.getpid(), "run_id": run_id,
+                "oslock": oslock}
+    except Exception:
+        try:
+            oslock.release()
+        except Exception:
+            pass
+        return None
 
 
 def _start_chain_heartbeat(token: dict, interval=None):
@@ -312,7 +328,7 @@ def _stop_chain_heartbeat(hb) -> None:
 
 
 def _release_chain_lock(token) -> None:
-    """校验 pid+run_id 后释放；绝不误删新持锁方的锁。兼容旧签名(root, day)。"""
+    """校验 pid+run_id 后释放逻辑锁，并释放 OS 级文件锁；兼容旧签名。"""
     try:
         if isinstance(token, (str, Path)):
             Path(token).unlink(missing_ok=True)
@@ -320,9 +336,17 @@ def _release_chain_lock(token) -> None:
         if not isinstance(token, dict):
             return
         fp = Path(token.get("path") or "")
-        info = _read_lock_payload(fp)
-        if info.get("pid") == token.get("pid") and info.get("run_id") == token.get("run_id"):
-            fp.unlink(missing_ok=True)
+        try:
+            info = _read_lock_payload(fp)
+            if info.get("pid") == token.get("pid") and info.get("run_id") == token.get("run_id"):
+                fp.unlink(missing_ok=True)
+        finally:
+            oslock = token.get("oslock")
+            if oslock is not None:
+                try:
+                    oslock.release()
+                except Exception:
+                    pass
     except Exception:
         pass
 

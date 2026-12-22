@@ -517,8 +517,6 @@ def _merge_index_daily_cache_locked(index: str, df, *, source: str | None = None
     }
 
 
-_INDEX_CACHE_LOCKS: dict = {}
-_INDEX_CACHE_LOCKS_GUARD = threading.Lock()
 _INDEX_CACHE_LOCK_STALE_SEC = 120.0
 
 
@@ -542,56 +540,65 @@ def _cache_pid_alive(pid) -> bool:
             return False
 
 
+def _write_cache_lock_meta(fp: str, payload: dict) -> None:
+    tmp = f"{fp}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    os.replace(tmp, fp)
+
+
 def _index_cache_lock_handle(base: str, idx: str, timeout: float = 15.0):
-    """同一指数缓存的跨线程 + 跨进程写锁；返回 (lock_fp, token, tlock)。"""
-    key = (os.path.abspath(base), idx)
-    with _INDEX_CACHE_LOCKS_GUARD:
-        tlock = _INDEX_CACHE_LOCKS.setdefault(key, threading.Lock())
-    tlock.acquire()
+    """同一指数缓存跨进程 OS 锁（fail-closed）+ 逻辑锁元数据。
+
+    先拿稳定 OS 锁文件 `.index_{idx}.cache.oslock`；只有 OS 锁持有者才可读/覆盖逻辑
+    `.cache.lock` 元数据，绝不在拿 OS 锁之前 unlink —— 双回收方只会有一方成功。
+    返回 (logical_fp, token, oslock)。
+    """
+    from core.os_file_lock import OSFileLock
     os.makedirs(base, exist_ok=True)
     lock_fp = os.path.join(base, f".index_{idx}.cache.lock")
+    oslock_path = os.path.join(base, f".index_{idx}.cache.oslock")
+    oslock = OSFileLock(oslock_path, timeout=0.0)
     token = f"{os.getpid()}:{threading.get_ident()}:{uuid.uuid4().hex[:8]}"
     deadline = time.time() + float(timeout)
-    try:
-        while True:
+    while True:
+        if not oslock.acquire(0.0):
+            if time.time() >= deadline:
+                raise TimeoutError("index_cache_lock_timeout")
+            time.sleep(0.02)
+            continue
+        info = _read_json(lock_fp) if os.path.exists(lock_fp) else {}
+        pid = info.get("pid") if isinstance(info, dict) else None
+        if pid and _cache_pid_alive(pid):
+            oslock.release()
+            if time.time() >= deadline:
+                raise TimeoutError("index_cache_lock_timeout")
+            time.sleep(0.02)
+            continue
+        if not pid and os.path.exists(lock_fp):
             try:
-                fd = os.open(lock_fp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                try:
-                    os.write(fd, json.dumps({"pid": os.getpid(), "token": token,
-                                             "ts": time.time()}).encode("utf-8"))
-                finally:
-                    os.close(fd)
-                return lock_fp, token, tlock
-            except FileExistsError:
-                info = _read_json(lock_fp) if os.path.exists(lock_fp) else {}
-                pid = info.get("pid") if isinstance(info, dict) else None
-                try:
-                    age = time.time() - os.path.getmtime(lock_fp)
-                except Exception:
-                    age = 1e9
-                alive = bool(pid and _cache_pid_alive(pid))
-                if (not alive and (pid or age > _INDEX_CACHE_LOCK_STALE_SEC)):
-                    try:
-                        os.unlink(lock_fp)
-                    except Exception:
-                        pass
-                    continue
-                if not pid and age > _INDEX_CACHE_LOCK_STALE_SEC:
-                    try:
-                        os.unlink(lock_fp)
-                    except Exception:
-                        pass
-                    continue
+                age = time.time() - os.path.getmtime(lock_fp)
+            except Exception:
+                age = 1e9
+            if age <= _INDEX_CACHE_LOCK_STALE_SEC:
+                oslock.release()
                 if time.time() >= deadline:
                     raise TimeoutError("index_cache_lock_timeout")
                 time.sleep(0.02)
-    except Exception:
-        tlock.release()
-        raise
+                continue
+        try:
+            _write_cache_lock_meta(lock_fp, {"pid": os.getpid(), "token": token,
+                                             "idx": idx, "ts": time.time()})
+            return lock_fp, token, oslock
+        except Exception:
+            oslock.release()
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.02)
 
 
 def _index_cache_lock_release(handle) -> None:
-    lock_fp, token, tlock = handle
+    lock_fp, token, oslock = handle
     try:
         info = _read_json(lock_fp) if os.path.exists(lock_fp) else {}
         if isinstance(info, dict) and info.get("token") == token:
@@ -601,7 +608,7 @@ def _index_cache_lock_release(handle) -> None:
                 pass
     finally:
         try:
-            tlock.release()
+            oslock.release()
         except Exception:
             pass
 

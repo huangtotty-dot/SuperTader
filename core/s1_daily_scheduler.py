@@ -187,6 +187,63 @@ def _release_lock(fp):
         pass
 
 
+def _acquire_runner_lock(incr, day: str):
+    """OS 级 runner 单飞锁（fail-closed）：活跃逻辑锁或 OS 锁被占则返回 None。"""
+    from core.os_file_lock import OSFileLock
+    incr = Path(incr)
+    lock_fp = incr / "s1_daily_runner.lock"
+    oslock_path = incr / "s1_daily_runner.oslock"
+    alive = _lock_alive(lock_fp)
+    if alive:
+        return None
+    if lock_fp.exists():
+        info0 = _read_json(lock_fp, {})
+        if info0 and not info0.get("pid"):
+            try:
+                if time.time() - lock_fp.stat().st_mtime <= 120.0:
+                    return None
+            except Exception:
+                return None
+    oslock = OSFileLock(oslock_path, timeout=0.0)
+    if not oslock.acquire(0.0):
+        return None
+    try:
+        info = _read_json(lock_fp, {}) if lock_fp.exists() else {}
+        pid = info.get("pid") if isinstance(info, dict) else None
+        if pid and pid_alive(pid):
+            oslock.release()
+            return None
+        token = f"{os.getpid()}:{time.time_ns()}"
+        _atomic_write(lock_fp, {"pid": os.getpid(), "date": str(day),
+                                "started_at": _now_s(), "token": token})
+        return {"path": str(lock_fp), "pid": os.getpid(), "token": token,
+                "oslock": oslock}
+    except Exception:
+        try:
+            oslock.release()
+        except Exception:
+            pass
+        return None
+
+
+def _release_runner_lock(token) -> None:
+    if not isinstance(token, dict):
+        return
+    try:
+        fp = Path(token.get("path") or "")
+        info = _read_json(fp, {}) if fp.exists() else {}
+        if isinstance(info, dict) and info.get("token") == token.get("token"):
+            fp.unlink(missing_ok=True)
+    except Exception:
+        pass
+    finally:
+        try:
+            if token.get("oslock") is not None:
+                token["oslock"].release()
+        except Exception:
+            pass
+
+
 def _default_popen(args, **kwargs):
     return subprocess.Popen(args, **kwargs)
 
@@ -214,35 +271,9 @@ def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT
             _atomic_write(_state_path(root), state)
         return {"status": "up_to_date", "date": day, "panel_end": cur_panel}
 
-    runner_lock = incr / "s1_daily_runner.lock"
-    # 单飞锁：活跃持锁者才 already_running；死进程陈旧锁必须回收后重试，不能永久阻断
-    token = None
-    for _try in range(5):
-        alive = _lock_alive(runner_lock)
-        if alive:
-            return {"status": "already_running", "date": day, "pid": alive.get("pid")}
-        try:
-            if runner_lock.exists():
-                runner_lock.unlink()
-        except FileNotFoundError:
-            pass
-        except Exception:
-            time.sleep(0.02)
-            continue
-        try:
-            fd = os.open(str(runner_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, json.dumps({"pid": os.getpid(), "date": day,
-                                         "started_at": _now_s()}).encode("utf-8"))
-            finally:
-                os.close(fd)
-            token = {"path": str(runner_lock), "pid": os.getpid()}
-            break
-        except FileExistsError:
-            time.sleep(0.02)
-            continue
+    token = _acquire_runner_lock(incr, day)
     if token is None:
-        alive = _lock_alive(runner_lock)
+        alive = _lock_alive(incr / "s1_daily_runner.lock")
         return {"status": "already_running", "date": day,
                 "pid": (alive or {}).get("pid")}
 
@@ -322,7 +353,7 @@ def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT
         _atomic_write(_state_path(root), state)
         return state
     finally:
-        _release_lock(token["path"])
+        _release_runner_lock(token)
 
 
 def spawn_runner(root=ROOT, python_exe=None) -> dict:
