@@ -6,6 +6,8 @@ import csv
 import hashlib
 import importlib.util
 import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,13 +34,62 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _run_script(out_base: Path, audit_id: str) -> subprocess.CompletedProcess:
+def _run_script(out_base: Path, audit_id: str, root: Path = ROOT) -> subprocess.CompletedProcess:
     cmd = [
-        sys.executable, str(SCRIPT), "--root", str(ROOT),
+        sys.executable, str(SCRIPT), "--root", str(root),
         "--out-base", str(out_base), "--audit-id", audit_id,
     ]
     return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=120)
+
+
+def _build_frozen_audit_root(dst: Path, cutoff: str = "2026-12-18") -> Path:
+    """冻结 2026-12-18 审计时点输入：过滤掉之后滚动产生的 prescreen/decision/trace。"""
+    dst = Path(dst)
+    for rel in ("core/osc_hist_replay1.py", "core/osc_gap_pit1_close.py",
+                "scripts/experiment/osc_hist_replay1_20261217.py",
+                "scripts/experiment/osc_hist_replay1_gm_check_20261217.py",
+                "scripts/experiment/gap_range_ordering_w50.py",
+                "doc/research/2026-12-17_OSC_HIST-REPLAY-1_历史重建回测预注册.md"):
+        src = ROOT / rel
+        if src.exists():
+            out = dst / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, out)
+    base_src = ROOT / "t_io" / "validation" / "osc_hist_replay1" / "hist1_20261218_005"
+    if base_src.exists():
+        shutil.copytree(base_src, dst / base_src.relative_to(ROOT))
+    wb = ROOT / "t_io" / "state" / "weak_strong_book"
+    wb_out = dst / "t_io" / "state" / "weak_strong_book"
+    wb_out.mkdir(parents=True, exist_ok=True)
+    pat = re.compile(r"^(prescreen|decision|day_state|exec_report)_(\d{4}-\d{2}-\d{2})\.json$")
+    if wb.exists():
+        for fp in sorted(wb.iterdir()):
+            m = pat.match(fp.name)
+            if m and fp.is_file() and m.group(2) <= cutoff:
+                shutil.copy2(fp, wb_out / fp.name)
+    traces_src = ROOT / "t_io" / "traces"
+    traces_out = dst / "t_io" / "traces"
+    traces_out.mkdir(parents=True, exist_ok=True)
+    if traces_src.exists():
+        for fp in sorted(traces_src.glob("decision_trace_*.jsonl")):
+            m = re.fullmatch(r"decision_trace_(\d{4}-\d{2}-\d{2})\.jsonl", fp.name)
+            if m and m.group(1) <= cutoff:
+                shutil.copy2(fp, traces_out / fp.name)
+    gs_src = ROOT / "t_io" / "validation" / "gate_samples" / "2026-12-18.json"
+    if gs_src.exists():
+        gs_out = dst / "t_io" / "validation" / "gate_samples"
+        gs_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gs_src, gs_out / "2026-12-18.json")
+    # 供 baseline input-difference 观察（只读）
+    for rel in ("t_io/cache/daily_kline/index_sh000001.json",
+                "t_io/logs/auto_backtrace.jsonl"):
+        src = ROOT / rel
+        if src.exists():
+            out = dst / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, out)
+    return dst
 
 
 def _tree_bytes(out_dir: Path) -> dict:
@@ -78,8 +129,9 @@ class OscHistReplay1ExtensionAuditTests(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.tmp_path = Path(cls._tmp.name)
         cls.baseline_before = cls.mod._dir_aggregate_hash(BASELINE_DIR)
+        cls.fixture_root = _build_frozen_audit_root(cls.tmp_path / "frozen_root")
         cls.out_base = cls.tmp_path / "fixture_out"
-        proc = _run_script(cls.out_base, "fixture")
+        proc = _run_script(cls.out_base, "fixture", root=cls.fixture_root)
         if proc.returncode != 0:
             raise AssertionError("audit script failed: " + proc.stderr + proc.stdout)
         cls.out_dir = cls.out_base / "fixture"
@@ -255,8 +307,8 @@ class OscHistReplay1ExtensionAuditTests(unittest.TestCase):
     def test_09_two_fresh_processes_outputs_and_digest_identical(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            p1 = _run_script(base / "o1", "dup_a")
-            p2 = _run_script(base / "o2", "dup_b")
+            p1 = _run_script(base / "o1", "dup_a", root=self.fixture_root)
+            p2 = _run_script(base / "o2", "dup_b", root=self.fixture_root)
             self.assertEqual(p1.returncode, 0, p1.stderr)
             self.assertEqual(p2.returncode, 0, p2.stderr)
             d1 = _tree_bytes(base / "o1" / "dup_a")

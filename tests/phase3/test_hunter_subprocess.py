@@ -123,8 +123,9 @@ class _CaseBase(unittest.TestCase):
             try:
                 self.td.cleanup()
                 break
-            except PermissionError:
-                time.sleep(0.2)      # 等 monitor 线程把日志句柄放掉
+            except OSError:
+                # WinError 32(句柄未放)/145(线程仍在写文件导致目录非空)：短等后重试，最终仍抛
+                time.sleep(0.2)
         else:
             self.td.cleanup()
 

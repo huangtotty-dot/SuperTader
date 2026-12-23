@@ -138,6 +138,22 @@ def _base_day(audit: dict) -> dict:
     }
 
 
+def _minute_file_for(minute_dir: Path, code: str, date: str) -> Path:
+    """多日期研究分钟布局：<minute_dir>/<date>/<code>.<SH|SZ>_5min.json。
+
+    兼容旧单日期平铺 <minute_dir>/<code>.<suffix>_5min.json（历史研究 run）。
+    """
+    suffix = "SH" if str(code).startswith(("5", "6", "9")) else "SZ"
+    fname = f"{code}.{suffix}_5min.json"
+    dated = Path(minute_dir) / str(date) / fname
+    if dated.exists():
+        return dated
+    flat = Path(minute_dir) / fname
+    if flat.exists():
+        return flat
+    return dated
+
+
 def _minute_input_meta(root: Path, minute_dir: Path, inputs: Inputs | None = None) -> dict:
     """记录分钟输入来源/口径/抓取时间/哈希；回放/修复必须显式可追溯、禁止混源。"""
     default_dir = (root / "t_io" / "cache" / "tushare_mins").resolve()
@@ -154,7 +170,7 @@ def _minute_input_meta(root: Path, minute_dir: Path, inputs: Inputs | None = Non
         except Exception:
             man = {}
     if inputs is not None and not is_natural:
-        for fp in sorted(md.glob("*_5min.json")):
+        for fp in sorted(md.rglob("*_5min.json")):
             if fp.is_file():
                 inputs.source(fp)
     meta = {
@@ -253,8 +269,7 @@ def run(root: Path, out: Path, dates: list[str], as_of: str,
             audits = []
             for row in filled:
                 code = row["code"]
-                suffix = "SH" if code.startswith(("5", "6", "9")) else "SZ"
-                minute = inputs.json(minute_dir / f"{code}.{suffix}_5min.json")
+                minute = inputs.json(_minute_file_for(minute_dir, code, date))
                 daily = inputs.json(daily_dir / f"{code}.json")
                 result = C.audit_trade(row, minute, daily, trading_days, cutoff)
                 audits.append(result)
@@ -436,7 +451,7 @@ def main(argv=None):
     if not dates:
         raise SystemExit("没有 gate_samples；请等待生产快照或用 --dates 指定日期")
     summary = run(root, out, dates, args.as_of, minute_dir=minute_dir)
-    print(json.dumps({"out": str(args.out.resolve()), "sample": summary["sample"]},
+    print(json.dumps({"out": str(out), "sample": summary["sample"]},
                      ensure_ascii=False, indent=2))
 
 

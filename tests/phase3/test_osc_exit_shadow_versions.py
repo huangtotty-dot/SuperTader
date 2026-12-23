@@ -177,6 +177,40 @@ class TestVersionBuildAndSummary(unittest.TestCase):
         self.assertFalse(s["comparable"])
         self.assertEqual(s["status"], "not_comparable/version_mixed")
 
+
+    def test_prod_config_hash_matches_actual_files_and_recompute_is_metadata_only(self):
+        # 放入三个生产真源文件（临时 fixture），验证产物动态记录真实文件哈希
+        for rel, content in {
+            "core/osc_exit_shadow.py": "SHADOW_CODE_V1\n",
+            "execution/auto/oversold_gap_confirm/executor.py": "EXECUTOR_V1\n",
+            "execution/auto/_gm/config/params.py": "PARAMS_V1\n",
+        }.items():
+            fp = self.root / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(content, encoding="utf-8")
+        out1 = self.root / "t_io" / "validation" / "osc_exit_high" / "a"
+        out2 = self.root / "t_io" / "validation" / "osc_exit_high" / "b"
+        p1, _ = S.build_date("2026-12-23", root=self.root, out_dir=out1,
+                             research_version=S.CURRENT_VERSION)
+        p2, _ = S.build_date("2026-12-23", root=self.root, out_dir=out2,
+                             research_version=S.CURRENT_VERSION)
+        for rel in ("core/osc_exit_shadow.py",
+                    "execution/auto/oversold_gap_confirm/executor.py",
+                    "execution/auto/_gm/config/params.py"):
+            self.assertEqual(p1["prod_config_hash"]["files"][rel],
+                             __import__("hashlib").sha256(
+                                 (self.root / rel).read_bytes()).hexdigest())
+        # 同一输入重算：仓位/绩效/输入哈希完全一致，允许变化的仅 generated_at/prod_config_hash
+        self.assertEqual(p1["positions"], p2["positions"])
+        self.assertEqual(p1["input_hashes"], p2["input_hashes"])
+        self.assertEqual(p1["rule_params"], p2["rule_params"])
+        self.assertEqual(p1["prod_config_hash"], p2["prod_config_hash"])
+        # 三个 trigger 的 current 输出目录互不混写
+        dirs = {t: Path(S.default_out_dir(self.root, trigger=t, date="2026-12-23",
+                                          research_version=S.CURRENT_VERSION)).name
+                for t in ("natural_bar", "init_backfill", "eod_audit")}
+        self.assertEqual(len(set(dirs.values())), 3, dirs)
+
     def test_legacy_manifest_freeze_hash_and_old_summary_preserved(self):
         base = self.root / "t_io" / "validation" / "osc_exit_high"
         old_dir = base / "shadow"

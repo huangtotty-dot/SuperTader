@@ -13,6 +13,7 @@
   3. t_io 矩阵档在时做一次端到端冒烟（铜/银行），档不存在则跳过（派生物不入 git）。
 """
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -61,7 +62,12 @@ class TestLinkageRanking(unittest.TestCase):
         app = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("r.corr_resid", app)
         idx = (Path(_ROOT) / "web" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261218a43", idx)
+        # 资源版本串契约：index.html 引用的 app.js?v= 必须与 app.js 的 app_boot_ 对齐；
+        # 不硬编码某个日期串（缓存破坏机制由引用 + 启动标记双向校验）。
+        m = re.search(r'app\.js\?v=([0-9A-Za-z]+)', idx)
+        self.assertTrue(m, "index.html 缺少 app.js?v= 缓存版本引用")
+        self.assertIn(f"app_boot_{m.group(1)}", app,
+                      "app.js 的 app_boot_ 版本必须与 index.html 对齐")
 
 
 if __name__ == "__main__":

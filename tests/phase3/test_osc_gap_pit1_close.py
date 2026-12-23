@@ -6,6 +6,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from core import osc_gap_pit1_close as C
@@ -301,7 +302,7 @@ class GapMinuteRepairToolTests(unittest.TestCase):
                              dates=["2026-12-23"], gm_api=gm, run_id="r1")
             self.assertEqual(res["manifest"]["summary"], {"total": 1, "ok": 1, "failed": 0})
             research = Path(res["research_minutes_dir"])
-            payload = json.loads((research / "000166.SZ_5min.json").read_text(encoding="utf-8"))
+            payload = json.loads((research / "2026-12-23" / "000166.SZ_5min.json").read_text(encoding="utf-8"))
             self.assertEqual(payload["availability_mode"], "retrospective_repair")
             self.assertEqual(payload["source"], "gm.history_n")
             self.assertEqual(payload["adjust"], "ADJUST_PREV")
@@ -326,7 +327,7 @@ class GapMinuteRepairToolTests(unittest.TestCase):
             self.assertEqual(item["status"], "failed")
             self.assertFalse(item["ok"])
             payload = json.loads((Path(res["research_minutes_dir"]) /
-                                  "000166.SZ_5min.json").read_text(encoding="utf-8"))
+                                  "2026-12-23" / "000166.SZ_5min.json").read_text(encoding="utf-8"))
             # 不补 0、不填前值：缺的 14:50 不在 rows
             self.assertFalse(any(str(r["time"]).endswith("14:50:00") for r in payload["rows"]))
             joined = "|".join(item["reasons"])
@@ -343,9 +344,20 @@ class GapMinuteRepairToolTests(unittest.TestCase):
         mod = self._load("gap_repair_test3", "scripts/experiment/gap_pit1_repair_minutes_20261223.py")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            with self.assertRaises(ValueError):
-                mod.repair(root=root, out_dir=root / "t_io" / "cache" / "tushare_mins",
-                           codes=["000166"], dates=["2026-12-23"], dry_run=True)
+            prod = root / "t_io" / "cache" / "tushare_mins"
+            base_runs = root / "t_io" / "validation" / "gap_pit1_close_readiness_20261217" / "runs"
+            variants = [
+                dict(out_dir=prod, run_id="x"),
+                dict(out_dir=root / "t_io", run_id="cache/tushare_mins"),
+                dict(out_dir=base_runs, run_id="../../../cache/tushare_mins"),
+                dict(out_dir=base_runs, run_id="../../../cache/tushare_mins/"),
+                dict(out_dir=str(prod) + "/", run_id="nested"),
+            ]
+            for kw in variants:
+                with self.assertRaises(ValueError):
+                    mod.repair(root=root, codes=["000166"], dates=["2026-12-23"],
+                               gm_api=self.FakeGM(self._gm_rows("2026-12-23")), **kw)
+            self.assertFalse(prod.exists(), "路径拒绝必须发生在任何目录创建前")
             # 独立 --minute-dir 必须同时显式给 --out，否则拒绝（不得写自然基线）
             with self.assertRaises(SystemExit):
                 mod.main(["--root", str(root), "--codes", "000166",
@@ -356,6 +368,67 @@ class GapMinuteRepairToolTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 read.main(["--root", str(root), "--dates", "2026-12-23",
                            "--minute-dir", str(root / "research_minutes")])
+
+    def test_natural_mode_without_out_prints_resolved_default_path(self):
+        read = self._load("gap_read_natural", "scripts/experiment/gap_pit1_close_readiness_20261217.py")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            default_out = root / "natural_out"
+            with mock.patch.object(read, "DEFAULT_OUT", default_out), \
+                 mock.patch.object(read, "run", return_value={"sample": {"days": 0}}) as run_mock:
+                import io
+                from contextlib import redirect_stdout
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    read.main(["--root", str(root), "--dates", "2026-12-23"])
+                run_mock.assert_called_once()
+            out = json.loads(buf.getvalue())
+            self.assertEqual(Path(out["out"]), default_out.resolve())
+            self.assertEqual(run_mock.call_args.args[1], default_out.resolve())
+
+    def test_multi_date_repair_uses_unique_date_layout_and_readiness_reads_each_day(self):
+        mod = self._load("gap_repair_multi", "scripts/experiment/gap_pit1_repair_minutes_20261223.py")
+        read = self._load("gap_read_multi", "scripts/experiment/gap_pit1_close_readiness_20261217.py")
+        fixed_dates = ["2026-12-22", "2026-12-23"]
+        by_date = {d: self._gm_rows(d) for d in fixed_dates}
+        outer = self
+
+        class DateGM:
+            ADJUST_PREV = 1
+            def __init__(self):
+                self.calls = []
+            def history_n(self, **kw):
+                self.calls.append(kw)
+                d = str(kw.get("end_time") or "")[:10]
+                return [dict(r) for r in by_date[d]]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            gm = DateGM()
+            res = mod.repair(root=root, out_dir=root / "runs", codes=["000166"],
+                             dates=fixed_dates, gm_api=gm, run_id="multi")
+            self.assertEqual(res["manifest"]["summary"], {"total": 2, "ok": 2, "failed": 0})
+            items = res["manifest"]["items"]
+            self.assertEqual([x["date"] for x in items], fixed_dates)
+            files = [x["file"] for x in items]
+            self.assertEqual(files, ["2026-12-22/000166.SZ_5min.json",
+                                     "2026-12-23/000166.SZ_5min.json"])
+            self.assertEqual(len(set(files)), 2)
+            research = Path(res["research_minutes_dir"])
+            for it in items:
+                fp = research / it["file"]
+                self.assertTrue(fp.is_file())
+                self.assertEqual(it["file_sha256"],
+                                 __import__("hashlib").sha256(fp.read_bytes()).hexdigest())
+                payload = json.loads(fp.read_text(encoding="utf-8"))
+                self.assertEqual(payload["date"], it["date"])
+                self.assertEqual(payload["code"], "000166")
+                self.assertTrue(all(str(r["time"]).startswith(it["date"]) for r in payload["rows"]))
+                self.assertEqual(len(payload["rows"]), len(C.DAY_CLOCKS))
+                mp = read._minute_file_for(research, "000166", it["date"])
+                self.assertEqual(mp, fp)
+                audit = C.audit_minute_cache(payload, it["date"], C.DAY_CLOCKS, payload["saved_at"])
+                self.assertEqual(audit["status"], "complete")
 
     def test_readiness_records_repaired_minute_input_metadata_and_hashes(self):
         read = self._load("gap_read_test4", "scripts/experiment/gap_pit1_close_readiness_20261217.py")
@@ -377,7 +450,7 @@ class GapMinuteRepairToolTests(unittest.TestCase):
             self.assertTrue(meta["manifest_sha256"])
             self.assertFalse(meta["mixed_source_allowed"])
             paths = {x["path"] for x in inputs.sorted()}
-            self.assertIn("runs/meta/research_minutes/000166.SZ_5min.json", paths)
+            self.assertIn("runs/meta/research_minutes/2026-12-23/000166.SZ_5min.json", paths)
             self.assertIn("runs/meta/research_minutes/manifest.json", paths)
             for rec in inputs.sorted():
                 if "research_minutes" in rec["path"] and rec.get("exists"):

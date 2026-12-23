@@ -168,10 +168,14 @@ def repair(root=ROOT, out_dir=None, codes=None, dates=None, window_start="09:30"
     prod_minutes = (root / PROD_MINUTES_REL).resolve()
     out_root = Path(out_dir).resolve() if out_dir else DEFAULT_OUT_ROOT.resolve()
     rid = str(run_id or ("repair_" + datetime.now().strftime("%Y%m%d_%H%M%S")))
-    run_dir = out_root / rid
-    research_dir = run_dir / "research_minutes"
-    if run_dir == prod_minutes or run_dir.is_relative_to(prod_minutes):
-        raise ValueError("research output must not be inside production tushare_mins")
+    # 对最终 run_dir / research_dir 分别 resolve 后做 containment 检查；
+    # 必须在任何 mkdir / 写文件 / 创建临时文件之前完成（含 ..、绝对路径、尾分隔符）。
+    run_dir = (out_root / rid).resolve()
+    research_dir = (run_dir / "research_minutes").resolve()
+    for label, target in (("run_dir", run_dir), ("research_dir", research_dir)):
+        if target == prod_minutes or target.is_relative_to(prod_minutes):
+            raise ValueError("research %s must not be inside production tushare_mins: %s"
+                             % (label, target))
     plan = {
         "dry_run": bool(dry_run), "root": str(root), "run_dir": str(run_dir),
         "research_minutes_dir": str(research_dir), "codes": codes, "dates": dates,
@@ -209,10 +213,40 @@ def repair(root=ROOT, out_dir=None, codes=None, dates=None, window_start="09:30"
                                                                str(exc)[:200])],
                         "saved_at": fetched_at, "fetched_at": fetched_at,
                         "availability_mode": "retrospective_repair"}
-            fname = f"{code}.{_suffix(code)}_5min.json"
+            rel = f"{date}/{code}.{_suffix(code)}_5min.json"
+            fpath = (research_dir / rel).resolve()
+            if not fpath.is_relative_to(research_dir):
+                raise ValueError("research minute path escapes research_dir: %s" % fpath)
             if payload is not None:
-                _write_json(research_dir / fname, payload)
-            item["file"] = fname if payload is not None else None
+                if fpath.exists():
+                    # 同 run 内目标文件已存在（属于其他 code/date/重复写）⇒ fail-fast
+                    raise FileExistsError("target_file_already_exists:%s" % fpath)
+                fpath.parent.mkdir(parents=True, exist_ok=True)
+                _write_json(fpath, payload)
+                # 写盘后逐项读回：必须存在、属于目标日期/代码、SHA-256 匹配
+                try:
+                    back = json.loads(fpath.read_text(encoding="utf-8"))
+                    back_sha = hashlib.sha256(fpath.read_bytes()).hexdigest()
+                    ok_read = (back.get("date") == date and back.get("code") == code
+                               and all(str(r.get("time") or "").startswith(str(date))
+                                       for r in (back.get("rows") or [])))
+                    if not ok_read:
+                        item.update(status="failed", ok=False,
+                                    reasons=list(item.get("reasons") or []) +
+                                    ["readback_date_or_rows_mismatch"])
+                    item["file_sha256"] = back_sha
+                except Exception as exc:
+                    item.update(status="failed", ok=False,
+                                reasons=list(item.get("reasons") or []) +
+                                ["readback_failed:%s" % type(exc).__name__])
+                    item["file_sha256"] = None
+                item["relative_path"] = rel
+                item["row_count"] = len((payload or {}).get("rows") or [])
+            else:
+                item["file_sha256"] = None
+                item["relative_path"] = None
+                item["row_count"] = 0
+            item["file"] = rel if payload is not None else None
             item["raw_response_sha256"] = item.get("raw_response_sha256") or (
                 payload or {}).get("raw_response_sha256")
             items.append(item)

@@ -41,6 +41,74 @@ DEV20 = _load(ROOT / "scripts" / "experiment" /
 EQREP = _load(ROOT / "scripts" / "experiment" /
               "w51_equity_repair_20261218.py", "w51_eqrep_mod")
 
+# W51 受控 apply 前冻结备份：生产账本/EOD 已被后续交易日滚动更新，测试不得依赖已 apply 的实时状态。
+W51_VALIDATION = ROOT / "t_io/validation/w51_engineering_repair_20261218"
+FROZEN_PRE_A_POSITIONS = (
+    W51_VALIDATION / "kimi_controlled_apply/A_apply/apply_backups/"
+    "2026-12-18_222355/positions.json.bak")
+FROZEN_PRE_B_EQUITY_DIR = (
+    W51_VALIDATION / "kimi_controlled_apply/B_apply/apply_backups/"
+    "20261218_222755_171593")
+
+
+def _copy_frozen_pre_a_book(dst_parent):
+    """复制 apply 前 7 只持仓的冻结账本，并附上 12-17 历史委托/成交证据。"""
+    book_dir = Path(dst_parent) / "book"
+    book_dir.mkdir()
+    shutil.copy2(FROZEN_PRE_A_POSITIONS, book_dir / "positions.json")
+    for fn in ("fills_2026-12-17.json", "order_intents_2026-12-17.json"):
+        shutil.copy2(ROOT / "t_io/state/weak_strong_book" / fn, book_dir / fn)
+    return book_dir
+
+
+def _build_frozen_pre_b_root(dst_parent):
+    """构造 12-17/18 修复前冻结根：metrics 来自 apply 备份，其余为历史只读证据。"""
+    root = Path(dst_parent) / "frozen_root"
+    metrics = root / "t_io/metrics"
+    metrics.mkdir(parents=True)
+    for date in ("2026-12-17", "2026-12-18"):
+        shutil.copy2(FROZEN_PRE_B_EQUITY_DIR / f"equity_daily_{date}.json.bak",
+                     metrics / f"equity_daily_{date}.json")
+    # 12-11/12-16 不属于本次修复范围，作为连续性前置证据原样复制。
+    for date in ("2026-12-11", "2026-12-16"):
+        shutil.copy2(ROOT / f"t_io/metrics/equity_daily_{date}.json",
+                     metrics / f"equity_daily_{date}.json")
+    bridge = root / "t_io/bridge"
+    bridge.mkdir(parents=True)
+    for date in ("2026-12-17", "2026-12-18"):
+        shutil.copy2(ROOT / f"t_io/bridge/heartbeat_{date}.jsonl",
+                     bridge / f"heartbeat_{date}.jsonl")
+    for date in ("2026-12-17", "2026-12-18"):
+        events = ROOT / f"t_io/bridge/events_{date.replace('-', '')}.jsonl"
+        if events.exists():
+            shutil.copy2(events, bridge / events.name)
+    book = root / "t_io/state/weak_strong_book"
+    book.mkdir(parents=True)
+    fills = ROOT / "t_io/state/weak_strong_book/fills_2026-12-18.json"
+    if fills.exists():
+        shutil.copy2(fills, book / fills.name)
+    kline_dir = root / "t_io/cache/daily_kline"
+    kline_dir.mkdir(parents=True)
+    index_fp = ROOT / "t_io/cache/daily_kline/index_sh000001.json"
+    shutil.copy2(index_fp, kline_dir / index_fp.name)
+    codes = set()
+    for date in ("2026-12-17", "2026-12-18"):
+        for line in (ROOT / f"t_io/bridge/heartbeat_{date}.jsonl").read_text(
+                encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                hb = json.loads(line)
+            except Exception:
+                continue
+            for gs in (hb.get("positions") or {}):
+                codes.add(str(gs).split(".")[-1].split("_")[0])
+    for code in sorted(codes):
+        src = ROOT / f"t_io/cache/daily_kline/{code}.json"
+        if src.exists():
+            shutil.copy2(src, kline_dir / src.name)
+    return root
+
 
 class TestA_AccountCoverageAndRecovery(unittest.TestCase):
     def test_002963_account_only_attributed_and_buy_blocked_sell_continues(self):
@@ -149,45 +217,36 @@ class TestA_AccountCoverageAndRecovery(unittest.TestCase):
             self.assertEqual(b["open"]["002963"]["qty"], 300)
 
     def test_recovery_dry_run_apply_idempotent_and_rollback(self):
-        # actual frozen proposal
-        plan = RECOVER.build_proposal(
-            ROOT, ROOT / "t_io/state/weak_strong_book",
-            ROOT / "t_io/bridge/heartbeat_2026-12-18.jsonl", "2026-12-18")
-        self.assertEqual(plan["status"], "PROPOSED_RECOVERY")
-        pr = plan["proposed_record"]
-        self.assertEqual(pr["qty"], 300)
-        self.assertEqual(pr["entry_date"], "2026-12-17")
-        self.assertEqual(pr["entry_price"], 15.49)
-        self.assertEqual(pr["buy_fee"], 5.0)
-        self.assertEqual(pr["prev_close"], 15.16)
-        self.assertAlmostEqual(pr["ma20"], 15.335, places=9)
-        self.assertAlmostEqual(pr["dev20"], round(15.16 / 15.335 - 1.0, 6), places=9)
-        self.assertEqual(pr["days_held"], 1)
-        self.assertFalse(plan["history_fill_event_created"])
-        self.assertFalse(plan["history_sell_order_created"])
-        # account no longer holds -> no recovery
+        # 使用 apply 前的冻结账本，避免读取生产已恢复/已换仓状态
         with tempfile.TemporaryDirectory() as td:
+            book_dir = _copy_frozen_pre_a_book(td)
+            hb_file = ROOT / "t_io/bridge/heartbeat_2026-12-18.jsonl"
+            plan = RECOVER.build_proposal(ROOT, book_dir, hb_file, "2026-12-18")
+            self.assertEqual(plan["status"], "PROPOSED_RECOVERY")
+            pr = plan["proposed_record"]
+            self.assertEqual(pr["qty"], 300)
+            self.assertEqual(pr["entry_date"], "2026-12-17")
+            self.assertEqual(pr["entry_price"], 15.49)
+            self.assertEqual(pr["buy_fee"], 5.0)
+            self.assertEqual(pr["prev_close"], 15.16)
+            self.assertAlmostEqual(pr["ma20"], 15.335, places=9)
+            self.assertAlmostEqual(pr["dev20"], round(15.16 / 15.335 - 1.0, 6), places=9)
+            self.assertEqual(pr["days_held"], 1)
+            self.assertFalse(plan["history_fill_event_created"])
+            self.assertFalse(plan["history_sell_order_created"])
+            # account no longer holds -> no recovery
             snap = Path(td) / "hb.jsonl"
             snap.write_text(json.dumps({"positions": {}, "cash": 1.0,
                                         "account_snapshot_at": "2026-12-18T14:55:59"}) + "\n",
                             encoding="utf-8")
-            p2 = RECOVER.build_proposal(ROOT, ROOT / "t_io/state/weak_strong_book",
-                                        snap, "2026-12-18")
+            p2 = RECOVER.build_proposal(ROOT, book_dir, snap, "2026-12-18")
             self.assertEqual(p2["status"], "NO_RECOVERY_ACCOUNT_NOT_HOLDING")
             # missing snapshot
-            p3 = RECOVER.build_proposal(ROOT, ROOT / "t_io/state/weak_strong_book",
+            p3 = RECOVER.build_proposal(ROOT, book_dir,
                                         Path(td) / "missing.jsonl", "2026-12-18")
             self.assertEqual(p3["status"], "BLOCKED_ACCOUNT_SNAPSHOT")
-            # apply / idempotent / rollback on temp book
-            book_dir = Path(td) / "book"
-            book_dir.mkdir()
-            src_pos = ROOT / "t_io/state/weak_strong_book/positions.json"
-            shutil.copy2(src_pos, book_dir / "positions.json")
-            for fn in ("fills_2026-12-17.json", "order_intents_2026-12-17.json"):
-                shutil.copy2(ROOT / "t_io/state/weak_strong_book" / fn, book_dir / fn)
-            p4 = RECOVER.build_proposal(ROOT, book_dir,
-                                        ROOT / "t_io/bridge/heartbeat_2026-12-18.jsonl",
-                                        "2026-12-18")
+            # apply / idempotent / rollback on temp frozen book
+            p4 = RECOVER.build_proposal(ROOT, book_dir, hb_file, "2026-12-18")
             before_sha = hashlib.sha256((book_dir / "positions.json").read_bytes()).hexdigest()
             fills_sha_before = hashlib.sha256((book_dir / "fills_2026-12-17.json").read_bytes()).hexdigest()
             out = Path(td) / "out"
@@ -267,31 +326,30 @@ class TestB_EquityContinuityAndRepair(unittest.TestCase):
             self.assertEqual(out["previous_trading_date"], "2026-12-17")
 
     def test_equity_repair_closed_loop_prev_chain_and_12_18_recompute(self):
-        """B 闭环：临时目录 apply 修正 → 修正记录作为 12-18 prev 重读 → 重算 12-18。"""
-        plan = EQREP.build_plan(ROOT, ("2026-12-17", "2026-12-18"))
-        self.assertEqual(plan["status"], "PROPOSED_EQUITY_REPAIR")
-        rec17_plan = plan["corrected_records"]["2026-12-17"]
-        self.assertEqual(rec17_plan["cash_snapshot_status"], "ok")
-        self.assertEqual(rec17_plan["cash_snapshot_pending_terminals"], [])
-        self.assertNotIn("cash=412.60", rec17_plan["source"])
-        rep = rec17_plan["repair"]
-        self.assertEqual(rep["method"], "repaired_from_next_open_snapshot")
-        self.assertEqual(rep["approval_status"], "PENDING_KIMI_APPROVAL_NOT_APPLIED")
-        self.assertTrue(rep["evidence"].get("heartbeat_sha256"))
-        self.assertTrue(rep["original_file_sha256"])
-        self.assertIn("cash=412.60", rep["original_source"])
-        self.assertTrue(rep.get("repaired_date"))
+        """B 闭环：冻结备份上 apply → 修正记录作为 12-18 prev 重读 → 重算 12-18。"""
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            metrics = root / "t_io/metrics"
-            metrics.mkdir(parents=True)
-            originals = ROOT / "t_io/metrics"
-            for d in ("2026-12-16", "2026-12-17", "2026-12-18"):
-                shutil.copy2(originals / f"equity_daily_{d}.json",
-                             metrics / f"equity_daily_{d}.json")
-            old_metrics = ED._METRICS_DIR
-            ED._METRICS_DIR = str(metrics)
+            root = _build_frozen_pre_b_root(td)
+            old_dirs = (ED._METRICS_DIR, ED._KLINE_DIR, ED._BRIDGE_DIR)
+            ED._METRICS_DIR = str(root / "t_io/metrics")
+            ED._KLINE_DIR = str(root / "t_io/cache/daily_kline")
+            ED._BRIDGE_DIR = str(root / "t_io/bridge")
             try:
+                plan = EQREP.build_plan(root, ("2026-12-17", "2026-12-18"))
+                self.assertEqual(plan["status"], "PROPOSED_EQUITY_REPAIR")
+                rec17_plan = plan["corrected_records"]["2026-12-17"]
+                self.assertEqual(rec17_plan["cash_snapshot_status"], "ok")
+                self.assertEqual(rec17_plan["cash_snapshot_pending_terminals"], [])
+                self.assertNotIn("cash=412.60", rec17_plan["source"])
+                rep = rec17_plan["repair"]
+                self.assertEqual(rep["method"], "repaired_from_next_open_snapshot")
+                self.assertEqual(rep["approval_status"], "PENDING_KIMI_APPROVAL_NOT_APPLIED")
+                self.assertTrue(rep["evidence"].get("heartbeat_sha256"))
+                self.assertTrue(rep["original_file_sha256"])
+                self.assertIn("cash=412.60", rep["original_source"])
+                self.assertTrue(rep.get("repaired_date"))
+                official = json.loads(
+                    (root / "t_io/metrics/equity_daily_2026-12-18.json")
+                    .read_text(encoding="utf-8"))
                 # 未修复的 stale 12-17 仍被连续性闸拒绝
                 before = ED.find_prev_equity_with_status("2026-12-18")
                 self.assertFalse(before["prev_chain_verified"])
@@ -307,9 +365,7 @@ class TestB_EquityContinuityAndRepair(unittest.TestCase):
                 self.assertEqual(info["prev_equity_status"], "ok")
                 self.assertAlmostEqual(info["prev_equity"], 330565.40764816233, places=6)
                 self.assertEqual(info["prev_date"], "2026-12-17")
-                # 重算 12-18：本地真实 heartbeat/EOD 取数，仅屏蔽指数联网刷新
-                official = json.loads(
-                    (originals / "equity_daily_2026-12-18.json").read_text(encoding="utf-8"))
+                # 重算 12-18：冻结根内真实 heartbeat/EOD 取数，仅屏蔽指数联网刷新
                 br, bar = official.get("benchmark_ret"), official.get("benchmark_aux_ret")
                 with mock.patch.object(ED, "force_refresh_index",
                                        side_effect=lambda i, d: (None, "mocked")), \
@@ -327,107 +383,109 @@ class TestB_EquityContinuityAndRepair(unittest.TestCase):
                 self.assertEqual(out["cash_snapshot_status"], "ok")
                 self.assertEqual(out["position_snapshot_status"], "ok")
             finally:
-                ED._METRICS_DIR = old_metrics
+                ED._METRICS_DIR, ED._KLINE_DIR, ED._BRIDGE_DIR = old_dirs
 
     def test_equity_repair_final_apply_state_idempotency_and_rollback(self):
-        plan = EQREP.build_plan(ROOT, ("2026-12-17", "2026-12-18"))
-        self.assertEqual(plan["status"], "PROPOSED_EQUITY_REPAIR")
-        chk = plan["checks"]
-        self.assertAlmostEqual(chk["corrected_equity_12_17"], 330565.40764816233, places=6)
-        self.assertAlmostEqual(chk["corrected_cash_12_17"], 32944.407648162334, places=6)
-        self.assertAlmostEqual(chk["equity_12_18_unchanged"], 328301.1582932845, places=6)
-        self.assertAlmostEqual(chk["corrected_account_ret_12_18"], -0.00684962583044324, places=9)
-        self.assertNotAlmostEqual(chk["corrected_account_ret_12_18"], 0.1015575345, places=3)
-        self.assertEqual(plan["untouched"][0]["date"], "2026-12-11")
-        # dry-run 计划本身仍保留待批准状态与干跑文案（不得被 apply 反向污染）
-        for d in ("2026-12-17", "2026-12-18"):
-            self.assertEqual(plan["corrected_records"][d]["repair"]["approval_status"],
-                             "PENDING_KIMI_APPROVAL_NOT_APPLIED")
-        self.assertIn("pending Kimi approval (dry-run only)",
-                      plan["corrected_records"]["2026-12-18"]["source"])
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            originals = ROOT / "t_io/metrics"
-            (root / "t_io/metrics").mkdir(parents=True)
-            for d in ("2026-12-17", "2026-12-18"):
-                shutil.copy2(originals / f"equity_daily_{d}.json",
-                             root / "t_io/metrics" / f"equity_daily_{d}.json")
-            out = root / "out"
-            # 正式 apply 缺少真实 approval_ref / 占位引用必须拒绝且零写入
-            for bad_ref in (None, "", "PENDING_KIMI_APPROVAL_NOT_APPLIED", "dry-run only"):
-                refused = EQREP.apply_plan(plan, root, out, approval_ref=bad_ref)
-                self.assertEqual(refused["status"], "REFUSED_APPROVAL_REF_MISSING")
-                self.assertFalse(refused["formal_metrics_modified"])
-            for d in ("2026-12-17", "2026-12-18"):
-                self.assertEqual(
-                    hashlib.sha256((root / f"t_io/metrics/equity_daily_{d}.json").read_bytes()).hexdigest(),
-                    plan["input_hashes"][d]["sha256"])
-            approval_ref = "W51-B-CONTROLLED-APPROVAL-TEST-001"
-            operator = "test_operator"
-            applied_at = "2026-12-18 22:00:00"
-            r1 = EQREP.apply_plan(plan, root, out, approval_ref=approval_ref,
-                                  operator=operator, applied_at=applied_at)
-            self.assertEqual(r1["status"], "APPLIED")
-            self.assertEqual(r1["approval_ref"], approval_ref)
-            self.assertEqual(r1["operator"], operator)
-            self.assertEqual(r1["applied_at"], applied_at)
-            self.assertEqual(r1["approval_status"], EQREP.FINAL_APPROVAL_STATUS)
-            self.assertTrue(r1["formal_metrics_modified"])
-            after_first = {}
-            for d in ("2026-12-17", "2026-12-18"):
-                fp = root / f"t_io/metrics/equity_daily_{d}.json"
-                after_first[d] = fp.read_bytes()
-                rec = json.loads(after_first[d].decode("utf-8"))
-                rep = rec["repair"]
-                self.assertEqual(rep["approval_status"], EQREP.FINAL_APPROVAL_STATUS)
-                self.assertEqual(rep["approval_ref"], approval_ref)
-                self.assertEqual(rep["applied_by"], operator)
-                self.assertEqual(rep["applied_at"], applied_at)
-                self.assertTrue(rep["original_source"])
-                self.assertIn("original_source", rec["source"])
-                low_src = str(rec["source"]).lower()
-                for bad in ("pending kimi", "dry-run", "dry run", "待批准", "未 apply", "not_applied"):
-                    self.assertNotIn(bad, low_src, f"{d} final source contains {bad}")
-            rec17 = json.loads(after_first["2026-12-17"].decode("utf-8"))
-            rec18 = json.loads(after_first["2026-12-18"].decode("utf-8"))
-            self.assertAlmostEqual(rec17["equity"], 330565.40764816233, places=6)
-            self.assertAlmostEqual(rec18["account_ret"], -0.00684962583044324, places=9)
-            self.assertIn("cash=412.60", rec17["repair"]["original_source"])
-            self.assertNotIn("cash=412.60", rec17["source"])
-            official18_src = json.loads(
-                (originals / "equity_daily_2026-12-18.json").read_text(encoding="utf-8"))["source"]
-            self.assertEqual(rec18["repair"]["original_source"], official18_src)
-            # apply 不污染内存中的 dry-run plan
-            self.assertEqual(plan["corrected_records"]["2026-12-17"]["repair"]["approval_status"],
-                             "PENDING_KIMI_APPROVAL_NOT_APPLIED")
-            # 第二次 apply：审计字段不同也必须按稳定修复身份/最终目标状态识别 NOOP，零改写
-            r2 = EQREP.apply_plan(plan, root, out,
-                                  approval_ref="W51-B-RETRY-APPROVAL-REF-002",
-                                  operator="other_operator",
-                                  applied_at="2026-12-18 22:05:00")
-            self.assertEqual(r2["status"], "ALREADY_APPLIED_NOOP")
-            self.assertFalse(r2["formal_metrics_modified"])
-            self.assertEqual(len(r2["applied"]), 2)
-            self.assertTrue(all(a.get("status") == "ALREADY_APPLIED_NOOP" for a in r2["applied"]))
-            self.assertTrue(all(a.get("backup_path") is None for a in r2["applied"]))
-            for d in ("2026-12-17", "2026-12-18"):
-                self.assertEqual(
-                    (root / f"t_io/metrics/equity_daily_{d}.json").read_bytes(),
-                    after_first[d], f"{d} NOOP 不得改写文件")
-            self.assertEqual(len(list((out / "apply_backups").iterdir())), 1)
-            # 无审批参数的重入也仅做已最终状态 NOOP，不产生写入
-            r3 = EQREP.apply_plan(plan, root, out)
-            self.assertEqual(r3["status"], "ALREADY_APPLIED_NOOP")
-            self.assertFalse(r3["formal_metrics_modified"])
-            # rollback 从首轮备份恢复两份原始文件哈希
-            backup_dir = Path(r1["applied"][0]["backup_path"]).parent
-            rb = EQREP.rollback(backup_dir, root)
-            self.assertEqual(rb["status"], "ROLLED_BACK")
-            for d in ("2026-12-17", "2026-12-18"):
-                self.assertEqual(
-                    hashlib.sha256((root / f"t_io/metrics/equity_daily_{d}.json").read_bytes()).hexdigest(),
-                    plan["input_hashes"][d]["sha256"])
-
+            root = _build_frozen_pre_b_root(td)
+            old_dirs = (ED._METRICS_DIR, ED._KLINE_DIR, ED._BRIDGE_DIR)
+            ED._METRICS_DIR = str(root / "t_io/metrics")
+            ED._KLINE_DIR = str(root / "t_io/cache/daily_kline")
+            ED._BRIDGE_DIR = str(root / "t_io/bridge")
+            try:
+                plan = EQREP.build_plan(root, ("2026-12-17", "2026-12-18"))
+                self.assertEqual(plan["status"], "PROPOSED_EQUITY_REPAIR")
+                chk = plan["checks"]
+                self.assertAlmostEqual(chk["corrected_equity_12_17"], 330565.40764816233, places=6)
+                self.assertAlmostEqual(chk["corrected_cash_12_17"], 32944.407648162334, places=6)
+                self.assertAlmostEqual(chk["equity_12_18_unchanged"], 328301.1582932845, places=6)
+                self.assertAlmostEqual(chk["corrected_account_ret_12_18"], -0.00684962583044324, places=9)
+                self.assertNotAlmostEqual(chk["corrected_account_ret_12_18"], 0.1015575345, places=3)
+                self.assertEqual(plan["untouched"][0]["date"], "2026-12-11")
+                # dry-run 计划本身仍保留待批准状态与干跑文案（不得被 apply 反向污染）
+                for d in ("2026-12-17", "2026-12-18"):
+                    self.assertEqual(plan["corrected_records"][d]["repair"]["approval_status"],
+                                     "PENDING_KIMI_APPROVAL_NOT_APPLIED")
+                self.assertIn("pending Kimi approval (dry-run only)",
+                              plan["corrected_records"]["2026-12-18"]["source"])
+                official18_src = json.loads(
+                    (root / "t_io/metrics/equity_daily_2026-12-18.json")
+                    .read_text(encoding="utf-8"))["source"]
+                out = root / "out"
+                # 正式 apply 缺少真实 approval_ref / 占位引用必须拒绝且零写入
+                for bad_ref in (None, "", "PENDING_KIMI_APPROVAL_NOT_APPLIED", "dry-run only"):
+                    refused = EQREP.apply_plan(plan, root, out, approval_ref=bad_ref)
+                    self.assertEqual(refused["status"], "REFUSED_APPROVAL_REF_MISSING")
+                    self.assertFalse(refused["formal_metrics_modified"])
+                for d in ("2026-12-17", "2026-12-18"):
+                    self.assertEqual(
+                        hashlib.sha256((root / f"t_io/metrics/equity_daily_{d}.json").read_bytes()).hexdigest(),
+                        plan["input_hashes"][d]["sha256"])
+                approval_ref = "W51-B-CONTROLLED-APPROVAL-TEST-001"
+                operator = "test_operator"
+                applied_at = "2026-12-18 22:00:00"
+                r1 = EQREP.apply_plan(plan, root, out, approval_ref=approval_ref,
+                                      operator=operator, applied_at=applied_at)
+                self.assertEqual(r1["status"], "APPLIED")
+                self.assertEqual(r1["approval_ref"], approval_ref)
+                self.assertEqual(r1["operator"], operator)
+                self.assertEqual(r1["applied_at"], applied_at)
+                self.assertEqual(r1["approval_status"], EQREP.FINAL_APPROVAL_STATUS)
+                self.assertTrue(r1["formal_metrics_modified"])
+                after_first = {}
+                for d in ("2026-12-17", "2026-12-18"):
+                    fp = root / f"t_io/metrics/equity_daily_{d}.json"
+                    after_first[d] = fp.read_bytes()
+                    rec = json.loads(after_first[d].decode("utf-8"))
+                    rep = rec["repair"]
+                    self.assertEqual(rep["approval_status"], EQREP.FINAL_APPROVAL_STATUS)
+                    self.assertEqual(rep["approval_ref"], approval_ref)
+                    self.assertEqual(rep["applied_by"], operator)
+                    self.assertEqual(rep["applied_at"], applied_at)
+                    self.assertTrue(rep["original_source"])
+                    self.assertIn("original_source", rec["source"])
+                    low_src = str(rec["source"]).lower()
+                    for bad in ("pending kimi", "dry-run", "dry run", "待批准", "未 apply", "not_applied"):
+                        self.assertNotIn(bad, low_src, f"{d} final source contains {bad}")
+                rec17 = json.loads(after_first["2026-12-17"].decode("utf-8"))
+                rec18 = json.loads(after_first["2026-12-18"].decode("utf-8"))
+                self.assertAlmostEqual(rec17["equity"], 330565.40764816233, places=6)
+                self.assertAlmostEqual(rec18["account_ret"], -0.00684962583044324, places=9)
+                self.assertIn("cash=412.60", rec17["repair"]["original_source"])
+                self.assertNotIn("cash=412.60", rec17["source"])
+                self.assertEqual(rec18["repair"]["original_source"], official18_src)
+                # apply 不污染内存中的 dry-run plan
+                self.assertEqual(plan["corrected_records"]["2026-12-17"]["repair"]["approval_status"],
+                                 "PENDING_KIMI_APPROVAL_NOT_APPLIED")
+                # 第二次 apply：审计字段不同也必须按稳定修复身份/最终目标状态识别 NOOP，零改写
+                r2 = EQREP.apply_plan(plan, root, out,
+                                      approval_ref="W51-B-RETRY-APPROVAL-REF-002",
+                                      operator="other_operator",
+                                      applied_at="2026-12-18 22:05:00")
+                self.assertEqual(r2["status"], "ALREADY_APPLIED_NOOP")
+                self.assertFalse(r2["formal_metrics_modified"])
+                self.assertEqual(len(r2["applied"]), 2)
+                self.assertTrue(all(a.get("status") == "ALREADY_APPLIED_NOOP" for a in r2["applied"]))
+                self.assertTrue(all(a.get("backup_path") is None for a in r2["applied"]))
+                for d in ("2026-12-17", "2026-12-18"):
+                    self.assertEqual(
+                        (root / f"t_io/metrics/equity_daily_{d}.json").read_bytes(),
+                        after_first[d], f"{d} NOOP 不得改写文件")
+                self.assertEqual(len(list((out / "apply_backups").iterdir())), 1)
+                # 无审批参数的重入也仅做已最终状态 NOOP，不产生写入
+                r3 = EQREP.apply_plan(plan, root, out)
+                self.assertEqual(r3["status"], "ALREADY_APPLIED_NOOP")
+                self.assertFalse(r3["formal_metrics_modified"])
+                # rollback 从首轮备份恢复两份原始文件哈希
+                backup_dir = Path(r1["applied"][0]["backup_path"]).parent
+                rb = EQREP.rollback(backup_dir, root)
+                self.assertEqual(rb["status"], "ROLLED_BACK")
+                for d in ("2026-12-17", "2026-12-18"):
+                    self.assertEqual(
+                        hashlib.sha256((root / f"t_io/metrics/equity_daily_{d}.json").read_bytes()).hexdigest(),
+                        plan["input_hashes"][d]["sha256"])
+            finally:
+                ED._METRICS_DIR, ED._KLINE_DIR, ED._BRIDGE_DIR = old_dirs
 
 class TestC_PricePrecision(unittest.TestCase):
     def test_300310_noise_not_breach_real_over_limit_still_breach(self):
@@ -512,23 +570,24 @@ class TestD_Dev20EntryFields(unittest.TestCase):
             self.assertEqual(b4["open"]["600003"].get("risk_field_missing"), "dev20")
 
     def test_dev20_dryrun_actual_4_plus_002963_and_300220_unchanged(self):
-        plan = DEV20.build_plan(
-            ROOT, "2026-12-18", ROOT / "t_io/state/weak_strong_book",
-            ROOT / "t_io/validation/w51_engineering_repair_20261218/"
-                   "A_002963_recovery_dry_run/recovery_plan.json")
-        by = {r["code"]: r for r in plan["records"]}
-        for code, expected in (("300097", round(7.3 / 7.6855 - 1, 6)),
-                               ("301276", round(14.09 / 14.4345 - 1, 6)),
-                               ("603839", round(5.32 / 5.402 - 1, 6)),
-                               ("603776", round(16.81 / 16.9925 - 1, 6)),
-                               ("002963", -0.011412)):
-            self.assertEqual(by[code]["status"],
-                             "PROPOSED_DEV20_RECOVERY" if code != "002963"
-                             else "MISSING_FROM_BOOK_PENDING_A_RECOVERY")
-            self.assertAlmostEqual(by[code]["proposed"]["dev20"], expected, places=6)
-            self.assertEqual(by[code]["risk_field_missing"], [])
-        self.assertEqual(by["300220"]["status"], "SKIPPED_OWNER_EXEMPT_UNCHANGED")
-        self.assertEqual(by["300220"]["before"]["dev20"], 0.021521)
+        with tempfile.TemporaryDirectory() as td:
+            book_dir = _copy_frozen_pre_a_book(td)
+            plan = DEV20.build_plan(
+                ROOT, "2026-12-18", book_dir,
+                W51_VALIDATION / "A_002963_recovery_dry_run/recovery_plan.json")
+            by = {r["code"]: r for r in plan["records"]}
+            for code, expected in (("300097", round(7.3 / 7.6855 - 1, 6)),
+                                   ("301276", round(14.09 / 14.4345 - 1, 6)),
+                                   ("603839", round(5.32 / 5.402 - 1, 6)),
+                                   ("603776", round(16.81 / 16.9925 - 1, 6)),
+                                   ("002963", -0.011412)):
+                self.assertEqual(by[code]["status"],
+                                 "PROPOSED_DEV20_RECOVERY" if code != "002963"
+                                 else "MISSING_FROM_BOOK_PENDING_A_RECOVERY")
+                self.assertAlmostEqual(by[code]["proposed"]["dev20"], expected, places=6)
+                self.assertEqual(by[code]["risk_field_missing"], [])
+            self.assertEqual(by["300220"]["status"], "SKIPPED_OWNER_EXEMPT_UNCHANGED")
+            self.assertEqual(by["300220"]["before"]["dev20"], 0.021521)
 
 
 class TestE_SavedAtParsing(unittest.TestCase):
@@ -552,20 +611,34 @@ class TestE_SavedAtParsing(unittest.TestCase):
 
     def test_12_18_four_eod_caches_complete_after_fix(self):
         expected = {"000541": 4.66, "002012": 5.59, "300310": 4.44, "301318": 23.25}
+        diag = json.loads((W51_VALIDATION / "diagnostics/eod_cache_audit.json")
+                          .read_text(encoding="utf-8"))
+        self.assertTrue(diag["all_complete"])
+        frozen_rows = {r["code"]: r for r in diag["rows"]}
         for code, close in expected.items():
-            payload = json.loads((ROOT / f"t_io/cache/daily_kline/{code}.json")
-                                 .read_text(encoding="utf-8-sig"))
+            # 生产日缓存已被后续交易日重写(saved_at/eod_verified 变为 12-23)；
+            # 用冻结审计记录中的 12-18 元数据 + 当前缓存中仍保留的真实历史行还原夹具。
+            live = json.loads((ROOT / f"t_io/cache/daily_kline/{code}.json")
+                              .read_text(encoding="utf-8-sig"))
+            rows = [r for r in (live.get("rows") or [])
+                    if str(r.get("date") or "") <= "2026-12-18"]
+            frozen = frozen_rows[code]
+            self.assertEqual(frozen["status"], "complete")
+            payload = {
+                "date": "2026-12-18",
+                "saved_at": frozen["saved_at_raw"],
+                "forming": [],
+                "rows": rows,
+                "eod_verified": ["2026-12-18"],
+            }
             aud = C.audit_eod_cache(payload, "2026-12-18", "2026-12-18 23:59:59")
             self.assertEqual(aud["status"], "complete", (code, aud))
             self.assertEqual(aud["close"], close)
             self.assertNotIn("daily_saved_at_missing_or_before_1500", aud["reasons"])
-            self.assertIsNotNone(aud["saved_at_parsed"])
-            self.assertIsNotNone(aud["saved_at_source_tag"])
-        diag = json.loads((ROOT / "t_io/validation/w51_engineering_repair_20261218/"
-                           "diagnostics/eod_cache_audit.json").read_text(encoding="utf-8"))
-        self.assertTrue(diag["all_complete"])
-        rerun = json.loads((ROOT / "t_io/validation/w51_engineering_repair_20261218/"
-                            "E_gap_pit1_rerun/summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(aud["saved_at_parsed"], frozen["saved_at_parsed"])
+            self.assertEqual(aud["saved_at_source_tag"], frozen["saved_at_source_tag"])
+        rerun = json.loads((W51_VALIDATION / "E_gap_pit1_rerun/summary.json")
+                           .read_text(encoding="utf-8"))
         self.assertEqual(rerun["sample"]["open_censored_trades"], 4)
         self.assertEqual(rerun["sample"]["closed_round_trips_constructed"], 0)
         self.assertEqual(rerun["sample"]["not_run_trades"], 0)

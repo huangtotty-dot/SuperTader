@@ -9,6 +9,7 @@
   · js_api 线程零网络：只读本地概念表（按 mtime 缓存）。
 """
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -68,7 +69,10 @@ class TestStockBoards(unittest.TestCase):
 
     def test_前端版本串与缓存已接(self):
         idx = Path(_ROOT, "web", "index.html").read_text(encoding="utf-8")
-        self.assertIn("app.js?v=20261218a43", idx)
+        m = re.search(r'app\.js\?v=([0-9A-Za-z]+)', idx)
+        self.assertTrue(m, "index.html 缺少 app.js?v= 缓存版本引用")
+        self.assertIn(f"app_boot_{m.group(1)}", APP_JS,
+                      "app.js 的 app_boot_ 版本必须与 index.html 对齐")
         self.assertIn("apiCall(\"stock_boards\"", APP_JS)
         self.assertIn("_STOCK_BOARDS_TTL_MS", APP_JS)
 

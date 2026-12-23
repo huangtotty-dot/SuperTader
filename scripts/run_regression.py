@@ -265,10 +265,19 @@ def main() -> int:
 
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    import atexit
     import os
+    import shutil
+    import tempfile
     os.chdir(REPO_ROOT)
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
+    # 测试进程统一隔离 config 日日志文件：必须在任何测试 import config 之前设置，
+    # 避免全量回归把夹具日志写入生产 t_io/logs/t_trader_sys_*.log；生产进程独立不受影响。
+    if not (os.environ.get("T_TRADER_LOG_DIR") or "").strip():
+        _test_log_dir = tempfile.mkdtemp(prefix="trader_regression_logs_")
+        os.environ["T_TRADER_LOG_DIR"] = _test_log_dir
+        atexit.register(shutil.rmtree, _test_log_dir, True)
 
     if args.fast:
         print("【--fast】静态守卫层（合并前快速闸）", flush=True)

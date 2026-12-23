@@ -15,7 +15,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+# S1 导入时会把 execution/auto/_gm 与 factor_mining 插到 sys.path 前端（生产脚本路径需求）；
+# 测试进程内恢复原 sys.path，避免后续模块把 _gm/config、gm_bridge 误当顶层包（TEST_STATE_POLLUTION）。
+_SYS_PATH_BEFORE_S1 = list(sys.path)
 from scripts import s1_data_update as S1  # noqa: E402
+sys.path[:] = _SYS_PATH_BEFORE_S1
 from core import s1_daily_scheduler as Sch  # noqa: E402
 from core.s1_daily_scheduler import ROOT  # noqa: E402
 

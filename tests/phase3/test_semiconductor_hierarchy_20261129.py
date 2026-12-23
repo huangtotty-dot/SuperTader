@@ -25,7 +25,9 @@ class SemiconductorHierarchyTest(unittest.TestCase):
         return [con for cat, con in curate.active_pairs(self.data[code]) if cat == "半导体"]
 
     def test_01_taxonomy_descriptions_and_reasons_complete(self):
-        self.assertEqual(305, len(self.semi))  # 2026-12-11 数据：原 304 + 后续合法新增 1 只
+        # 2026-12-23 复核：306 = 2026-12-11 的 305 + 002903 宇环数控
+        # （2026-12-21 涨停复盘合法补「半导体设备-其他专用设备」，主营碳化硅/半导体磨抛设备）
+        self.assertEqual(306, len(self.semi))
         used_second = set()
         used_third = set()
         for code, rec in self.semi.items():
@@ -164,8 +166,8 @@ class SemiconductorHierarchyTest(unittest.TestCase):
     def test_07_official_loader_contract(self):
         df = WatchlistLoader().load(str(self.path))
         semi = df[df["概念分类"] == "半导体"]
-        self.assertEqual(305, semi["代码"].nunique())
-        self.assertEqual(305, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
+        self.assertEqual(306, semi["代码"].nunique())  # 含 002903 合法新增
+        self.assertEqual(306, len(semi))  # 每只股票一个半导体 category 槽，多三级在该槽内聚合
         self.assertFalse((semi["概念板块"].str.strip() == "").any())
 
     def test_08_gui_group_chips_and_reason_aggregation(self):

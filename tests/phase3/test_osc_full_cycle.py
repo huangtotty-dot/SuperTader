@@ -114,12 +114,46 @@ class TestFullCycle(unittest.TestCase):
 
     # ── 第 2 天 ────────────────────────────────────────────
     def test_t5_next_day_morning_pop_sell(self):
-        """次日早盘冲高卖：只对 days_held==0 的持仓、且 high ≥ 入场价×(1+3%)。"""
+        """次日早盘冲高卖（当前生产 Tcombo 三档统一 −0.5%）：
+        只对 days_held==0 的持仓、且 high ≥ 入场价×(1−0.5%)；600002/600003 的早盘
+        高点低于该阈值 ⇒ hold。"""
         m = {x[0]: x[1] for x in self.d2["morning_sells"]}
         self.assertEqual(m.get("600001"), "pop_sell")
-        self.assertEqual(m.get("600002"), "hold", "没冲到 +3% 的不卖")
+        self.assertEqual(m.get("600002"), "hold", "早盘高点未达 -0.5% 阈值的不卖")
         self.assertEqual(self.d2["morning_summary"]["pop_count"], 1)
         self.assertEqual(self.d2["morning_summary"]["sells_filled"], 1)
+
+    def test_t5b_tcombo_minus0p5_boundary_contract(self):
+        """2026-12-20 生产变更：三档 pop 目标统一 −0.5% 的精确上下边界。"""
+        import sys as _sys
+        auto_dir = os.path.join(_ROOT, "execution", "auto")
+        added_path = auto_dir not in _sys.path
+        if added_path:
+            _sys.path.insert(0, auto_dir)
+        try:
+            from oversold_gap_confirm import executor as ex
+        finally:
+            if added_path and auto_dir in _sys.path:
+                _sys.path.remove(auto_dir)
+        book = {"600001": {"entry_date": "2026-12-23", "entry_price": 10.0,
+                           "days_held": 0, "temp": 50.0}}
+        targets = (-0.005, -0.005, -0.005)
+        # 恰好等于 10×(1-0.005)=9.95 ⇒ 触发（>=）
+        hit = ex.build_morning_sell_plan(
+            book, {"600001": 9.95}, "2026-12-24", tcombo=True, pop_targets=targets)
+        self.assertEqual(hit[0]["pop_target"], -0.005)
+        self.assertEqual(hit[0]["reason"], "pop_sell")
+        # 低于阈值 0.0001 ⇒ 不卖
+        miss = ex.build_morning_sell_plan(
+            book, {"600001": 9.9499}, "2026-12-24", tcombo=True, pop_targets=targets)
+        self.assertEqual(miss[0]["reason"], "hold")
+        # 三档温度（cold/mid/hot）都必须是 −0.5%
+        for temp in (20.0, 50.0, 80.0, None):
+            row = ex.build_morning_sell_plan(
+                {"600001": {"entry_date": "2026-12-23", "entry_price": 10.0,
+                            "days_held": 0, "temp": temp}},
+                {"600001": 9.95}, "2026-12-24", tcombo=True, pop_targets=targets)[0]
+            self.assertEqual(row["pop_target"], -0.005, temp)
 
     def test_t6_cross_day_add_merges_instead_of_overwriting(self):
         """**回归守卫**（上线前演练抓到的真缺陷）：跨日加仓必须合并、且保留原 entry_date。
