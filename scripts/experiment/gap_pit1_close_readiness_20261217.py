@@ -138,17 +138,65 @@ def _base_day(audit: dict) -> dict:
     }
 
 
-def run(root: Path, out: Path, dates: list[str], as_of: str):
+def _minute_input_meta(root: Path, minute_dir: Path, inputs: Inputs | None = None) -> dict:
+    """记录分钟输入来源/口径/抓取时间/哈希；回放/修复必须显式可追溯、禁止混源。"""
+    default_dir = (root / "t_io" / "cache" / "tushare_mins").resolve()
+    md = Path(minute_dir).resolve()
+    is_natural = md == default_dir
+    manifest_fp = md / "manifest.json"
+    man = {}
+    if manifest_fp.exists():
+        if inputs is not None:
+            inputs.source(manifest_fp)
+        try:
+            loaded = json.loads(manifest_fp.read_text(encoding="utf-8"))
+            man = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            man = {}
+    if inputs is not None and not is_natural:
+        for fp in sorted(md.glob("*_5min.json")):
+            if fp.is_file():
+                inputs.source(fp)
+    meta = {
+        "input_mode": "natural_or_repaired",
+        "minute_dir": str(md),
+        "minute_dir_kind": "natural_production_cache" if is_natural else "repaired_research_dir",
+        "source": man.get("source") if man else (
+            "production_tushare_mins_cache" if is_natural else None),
+        "adjust": man.get("adjust") if man else (
+            "natural_cache_unknown" if is_natural else None),
+        "fetch_range": man.get("fetch_range") if man else None,
+        "fetched_at": man.get("fetched_at") if man else None,
+        "availability_mode": man.get("availability_mode") if man else (
+            "natural" if is_natural else "unknown"),
+        "manifest_path": str(manifest_fp) if manifest_fp.exists() else None,
+        "manifest_sha256": (hashlib.sha256(manifest_fp.read_bytes()).hexdigest()
+                            if manifest_fp.exists() else None),
+        "mixed_source_allowed": False,
+    }
+    return meta
+
+
+def run(root: Path, out: Path, dates: list[str], as_of: str,
+        minute_dir: Path | None = None, minute_meta: dict | None = None):
+    root = Path(root).resolve()
+    out = Path(out).resolve()
     inputs = Inputs(root)
     state = root / "t_io" / "state" / "weak_strong_book"
     samples = root / "t_io" / "validation" / "gate_samples"
+    default_minutes = root / "t_io" / "cache" / "tushare_mins"
+    minute_dir = Path(minute_dir).resolve() if minute_dir else default_minutes
+    if minute_meta is None:
+        minute_meta = _minute_input_meta(root, minute_dir, inputs)
+    else:
+        minute_meta = dict(minute_meta)
+        minute_meta.setdefault("input_mode", "natural_or_repaired")
     calendar_payload = inputs.json(root / "t_io" / "cache" / "daily_kline" / "index_sh000001.json")
     trading_days = sorted({str(row.get("date"))[:10] for row in (calendar_payload.get("rows") or [])
                            if isinstance(row, dict) and row.get("date")})
     cutoff = datetime.fromisoformat(as_of)
     trading_days = [day for day in trading_days if day <= cutoff.date().isoformat()]
     results, trade_rows, equity_rows = [], [], []
-    minute_dir = root / "t_io" / "cache" / "tushare_mins"
     daily_dir = root / "t_io" / "cache" / "daily_kline"
 
     for date in dates:
@@ -264,6 +312,8 @@ def run(root: Path, out: Path, dates: list[str], as_of: str):
     summary = {
         "schema": C.SCHEMA, "generated_at": datetime.now().isoformat(timespec="seconds"),
         "as_of": cutoff.isoformat(sep=" "), "readiness_only": True,
+        "input_mode": minute_meta.get("input_mode", "natural_or_repaired"),
+        "minute_input": minute_meta,
         "production_change_authorized": False, "production_ordering": "gap_descending_unchanged",
         "performance_comparison": {
             "status": "not_run/readiness_only", "gap_ascending_minus_descending": None,
@@ -293,7 +343,21 @@ def run(root: Path, out: Path, dates: list[str], as_of: str):
         "days": results, "input_manifest": inputs.sorted(),
     }
     out.mkdir(parents=True, exist_ok=True)
+    summary["input_manifest_files"] = inputs.sorted()
+    _minute_files = [x for x in summary["input_manifest_files"]
+                     if x.get("exists") and str(x.get("path", "")).endswith("_5min.json")]
+    _repaired_n = (len(_minute_files)
+                   if minute_meta.get("minute_dir_kind") == "repaired_research_dir" else 0)
+    summary["repaired_minute_files"] = _repaired_n
+    summary["sample"]["repaired_minute_files"] = _repaired_n
     write_json(out / "summary.json", summary)
+    write_json(out / "input_manifest.json", {
+        "schema": C.SCHEMA,
+        "generated_at": summary["generated_at"],
+        "input_mode": minute_meta.get("input_mode", "natural_or_repaired"),
+        "minute_input": minute_meta,
+        "files": inputs.sorted(),
+    })
     write_csv(out / "days.csv", [
         "date", "sample_role", "entry_snapshot_ready", "candidate_n", "qualified_n",
         "entry_status", "close_status", "selected_entries", "filled_entries",
@@ -343,21 +407,35 @@ def run(root: Path, out: Path, dates: list[str], as_of: str):
     return summary
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--out", type=Path, default=None,
+                        help="输出目录；默认自然基线目录。修复输入必须显式传独立 --out")
     parser.add_argument("--dates", nargs="*", default=None)
     parser.add_argument("--as-of", default=datetime.now().isoformat(timespec="seconds"))
-    args = parser.parse_args()
+    parser.add_argument("--minute-dir", type=Path, default=None,
+                        help="5min 输入目录；默认 t_io/cache/tushare_mins")
+    args = parser.parse_args(argv)
     root = args.root.resolve()
+    default_minutes = (root / "t_io" / "cache" / "tushare_mins").resolve()
+    minute_dir = args.minute_dir.resolve() if args.minute_dir else default_minutes
+    repaired = minute_dir != default_minutes
+    out = args.out.resolve() if args.out else DEFAULT_OUT.resolve()
+    if repaired:
+        if args.out is None:
+            raise SystemExit("使用独立 --minute-dir 进行回溯/修复运行时必须同时显式指定独立 --out（禁止写自然基线）")
+        if out == DEFAULT_OUT.resolve():
+            raise SystemExit("修复/回溯运行的 --out 不得覆盖自然基线目录")
+    if out == default_minutes or out.is_relative_to(default_minutes):
+        raise SystemExit("--out 不得写入生产分钟缓存目录 t_io/cache/tushare_mins")
     dates = args.dates
     if not dates:
         sample_dir = root / "t_io" / "validation" / "gate_samples"
         dates = sorted(path.stem for path in sample_dir.glob("*.json"))
     if not dates:
         raise SystemExit("没有 gate_samples；请等待生产快照或用 --dates 指定日期")
-    summary = run(root, args.out.resolve(), dates, args.as_of)
+    summary = run(root, out, dates, args.as_of, minute_dir=minute_dir)
     print(json.dumps({"out": str(args.out.resolve()), "sample": summary["sample"]},
                      ensure_ascii=False, indent=2))
 

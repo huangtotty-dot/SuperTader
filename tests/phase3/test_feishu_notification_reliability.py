@@ -13,6 +13,8 @@ import threading
 import unittest
 from unittest import mock
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _GM_BRIDGE = os.path.join(_ROOT, "execution", "auto", "_gm", "gm_bridge")
 for _p in (_ROOT, _GM_BRIDGE):

@@ -58,6 +58,11 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
+# 2026-12-23 任务书 A：文件方式启动时 sys.path 原本只有 scripts/，缺 ROOT ⇒
+# `_acquire_update_lock()` 里 `from core.os_file_lock import OSFileLock` 报
+# ModuleNotFoundError: core。幂等加入 ROOT（必须在任何 core.* 导入之前）。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 XSEC = ROOT / "t_io" / "validation" / "xsection"
 PANEL = XSEC / "panel"
 SHARDS = PANEL / "shards"

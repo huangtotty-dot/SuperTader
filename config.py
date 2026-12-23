@@ -48,7 +48,9 @@ HOLDINGS_FILE = os.path.join(STATE_DIR, "holdings_manual.json")
 HOLDINGS_MANUAL_FILE = HOLDINGS_FILE
 HOLDINGS_AUTO_FILE = os.path.join(STATE_DIR, "holdings_auto.json")
 LEARNING_FILE = os.path.join(T_IO_DIR, "t_trader_learning.json")
-LOG_DIR = os.path.join(T_IO_DIR, "logs")
+# 2026-12-23 任务书 D：测试可在 import config 之前用 T_TRADER_LOG_DIR 把日志文件
+# （FileHandler）重定向到临时目录；未设置时与生产原路径完全一致。
+LOG_DIR = (os.environ.get("T_TRADER_LOG_DIR") or "").strip() or os.path.join(T_IO_DIR, "logs")
 CACHE_DIR = os.path.join(T_IO_DIR, "cache")
 SNAPSHOT_DIR = os.path.join(T_IO_DIR, "minute_snapshots")
 CONFIG_FILE = os.path.join(STATE_DIR, "config.json")

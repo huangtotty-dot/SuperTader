@@ -20,7 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core.osc_exit_shadow import (  # noqa: E402
-    WINDOW_START, build_summary, safe_refresh_window)
+    CURRENT_VERSION, LEGACY_VERSION, WINDOW_START, build_summary,
+    default_out_dir, safe_refresh_window)
 
 
 def main():
@@ -52,15 +53,45 @@ def main():
     print("verified %s status=%s trigger=%s dates=%d positions=%d" % (
         args.date, target.get("status"), trigger, report["dates"], report["positions"]))
 
-    # safe_refresh_window 已按 trigger 分配隔离目录；不能再把 None 传给正式自然目录。
-    s = build_summary(root=args.root, out_dir=report["out_dir"])
-    pc = s["paired"]["a_minus_c"]
-    print("summary: dates=%d positions=%d settled=%d | A n=%d B n=%d C n=%d | A-C n=%d mean=%s t=%s"
-          % (s["n_dates"], s["positions"]["total"], s["positions"]["settled"],
-             s["arms"]["a"].get("n", 0), s["arms"]["b"].get("n", 0), s["arms"]["c"].get("n", 0),
-             pc.get("n", 0),
-             ("%+.2f%%" % (100 * pc["mean"])) if pc.get("n") else "-",
-             ("%.2f" % pc["t"]) if pc.get("t") else "-"))
+    # safe_refresh_window 已按版本/trigger 分配隔离目录；按版本分组展示，
+    # 当前版本无样本时如实显示 0，不借用 legacy 的 17 个 settled。
+    def _print_ver(ver, out_dir):
+        try:
+            s = build_summary(root=args.root, out_dir=out_dir, research_version=ver)
+        except Exception as exc:
+            print("version=%s status=not_comparable/version_mixed error=%s"
+                  % (ver, "%s:%s" % (type(exc).__name__, str(exc)[:120])))
+            return
+        if s.get("not_comparable") is True or s.get("within_version_comparable") is False:
+            print("version=%s comparable=false status=%s reason=%s forced=true"
+                  % (ver, s.get("comparison_status"),
+                     s.get("not_comparable_reason")))
+            return
+        pc = s["paired"]["a_minus_c"]
+        pos = s["positions"]
+        print("version=%s comparable=false within_version_comparable=true status=%s | "
+              "files=%d dates=%d positions=%d "
+              "settled=%d open=%d missing_px=%d b_pending=%d | A n=%d B n=%d C n=%d | "
+              "A-C n=%d mean=%s t=%s"
+              % (ver, s.get("status"), s.get("version_files", s.get("n_dates", 0)),
+                 s["n_dates"], pos["total"], pos["settled"], pos["open"],
+                 pos["px_na"], pos["b_pending_5min"],
+                 s["arms"]["a"].get("n", 0), s["arms"]["b"].get("n", 0),
+                 s["arms"]["c"].get("n", 0), pc.get("n", 0),
+                 ("%+.2f%%" % (100 * pc["mean"])) if pc.get("n") else "-",
+                 ("%.2f" % pc["t"]) if pc.get("t") else "-"))
+
+    rv = report.get("research_version") or CURRENT_VERSION
+    if rv == CURRENT_VERSION:
+        _print_ver(LEGACY_VERSION, default_out_dir(args.root, trigger=trigger,
+                                                   date=args.date,
+                                                   research_version=LEGACY_VERSION))
+        _print_ver(CURRENT_VERSION, report["out_dir"])
+    else:
+        _print_ver(LEGACY_VERSION, report["out_dir"])
+        _print_ver(CURRENT_VERSION, default_out_dir(args.root, trigger=trigger,
+                                                    date=args.date,
+                                                    research_version=CURRENT_VERSION))
 
 
 if __name__ == "__main__":

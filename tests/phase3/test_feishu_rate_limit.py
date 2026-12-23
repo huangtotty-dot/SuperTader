@@ -18,10 +18,13 @@
 import json
 import os
 import sys
+from pathlib import Path
 import tempfile
 import unittest
 import urllib.error
 from unittest import mock
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _GM_BRIDGE = os.path.join(_ROOT, "execution", "auto", "_gm", "gm_bridge")
@@ -29,9 +32,110 @@ for _p in (_ROOT, _GM_BRIDGE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+# 2026-12-23 任务书 D：config 导入时就会绑定日日志 FileHandler。
+# 在 import config 之前把日志目录切到临时目录（未设置 T_TRADER_LOG_DIR 时生产行为不变）；
+# 若 config 已被同进程其它测试导入，则由 setUpModule() 暂时替换/摘除生产 FileHandler。
+_TEST_LOG_ROOT = tempfile.mkdtemp(prefix="feishu_test_logs_")
+_OLD_LOG_ENV = os.environ.get("T_TRADER_LOG_DIR")
+_CONFIG_PRELOADED = "config" in sys.modules
+if not _CONFIG_PRELOADED:
+    os.environ["T_TRADER_LOG_DIR"] = _TEST_LOG_ROOT
+
+import logging  # noqa: E402
+import shutil  # noqa: E402
+
 import config  # noqa: E402
 import feishu  # noqa: E402  (gm_bridge/feishu.py)
 import requests  # noqa: E402
+
+_LOG_ISO = {}
+
+
+def setUpModule():
+    """测试执行期间把 config logger 的文件输出落到临时目录（兼容 config 已被导入）。"""
+    lg = logging.getLogger("做T助手")
+    old_dir = getattr(config, "LOG_DIR", None)
+    old_handlers = list(lg.handlers)
+    kept_handlers = []
+    for h in old_handlers:
+        if isinstance(h, logging.FileHandler):
+            try:
+                h.flush()
+            except Exception:
+                pass
+            try:
+                lg.removeHandler(h)
+            except Exception:
+                pass
+            base = os.path.abspath(getattr(h, "baseFilename", "") or "")
+            if base.startswith(os.path.abspath(_TEST_LOG_ROOT) + os.sep):
+                try:
+                    h.close()
+                except Exception:
+                    pass
+            else:
+                kept_handlers.append(h)
+    th = logging.FileHandler(
+        os.path.join(_TEST_LOG_ROOT, f"t_trader_sys_{config.get_today_str()}.log"),
+        encoding="utf-8")
+    th.setFormatter(getattr(config, "formatter", logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")))
+    lg.addHandler(th)
+    config.LOG_DIR = _TEST_LOG_ROOT
+    _LOG_ISO.update({"lg": lg, "old_dir": old_dir, "kept_handlers": kept_handlers,
+                     "temp_handler": th, "fresh_import": not _CONFIG_PRELOADED})
+
+
+def tearDownModule():
+    """flush/close 临时 handler、恢复原 handler/LOG_DIR/环境并清理临时目录。"""
+    st = _LOG_ISO
+    if not st:
+        return
+    lg = st["lg"]
+    th = st.get("temp_handler")
+    if th is not None:
+        try:
+            th.flush()
+            th.close()
+        except Exception:
+            pass
+        try:
+            lg.removeHandler(th)
+        except Exception:
+            pass
+    for h in st.get("kept_handlers") or []:
+        if h not in lg.handlers:
+            lg.addHandler(h)
+        try:
+            h.flush()
+        except Exception:
+            pass
+    if st.get("fresh_import"):
+        try:
+            from core.paths import T_IO_DIR
+            prod_dir = os.path.join(T_IO_DIR, "logs")
+        except Exception:
+            prod_dir = os.path.join(os.path.dirname(os.path.abspath(config.__file__)),
+                                    "t_io", "logs")
+        config.LOG_DIR = prod_dir
+        if not st.get("kept_handlers"):
+            try:
+                h = logging.FileHandler(
+                    os.path.join(prod_dir, f"t_trader_sys_{config.get_today_str()}.log"),
+                    encoding="utf-8")
+                h.setFormatter(getattr(config, "formatter", logging.Formatter(
+                    "%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")))
+                lg.addHandler(h)
+            except Exception:
+                pass
+    else:
+        config.LOG_DIR = st.get("old_dir")
+    if _OLD_LOG_ENV is None:
+        os.environ.pop("T_TRADER_LOG_DIR", None)
+    else:
+        os.environ["T_TRADER_LOG_DIR"] = _OLD_LOG_ENV
+    _LOG_ISO.clear()
+    shutil.rmtree(_TEST_LOG_ROOT, ignore_errors=True)
 
 
 class _FakeResp:
@@ -363,6 +467,46 @@ class TestManualRateLimit(unittest.TestCase):
         self.assertEqual(m.call_count, 3)
         self.assertEqual(_waits(self.sleep), [2, 4])
         self.assertEqual(self.read_dl(), [])
+
+
+class TestNotificationLogIsolation(unittest.TestCase):
+    """2026-12-23 任务书 D：通知 mock 测试不得写生产日日志/死信/push。"""
+
+    @staticmethod
+    def _sha(fp):
+        import hashlib
+        try:
+            return hashlib.sha256(Path(fp).read_bytes()).hexdigest()
+        except FileNotFoundError:
+            return None
+
+    def test_public_manual_send_writes_only_temp_and_keeps_prod_hash(self):
+        import hashlib
+        today = config.get_today_str()
+        prod_dir = os.path.join(_ROOT, "t_io", "logs")
+        prod_files = [
+            os.path.join(prod_dir, f"t_trader_sys_{today}.log"),
+            os.path.join(prod_dir, "feishu_deadletter.jsonl"),
+            os.path.join(prod_dir, f"pushes_{today}.jsonl"),
+        ]
+        before = {fp: self._sha(fp) for fp in prod_files}
+        tmp_dl = os.path.join(_TEST_LOG_ROOT, "feishu_deadletter.jsonl")
+        tmp_pushes = os.path.join(_TEST_LOG_ROOT, f"pushes_{today}.jsonl")
+        tmp_log = os.path.join(_TEST_LOG_ROOT, f"t_trader_sys_{today}.log")
+        with mock.patch.object(config, "FEISHU_WEBHOOK",
+                               "https://open.feishu.cn/open-apis/bot/v2/hook/test-token"), \
+             mock.patch("config.time.sleep"), \
+             mock.patch.object(config.requests, "post",
+                               return_value=_CfgResp({"code": 11232, "msg": "频率限制"})):
+            ok = config.send_feishu_payload(
+                {"msg_type": "text", "content": {"text": "test 通知隔离"}}, "ok", "test")
+        self.assertFalse(ok)
+        after = {fp: self._sha(fp) for fp in prod_files}
+        self.assertEqual(before, after, "测试不得改动生产日日志/死信/push 文件")
+        self.assertTrue(os.path.exists(tmp_dl), "临时死信必须真实落盘，不能靠禁用日志")
+        self.assertTrue(os.path.exists(tmp_pushes), "临时 push 留痕必须真实落盘")
+        self.assertIn("test限频重试", Path(tmp_log).read_text(encoding="utf-8"),
+                      "临时生产日志文件应能观察到测试日志")
 
 
 if __name__ == "__main__":

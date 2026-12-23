@@ -20,6 +20,41 @@ from core import s1_daily_scheduler as Sch  # noqa: E402
 from core.s1_daily_scheduler import ROOT  # noqa: E402
 
 
+class TestStartupImport(unittest.TestCase):
+    """2026-12-23 任务书 A：无 PYTHONPATH、非项目 cwd 的文件方式启动可导入 core。"""
+
+    def test_runpy_from_non_project_cwd_without_pythonpath(self):
+        import subprocess
+        code = r"""
+import os, runpy, sys
+root, script = sys.argv[1], sys.argv[2]
+os.environ.pop("PYTHONPATH", None)
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != os.path.abspath(root)]
+ns = runpy.run_path(script)          # __name__ != "__main__" ⇒ 不得触发 main()
+import core.os_file_lock as ol
+assert hasattr(ol, "OSFileLock")
+assert not any(m == "gm.api" or m.startswith("gm.") for m in sys.modules)
+assert str(ns.get("ROOT")) and str(ns.get("ROOT")).lower() == os.path.abspath(root).lower()
+print("IMPORT_OK")
+"""
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        with tempfile.TemporaryDirectory() as td:
+            r = subprocess.run(
+                [sys.executable, "-c", code, str(ROOT), str(ROOT / "scripts" / "s1_data_update.py")],
+                cwd=td, env=env, capture_output=True, text=True, timeout=90)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn("IMPORT_OK", r.stdout)
+
+    def test_lock_failure_never_calls_probe(self):
+        with mock.patch.object(S1, "_acquire_update_lock",
+                               return_value={"ok": False, "reason": "update_lock_busy"}), \
+             mock.patch.object(S1, "cmd_probe") as probe:
+            with self.assertRaises(SystemExit):
+                S1.cmd_all(SimpleNamespace(fetch_rounds=1))
+        probe.assert_not_called()
+
+
 class TestProgressCompletion(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

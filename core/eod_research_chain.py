@@ -152,7 +152,9 @@ def _sector_ingest(as_of: str, root: Path, recap_file: str, apply_board: bool):
 def _osc_exit_eod(as_of: str, root: Path):
     """S0 盘后旁路补算；绝不覆盖 natural_bar 的正式自然样本。"""
     from core import osc_exit_shadow as shadow
-    out_dir = root / "t_io" / "validation" / "osc_exit_high" / "eod_audit"
+    # 2026-12-23 工作包 C：按日期/版本进入独立目录；2026-12-21+ 写
+    # eod_audit_prod_minus0p5，旧日期仍落 eod_audit（旧 legacy 归档不动）。
+    out_dir = shadow.default_out_dir(str(root), trigger="eod_audit", date=as_of)
     return shadow.eod_audit(as_of, root=str(root), out_dir=str(out_dir))
 
 

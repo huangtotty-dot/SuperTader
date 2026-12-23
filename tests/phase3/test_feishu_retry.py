@@ -20,6 +20,8 @@ import sys
 import unittest
 from unittest import mock
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _GM_BRIDGE = os.path.join(_ROOT, "execution", "auto", "_gm", "gm_bridge")
 if _GM_BRIDGE not in sys.path:
@@ -150,7 +152,8 @@ class TestWatcherPushLogging(unittest.TestCase):
             self.assertFalse(sent)
             files = [f for f in os.listdir(td) if f.startswith("pushes_")]
             self.assertEqual(len(files), 1)
-            rec = json.loads(io.open(os.path.join(td, files[0]), encoding="utf-8").read().strip())
+            with io.open(os.path.join(td, files[0]), encoding="utf-8") as fh:
+                rec = json.loads(fh.read().strip())
             self.assertFalse(rec["sent"])
             self.assertIn("error", rec, "sent=false 记录必须带 error 字段")
             self.assertIn("TimeoutError", rec["error"])
@@ -167,7 +170,8 @@ class TestWatcherPushLogging(unittest.TestCase):
                 sent = watcher._push("🔵 成交 — 301373", "买入 300股 @ 109.70", "green")
             self.assertTrue(sent)
             files = [f for f in os.listdir(td) if f.startswith("pushes_")]
-            rec = json.loads(io.open(os.path.join(td, files[0]), encoding="utf-8").read().strip())
+            with io.open(os.path.join(td, files[0]), encoding="utf-8") as fh:
+                rec = json.loads(fh.read().strip())
             self.assertTrue(rec["sent"])
             self.assertNotIn("error", rec)
 
