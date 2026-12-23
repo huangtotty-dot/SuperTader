@@ -70,3 +70,19 @@ def test_daily_ma_bundle_fib_keys(monkeypatch):
     assert set(d) == {"ma5", "ma13", "ma21", "ma34", "ma55", "ma89"}
     basis = [10.0 + i * 0.01 for i in range(100)]
     assert abs(d["ma34"] - round((sum(basis[-33:]) + 11.0) / 34, 3)) < 1e-9
+    assert "ma610" not in d, "100 根历史不足以计算 610 日均线"
+
+
+def test_daily_ma_bundle_ma610_with_long_history(monkeypatch):
+    """2026-12-22 owner：多窗口看盘要能显示 610 日均线。"""
+    import core.chart_cache as cc
+    api = gui.Api.__new__(gui.Api)
+    api._dma_memo = {}
+    dates = pd.date_range("2024-01-01", periods=700).strftime("%Y-%m-%d").tolist()
+    closes = [10.0 + i * 0.01 for i in range(700)]
+    df = pd.DataFrame({"date": dates, "close": closes})
+    monkeypatch.setattr(cc, "load_daily_display", lambda c: df)
+    d = api._daily_ma_bundle("600000", 20.0)
+    assert "ma610" in d
+    expect = round((sum(closes[-(610 - 1):]) + 20.0) / 610, 3)
+    assert abs(d["ma610"] - expect) < 1e-9

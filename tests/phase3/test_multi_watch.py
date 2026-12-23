@@ -269,11 +269,37 @@ class TestDmaFib:
 
     def test_前端只在价格区间内画(self):
         assert '"ma34"' in _JS and '"ma55"' in _JS
-        assert "dma[d.key]" in _JS, "五条日线按 key 统一取"
-        assert "_near(d.y)" in _JS, "MA34/55 只在可见价格区间内才画"
+        assert "dma[d.key]" in _JS, "日线均线按 key 统一取"
+        assert "_near(d.y)" in _JS, "MA34 只在可见价格区间内才画"
         assert "y >= _lo * 0.995 && y <= _hi * 1.005" in _JS
         # 右列标签（与左侧 MA5/10/20 分开，贴近时不叠）
         assert 'pos: "insideEndTop"' in _JS and 'pos: "insideEndBottom"' in _JS
+
+    def test_多窗口显示610日均线(self):
+        assert '"ma610"' in _JS and "日MA610" in _JS
+        assert '["ma5", "ma13", "ma21", "ma55", "ma89", "ma144", "ma610"]' in _JS
+        assert "MA_LONG_COLOR" in _JS
+        # 日线窗口的本周期均线也接 610（后端给 ma_periods 与 mas 同序）
+        assert "s.ma_periods" in _JS
+
+    def test_日线窗口本周期含610日均线(self, monkeypatch):
+        import pandas as pd
+        api = gui.Api.__new__(gui.Api)
+        n = 700
+        dates = pd.bdate_range("2024-01-01", periods=n).strftime("%Y-%m-%d").tolist()
+        base = [10.0 + i * 0.01 for i in range(n)]
+        df = pd.DataFrame({
+            "date": dates, "open": base,
+            "high": [x + 0.1 for x in base], "low": [x - 0.1 for x in base],
+            "close": base, "volume": [1e6] * n,
+        })
+        monkeypatch.setattr(api, "_fetch_daily_bounded", lambda *a, **k: df)
+        monkeypatch.setattr(api, "_fetch_live_quote", lambda c: {})
+        fr = api._mw_compute("600000", "day")
+        assert fr and fr.get("ma_periods") == [5, 13, 21, 34, 55, 610]
+        assert len(fr["mas"]) == 6
+        assert len(fr["mas"][5]) == len(fr["dates"]) <= 120
+        assert fr["mas"][5][-1] == pytest.approx(round(sum(base[-610:]) / 610, 3))
 
 
 class TestFrontendRenderSkip:

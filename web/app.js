@@ -18980,7 +18980,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261221a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261222c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
@@ -19519,6 +19519,7 @@ function mwSetLayout(lay) {
   try { apiCall("save_multi_watch", null, v).catch(() => {}); } catch (e) { /* 老后端 */ }
   _mwApplyLayoutUI();
   _mwApplyLayoutVisible();
+  _mwApplyGridHeights();   // 3×3 ↔ 更大格子：主图/副窗配比立即切换（不重建 series）
   // 布局类变了 ⇒ 可见格尺寸变了，立刻 + 下一帧各 resize 一次；显示出来的旧格也补一次
   requestAnimationFrame(() => _mwResizeCharts());
   setTimeout(_mwResizeCharts, 80);
@@ -20362,6 +20363,32 @@ function _mwFlashStopTimer() {
   _mwFlashCells = {};
 }
 
+/* 2026-12-23 owner：「多窗口看盘在 9 宫格的界面下 k 线的显示太小了」。
+   3×3 每格只有 1/3 行高，原四窗 32/19/10/18% 把主图压到 ~80px。九宫格改用紧凑配比：
+   主图 50% / 成交额 17% / MACD 9% / RSI 10.5%，仍保留全部指标窗与底部时间轴。
+   3×2 / 2×2 格子更大，维持原配比不动。 */
+function _mwGridHeights() {
+  if (typeof mwLayout !== "undefined" && mwLayout === "3x3") {
+    return [[1.5, "50%"], ["53%", "17%"], ["71.5%", "9%"], ["82%", "10.5%"]];
+  }
+  return [[3, "32%"], ["37%", "19%"], ["58%", "10%"], ["70%", "18%"]];
+}
+
+function _mwApplyGridHeights() {
+  const gh = _mwGridHeights();
+  mwInsts.forEach(inst => {
+    if (!inst) return;
+    try {
+      const o = (inst.getOption && inst.getOption()) || {};
+      const grids = Array.isArray(o.grid) ? o.grid : [];
+      if (!grids.length) return;
+      const next = grids.map((g, j) => (j < gh.length)
+        ? Object.assign({}, g, { top: gh[j][0], height: gh[j][1] }) : g);
+      inst.setOption({ grid: next });
+    } catch (e) { /* 忽略：下次重绘会带新配比 */ }
+  });
+}
+
 function _mwOption(s, dma, levels, trades, zoom, code, mf) {
   // 2026-11-11：跟随工具栏「缺口 / 买卖点」开关（同上下文 multip窗口共用）
   // 2026-12-06：买卖点默认关（与单图同一口径：元素不存在也按关处理）
@@ -20431,15 +20458,17 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
     { key: "ma13", color: "#ffd000", txt: "日MA13", bg: "rgba(255,208,0,.95)", pos: "insideStartBottom", dist: 0 },
     { key: "ma21", color: "#ef39b2", txt: "日MA21", bg: "rgba(239,57,178,.95)", pos: "insideStartBottom", dist: 18 },
     { key: "ma55", color: "#2b8ed6", txt: "日MA55", bg: "rgba(43,142,214,.95)", pos: "insideStartBottom", dist: 36 },
+    // 2026-12-22 owner：「多窗口看盘，要能显示610日均线」——与单图 610 同为金色长线 #ffcc66。
+    { key: "ma610", color: "#ffcc66", txt: "日MA610", bg: "rgba(255,204,102,.95)", pos: "insideStartBottom", dist: 54 },
   ];
   // 2026-11-25 owner：30/60/日/周 不画这些"日线 5/13/21 等均线"（只保留 5/10/15 分格子）
   const _showDma = !["min30", "min60", "min120", "day", "week"].includes(mwPeriod);
   const _present = !_showDma ? [] : _dmaDefs
     .map(d => ({ ...d, y: dma ? dma[d.key] : null }))
     .filter(d => d.y != null && isFinite(d.y))
-    // 5/13/21 与长周期 55/89/144 **总是画**（用户明确要看长均线在上方时的位置）；
+    // 5/13/21 与长周期 55/89/144/610 **总是画**（用户明确要看长均线在上方时的位置）；
     // 只有 MA34 保留"贴近才画"，避免中周期线在远处乱入。
-    .filter(d => ["ma5", "ma13", "ma21", "ma55", "ma89", "ma144"].includes(d.key)
+    .filter(d => ["ma5", "ma13", "ma21", "ma55", "ma89", "ma144", "ma610"].includes(d.key)
                  || _near(d.y));
   // MA5/10/20 标签在**左**列、MA30/60 在**右**列 ⇒ 价格贴近时两组标签也不会挤在一起。
   let _ma5Line = null;
@@ -20744,17 +20773,15 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false,
       preventDefaultMouseMove: true,
     }],
-    // 四窗：主图 40% / 成交额 16% / MACD 13% / RSI 6·12·24 14%（底部留给时间轴）。
-    // 2026-11-02 owner：「多窗口显示中，成交量的显示太小很难看清楚」——成交额翻倍到 20%；
-    // 2026-11-20 owner：「多窗口也要 RSI 6/12/24」⇒ 再加一窗，等比例压缩前三窗：
-    //   44/20/18 → 40/16/13，RSI 14%，各窗之间仍留 ~2% 分隔，底部 ~6% 给时间轴标签。
+    // 四窗：主图 / 成交额 / MACD / RSI（3×3 紧凑 50/17/9/10.5%，其余布局 32/19/10/18%）。
+    // 2026-11-02 owner：「多窗口显示中，成交量的显示太小很难看清楚」；
+    // 2026-11-20 owner：「多窗口也要 RSI 6/12/24」；
+    // 2026-11-30 owner：「成交额与昨日对比不够清晰」；
+    // 2026-12-23 owner：「9 宫格里 K 线太小」⇒ `_mwGridHeights()` 对 3×3 单独放大主图。
     // 开着「密集区」时右侧留白 6→52，多出的 46px 放量价分布直方图（四窗必须同值对齐）
-    // 2026-11-30 owner：「成交额与昨日对比不够清晰」⇒ 成交量窗 16%→21%（主图 37%），
-    // 并给「累计量差」加亮色主线 + 末端标注（较昨日 ±X 万/亿）+ 零轴。
-    grid: [{ left: 40, right: _mwVpRight, top: 3, height: "32%" },
-           { left: 40, right: _mwVpRight, top: "37%", height: "19%" },
-           { left: 40, right: _mwVpRight, top: "58%", height: "10%" },
-           { left: 40, right: _mwVpRight, top: "70%", height: "18%" }],
+    grid: ((typeof _mwGridHeights === "function") ? _mwGridHeights()
+      : [[3, "32%"], ["37%", "19%"], ["58%", "10%"], ["70%", "18%"]])
+      .map(([t, h]) => ({ left: 40, right: _mwVpRight, top: t, height: h })),
     xAxis: [
       { type: "category", data: dates, axisLine: { lineStyle: { color: "#3c3d42" } },
         axisLabel: { show: false } },
@@ -20765,7 +20792,9 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
       { type: "category", data: dates, gridIndex: 3, axisLine: { lineStyle: { color: "#3c3d42" } },
         // 时间轴标签只挂在**最底窗(RSI)**；不写死 interval：滚轮缩放后根数会变，
         // 固定"每 dates.length/4 根一个"放大后只剩一两个标签，交给 ECharts 自动避让。
-        axisLabel: { color: "#8b8b8b", fontSize: 10 } },   // 9→10（2026-11-02：小屏也看得清）
+        axisLabel: { color: "#8b8b8b",
+          fontSize: (typeof mwLayout !== "undefined" && mwLayout === "3x3") ? 8 : 10,
+          margin: (typeof mwLayout !== "undefined" && mwLayout === "3x3") ? 2 : 8 } },   // 3×3 底部留白更紧，字号/边距同步收紧
       // 密集区直方图专用的隐藏 x 轴（不参与 dataZoom，理由同单图）
       { type: "category", data: dates, gridIndex: 0, show: false,
         axisLine: { show: false }, axisTick: { show: false }, axisLabel: { show: false },
@@ -20813,10 +20842,14 @@ function _mwOption(s, dma, levels, trades, zoom, code, mf) {
         ? []
         : ((Array.isArray(s.mas) && s.mas.length)
           ? s.mas.map((arr, i) => {
-              const _col = MA_COLORS[i] || "#e3b341";
+              const _mps = (Array.isArray(s.ma_periods) && s.ma_periods.length === s.mas.length)
+                ? s.ma_periods : [5, 13, 21, 34, 55];
+              const _per = Number(_mps[i]);
+              // 610 长线与单图同色（金色）；其余沿用原斐波那契配色
+              const _col = _per === 610 ? "#ffcc66" : (MA_COLORS[i] || "#e3b341");
               const o = line(arr, _col, 1.1);
               o.id = "mw_ma" + i;
-              o.name = `MA${[5, 13, 21, 34, 55][i] || ""}`;
+              o.name = `MA${isFinite(_per) ? _per : ""}`;
               return o;
             })
           : [Object.assign(line(s.ma5, "#e3b341", 1.2), { id: "mw_ma0" })])),
@@ -21096,8 +21129,14 @@ async function mwTick() {
   // 2026-11-05：浮层已关掉就别空跑（独立原生窗口模式没有这个浮层，跳过该判断）
   const _win = document.getElementById("multiWatchWin");
   if (!MW_WINDOW_MODE && _win && _win.style.display === "none") return;
-  // 只请求**当前布局可见**的那几只：3×2 时后 3 只不下发（省 1/3 的取数与渲染）
-  const codes = mwCodes.slice(0, mwN()).filter(Boolean);
+  // 只请求**当前布局可见**的那几只：3×2 时后 3 只不下发（省 1/3 的取数与渲染）。
+  // 2026-12-23：同一代码可能同时出现在两个格子（owner 截图 002261 重复）——
+  // 请求按唯一代码去重，回包按 `_idxByCode` 分发到所有匹配格；否则旧
+  // `mwCodes.indexOf(it.code)` 永远只更新第一格，第二格永久空白/不更新。
+  const _visible = mwCodes.slice(0, mwN());
+  const _idxByCode = {};
+  _visible.forEach((c, k) => { if (c) (_idxByCode[c] = _idxByCode[c] || []).push(k); });
+  const codes = Object.keys(_idxByCode);
   if (!codes.length) return;
   try { await _ensureEcharts(); } catch (e) { return; }   // P2-5：图库未就绪本轮跳过，下一拍再来
   mwBusy = true;
@@ -21107,16 +21146,23 @@ async function mwTick() {
     // 2026-12-17：画框刷新改为后台不阻塞主帧（每 10s 节流；新框下一拍进入 markArea）
     _mwRefreshBoxes();
     const _known = {};
-    codes.forEach(c => { if (mwFrameSig[c]) _known[c] = mwFrameSig[c]; });
+    // 只有该代码的**全部**可见格都渲染过，才发送 known_sig 走瘦帧；
+    // 否则新加的重复格会收到 unchanged=true，永远拿不到 series。
+    codes.forEach(c => {
+      const _idxs = _idxByCode[c] || [];
+      if (mwFrameSig[c] && _idxs.length
+          && _idxs.every(i => mwSeriesData[i] && mwSig[i])) _known[c] = mwFrameSig[c];
+    });
     const r = await apiCall("load_multi_chart", codes, mwPeriod, MW_TAIL, _known);
     const items = (r && r.items) || [];
     items.forEach(it => {
-      const i = mwCodes.indexOf(it.code);
-      if (i < 0) return;
+      const _idxs = _idxByCode[it.code] || [];
+      if (!_idxs.length) return;
       // 2026-12-16：切布局/新格首帧还在后台算（warming）⇒ 600ms 后快补一拍，别等 4s 轮询
       if (it.warming || it.ok === false) _mwNeedWarm = true;
-      if (it.name) _mwSetOptionName(i, it.code, it.name);   // 手输代码 → 显示名称
       if (it.sig) mwFrameSig[it.code] = it.sig;   // 记下版本（下一跳据此换瘦帧）
+      _idxs.forEach(i => {
+      if (it.name) _mwSetOptionName(i, it.code, it.name);   // 手输代码 → 显示名称
       const px = document.getElementById("mwPx" + i);
       const q = it.quote || {};
       if (px && q.price != null) {
@@ -21158,6 +21204,7 @@ async function mwTick() {
       _mwPendingRender[i] = { gen: _mwRenderGen, code: it.code, period: mwPeriod,
                               sig: _sig, it, s };
       _mwScheduleRenderDrain();
+      });
     });
   } catch (e) { /* 静默：下一跳重试 */ }
   finally {

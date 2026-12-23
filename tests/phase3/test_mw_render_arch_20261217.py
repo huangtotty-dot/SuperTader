@@ -87,3 +87,22 @@ def test_gui_eval_js_serializer_installed():
     assert "semaphore.acquire(timeout=_WAIT_S)" in seg
     assert '_state["fail_until"]' in seg
     assert "webview.start(gui=\"edgechromium\", debug=debug)" in g
+
+def test_3x3_grid_boosts_kline_area_and_switches_immediately():
+    """2026-12-23 owner：「9宫格 K 线显示太小」——3×3 用紧凑配比放大主图，
+    切布局立即改 grid（不重建 series）。"""
+    assert "function _mwGridHeights()" in _JS
+    i = _JS.index("function _mwGridHeights()")
+    seg = _JS[i:i + 420]
+    assert 'mwLayout === "3x3"' in seg
+    assert '[[1.5, "50%"], ["53%", "17%"], ["71.5%", "9%"], ["82%", "10.5%"]]' in seg
+    assert "function _mwApplyGridHeights()" in _JS
+    assert "_mwApplyGridHeights();" in _JS
+
+def test_duplicate_code_cells_receive_same_frame():
+    """2026-12-23 截图：同一代码(002261)占两格时旧 `mwCodes.indexOf` 只更新第一格。"""
+    assert "const i = mwCodes.indexOf(it.code)" not in _JS
+    assert "const _idxByCode = {};" in _JS
+    assert 'const _idxs = _idxByCode[it.code] || [];' in _JS
+    assert "_idxs.forEach(i => {" in _JS
+    assert "_idxs.every(i => mwSeriesData[i] && mwSig[i])" in _JS

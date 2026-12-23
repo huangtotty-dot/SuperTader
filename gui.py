@@ -10956,6 +10956,8 @@ class Api:
                         # 本周期斐波那契均线 5/13/21/34/55（2026-11-20；**别漏**：这里曾只拷
                         # ma5/macd 的白名单，`_mw_compute` 新加的 mas/rsi 因此到不了前端）
                         "mas": [_at(a) for a in (fr.get("mas") or [])],
+                        # 与 mas 同序的周期表（日线窗口第 6 条是 610；旧帧缺省则前端按 5 条兜底）
+                        "ma_periods": list(fr.get("ma_periods") or []),
                         # MACD 三条线也要按 tail 截齐（2026-10-21 owner：多窗口要 MACD）
                         "macd": {k: _at(v) for k, v in (fr.get("macd") or {}).items()},
                         # RSI 6/12/24（2026-11-20 owner：多窗口要 RSI）
@@ -11126,6 +11128,18 @@ class Api:
                     pass
             if df is None or getattr(df, "empty", True):
                 return None
+            # 2026-12-22：日线窗口要出 MA610（≥610 根）。指数路径 `_fetch_daily_bounded`
+            # 只取 400 根 ⇒ 用本地长历史（index_shXXXXXX.json）兜底，避免指数 610 线恒缺。
+            if period == "day" and len(df) < 611:
+                try:
+                    _dfp = (BASE / "t_io" / "cache" / "daily_kline" /
+                            (f"index_{_c0.lower()}.json" if _index_code(_c0) else f"{_c0}.json"))
+                    _drows = (json.loads(_dfp.read_text(encoding="utf-8")) or {}).get("rows") or []
+                    if len(_drows) > len(df):
+                        import pandas as _pd_long
+                        df = _pd_long.DataFrame(_drows)
+                except Exception:
+                    pass
             try:
                 import pandas as _pd
                 d0 = df.copy()
@@ -11200,13 +11214,27 @@ class Api:
             _rsi = {}
         # 2026-11-20 owner：多窗口 K 线的本周期均线也改斐波那契（5/13/21/34/55）。
         # 与单图同口径：在**完整 340 根**上算再截尾（截尾只切数组、不重算）。
+        _ma_periods = [5, 13, 21, 34, 55]
         _mas = []
-        for _n in (5, 13, 21, 34, 55):
+        for _n in _ma_periods:
             _arr = []
             for i in range(len(_closes_all)):
                 w = _closes_all[max(0, i - _n + 1): i + 1]
                 _arr.append(round(sum(w) / len(w), 3) if len(w) == _n else None)
             _mas.append(_arr[_cut:])
+        # 2026-12-22 owner：「多窗口看盘，要能显示610日均线」⇒ 日线窗口的本周期均线
+        # 额外加 MA610；周线/分钟周期不塞（周线 610 周≈12 年无数据，且格子会太乱）。
+        if period == "day":
+            _ma_periods.append(610)
+            _a610 = [None] * len(_closes_all)
+            _ln = len(_closes_all)
+            if _ln >= 610:
+                _s = sum(_closes_all[:610])
+                _a610[609] = round(_s / 610.0, 3)
+                for _i in range(610, _ln):
+                    _s += _closes_all[_i] - _closes_all[_i - 610]
+                    _a610[_i] = round(_s / 610.0, 3)
+            _mas.append(_a610[_cut:])
         _ma5 = _mas[0]
         # 指数不算成交额（点位 × 量没有意义，实测上证 5 分钟会算出 2.7 万亿）⇒ 交给前端回落成交量
         _amt = None if _index_code(code) else [
@@ -11246,8 +11274,9 @@ class Api:
             "voldiff": _voldiff,
             "amount": _amt,
             "ma5": _ma5,
-            # 本周期斐波那契均线 5/13/21/34/55（与单图 _CHART_MA_PERIODS 前 5 条同序）
+            # 本周期斐波那契均线 5/13/21/34/55（日线窗口另含 610）
             "mas": _mas,
+            "ma_periods": _ma_periods,
             # RSI 6/12/24（Wilder，与单图同源）
             "rsi": _rsi,
             # MACD（2026-10-21 owner：多窗口也要 MACD）—— 与单图同口径 EMA12/26/9，hist 取 (DIF-DEA)×2
@@ -11402,8 +11431,10 @@ class Api:
             # 2026-11-20 owner：多窗口 K 线的日线均线也改斐波那契（5/13/21/34/55）。
             # 2026-11-29 owner：5/10 分格子里若有 **55/89/144 日线在上方**也要画出来
             #   ⇒ 补算 ma89/ma144（日线口径，含当日；本地 800 行缓存足够）。
+            # 2026-12-22 owner：「多窗口看盘，要能显示610日均线」⇒ 补 ma610；
+            #   需要 ≥610 个交易日（本地长历史 800 行通常够；新股不足时不输出该键）。
             out = {f"ma{n}": round((sum(_basis[-(n - 1):]) + _px) / n, 3)
-                   for n in (5, 13, 21, 34, 55, 89, 144) if len(_basis) >= n - 1}
+                   for n in (5, 13, 21, 34, 55, 89, 144, 610) if len(_basis) >= n - 1}
             _memo[_c] = (_now, out)
             return out
         except Exception:
