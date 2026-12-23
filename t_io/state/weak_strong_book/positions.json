@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-22 14:50:06",
+  "updated_at": "2026-12-23 14:50:00",
   "open": {
     "002963": {
       "entry_date": "2026-12-17",
@@ -14,8 +14,8 @@
       "board": "地产",
       "temp": null,
       "temp_missing_reason": "historical_sent_ma_not_archived_no_fabrication",
-      "days_held": 3,
-      "last_check_date": "2026-12-22",
+      "days_held": 4,
+      "last_check_date": "2026-12-23",
       "buy_fee": 5.0,
       "buy_fee_source": "fills_fee",
       "order_id": "85deb640-f9bf-11f1-8783-00163e022aa6",
@@ -33,9 +33,9 @@
       "missed_sell_window": "2026-12-18 D+1已漏检（仅记录，不补发历史卖单）",
       "risk_field_missing": null,
       "days_held_calendar_fixed": {
-        "from": 2,
-        "to": 3,
-        "date": "2026-12-22"
+        "from": 3,
+        "to": 4,
+        "date": "2026-12-23"
       }
     },
     "600518": {
@@ -48,19 +48,24 @@
       "gap": 0.008264462809917328,
       "board": "医药",
       "temp": 52.1,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-23",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-23"
+      }
     },
-    "000166": {
-      "entry_date": "2026-12-22",
-      "entry_price": 4.27,
-      "qty": 23400,
-      "dev20": -0.004232,
-      "prev_close": 4.25,
-      "ma20": 4.2680618,
-      "gap": 0.004705882352941115,
-      "board": "金融",
-      "temp": 52.1,
+    "600328": {
+      "entry_date": "2026-12-23",
+      "entry_price": 5.0,
+      "qty": 20000,
+      "dev20": -0.002016,
+      "prev_close": 4.95,
+      "ma20": 4.96,
+      "gap": 0.010101010101010166,
+      "board": "化工",
+      "temp": 43.4,
       "days_held": 0,
       "last_check_date": null
     }
@@ -1355,6 +1360,25 @@
       "exit_qty": 100,
       "exit_reason": "horizon_expired",
       "exit_fee": 5.0,
+      "closed_by": "fill_event"
+    },
+    "000166": {
+      "entry_date": "2026-12-22",
+      "entry_price": 4.27,
+      "qty": 23400,
+      "dev20": -0.004232,
+      "prev_close": 4.25,
+      "ma20": 4.2680618,
+      "gap": 0.004705882352941115,
+      "board": "金融",
+      "temp": 52.1,
+      "days_held": 0,
+      "last_check_date": null,
+      "exit_date": "2026-12-23",
+      "exit_price": 4.239999771118164,
+      "exit_qty": 23400,
+      "exit_reason": "pop_sell",
+      "exit_fee": 120.05135517898134,
       "closed_by": "fill_event"
     }
   },

@@ -152,6 +152,25 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertEqual(step["status"], "failed")
         hypothesis.assert_called_once()
 
+    def test_sentiment_entry_shadow_failure_isolated_and_sequence_declared(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        runner = mock.Mock(side_effect=RuntimeError("sentiment shadow boom"))
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis,
+            osc_sentiment_entry_shadow_runner=runner)
+        self.assertEqual(report["status"], "succeeded")
+        self.assertNotIn("error", report)
+        self.assertIn("osc_sentiment_entry_shadow", report["sequence"])
+        self.assertLess(report["sequence"].index("osc_fundamental_shadow"),
+                        report["sequence"].index("osc_sentiment_entry_shadow"))
+        step = next(s for s in report["steps"] if s["name"] == "osc_sentiment_entry_shadow")
+        self.assertEqual(step["status"], "failed")
+        runner.assert_called_once_with(self.day, self.root)
+        hypothesis.assert_called_once()
+
     def test_shadow_failure_isolated_and_never_changes_research_status(self):
         self._breadth()
         calls = []

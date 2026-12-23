@@ -100,6 +100,12 @@ def _osc_fundamental_shadow(as_of: str, root: Path):
     return shadow.record_and_settle(as_of, root=root)
 
 
+def _osc_sentiment_entry_shadow(as_of: str, root: Path):
+    """OSC 综合情绪冰点双臂及机会成本（2026-12-24 起）。只读旁路。"""
+    from core import osc_sentiment_entry_shadow as shadow
+    return shadow.record_and_settle(as_of, root=root)
+
+
 def _hypothesis(as_of: str, root: Path):
     """先完成 composite，再运行原 MA5 假说臂；控制台证据和结构化结果同时落盘。"""
     from scripts.experiment import h_hypothesis_daily as H
@@ -392,6 +398,7 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       recap_file=None, apply_board=False, shadow_runner=None,
                       osc_exit_eod_runner=None, osc_regime_eod_runner=None,
                       osc_fundamental_shadow_runner=None,
+                      osc_sentiment_entry_shadow_runner=None,
                       trigger=None, force=False) -> dict:
     """执行固定顺序链；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。
 
@@ -446,7 +453,8 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
               "steps": [],
               "sequence": ["eod_cache", "breadth", "composite", "h6_shadow_plan",
                            "osc_accel_shadow", "osc_fundamental_shadow",
-                           "osc_exit_eod_audit", "osc_decision_regime_eod",
+                           "osc_sentiment_entry_shadow", "osc_exit_eod_audit",
+                           "osc_decision_regime_eod",
                            "hypothesis", "sector_ingest"]}
     steps = report["steps"]
 
@@ -523,6 +531,17 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
         steps.append({"name": "osc_fundamental_shadow", "status": "failed", "at": _now(),
                       "error": f"{type(e).__name__}: {str(e)[:500]}",
                       "detail": "基本面过滤影子失败仅留痕，继续 hypothesis；不触交易/通知"})
+
+    # 综合情绪冰点双臂与机会成本（2026-12-24 起）：只读旁路，失败不改主链。
+    try:
+        sent = (osc_sentiment_entry_shadow_runner or _osc_sentiment_entry_shadow)(day, root)
+        steps.append({"name": "osc_sentiment_entry_shadow",
+                      "status": str((sent or {}).get("status") or "no_action"),
+                      "at": _now(), "detail": sent})
+    except Exception as e:
+        steps.append({"name": "osc_sentiment_entry_shadow", "status": "failed", "at": _now(),
+                      "error": f"{type(e).__name__}: {str(e)[:500]}",
+                      "detail": "情绪冰点影子失败仅留痕，继续 hypothesis；不触交易/通知"})
 
     # S0 与 decision regime 均为盘后只读旁路；缺数/拒绝只留痕，不改主链状态。
     for name, runner, default_runner in (
