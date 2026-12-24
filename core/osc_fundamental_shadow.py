@@ -269,8 +269,13 @@ def build_record(as_of, root=ROOT, fin_dir=None):
     existing = _read_json(rec_path)
     if isinstance(existing, dict) and existing.get("input_hash") == input_hash:
         return existing, {"written": False, "idempotent": True}
-    if isinstance(existing, dict) and existing.get("status") == "ok":
-        return existing, {"written": False, "blocked_existing_ok": True}
+    if isinstance(existing, dict):
+        # records/ 是自然样本周期的冻结记录；晚到 decision/prescreen 只能形成
+        # 新的 EOD 审计 revision，不能把 missing/旧 ok 记录改写成另一批样本。
+        return existing, {"written": False, "natural_sample_frozen": True,
+                          "late_input_observed": True,
+                          "existing_input_hash": existing.get("input_hash"),
+                          "observed_input_hash": input_hash}
 
     record = {
         "schema": SCHEMA, "version": VERSION, "date": day,
@@ -426,6 +431,9 @@ def record_day(as_of, root=ROOT, fin_dir=None):
         "arms": {a: len((rec.get("arms") or {}).get(a, {}).get("picks") or [])
                  for a in ASSET_ARMS},
         "written": bool(info.get("written")),
+        "natural_sample_frozen": bool(info.get("natural_sample_frozen")),
+        "late_input_observed": bool(info.get("late_input_observed")),
+        "observed_input_hash": info.get("observed_input_hash"),
         "warnings": rec.get("warnings") or [],
     }
 

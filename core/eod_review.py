@@ -137,6 +137,19 @@ def _maybe_run_daily_review(now: datetime) -> None:
         log.warning(f"⚠️ 收盘复盘自动触发失败（10 分钟重试）: {str(e)[:120]}")
 
 
+def _handle_chart_prefetch_exit(rc: int, today: str, log_fp: str) -> None:
+    """rc=3 是活跃锁合并后的延期补漏，不是预下载失败；rc>=4 才是真实失败。"""
+    if rc == 0:
+        return
+    if _chart_prefetch_state.get("date") != today:
+        return
+    _chart_prefetch_state.update({"date": "", "next_try": _now().timestamp() + 600})
+    if rc == 3:
+        log.info(f"ℹ️ K线预下载与其他进程合并(rc=3)，{today} 600s 后检查补漏 → {log_fp}")
+    else:
+        log.warning(f"⚠️ K线预下载子进程失败(rc={rc})，撤销 {today} 占位并 600s 后重试 → {log_fp}")
+
+
 def _maybe_run_chart_prefetch(now: datetime) -> None:
     """今日行修复成功后触发预下载，避免与复盘争写同一批日线缓存。
 
@@ -166,7 +179,7 @@ def _maybe_run_chart_prefetch(now: datetime) -> None:
             "from core.chart_cache import run_prefetch\n"
             "res = run_prefetch(eod_verified=True, eod_source='today_bar_repair')\n"
             "print('prefetch:', res, flush=True)\n"
-            "# 锁被占（GUI 小池预取/另一个进程）不是成功：退非 0 ⇒ main 的 watcher 600s 后重试。\n"
+            "# 活跃锁被占：rc=3 由 watcher 记延期补漏，600s 后检查；不冒称本轮成功。\n"
             "# 外部 provider 失败/逐票失败同样不得标成功；600s 退避保留，下一轮只重试失败票。\n"
             "def _stage_failed(v):\n"
             "    if not isinstance(v, dict):\n"
@@ -195,10 +208,7 @@ def _maybe_run_chart_prefetch(now: datetime) -> None:
                 rc = pr.wait()
             except Exception:
                 rc = -1
-            if rc != 0:
-                log.warning(f"⚠️ K线预下载子进程失败(rc={rc})，撤销 {_today} 占位并 600s 后重试 → {log_fp}")
-                if _chart_prefetch_state.get("date") == _today:
-                    _chart_prefetch_state.update({"date": "", "next_try": _now().timestamp() + 600})
+            _handle_chart_prefetch_exit(rc, _today, log_fp)
 
         _threading.Thread(target=_watch_chart_prefetch, daemon=True).start()
         log.info(f"📈 K线缓存预下载已触发 → {log_fp} (pid={proc.pid})")

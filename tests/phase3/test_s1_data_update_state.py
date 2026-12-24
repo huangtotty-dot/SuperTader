@@ -189,6 +189,32 @@ class TestAllStageGate(unittest.TestCase):
         self.assertEqual(calls, ["probe", "backup", "universe", "block",
                                  "factors", "derived", "verify", "ic"])
 
+    def test_block_revokes_every_legacy_weight_and_current_alarm(self):
+        with tempfile.TemporaryDirectory() as td:
+            fm = Path(td)
+            fp = fm / "results" / "ic_monitor" / "monitor_status.json"
+            fp.parent.mkdir(parents=True)
+            fp.write_text(json.dumps({
+                "data_status": "ready", "panel_end": "2026-12-22",
+                "factors": {"GAP": {"suggested_weight_mult": 0.5},
+                            "REV10": {"suggested_weight_mult": 1.2}},
+                "overall": {"any_alarm": True, "alarm_factors": ["GAP"],
+                            "warn_factors": ["REV10"],
+                            "production_weight_change_allowed": True},
+            }), encoding="utf-8")
+            with mock.patch.object(S1, "FM", fm):
+                S1._block_ic_status("stale_panel", "目标日缺源数据", "2026-12-24")
+            status = json.loads(fp.read_text(encoding="utf-8"))
+            self.assertEqual(status["panel_end"], "2026-12-22", "不得伪造面板已推进")
+            self.assertEqual(status["as_of"], "2026-12-24")
+            self.assertEqual(status["data_status"], "stale_panel")
+            self.assertTrue(all(v["suggested_weight_mult"] is None
+                                for v in status["factors"].values()))
+            self.assertFalse(status["overall"]["any_alarm"])
+            self.assertEqual(status["overall"]["alarm_factors"], [])
+            self.assertEqual(status["overall"]["warn_factors"], [])
+            self.assertFalse(status["overall"]["production_weight_change_allowed"])
+
     def test_ic_failure_persists_blocked_status(self):
         with tempfile.TemporaryDirectory() as td:
             fm = Path(td)
@@ -253,6 +279,20 @@ class TestBackupDateFailFast(unittest.TestCase):
         self.assertEqual(rep["backup"]["fail_fast"], "baseline_date_mismatch")
         self.assertEqual(rep["backup"]["actual"]["scores_max"], "2026-10-09")
         self.assertFalse(rep["backup"]["checkpoints"]["deleted"])
+
+    def test_partial_shard_advance_resumes_from_valid_derived_baseline(self):
+        self._write_results("2026-10-09", "2026-10-09")
+        baseline = self.results / "baseline_2026-10-09"
+        baseline.mkdir()
+        (baseline / "scores.parquet").write_bytes(
+            (self.results / "scores.parquet").read_bytes())
+        (baseline / "nav_s1_eq_N4_M8_H1_A.csv").write_bytes(
+            (self.results / "s1_nav" / "nav_s1_eq_N4_M8_H1_A.csv").read_bytes())
+        S1.cmd_backup(SimpleNamespace())
+        rep = json.loads((self.incr / "update_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(rep["backup"]["cutoff"], "2026-10-09")
+        self.assertNotIn("fail_fast", rep["backup"])
+        self.assertEqual(S1.detect_cutoff_for_factors(), pd.Timestamp("2026-10-09"))
 
     def test_matching_backup_records_actual_dates_and_archives_overlap(self):
         self._write_results("2026-11-27", "2026-11-27")
@@ -350,7 +390,8 @@ class TestS1DailyScheduler(unittest.TestCase):
         fn, calls = self._fake_popen(rc=0, update=upd)
         with mock.patch.object(Sch, "pid_alive", return_value=False):
             res = Sch.run_daily_update(root=self.root, as_of=self.day, popen_fn=fn,
-                                       block_fn=lambda root, msg: self.blocked.append(msg))
+                                       block_fn=lambda root, msg: self.blocked.append(msg),
+                                       gate_fn=lambda root, day: SimpleNamespace(allowed=True, reasons=[]))
         self.assertEqual(res["status"], "succeeded")
         self.assertEqual(len(calls), 1)
         self.assertFalse((self.incr / "s1_daily_runner.lock").exists())
@@ -384,7 +425,8 @@ class TestS1DailyScheduler(unittest.TestCase):
             s["ic"] = {"data_status": "ready", "panel_end": self.day}
         fn, calls = self._fake_popen(rc=0, update=upd)
         res = Sch.run_daily_update(root=self.root, as_of=self.day, popen_fn=fn,
-                                   block_fn=lambda root, msg: self.blocked.append(msg))
+                                   block_fn=lambda root, msg: self.blocked.append(msg),
+                                   gate_fn=lambda root, day: SimpleNamespace(allowed=True, reasons=[]))
         self.assertEqual(res["status"], "succeeded")
         self.assertEqual(res["exit_code"], 0)
         self.assertEqual(res["panel_end"], self.day)

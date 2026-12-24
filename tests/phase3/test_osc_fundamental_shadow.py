@@ -140,6 +140,25 @@ class TestOscFundamentalShadow(unittest.TestCase):
         self.assertEqual(rec2["recorded_at"], rec["recorded_at"])
         self.assertFalse((self.root / "t_io" / "state" / "weak_strong_book" / "fills_2026-12-23.json").exists())
 
+    def test_late_decision_never_rewrites_missing_natural_record(self):
+        first, first_info = S.build_record("2026-12-23", root=self.root)
+        self.assertEqual(first["status"], "missing_decision")
+        self.assertTrue(first_info["written"])
+        fp = self.root / S.OUT_REL / "records" / "2026-12-23.json"
+        before = fp.read_bytes()
+        self._write_day("2026-12-23", n=8)
+        second, second_info = S.build_record("2026-12-23", root=self.root)
+        self.assertEqual(second["status"], "missing_decision")
+        self.assertFalse(second_info["written"])
+        self.assertTrue(second_info["natural_sample_frozen"])
+        self.assertTrue(second_info["late_input_observed"])
+        self.assertNotEqual(second_info["existing_input_hash"],
+                            second_info["observed_input_hash"])
+        self.assertEqual(fp.read_bytes(), before)
+        public = S.record_day("2026-12-23", root=self.root)
+        self.assertTrue(public["natural_sample_frozen"])
+        self.assertTrue(public["late_input_observed"])
+
     def test_settle_returns_target_and_summary(self):
         self._write_day("2026-12-23", n=8)
         S.build_record("2026-12-23", root=self.root)

@@ -122,6 +122,75 @@ class TestOscSentimentEntryShadow(unittest.TestCase):
             self.assertEqual(rec["arms"][a]["picks"], rec["arms"]["baseline"]["picks"])
             self.assertEqual(rec["arms"][a]["removed"], [])
 
+    def test_missing_decision_near_ice_uses_input_reason_not_outside_comp30(self):
+        self.set_comp(25.0, 28.9, 33.3, 39.8)
+        rec, info = S.build_record("2026-12-24", root=self.root)
+        self.assertEqual(rec["status"], "missing_decision")
+        self.assertTrue(info["written"])
+        self.assertEqual(rec["sentiment"]["ice_band"], "NEAR_30")
+        self.assertEqual(rec["signal_n"], 0)
+        for arm in S.OBS_ARMS:
+            self.assertFalse(rec["arms"][arm]["applied"])
+            self.assertEqual(rec["arms"][arm]["reason"], "decision_file_missing")
+            self.assertEqual(rec["arms"][arm]["picks"], [])
+            self.assertEqual(rec["arms"][arm]["removed"], [])
+        self.assertFalse((self.root / S.OUT_REL / "marks" / "2026-12-24.json").exists())
+
+    def test_missing_prescreen_reason_is_distinct_and_never_a_sample(self):
+        self.set_comp(25.0, 28.9, 33.3, 39.8)
+        self.write_day()
+        (self.root / "t_io" / "state" / "weak_strong_book" /
+         "prescreen_2026-12-24.json").unlink()
+        rec, info = S.build_record("2026-12-24", root=self.root)
+        self.assertEqual(rec["status"], "missing_prescreen")
+        self.assertTrue(info["written"])
+        self.assertEqual(rec["warnings"], ["prescreen_file_missing"])
+        for arm in S.OBS_ARMS:
+            self.assertEqual(rec["arms"][arm]["reason"], "prescreen_file_missing")
+            self.assertFalse(rec["arms"][arm]["applied"])
+            self.assertEqual(rec["arms"][arm]["picks"], [])
+        summary = S.build_summary(self.root)
+        self.assertEqual(summary["sample"]["n_settled"], 0)
+        self.assertEqual(summary["sample"]["n_issue_days"], 1)
+        self.assertFalse(summary["sample"]["production_change_authorized"])
+
+    def test_late_decision_never_backfills_frozen_natural_sample(self):
+        self.set_comp(25.0, 28.9, 33.3, 39.8)
+        first, _ = S.build_record("2026-12-24", root=self.root)
+        self.assertEqual(first["status"], "missing_decision")
+        fp = self.root / S.OUT_REL / "records" / "2026-12-24.json"
+        before = fp.read_bytes()
+        self.write_day()
+        second, info = S.build_record("2026-12-24", root=self.root)
+        self.assertEqual(second["status"], "missing_decision")
+        self.assertEqual(second["signal_n"], 0)
+        self.assertFalse(info["written"])
+        self.assertTrue(info["natural_sample_frozen"])
+        self.assertEqual(fp.read_bytes(), before)
+        for arm in S.OBS_ARMS:
+            self.assertEqual(second["arms"][arm]["reason"], "decision_file_missing")
+        public = S.record_day("2026-12-24", root=self.root)
+        self.assertTrue(public["late_input_observed"])
+        self.assertTrue(public["natural_sample_frozen"])
+
+    def test_old_wrong_reason_version_is_rewritten_without_fabricating_sample(self):
+        self.set_comp(25.0, 28.9, 33.3, 39.8)
+        rec, _ = S.build_record("2026-12-24", root=self.root)
+        fp = self.root / S.OUT_REL / "records" / "2026-12-24.json"
+        rec["version"] = "osc-sentiment-entry-shadow-v1.0"
+        for arm in S.OBS_ARMS:
+            rec["arms"][arm]["reason"] = "outside_comp30"
+        fp.write_text(json.dumps(rec), encoding="utf-8")
+        fixed, info = S.build_record("2026-12-24", root=self.root)
+        self.assertTrue(info["written"])
+        self.assertFalse(info.get("idempotent", False))
+        self.assertEqual(fixed["version"], S.VERSION)
+        self.assertEqual(fixed["status"], "missing_decision")
+        self.assertEqual(fixed["signal_n"], 0)
+        for arm in S.OBS_ARMS:
+            self.assertEqual(fixed["arms"][arm]["reason"], "decision_file_missing")
+        self.assertFalse((self.root / S.OUT_REL / "marks" / "2026-12-24.json").exists())
+
     def test_missing_comp_is_unknown_not_false_or_filter(self):
         self.set_comp(None, None, 33.3, 39.8)
         self.write_day()

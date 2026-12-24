@@ -198,6 +198,69 @@ class TestCapacityEviction(_BusCase):
         self.assertNotIn("000000", store2, "超容必须按 ts 最旧淘汰")
 
 
+class TestQualityInterface(_BusCase):
+    def test_fresh_batch_ready_and_legacy_dict_unchanged(self):
+        from core.data_kernel.batch import resolve_partitions
+        from core.data_kernel.contracts import QualityStatus
+        self._write_store({"600001": {"ts": time.time(), "q": _q(11.0)}})
+        fk = _CountingFetcher({"600001": _q(99.0)})
+        self._TP.TencentProvider.snapshot_auction_many = fk
+        batch = qb.get_quotes_with_quality(["sh600001", "600001_SH"], max_age_sec=8.0)
+        self.assertEqual(fk.calls, 0, "质量接口命中共享档不得新增网络")
+        self.assertEqual(batch.quality_status, QualityStatus.READY)
+        self.assertEqual(batch.coverage, 1.0)
+        self.assertEqual(batch.values["600001"]["price"], 11.0)
+        self.assertEqual(batch.metadata["partitions"]["600001"]["state"], "fresh")
+        self.assertTrue(resolve_partitions(batch).allowed)
+        self.assertEqual(qb.get_quotes(["600001"]), batch.values)
+        json.dumps(batch.to_dict(), ensure_ascii=False, allow_nan=False)
+
+    def test_stale_fallback_is_displayable_but_not_production_eligible(self):
+        from core.data_kernel.batch import PartitionPolicy, resolve_partitions
+        from core.data_kernel.contracts import Consumption, NAReason, QualityStatus
+        self._write_store({
+            "600001": {"ts": time.time(), "q": _q(11.0)},
+            "600002": {"ts": time.time() - 100, "q": _q(9.9)},
+        })
+        self._TP.TencentProvider.snapshot_auction_many = _CountingFetcher(raises=True)
+        batch = qb.get_quotes_with_quality(["600001", "600002"], max_age_sec=8.0)
+        self.assertEqual(batch.quality_status, QualityStatus.PARTIAL)
+        self.assertEqual(batch.consumption, Consumption.DISPLAY_ONLY)
+        self.assertEqual(batch.value_coverage, 1.0, "陈旧兜底仍在 values 供展示")
+        self.assertEqual(batch.coverage, 0.5)
+        self.assertEqual(set(batch.eligible_values), {"600001"})
+        stale = [x for x in batch.issues if x.partition == "600002"]
+        self.assertEqual([x.reason for x in stale], [NAReason.STALE])
+        self.assertFalse(resolve_partitions(batch).allowed)
+        policy = PartitionPolicy(allow_partial=True, isolatable_reasons=(NAReason.STALE,))
+        got = resolve_partitions(batch, policy)
+        self.assertTrue(got.allowed)
+        self.assertEqual(set(got.values), {"600001"})
+        self.assertEqual(set(got.isolated), {"600002"})
+
+    def test_failed_fetch_without_cache_is_explicit_source_unavailable(self):
+        from core.data_kernel.contracts import Consumption, NAReason, QualityStatus
+        self._TP.TencentProvider.snapshot_auction_many = _CountingFetcher(raises=True)
+        batch = qb.get_quotes_with_quality(["600099"])
+        self.assertEqual(batch.values, {})
+        self.assertEqual(batch.quality_status, QualityStatus.MISSING)
+        self.assertEqual(batch.consumption, Consumption.BLOCK)
+        self.assertEqual([x.reason for x in batch.issues], [NAReason.SOURCE_UNAVAILABLE])
+        self.assertTrue(batch.issues[0].retryable)
+
+    def test_unrequested_provider_partition_invalidates_decision_batch(self):
+        from core.data_kernel.batch import resolve_partitions
+        from core.data_kernel.contracts import QualityStatus
+        fk = _CountingFetcher({"600001": _q(11.0), "699999": _q(99.0)})
+        self._TP.TencentProvider.snapshot_auction_many = fk
+        batch = qb.get_quotes_with_quality(["600001"])
+        self.assertEqual(set(batch.values), {"600001"}, "异码不得混入请求批次")
+        self.assertEqual(batch.quality_status, QualityStatus.INVALID)
+        got = resolve_partitions(batch)
+        self.assertFalse(got.allowed)
+        self.assertTrue(any(x.startswith("batch:invalid_schema") for x in got.blockers))
+
+
 class TestStatsShape(_BusCase):
     def test_bus_stats_keys_and_copy(self):
         s = qb.bus_stats()

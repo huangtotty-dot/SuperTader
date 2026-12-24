@@ -89,48 +89,19 @@ def _lock_alive(fp):
 
 
 def expected_panel_end(root=ROOT, today=None) -> str:
-    """最近已完成交易日：与 ic_monitor.resolve_as_of 同口径的本地指数日历。"""
+    """最近已完成交易日，只由独立交易所日历定义，不读取待验收行情缓存。
+
+    日历未覆盖或不可信时显式失败；数据是否已到齐由 Manifest／IC 门禁另行判定。
+    ``root`` 仅为旧调用兼容保留。
+    """
     import pandas as pd
-    d = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.now().normalize()
-    today_s = str(d.date())
-    base = Path(root) / "t_io" / "cache" / "daily_kline"
-    candidates = []
-    for idx in ("sh000300", "sh000001"):
-        payload = _read_json(base / f"index_{idx}.json", {})
-        rows = payload.get("rows") or []
-        if not rows:
-            continue
-        forming = {str(x)[:10] for x in (payload.get("forming") or [])}
-        vr = payload.get("eod_verified") or []
-        if isinstance(vr, dict):
-            verified = {str(k)[:10] for k, v in vr.items() if v}
-        else:
-            verified = {str(x)[:10] for x in vr}
-        for r in reversed(rows):
-            day = str((r or {}).get("date") or "")[:10]
-            if not day:
-                continue
-            try:
-                ts = pd.Timestamp(day)
-            except Exception:
-                continue
-            if ts > d or day in forming:
-                continue
-            if day == today_s and day not in verified:
-                continue
-            try:
-                if float((r or {}).get("close") or 0) <= 0:
-                    continue
-            except Exception:
-                continue
-            candidates.append(ts)
-            break
-    if candidates:
-        return str(max(candidates).date())
-    fb = d
-    while fb.weekday() >= 5:
-        fb -= pd.Timedelta(days=1)
-    return str(fb.date())
+    from core.data_kernel.calendar import get_calendar
+    now = (pd.Timestamp(today).to_pydatetime() if today is not None
+           else datetime.now())
+    got = get_calendar().resolve(now=now)
+    if not got.get("calendar_verified"):
+        raise RuntimeError(f"交易日历未核验：{got.get('calendar_reason')}")
+    return str(pd.Timestamp(got["as_of"]).date())
 
 
 def panel_end_date(root=ROOT):
@@ -158,6 +129,13 @@ def ic_status(root=ROOT) -> dict:
     return _read_json(fp, {})
 
 
+def ic_gate(root=ROOT, day=None):
+    """生产只信统一版本门禁；旧 status 字段只是兼容展示。"""
+    from core.data_kernel.contracts import DataRequirement
+    from core.data_kernel.store import SnapshotStore
+    return SnapshotStore(root).resolve(DataRequirement("ic.monitor", str(day)[:10]))
+
+
 def block_ic(root=ROOT, reason="s1 日更失败", as_of=None):
     """失败时保持 IC 闭锁：禁止调权，清空 suggested_weight_mult。"""
     fp = Path(root) / "t_io" / "validation" / "factor_mining" / "results" / "ic_monitor" / "monitor_status.json"
@@ -169,10 +147,10 @@ def block_ic(root=ROOT, reason="s1 日更失败", as_of=None):
     for factor in (status.get("factors") or {}).values():
         if isinstance(factor, dict):
             factor["suggested_weight_mult"] = None
-    overall = status.setdefault("overall", {})
-    overall.update({"any_alarm": False, "alarm_factors": [], "warn_factors": [],
-                    "production_weight_change_allowed": False,
-                    "action": f"{reason}；禁止据此调整生产权重"})
+    from core.data_kernel.readiness import ReadyGate, project_ic_status
+    decision = ReadyGate.blocked("ic.monitor", str(as_of or status.get("as_of") or "1970-01-01"),
+                                 "s1_daily_scheduler_block")
+    status = project_ic_status(status, decision, reason)
     try:
         _atomic_write(fp, status)
     except Exception:
@@ -249,7 +227,7 @@ def _default_popen(args, **kwargs):
 
 
 def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT_BACKOFF,
-                     now_ts=None, popen_fn=None, block_fn=None) -> dict:
+                     now_ts=None, popen_fn=None, block_fn=None, gate_fn=None) -> dict:
     """单飞执行一次 S1 日更（脚本 `scripts/s1_daily_runner.py` 调用；阻塞等待子进程）。"""
     root = Path(root)
     now_ts = float(now_ts if now_ts is not None else time.time())
@@ -259,8 +237,10 @@ def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT
     state = _read_json(_state_path(root), {})
     cur_panel = panel_end_date(root)
     ic0 = ic_status(root)
+    gate = gate_fn or ic_gate
+    gate0 = gate(root, day)
     if cur_panel and cur_panel >= day and ic0.get("data_status") == "ready" \
-            and ic0.get("panel_end") == day:
+            and ic0.get("panel_end") == day and gate0.allowed:
         if state.get("date") != day or state.get("status") != "succeeded":
             state = {"schema": 1, "date": day, "status": "up_to_date",
                      "pid": os.getpid(), "child_pid": None, "exit_code": 0,
@@ -320,9 +300,10 @@ def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT
                 rc = -1
         new_panel = panel_end_date(root)
         ic1 = ic_status(root)
+        gate1 = gate(root, day)
         ok = (rc == 0 and new_panel == day
               and ic1.get("data_status") == "ready"
-              and ic1.get("panel_end") == day)
+              and ic1.get("panel_end") == day and gate1.allowed)
         if ok:
             state.update({"status": "succeeded", "exit_code": rc,
                           "panel_end": new_panel, "finished_at": _now_s(),
@@ -338,6 +319,8 @@ def run_daily_update(root=ROOT, as_of=None, python_exe=None, backoff_sec=DEFAULT
                 reasons.append(f"panel_end={new_panel}!=expected={day}")
             if ic1.get("data_status") != "ready" or ic1.get("panel_end") != day:
                 reasons.append(f"ic_status={ic1.get('data_status')},ic_panel_end={ic1.get('panel_end')}")
+            if not gate1.allowed:
+                reasons.append("data_gate=" + ",".join(gate1.reasons[:6]))
             reason_txt = "; ".join(reasons)[:500]
             state.update({"status": "failed", "exit_code": rc,
                           "panel_end": new_panel, "finished_at": _now_s(),

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""EOD 研究数据链：已修复日线 → breadth → composite → 假说 → 可选板块入库。
+"""EOD 研究 DAG：已修复日线 → breadth → composite → 假说 → 可选板块入库。
 
-只由今日行修复成功后的 breadth 完成回调自动触发。freshness 闸失败时停止后续步骤；
+breadth 完成回调和人工缓存校验都只是 DAG 触发器。节点显式声明依赖与关键性；
+freshness 闸失败时阻断全部下游，composite 故障只阻断其依赖节点，独立影子审计仍可完成。
 目标日分项缺失保留 NA，绝不拿上一日温度或旧假说结论补齐。板块简图是外部输入，
 未提供 ``recap_file`` 时明确记为 not_requested，不自动改 watchlist。
 
@@ -12,6 +13,8 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 from datetime import datetime
 import json
+import math
+from numbers import Real
 import os
 from pathlib import Path
 import subprocess
@@ -23,6 +26,58 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 OUT_REL = Path("t_io") / "validation" / "eod_research_chain"
 
+# 指纹只覆盖真实上游，不把本链输出（composite、影子记录、最终报告）重新当输入。
+# 日线和分钟缓存由 osc_accel / 卖侧结算直接消费，不能只 hash breadth 就声称闭包完整。
+_EOD_STATIC_INPUTS = (
+    "t_io/cache/breadth_daily.json",
+    "t_io/index_regime/e5_ths_cache.json",
+    "t_io/cache/sentiment_local.json",
+    "t_io/tdx/tdx_daily.parquet",
+    "stock_hunter/watchlist_concept.json",
+    "t_io/state/weak_strong_book/positions.json",
+)
+_EOD_DAY_INPUTS = (
+    "t_io/state/weak_strong_book/decision_{day}.json",
+    "t_io/state/weak_strong_book/prescreen_{day}.json",
+    "t_io/state/weak_strong_book/fills_{day}.json",
+    "t_io/state/weak_strong_book/preplace_probe_{day}.json",
+    "t_io/state/weak_strong_book/decision_regime_{day}.jsonl",
+)
+_EOD_CODE_FILES = (
+    "core/eod_research_chain.py",
+    "core/data_kernel/dag.py",
+    "scripts/ops/rebuild_composite_temp.py",
+    "scripts/experiment/h_hypothesis_daily.py",
+    "core/h6_postpeak_shadow.py",
+    "core/osc_accel_shadow.py",
+    "core/osc_fundamental_shadow.py",
+    "core/osc_sentiment_entry_shadow.py",
+    "core/osc_exit_shadow.py",
+    "scripts/osc_decision_regime.py",
+    "execution/auto/oversold_gap_confirm/regime_sidecar.py",
+    "execution/auto/oversold_gap_confirm/executor.py",
+    "execution/auto/_gm/analysis/index_regime.py",
+    "execution/auto/_gm/config/params.py",
+)
+
+
+def eod_dag():
+    """核心主链与只读旁路的真实依赖；回调只是触发器，不再充当隐式编排器。"""
+    from core.data_kernel.dag import DagNode, validate_dag
+    return validate_dag((
+        DagNode("eod_cache"),
+        DagNode("breadth", ("eod_cache",)),
+        DagNode("composite", ("breadth",)),
+        DagNode("h6_shadow_plan", ("composite",), critical=False, group="shadow"),
+        DagNode("osc_accel_shadow", ("breadth",), critical=False, group="shadow"),
+        DagNode("osc_fundamental_shadow", ("breadth",), critical=False, group="shadow"),
+        DagNode("osc_sentiment_entry_shadow", ("composite",), critical=False, group="shadow"),
+        DagNode("osc_exit_eod_audit", ("composite",), critical=False, group="shadow"),
+        DagNode("osc_decision_regime_eod", ("breadth",), critical=False, group="shadow"),
+        DagNode("hypothesis", ("composite",)),
+        DagNode("sector_ingest", ("hypothesis",)),
+    ))
+
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -31,6 +86,110 @@ def _now() -> str:
 def _read_json(fp: Path):
     with fp.open("r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _eod_code_version() -> str:
+    """代码根固定为实际工作区；临时数据 root 不会把代码版本洗成空版本。"""
+    from core.data_kernel.contracts import canonical_json, sha256_bytes
+    files = []
+    for rel in _EOD_CODE_FILES:
+        fp = ROOT / rel
+        files.append({"path": rel, "present": fp.is_file(),
+                      "sha256": sha256_bytes(fp.read_bytes()) if fp.is_file() else None})
+    return sha256_bytes(canonical_json(files).encode("utf-8"))
+
+
+def _eod_input_paths(day: str, root: Path, extra_paths=()) -> list[Path]:
+    paths = {root / rel for rel in _EOD_STATIC_INPUTS}
+    paths.update(root / rel.format(day=day) for rel in _EOD_DAY_INPUTS)
+    for pattern in (
+            "t_io/cache/daily_kline/*.json",
+            "t_io/cache/tushare_mins/**/*",
+            "t_io/cache/fundamental/eastmoney_yjbb/raw_*.json",
+            "t_io/cache/fundamental/eastmoney_yjbb/yjbb_*.csv",
+            "t_io/state/weak_strong_book/preplace_probe_*.json"):
+        paths.update(fp for fp in root.glob(pattern) if fp.is_file())
+    for fp in extra_paths:
+        candidate = Path(fp).resolve()
+        try:
+            candidate.relative_to(root.resolve())
+        except ValueError as exc:
+            raise ValueError(f"eod_input_outside_workspace:{candidate}") from exc
+        paths.add(candidate)
+    return sorted(paths, key=lambda fp: fp.relative_to(root).as_posix())
+
+
+def _eod_file_fingerprint(fp: Path, rel: str, bulk_index=None) -> dict:
+    from core.data_kernel.contracts import canonical_json, sha256_bytes, sha256_file
+    from core.data_kernel.fingerprint_cache import is_bulk_cache_path
+    base = {"path": rel, "present": fp.is_file()}
+    if not fp.is_file():
+        return {**base, "sha256": None, "size_bytes": None, "normalization": None}
+    # bulk 只允许原始字节哈希；其他输入始终完整读取。size/mtime 只用于索引定位，
+    # 不参与版本摘要：纯时间字段变化不能凭空产生新 revision。
+    if bulk_index is not None and is_bulk_cache_path(rel):
+        digest, stat = bulk_index.hash_file(fp, rel)
+        return {**base, "sha256": digest, "size_bytes": stat["size_bytes"],
+                "normalization": None}
+    before = fp.stat()
+    # breadth 的 built_at 是构建/回调时间，不是市场数据；重建同一内容不得制造新输入版本。
+    if rel == "t_io/cache/breadth_daily.json":
+        payload = _read_json(fp)
+        if isinstance(payload, dict):
+            payload = {k: v for k, v in payload.items() if k != "built_at"}
+        result = {**base, "sha256": sha256_bytes(canonical_json(payload).encode("utf-8")),
+                  "normalization": "drop_top_level_built_at"}
+    # 本文件同时包含本链写入的 eod 行；只有既有 premarket 行是本轮真实输入。
+    elif rel.startswith("t_io/state/weak_strong_book/decision_regime_"):
+        premarket = []
+        for line in fp.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                premarket.append({"invalid_line": line})
+                continue
+            if isinstance(row, dict) and row.get("phase") == "premarket":
+                premarket.append(row)
+        result = {**base, "sha256": sha256_bytes(canonical_json(premarket).encode("utf-8")),
+                  "normalization": "premarket_rows_only"}
+    else:
+        result = {**base, "sha256": sha256_file(fp), "normalization": None}
+    after = fp.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise RuntimeError(f"fingerprint_input_changed_during_hash:{rel}")
+    result["size_bytes"] = after.st_size
+    return result
+
+
+def eod_input_fingerprint(as_of: str, root=ROOT, extra_paths=()) -> dict:
+    """输入内容 + 代码版本的确定性指纹；trigger/run_id/回调状态均不参与。"""
+    from core.data_kernel.contracts import canonical_json, sha256_bytes
+    from core.data_kernel.fingerprint_cache import FileHashIndex
+    root, day = Path(root).resolve(), str(as_of or "")[:10]
+    paths = _eod_input_paths(day, root, extra_paths)
+    # 性能索引损坏绝不影响真实数据判定；任何读取中的变化则 fail-closed。
+    try:
+        bulk_index = FileHashIndex(root)
+    except Exception:
+        bulk_index = None
+    files = [_eod_file_fingerprint(fp, fp.relative_to(root).as_posix(), bulk_index)
+             for fp in paths]
+    if bulk_index is not None:
+        bulk_index.flush(fp.relative_to(root).as_posix() for fp in paths)
+    code_version = _eod_code_version()
+    # 明确排除 size/mtime/索引统计；文件语义摘要与代码才是版本真源。
+    versioned_files = [{k: row.get(k) for k in ("path", "present", "sha256", "normalization")}
+                       for row in files]
+    digest = sha256_bytes(canonical_json({"files": versioned_files, "code_version": code_version})
+                          .encode("utf-8"))
+    return {"sha256": digest, "code_version": code_version, "file_count": len(files),
+            "files": files,
+            "hash_index": ({"status": bulk_index.cache_status, **bulk_index.stats}
+                           if bulk_index is not None else {"status": "unavailable"})}
+
+
+def _public_input_fingerprint(snapshot: dict) -> dict:
+    return {k: snapshot.get(k) for k in ("sha256", "code_version", "file_count")}
 
 
 def breadth_freshness(as_of: str, root=ROOT) -> dict:
@@ -172,11 +331,134 @@ def _osc_regime_eod(as_of: str, root: Path):
         gate_enabled=None, root=str(root))
 
 
+def _json_safe_failure_payload(value, path="$", paths=None):
+    """非有限数只在失败审计载荷中转 null，并记录精确路径。"""
+    if paths is None:
+        paths = []
+    if isinstance(value, Real) and not isinstance(value, (bool, int)):
+        if not math.isfinite(float(value)):
+            paths.append(path)
+            return None
+        return value
+    if isinstance(value, dict):
+        return {str(k): _json_safe_failure_payload(v, f"{path}.{k}", paths)
+                for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_failure_payload(v, f"{path}[{i}]", paths)
+                for i, v in enumerate(value)]
+    return value
+
+
+def _strict_final_report(report: dict) -> dict:
+    """成功结果含 NaN/Inf 时降级为 failed，绝不清洗后冒充成功。"""
+    paths = []
+    payload = _json_safe_failure_payload(report, paths=paths)
+    if not paths:
+        return payload
+    payload["json_audit"] = {"non_finite_paths": paths,
+                             "encoding": "null_for_failure_audit"}
+    if report.get("status") in ("succeeded", "partial_na"):
+        payload["requested_status"] = report.get("status")
+        payload["requested_data_status"] = report.get("data_status")
+        payload["status"] = "failed"
+        payload["data_status"] = "failed"
+        payload["error"] = "non_finite_json_payload"
+    return payload
+
+
 def _persist_report(root: Path, report: dict) -> None:
+    """兼容视图；不可变历史在 versions/，本文件不属于版本 Manifest 的产物。"""
     from scripts.ops.rebuild_composite_temp import atomic_json
     out_dir = root / OUT_REL
     atomic_json(out_dir / f"chain_{report['as_of']}.json", report)
     atomic_json(out_dir / "latest.json", report)
+
+
+def _observe_parallel(root: Path, day: str) -> dict:
+    from core.data_kernel.parallel import record_eod_parallel
+    return record_eod_parallel(root, day)
+
+
+def _observe_parallel_safely(root: Path, day: str) -> dict:
+    """并行审计独立于官方 EOD 状态；失败必须留下审计错误并撤销当日资格。"""
+    try:
+        comparison = _observe_parallel(root, day)
+        return {"status": "recorded", "comparison_id": comparison["comparison_id"],
+                "disposition": comparison["disposition"]}
+    except Exception as exc:
+        try:
+            from core.data_kernel.parallel import ParallelStore
+            ParallelStore(root).record_failure("eod.research", day, exc)
+        except Exception as audit_exc:
+            import logging
+            logging.getLogger(__name__).error(
+                "EOD 并行审计及其失败留痕均失败：%s；%s", exc, audit_exc)
+            return {"status": "failed", "error": str(exc)[:300],
+                    "audit_error": str(audit_exc)[:300]}
+        import logging
+        logging.getLogger(__name__).warning("EOD 并行审计失败（官方状态不变）：%s", exc)
+        return {"status": "failed", "error": str(exc)[:300]}
+
+
+def _version_dir(root: Path, day: str, run_id: str) -> Path:
+    return root / OUT_REL / "versions" / str(day) / str(run_id)
+
+
+def _publish_versioned_report(root: Path, report: dict, input_snapshot: dict):
+    """先固化输入和报告，再切换 current；崩溃不会破坏上一份完整版本。"""
+    from core.data_kernel.contracts import NAReason, PartitionIssue, QualityStatus
+    from core.data_kernel.store import SnapshotStore, atomic_json
+    root = Path(root)
+    version_dir = _version_dir(root, report["as_of"], report["run_id"])
+    inputs_fp = version_dir / "inputs.json"
+    report_fp = version_dir / "report.json"
+    atomic_json(inputs_fp, {"as_of": report["as_of"], "input": input_snapshot})
+    atomic_json(report_fp, report)
+
+    status = report.get("status")
+    breadth_ready = (report.get("breadth") or {}).get("status") == "ready"
+    hypothesis = next((s for s in report.get("steps") or []
+                       if s.get("name") == "hypothesis"), {})
+    hypothesis_ready = (hypothesis.get("status") == "ready"
+                        and (hypothesis.get("detail") or {}).get("target_status") == "ready")
+    checks = {"breadth_ready": bool(breadth_ready),
+              "hypothesis_ready": bool(hypothesis_ready),
+              "inputs_stable": report.get("inputs_stable") is True,
+              "strict_json_valid": not bool((report.get("json_audit") or {})
+                                            .get("non_finite_paths"))}
+    if status == "succeeded":
+        quality = QualityStatus.READY
+    elif status == "partial_na":
+        quality = QualityStatus.PARTIAL
+    elif status == "blocked_stale":
+        quality = QualityStatus.STALE
+    else:
+        quality = QualityStatus.INVALID
+    issues = ()
+    if status == "partial_na":
+        issues = (PartitionIssue(report["as_of"], NAReason.INSUFFICIENT_DATA,
+                                 "partial_na", retryable=True),)
+    elif status == "blocked_stale":
+        issues = (PartitionIssue(report["as_of"], NAReason.STALE,
+                                 str(report.get("error") or status), retryable=True),)
+    elif status != "succeeded":
+        issues = (PartitionIssue(report["as_of"], NAReason.INTERNAL_ERROR,
+                                 str(report.get("error") or status), retryable=True),)
+    fingerprint = report.get("input_fingerprint") or {}
+    final_fingerprint = report.get("final_input_fingerprint") or fingerprint
+    store = SnapshotStore(root)
+    manifest = store.build_manifest(
+        dataset_id="eod.research", trade_date=report["as_of"],
+        data_end=report["as_of"], run_id=report["run_id"], source="derived",
+        artifact_paths=(inputs_fp, report_fp), quality_status=quality,
+        coverage=1.0 if breadth_ready else 0.0, checks=checks, issues=issues,
+        params={"pipeline": "eod_research/v2",
+                "input_sha256": fingerprint.get("sha256"),
+                "final_input_sha256": final_fingerprint.get("sha256"),
+                "run_params": report.get("run_params") or {}},
+        code_version=str(fingerprint.get("code_version") or "unknown"))
+    store.publish(manifest)
+    return manifest
 
 
 def _attempt_path(root: Path, day: str, run_id: str) -> Path:
@@ -184,14 +466,11 @@ def _attempt_path(root: Path, day: str, run_id: str) -> Path:
 
 
 def _write_attempt(root: Path, report: dict) -> None:
-    """每次尝试独立落盘，后续成功覆盖 chain/latest 后仍可还原此前阻断。"""
+    """每次尝试独立落盘；序列化/写盘失败必须显式暴露，不能静默抹掉故障。"""
     from scripts.ops.rebuild_composite_temp import atomic_json
-    try:
-        payload = dict(report)
-        payload.setdefault("error", None)
-        atomic_json(_attempt_path(root, report["as_of"], report["run_id"]), payload)
-    except Exception:
-        pass
+    payload = dict(report)
+    payload.setdefault("error", None)
+    atomic_json(_attempt_path(root, report["as_of"], report["run_id"]), payload)
 
 
 def _chain_lock_path(root: Path, day: str) -> Path:
@@ -400,33 +679,58 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       osc_fundamental_shadow_runner=None,
                       osc_sentiment_entry_shadow_runner=None,
                       trigger=None, force=False) -> dict:
-    """执行固定顺序链；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。
+    """按显式 DAG 执行；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。
 
-    2026-12-22：同自然日已有成功产物时重复回调不再重跑/覆盖；每次真实尝试追加
-    attempts/{date}/{run_id}.json；running 状态加日锁防并发覆盖。"""
+    2026-12-24：只有全部真实上游与代码指纹相同才复用成功；晚到 decision、
+    日线/分钟/财务缓存或代码变化都会形成新不可变版本。每次真实尝试仍追加 attempts。
+    核心节点失败只阻断其下游，独立影子臂保留审计；自然样本不得被晚到输入回写。"""
     root = Path(root)
     day = str(as_of or "")[:10]
     callback_status = str((breadth_result or {}).get("status") or "manual_cache_validation")
     trigger = str(trigger or "manual_cache_validation")
     run_id = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}"
+    extra_inputs = (recap_file,) if recap_file else ()
+    input_snapshot = eod_input_fingerprint(day, root, extra_paths=extra_inputs)
 
-    # 幂等：已成功/部分成功的当日最终产物直接复用；重复回调不重跑下游、不覆盖成新成功记录
+    # 同日同输入才跳过；旧格式没有指纹，必须升级重算，不能靠 status 永久垄断后续补数。
     existing_fp = root / OUT_REL / f"chain_{day}.json"
     try:
-        if (not force) and existing_fp.exists():
+        if ((not force) and existing_fp.exists()
+                and callback_status in ("ready", "manual_cache_validation")):
             existing = _read_json(existing_fp)
-            if isinstance(existing, dict) and existing.get("status") in ("succeeded", "partial_na"):
+            old_input = existing.get("input_fingerprint") if isinstance(existing, dict) else {}
+            old_input = old_input or {}
+            same_input = (old_input.get("sha256") == input_snapshot["sha256"]
+                          and old_input.get("code_version") == input_snapshot["code_version"])
+            # current 可能已切到新 revision、兼容视图尚未落盘；此时 old_input 恰能
+            # 等于新输入，但 existing 仍是旧报告，绝不能 duplicate 返回旧版本。
+            from core.data_kernel.contracts import params_fingerprint
+            from core.data_kernel.store import SnapshotStore
+            current = SnapshotStore(root).load_current("eod.research", day)
+            final_input = (existing.get("final_input_fingerprint") or old_input) if isinstance(existing, dict) else {}
+            expected_params = params_fingerprint({
+                "pipeline": "eod_research/v2",
+                "input_sha256": old_input.get("sha256"),
+                "final_input_sha256": final_input.get("sha256"),
+                "run_params": existing.get("run_params") or {}})
+            same_current = (current.revision == existing.get("data_revision")
+                            and current.code_version == input_snapshot["code_version"]
+                            and current.params_hash == expected_params) if isinstance(existing, dict) else False
+            if (same_input and same_current
+                    and existing.get("status") in ("succeeded", "partial_na")):
                 dup = {"schema": 1, "run_id": run_id, "trigger": trigger,
                        "callback_status": callback_status, "as_of": day,
                        "started_at": _now(), "finished_at": _now(),
                        "status": "duplicate_skipped", "data_status": existing.get("data_status"),
                        "reused_run_id": existing.get("run_id"),
+                       "input_fingerprint": _public_input_fingerprint(input_snapshot),
                        "steps": [], "sequence": []}
                 _write_attempt(root, dup)
                 out = dict(existing)
                 out["reused_existing_success"] = True
                 return out
     except Exception:
+        # 损坏的兼容视图/current 指针不能阻断恢复；发布与最终写入仍严格报错。
         pass
 
     lock_token = _acquire_chain_lock(root, day, run_id)
@@ -441,148 +745,172 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
     hb = _start_chain_heartbeat(lock_token)
 
     fresh0 = breadth_freshness(day, root)
-    report = {"schema": 1, "run_id": run_id, "trigger": trigger,
+    dag = eod_dag()
+    report = {"schema": 2, "dag_schema": 1, "run_id": run_id, "trigger": trigger,
               "callback_status": callback_status, "as_of": day,
               "started_at": _now(), "finished_at": None,
               "status": "running", "data_status": "pending",
+              "input_fingerprint": _public_input_fingerprint(input_snapshot),
+              "input_snapshot_path": (_version_dir(root, day, run_id) / "inputs.json")
+                                     .relative_to(root).as_posix(),
+              "run_params": {"apply_board": bool(apply_board),
+                             "recap_provided": bool(recap_file)},
               "breadth": {"series_end": fresh0.get("series_end"),
                           "includes_as_of": fresh0.get("includes_as_of"),
                           "coverage": fresh0.get("coverage"),
                           "status": fresh0.get("status"),
                           "callback_status": callback_status},
               "steps": [],
-              "sequence": ["eod_cache", "breadth", "composite", "h6_shadow_plan",
-                           "osc_accel_shadow", "osc_fundamental_shadow",
-                           "osc_sentiment_entry_shadow", "osc_exit_eod_audit",
-                           "osc_decision_regime_eod",
-                           "hypothesis", "sector_ingest"]}
+              "sequence": [node.name for node in dag],
+              "dag": [node.to_dict() for node in dag]}
     steps = report["steps"]
 
     def finish(status):
-        report["status"] = status
-        report["finished_at"] = _now()
-        if status == "blocked_stale":
-            report["data_status"] = "blocked_stale"
-        elif status == "failed":
-            report["data_status"] = "failed"
+        nonlocal report, input_snapshot
         try:
+            report["status"] = status
+            report["finished_at"] = _now()
+            try:
+                final_snapshot = eod_input_fingerprint(day, root, extra_paths=extra_inputs)
+                stable = final_snapshot["sha256"] == input_snapshot["sha256"]
+            except Exception as exc:
+                final_snapshot = input_snapshot
+                stable = False
+                report["input_fingerprint_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+            input_snapshot = final_snapshot
+            report["final_input_fingerprint"] = _public_input_fingerprint(final_snapshot)
+            report["inputs_stable"] = bool(stable)
+            if not stable:
+                report["requested_status"] = status
+                report["requested_data_status"] = report.get("data_status")
+                status = "failed"
+                report["error"] = "inputs_changed_during_run"
+            report["status"] = status
+            if status == "blocked_stale":
+                report["data_status"] = "blocked_stale"
+            elif status == "failed":
+                report["data_status"] = "failed"
+            report = _strict_final_report(report)
+            unpublished = dict(report)
+            unpublished["publication_status"] = "computed_unpublished"
+            _write_attempt(root, unpublished)
+            manifest = _publish_versioned_report(root, report, input_snapshot)
+            report["publication_status"] = "published"
+            report["data_revision"] = manifest.revision
             _write_attempt(root, report)
             _persist_report(root, report)
+            # 只在兼容视图与版本 Manifest 均已落盘后对比；审计不写回 report/artifact。
+            _observe_parallel_safely(root, day)
+            return report
         finally:
             _stop_chain_heartbeat(hb)
             _release_chain_lock(lock_token)
-        return report
 
-    steps.append({"name": "eod_cache", "status": "succeeded", "at": _now(),
-                  "detail": "breadth 仅可由今日行修复成功钩子包含当日；随后再核验落盘内容"})
-    fresh = breadth_freshness(day, root)
-    report["breadth"] = {"series_end": fresh.get("series_end"),
-                         "includes_as_of": fresh.get("includes_as_of"),
-                         "coverage": fresh.get("coverage"),
-                         "status": fresh.get("status"),
-                         "callback_status": callback_status}
-    steps.append({"name": "breadth", "status": fresh["status"], "at": _now(),
-                  "callback_status": callback_status, "detail": fresh})
-    if callback_status not in ("ready", "manual_cache_validation") or fresh["status"] != "ready":
-        report["error"] = "breadth_not_fresh"
-        return finish("blocked_stale")
+    def _sector():
+        if recap_file:
+            return _sector_ingest(day, root, recap_file, apply_board)
+        return {"status": "not_requested",
+                "detail": "未提供当日简图；不虚构入库，不改 watchlist"}
 
-    try:
-        comp = (composite_runner or _composite)(day, root)
-        steps.append({"name": "composite", "status": comp.get("status", "ready"), "at": _now(),
-                      "detail": {k: comp.get(k) for k in
-                                 ("as_of", "target_status", "n_rows", "last", "series_sha256",
-                                  "series_path", "meta_path")}})
-    except Exception as e:
-        steps.append({"name": "composite", "status": "failed", "at": _now(),
-                      "error": f"{type(e).__name__}: {str(e)[:500]}"})
-        report["error"] = "composite_failed"
-        return finish("failed")
+    handlers = {
+        "eod_cache": lambda: {
+            "status": "succeeded",
+            "detail": "breadth 仅可由今日行修复成功钩子包含当日；随后再核验落盘内容"},
+        "breadth": lambda: breadth_freshness(day, root),
+        "composite": lambda: (composite_runner or _composite)(day, root),
+        "h6_shadow_plan": lambda: (shadow_runner or _shadow)(day, root),
+        "osc_accel_shadow": lambda: _osc_accel_shadow(day, root),
+        "osc_fundamental_shadow": lambda: (
+            osc_fundamental_shadow_runner or _osc_fundamental_shadow)(day, root),
+        "osc_sentiment_entry_shadow": lambda: (
+            osc_sentiment_entry_shadow_runner or _osc_sentiment_entry_shadow)(day, root),
+        "osc_exit_eod_audit": lambda: (osc_exit_eod_runner or _osc_exit_eod)(day, root),
+        "osc_decision_regime_eod": lambda: (osc_regime_eod_runner or _osc_regime_eod)(day, root),
+        "hypothesis": lambda: (hypothesis_runner or _hypothesis)(day, root),
+        "sector_ingest": _sector,
+    }
+    from core.data_kernel.dag import dependency_blockers
+    node_results = {}
+    completed = set()
+    terminal_status = None
+    core_error_names = {"composite": "composite_failed",
+                        "hypothesis": "hypothesis_failed",
+                        "sector_ingest": "sector_ingest_failed"}
 
-    # 只读旁路：no_action/异常均不改 composite/hypothesis 的既有最终状态。
-    try:
-        shadow = (shadow_runner or _shadow)(day, root)
-        steps.append({"name": "h6_shadow_plan",
-                      "status": str((shadow or {}).get("status") or "no_action"),
-                      "at": _now(), "detail": shadow})
-    except Exception as e:
-        steps.append({"name": "h6_shadow_plan", "status": "failed", "at": _now(),
-                      "error": f"{type(e).__name__}: {str(e)[:500]}",
-                      "detail": "影子失败仅留痕，继续 hypothesis；不触交易/通知"})
-
-    # 涨停家数加速影子（2026-12-08 owner）：只读旁路，同样失败仅留痕。
-    try:
-        accel = _osc_accel_shadow(day, root)
-        steps.append({"name": "osc_accel_shadow",
-                      "status": str((accel or {}).get("status") or "no_action"),
-                      "at": _now(), "detail": accel})
-    except Exception as e:
-        steps.append({"name": "osc_accel_shadow", "status": "failed", "at": _now(),
-                      "error": f"{type(e).__name__}: {str(e)[:500]}",
-                      "detail": "涨停家数加速影子失败仅留痕，继续 hypothesis；不触交易/通知"})
-
-    # 高候选日基本面过滤影子（2026-12-22 owner 批准，2026-12-23 起）：只读旁路。
-    try:
-        fund = (osc_fundamental_shadow_runner or _osc_fundamental_shadow)(day, root)
-        steps.append({"name": "osc_fundamental_shadow",
-                      "status": str((fund or {}).get("status") or "no_action"),
-                      "at": _now(), "detail": fund})
-    except Exception as e:
-        steps.append({"name": "osc_fundamental_shadow", "status": "failed", "at": _now(),
-                      "error": f"{type(e).__name__}: {str(e)[:500]}",
-                      "detail": "基本面过滤影子失败仅留痕，继续 hypothesis；不触交易/通知"})
-
-    # 综合情绪冰点双臂与机会成本（2026-12-24 起）：只读旁路，失败不改主链。
-    try:
-        sent = (osc_sentiment_entry_shadow_runner or _osc_sentiment_entry_shadow)(day, root)
-        steps.append({"name": "osc_sentiment_entry_shadow",
-                      "status": str((sent or {}).get("status") or "no_action"),
-                      "at": _now(), "detail": sent})
-    except Exception as e:
-        steps.append({"name": "osc_sentiment_entry_shadow", "status": "failed", "at": _now(),
-                      "error": f"{type(e).__name__}: {str(e)[:500]}",
-                      "detail": "情绪冰点影子失败仅留痕，继续 hypothesis；不触交易/通知"})
-
-    # S0 与 decision regime 均为盘后只读旁路；缺数/拒绝只留痕，不改主链状态。
-    for name, runner, default_runner in (
-            ("osc_exit_eod_audit", osc_exit_eod_runner, _osc_exit_eod),
-            ("osc_decision_regime_eod", osc_regime_eod_runner, _osc_regime_eod)):
+    for node in dag:
+        name = node.name
+        blockers = dependency_blockers(node, completed)
+        if blockers:
+            steps.append({"name": name, "status": "not_run", "at": _now(),
+                          "reason": "dependency_not_ready", "blocked_by": list(blockers),
+                          "critical": node.critical, "group": node.group})
+            continue
         try:
-            result = (runner or default_runner)(day, root)
-            status = str((result or {}).get("status") or "")
-            if not status:
-                status = "succeeded" if (result or {}).get("completed") else "no_action"
-            steps.append({"name": name, "status": status,
-                          "at": _now(), "detail": result})
+            raw = handlers[name]()
+            if raw is None:
+                raw = {}
+            if not isinstance(raw, dict):
+                raise TypeError(f"{name}_runner_must_return_dict")
+            node_results[name] = raw
+
+            if name == "breadth":
+                report["breadth"] = {"series_end": raw.get("series_end"),
+                                     "includes_as_of": raw.get("includes_as_of"),
+                                     "coverage": raw.get("coverage"),
+                                     "status": raw.get("status"),
+                                     "callback_status": callback_status}
+                status = str(raw.get("status") or "stale")
+                steps.append({"name": name, "status": status, "at": _now(),
+                              "callback_status": callback_status, "detail": raw,
+                              "critical": True, "group": node.group})
+                callback_ready = callback_status in ("ready", "manual_cache_validation")
+                if not callback_ready or status != "ready":
+                    terminal_status = "blocked_stale"
+                    report["error"] = "breadth_not_fresh"
+                else:
+                    completed.add(name)
+                continue
+
+            if name == "composite":
+                status = str(raw.get("status") or "ready")
+                detail = {k: raw.get(k) for k in
+                          ("as_of", "target_status", "n_rows", "last", "series_sha256",
+                           "series_path", "meta_path")}
+            elif name in ("osc_exit_eod_audit", "osc_decision_regime_eod"):
+                status = str(raw.get("status") or
+                             ("succeeded" if raw.get("completed") else "no_action"))
+                detail = raw
+            elif name == "sector_ingest":
+                status = str(raw.get("status") or "not_requested")
+                detail = raw if recap_file else raw.get("detail")
+            else:
+                status = str(raw.get("status") or
+                             ("succeeded" if name == "eod_cache" else
+                              "ready" if node.critical else "no_action"))
+                detail = raw.get("detail") if name == "eod_cache" else raw
+
+            if node.critical and status in ("failed", "error", "invalid"):
+                raise RuntimeError(f"{name}_status:{status}")
+            steps.append({"name": name, "status": status, "at": _now(), "detail": detail,
+                          "critical": node.critical, "group": node.group})
+            completed.add(name)
         except Exception as e:
             steps.append({"name": name, "status": "failed", "at": _now(),
                           "error": f"{type(e).__name__}: {str(e)[:500]}",
-                          "detail": "只读旁路失败仅留痕；不触交易/通知，不改主链结论"})
+                          "detail": ("核心节点失败；仅阻断其下游" if node.critical else
+                                     "只读旁路失败仅留痕；不触交易/通知，不改主链结论"),
+                          "critical": node.critical, "group": node.group})
+            if node.critical:
+                if terminal_status is None:
+                    terminal_status = "failed"
+                if "error" not in report:
+                    report["error"] = core_error_names.get(name, f"{name}_failed")
 
-    try:
-        hyp = (hypothesis_runner or _hypothesis)(day, root)
-        steps.append({"name": "hypothesis", "status": hyp.get("status", "ready"), "at": _now(),
-                      "detail": hyp})
-    except Exception as e:
-        steps.append({"name": "hypothesis", "status": "failed", "at": _now(),
-                      "error": f"{type(e).__name__}: {str(e)[:500]}"})
-        report["error"] = "hypothesis_failed"
-        return finish("failed")
+    if terminal_status is not None:
+        return finish(terminal_status)
 
-    if recap_file:
-        try:
-            sector = _sector_ingest(day, root, recap_file, apply_board)
-            steps.append({"name": "sector_ingest", "status": sector["status"], "at": _now(),
-                          "detail": sector})
-        except Exception as e:
-            steps.append({"name": "sector_ingest", "status": "failed", "at": _now(),
-                          "error": f"{type(e).__name__}: {str(e)[:500]}"})
-            report["error"] = "sector_ingest_failed"
-            return finish("failed")
-    else:
-        steps.append({"name": "sector_ingest", "status": "not_requested", "at": _now(),
-                      "detail": "未提供当日简图；不虚构入库，不改 watchlist"})
-
+    comp = node_results["composite"]
+    hyp = node_results["hypothesis"]
     target_states = [comp.get("target_status"), hyp.get("target_status")]
     has_na = any(v not in ("ready", "not_requested") for v in target_states)
     report["data_status"] = "partial_na" if has_na else "ready"

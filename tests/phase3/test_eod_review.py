@@ -184,6 +184,25 @@ class TestChartPrefetchGate(unittest.TestCase):
             er._maybe_run_chart_prefetch(FRIDAY)
         popen.assert_not_called()
 
+    def test_locked_prefetch_is_info_and_retries_for_gap_check(self):
+        er._chart_prefetch_state.update({"date": "2026-11-13", "next_try": 0.0})
+        with mock.patch.object(er, "_now", return_value=FRIDAY), \
+                mock.patch.object(er, "log") as logger:
+            er._handle_chart_prefetch_exit(3, "2026-11-13", "prefetch.log")
+        self.assertEqual(er._chart_prefetch_state["date"], "")
+        self.assertEqual(er._chart_prefetch_state["next_try"], FRIDAY.timestamp() + 600)
+        logger.info.assert_called_once()
+        logger.warning.assert_not_called()
+
+    def test_real_prefetch_failure_remains_warning(self):
+        er._chart_prefetch_state.update({"date": "2026-11-13", "next_try": 0.0})
+        with mock.patch.object(er, "_now", return_value=FRIDAY), \
+                mock.patch.object(er, "log") as logger:
+            er._handle_chart_prefetch_exit(4, "2026-11-13", "prefetch.log")
+        self.assertEqual(er._chart_prefetch_state["next_try"], FRIDAY.timestamp() + 600)
+        logger.warning.assert_called_once()
+        logger.info.assert_not_called()
+
 
 class TestFreshnessPatrolGate(unittest.TestCase):
     def tearDown(self):

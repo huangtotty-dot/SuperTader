@@ -24,6 +24,7 @@
 
 运行：python -m unittest tests.phase3.test_architecture_guards -v
 """
+import ast
 import re
 import sys
 import unittest
@@ -446,6 +447,284 @@ class TestQuoteBusConsumptionGuard(unittest.TestCase):
                     "找不到 quote_bus 引用——直连回退必须挂在 bus 调用之后；"
                     "若语义已变，请修正代码或改为 registered 并写明豁免理由。",
                 )
+
+
+# ════════════════════════════════════════════════════════════════
+# 数据控制面守卫：防止“状态字段绕开版本门禁”和“同日成功永久幂等”复发
+# ════════════════════════════════════════════════════════════════
+def _function_source(rel, name):
+    fp = _ROOT / rel
+    src = fp.read_text(encoding="utf-8")
+    tree = ast.parse(src, filename=str(fp))
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return ast.get_source_segment(src, node) or ""
+    raise AssertionError(f"找不到函数 {rel}:{name}；数据控制面入口不得静默改名")
+
+
+_WRITE_CALLS = {"write_text", "write_bytes", "mkdir", "makedirs", "unlink", "rmtree",
+                "replace", "rename", "to_csv", "to_parquet", "copy", "copy2", "move"}
+
+
+def _direct_test_production_writes(fp: Path):
+    """按函数作用域找明确的生产写调用；不冒充任意 Python 的完整数据流分析。"""
+    try:
+        tree = ast.parse(fp.read_text(encoding="utf-8"), filename=str(fp))
+    except (OSError, SyntaxError) as exc:
+        return [(0, f"unreadable_test:{type(exc).__name__}")]
+    found = []
+
+    def target_name(node):
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        return None
+
+    def inherits(node, names):
+        return (isinstance(node, ast.AST)
+                and any(isinstance(x, ast.Name) and x.id in names
+                        for x in ast.walk(node)))
+
+    def update_target(target, value, names):
+        name = target_name(target)
+        if not name or not isinstance(value, ast.AST):
+            return
+        text = ast.unparse(value)
+        if any(x in text for x in ("TemporaryDirectory", "mkdtemp")):
+            names.discard(name)
+        elif "__file__" in text and ".parents" in text or inherits(value, names):
+            names.add(name)
+
+    def production_expr(node, names):
+        if isinstance(node, ast.BinOp):
+            return production_expr(node.left, names) or production_expr(node.right, names)
+        # `source.name` 作为复制目标的文件名，不代表 source 所在的目录。
+        if isinstance(node, ast.Attribute) and node.attr in {"name", "stem", "suffix"}:
+            return False
+        if inherits(node, names):
+            return True
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            normalized = node.value.replace("\\", "/").lower()
+            return (normalized.startswith(("t_io/", "execution/", "core/", "logs/", "cache/"))
+                    or str(_ROOT).lower().replace("\\", "/") in normalized)
+        return False
+
+    def inspect_call(node, names):
+        name = ast.unparse(node.func)
+        leaf = name.rsplit(".", 1)[-1]
+        is_os_delete = name in {"os.remove", "os.unlink", "os.rename"}
+        if (leaf in {"replace", "rename"} and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Call)
+                and isinstance(node.func.value.func, ast.Attribute)
+                and node.func.value.func.attr in {"lower", "upper", "strip"}):
+            return  # 字符串规范化，不是 Path/os 文件改名。
+        if leaf not in _WRITE_CALLS and leaf != "open" and not is_os_delete:
+            return
+        if leaf == "open":
+            # open(path, "w") 的路径在首个参数；path.open("w") 的路径在接收者。
+            mode_index = 0 if isinstance(node.func, ast.Attribute) else 1
+            if len(node.args) <= mode_index or not isinstance(node.args[mode_index], ast.Constant):
+                return
+            if not any(x in str(node.args[mode_index].value) for x in ("w", "a", "x", "+")):
+                return
+        candidates = list(node.args)
+        if isinstance(node.func, ast.Attribute) and leaf in {
+                "write_text", "write_bytes", "mkdir", "unlink", "rmtree",
+                "replace", "rename", "to_csv", "to_parquet", "open"}:
+            candidates.insert(0, node.func.value)
+        if leaf in {"copy", "copy2", "move"}:
+            candidates = node.args[1:2]  # source 可读，destination 才是写路径
+        if name in {"os.replace", "os.rename"}:
+            candidates = node.args[1:2]
+        if any(production_expr(arg, names) for arg in candidates):
+            found.append((node.lineno, ast.unparse(node)[:240]))
+
+    def visit(node, names):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            local_names = set(names)
+            for child in node.body if isinstance(node.body, list) else []:
+                visit(child, local_names)
+            return
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                update_target(target, node.value, names)
+        elif isinstance(node, ast.With):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    update_target(item.optional_vars, item.context_expr, names)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            if inherits(node.iter, names):
+                name = target_name(node.target)
+                if name:
+                    names.add(name)
+        elif isinstance(node, ast.Call):
+            inspect_call(node, names)
+        for child in ast.iter_child_nodes(node):
+            visit(child, names)
+
+    for child in tree.body:
+        visit(child, {"ROOT", "_ROOT"})
+    return found
+
+
+class TestDataControlPlaneGuard(unittest.TestCase):
+    def test_registered_dataset_access_is_complete_for_current_scope(self):
+        from core.data_kernel.access_registry import validate_access_registry
+        from core.data_kernel.registry import DATASET_REGISTRY
+        self.assertEqual(validate_access_registry(DATASET_REGISTRY), [])
+
+    def test_realtime_quality_uses_shared_batch_and_proven_isolation(self):
+        quality = _function_source("core/market_data/quote_bus.py", "get_quotes_with_quality")
+        self.assertIn("DataBatch", quality)
+        self.assertIn("PartitionIssue", quality)
+        self.assertIn("_get_quotes_impl", quality)
+        legacy = _function_source("core/market_data/quote_bus.py", "get_quotes")
+        self.assertIn("_get_quotes_impl", legacy)
+        self.assertNotIn("_fetch(", legacy)
+        projection = _function_source("execution/auto/oversold_gap_confirm/hooks.py",
+                                      "_buy_data_quality_projection")
+        self.assertIn("resolve_partitions", projection)
+        self.assertIn("isolation_proofs", projection)
+        apply = _function_source("execution/auto/oversold_gap_confirm/hooks.py",
+                                 "_apply_buy_data_disposition")
+        self.assertIn("partition_protocol_parity_failed", apply)
+        resolver = _function_source("core/data_kernel/batch.py", "resolve_partitions")
+        self.assertIn("isolation_unproven", resolver)
+        self.assertIn("Consumption.BLOCK", resolver)
+
+    def test_tests_do_not_directly_write_production_paths(self):
+        offenders = []
+        for fp in (_ROOT / "tests").rglob("*.py"):
+            for line, call in _direct_test_production_writes(fp):
+                offenders.append(f"{fp.relative_to(_ROOT).as_posix()}:{line}: {call}")
+        self.assertEqual(offenders, [], "测试直接写生产路径；请改用 tempfile 独立根目录：\n"
+                         + "\n".join(offenders))
+        runner = (_ROOT / "scripts" / "run_regression.py").read_text(encoding="utf-8")
+        self.assertIn("ProductionTreeGuard(REPO_ROOT)", runner)
+        self.assertIn("phase3.production_tree_write_isolation", runner)
+
+    def test_write_scanner_blocks_production_but_accepts_scoped_temp_roots(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "fixture.py"
+            fp.write_text(
+                "from pathlib import Path\n"
+                "import tempfile\n"
+                "ROOT = Path.cwd()\n"
+                "def bad():\n"
+                "    fp = ROOT / 't_io' / 'x.json'\n"
+                "    fp.write_text('x')\n"
+                "    (ROOT / 't_io' / 'y.json').open('w').close()\n"
+                "def good():\n"
+                "    fp = Path(tempfile.mkdtemp()) / 't_io' / 'x.json'\n"
+                "    fp.write_text('x')\n"
+                "    (Path(tempfile.mkdtemp()) / 't_io' / 'y.json').open('w').close()\n",
+                encoding="utf-8")
+            found = _direct_test_production_writes(fp)
+        self.assertEqual(len(found), 2)
+        self.assertEqual([line for line, _ in found], [6, 7])
+
+    def test_s1_calendar_never_derives_target_from_market_cache(self):
+        body = _function_source("core/s1_daily_scheduler.py", "expected_panel_end")
+        self.assertIn("get_calendar", body)
+        self.assertNotIn("daily_kline", body)
+        monitor = _function_source("t_io/validation/factor_mining/ic_monitor.py", "resolve_as_of")
+        self.assertIn("get_calendar", monitor)
+        self.assertNotIn("daily_kline", monitor)
+
+    def test_s1_success_and_ic_refresh_require_version_closure(self):
+        scheduler = _function_source("core/s1_daily_scheduler.py", "run_daily_update")
+        self.assertIn("gate0.allowed", scheduler)
+        self.assertIn("gate1.allowed", scheduler)
+        refresh = _function_source("scripts/s1_data_update.py", "cmd_ic_refresh")
+        self.assertIn("publish_s1_ic_snapshot", refresh)
+        self.assertIn('if not published["allowed"]', refresh)
+
+    def test_only_ready_gate_can_grant_ic_production_permission(self):
+        roots = (_ROOT / "core", _ROOT / "scripts",
+                 _ROOT / "t_io" / "validation" / "factor_mining")
+        found = []
+        for base in roots:
+            for fp in base.rglob("*.py"):
+                for lineno, line in enumerate(fp.read_text(encoding="utf-8").splitlines(), 1):
+                    if ("production_weight_change_allowed" in line
+                            and re.search(r"(?:=|:)\s*True\b", line)):
+                        found.append((fp.relative_to(_ROOT).as_posix(), lineno, line.strip()))
+        self.assertEqual({x[0] for x in found}, {"core/data_kernel/readiness.py"},
+                         f"发现绕开统一门禁的生产调权放行：{found}")
+        monitor = _function_source("t_io/validation/factor_mining/ic_monitor.py", "build_monitor")
+        self.assertIn('"production_weight_change_allowed": False', monitor)
+        self.assertIn("candidate_weight_mult", monitor)
+        readiness = _function_source("core/data_kernel/readiness.py", "project_ic_status")
+        self.assertIn("if decision.production_allowed", readiness)
+
+    def test_eod_idempotency_requires_content_and_code_fingerprint(self):
+        body = _function_source("core/eod_research_chain.py", "run_after_breadth")
+        self.assertIn("eod_input_fingerprint", body)
+        self.assertIn("same_input and same_current", body)
+        self.assertIn('load_current("eod.research", day)', body)
+        self.assertIn("inputs_changed_during_run", body)
+        self.assertIn("_publish_versioned_report", body)
+        fingerprint = _function_source("core/eod_research_chain.py", "eod_input_fingerprint")
+        node = ast.parse(fingerprint).body[0]
+        if ast.get_docstring(node):
+            node.body = node.body[1:]
+        logic = ast.unparse(node)
+        for volatile in ("trigger", "run_id", "callback_status"):
+            self.assertNotIn(volatile, logic)
+        paths = _function_source("core/eod_research_chain.py", "_eod_input_paths")
+        self.assertIn("_EOD_DAY_INPUTS", paths)
+        module_src = (_ROOT / "core" / "eod_research_chain.py").read_text(encoding="utf-8")
+        self.assertIn("decision_{day}.json", module_src)
+        self.assertIn("t_io/cache/daily_kline/*.json", paths)
+
+    def test_eod_uses_declared_dag_and_freezes_natural_shadow_records(self):
+        body = _function_source("core/eod_research_chain.py", "run_after_breadth")
+        self.assertIn("dag = eod_dag()", body)
+        self.assertIn("dependency_blockers", body)
+        self.assertIn('"blocked_by"', body)
+        graph = _function_source("core/eod_research_chain.py", "eod_dag")
+        self.assertIn("validate_dag", graph)
+        self.assertIn('DagNode("hypothesis", ("composite",))', graph)
+        self.assertIn('DagNode("osc_decision_regime_eod", ("breadth",)', graph)
+        for rel in ("core/osc_fundamental_shadow.py",
+                    "core/osc_sentiment_entry_shadow.py"):
+            record = _function_source(rel, "build_record")
+            self.assertIn("natural_sample_frozen", record)
+            self.assertIn("late_input_observed", record)
+            self.assertIn("observed_input_hash", record)
+
+    def test_eod_current_switch_uses_immutable_version_artifacts(self):
+        body = _function_source("core/eod_research_chain.py", "_publish_versioned_report")
+        self.assertIn('"eod.research"', body)
+        self.assertIn('version_dir / "inputs.json"', body)
+        self.assertIn('version_dir / "report.json"', body)
+        self.assertIn("store.publish(manifest)", body)
+        persist = _function_source("core/eod_research_chain.py", "_persist_report")
+        self.assertNotIn("store.publish", persist)
+
+    def test_parallel_acceptance_uses_latest_versions_and_separates_retirement(self):
+        run = _function_source("core/eod_research_chain.py", "run_after_breadth")
+        self.assertLess(run.index("_publish_versioned_report(root, report, input_snapshot)"),
+                        run.index("_persist_report(root, report)"))
+        self.assertLess(run.index("_persist_report(root, report)"),
+                        run.index("_observe_parallel_safely(root, day)"))
+        publish = _function_source("core/eod_research_chain.py", "_publish_versioned_report")
+        self.assertNotIn("_observe_parallel", publish)
+
+        parallel_src = (_ROOT / "core" / "data_kernel" / "parallel.py").read_text(encoding="utf-8")
+        self.assertIn("def evaluate_parallel", parallel_src)
+        self.assertIn("load_current", parallel_src)
+        self.assertIn("required_days < 5", parallel_src)
+        self.assertIn("_has_qualified_version", parallel_src)
+        compare = _function_source("core/data_kernel/parallel.py", "_comparison")
+        self.assertIn("for name in _COMPARE_DIMS", compare)
+        self.assertIn('_COMPARE_DIMS = ("input_hash", "metrics", "signals", "gate")', parallel_src)
+        self.assertIn("def evaluate_retirement", parallel_src)
+        self.assertIn("evaluate_cutover", parallel_src)
+        self.assertIn("_proof_errors", parallel_src)
+        self.assertIn('"automatic_deletion_performed": False', parallel_src)
 
 
 if __name__ == "__main__":

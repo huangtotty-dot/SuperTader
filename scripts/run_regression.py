@@ -154,19 +154,28 @@ def run(suites) -> tuple[int, dict[str, list[str]], dict[str, str], float]:
     total = 0
     failed: dict[str, list[str]] = {"守卫层": [], "集成层": []}
     tracebacks: dict[str, str] = {}
+    from core.data_kernel.test_isolation import ProductionTreeGuard
     t0 = time.perf_counter()
-    for tag, suite in suites:
-        n = suite.countTestCases()
-        total += n
-        print(f"  ▶ {tag}: {n} 条", flush=True)
-        result = _ProgressResult(sys.stderr)
-        suite.run(result)
-        for kind, entries in (("ERROR", result.errors), ("FAIL", result.failures)):
-            for test, tb in entries:
-                tid = f"{tag}.{_norm_id(test)}"
-                failed.setdefault(classify(tid), []).append(tid)
-                tracebacks.setdefault(tid, tb)
-                print(f"    [{kind}] {tid}", file=sys.stderr, flush=True)
+    with ProductionTreeGuard(REPO_ROOT) as production_guard:
+        for tag, suite in suites:
+            n = suite.countTestCases()
+            total += n
+            print(f"  ▶ {tag}: {n} 条", flush=True)
+            result = _ProgressResult(sys.stderr)
+            suite.run(result)
+            for kind, entries in (("ERROR", result.errors), ("FAIL", result.failures)):
+                for test, tb in entries:
+                    tid = f"{tag}.{_norm_id(test)}"
+                    failed.setdefault(classify(tid), []).append(tid)
+                    tracebacks.setdefault(tid, tb)
+                    print(f"    [{kind}] {tid}", file=sys.stderr, flush=True)
+    if not production_guard.clean:
+        tid = "phase3.production_tree_write_isolation"
+        failed["守卫层"].append(tid)
+        tracebacks[tid] = ("测试不得创建、删除或改写生产树；临时数据必须使用独立临时根目录。\n"
+                           "该检查是回归前后文件元数据审计，不是操作系统沙箱。\n"
+                           + production_guard.summary())
+        print(f"    [FAIL] {tid}\n{tracebacks[tid]}", file=sys.stderr, flush=True)
     elapsed = time.perf_counter() - t0
     return total, failed, tracebacks, elapsed
 

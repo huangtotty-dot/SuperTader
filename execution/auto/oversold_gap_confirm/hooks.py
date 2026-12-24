@@ -48,6 +48,9 @@ from functools import partial
 
 import pandas as pd
 
+from core.data_kernel.batch import (BATCH_PARTITION, DataBatch, PartitionPolicy,
+                                    resolve_partitions)
+from core.data_kernel.contracts import NAReason, PartitionIssue
 from . import account_coverage, backfill, console_status as _console, executor, fillbackfill, preplace_probe, prescreen
 try:
     from core.diag_metrics import swallow as _swallow
@@ -563,9 +566,9 @@ def _add_row_reason(item: dict, reason: str) -> None:
 def classify_buy_data_disposition(data_status: dict) -> dict:
     """集中判定 10:00 买侧数据链最终处置（纯函数，2026-12-21）。
 
-    仅当最终未解决的非法代码全部为白名单数值异常、属于原请求集、最近一次成功
-    响应存在唯一目标行，且没有缺棒／重复行／行级错误／其他阻断项、仍有至少一只有
-    效棒时，才隔离这些代码并允许其余合法代码继续。否则整日零委托。
+    数值异常仍须满足白名单和唯一目标行证明。整票缺棒只有在首轮后已被单独重试、
+    该轮仍明确返回缺棒且没有错误／冲突证据时，才可按单票隔离；批量响应缺票、
+    请求异常、全池无有效棒或任何其他阻断项仍然整日零委托。
     """
     status = data_status if isinstance(data_status, dict) else {}
 
@@ -684,8 +687,38 @@ def classify_buy_data_disposition(data_status: dict) -> dict:
             continue
         isolatable[code] = reasons
 
+    def _targeted_missing_retry_proven(code):
+        """缺棒隔离必须有一轮针对该代码的独立空响应，不能拿批量短响应凑证明。"""
+        attempts = status.get("attempt_details")
+        if not isinstance(attempts, list):
+            return False
+        for rec in attempts:
+            if not isinstance(rec, dict) or _codes(rec.get("requested")) != [code]:
+                continue
+            try:
+                attempt_no = int(rec.get("attempt") or 0)
+                round_no = int(rec.get("round") or 0)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if attempt_no <= 1 and round_no <= 0:
+                continue
+            if code not in _codes(rec.get("incomplete")):
+                continue
+            if (code in _codes(rec.get("valid")) or code in _codes(rec.get("invalid"))
+                    or code in _codes(rec.get("duplicates"))):
+                return False
+            if rec.get("errors") or rec.get("row_errors"):
+                return False
+            return True
+        return False
+
+    unresolved_missing = []
     for code in missing_codes:
-        blocking_global.append("missing_bars:" + code)
+        if _targeted_missing_retry_proven(code):
+            isolatable[code] = ["missing_bars_after_targeted_retry"]
+        else:
+            unresolved_missing.append(code)
+            blocking_global.append("missing_bars:" + code)
     unexpected_valid = sorted(valid_set - requested_set)
     if unexpected_valid:
         blocking_global.append("unexpected_valid_codes:" + ",".join(unexpected_valid))
@@ -707,7 +740,7 @@ def classify_buy_data_disposition(data_status: dict) -> dict:
             blocking_global.append("stop_reason:" + stop_reason)
 
     has_invalid_state = bool(blocking_invalid or row_errors or unexpected_valid or malformed)
-    if has_invalid_state or missing_codes or blocking_global:
+    if has_invalid_state or unresolved_missing or blocking_global:
         decision = "block"
         if has_invalid_state:
             reason = "data_invalid"
@@ -750,9 +783,78 @@ def classify_buy_data_disposition(data_status: dict) -> dict:
     }
 
 
-def _apply_buy_data_disposition(data_status: dict, result: dict | None = None) -> dict:
-    """把纯函数判定写回 data_status 的审计字段（不改写原请求/历史原因）。"""
+def _buy_data_quality_projection(data_status: dict, bars: dict, result: dict):
+    """买侧旧状态 → 统一 DataBatch；隔离许可只来自既有严格证明结果。"""
+    status = data_status if isinstance(data_status, dict) else {}
+    requested = tuple(str(c) for c in (status.get("requested") or []))
+    requested_set = set(requested)
+    values = {c: v for c, v in (bars or {}).items() if str(c) in requested_set}
+    values = {str(c): v for c, v in values.items()}
+    missing = {str(c) for c in (status.get("missing") or [])}
+    invalid = status.get("invalid") if isinstance(status.get("invalid"), dict) else {}
+    incomplete = {str(c) for c in (status.get("incomplete") or [])}
+    incomplete.update(c for c in requested if c not in values)
+    issues = []
+    for code in requested:
+        if code not in incomplete:
+            continue
+        raw_reasons = invalid.get(code) or []
+        if isinstance(raw_reasons, str):
+            raw_reasons = [raw_reasons]
+        is_missing = code in missing and not raw_reasons
+        issues.append(PartitionIssue(
+            partition=code,
+            reason=NAReason.MISSING_PARTITION if is_missing else NAReason.INVALID_SCHEMA,
+            detail=("missing_bars" if is_missing else ",".join(str(x) for x in raw_reasons)
+                    or "invalid_or_incomplete"),
+            source="gm", retryable=bool(is_missing)))
+    for reason in result.get("blocking_global") or []:
+        text = str(reason)
+        if text.startswith("missing_bars:"):
+            continue  # 已归属具体分区；全局阻断由该分区隔离证明不足表达。
+        issues.append(PartitionIssue(
+            partition=BATCH_PARTITION, reason=NAReason.INVALID_SCHEMA,
+            detail=text, source="gm"))
+    batch = DataBatch(dataset_id="market.equity_intraday", requested=requested,
+                      values=values, source="gm", issues=tuple(issues),
+                      metadata={"window": dict(status.get("window") or {}),
+                                "attempts": int(status.get("attempts") or 0)})
+    policy = PartitionPolicy(
+        allow_partial=True,
+        isolatable_reasons=(NAReason.MISSING_PARTITION, NAReason.INVALID_SCHEMA),
+        isolation_proofs=tuple(str(c) for c in (result.get("isolatable") or {})))
+    decision = resolve_partitions(batch, policy)
+    legacy_continue = str(result.get("decision") or "").startswith("continue")
+    parity = decision.allowed == legacy_continue
+    if decision.allowed:
+        parity = parity and sorted(decision.values) == sorted(result.get("eligible_codes") or [])
+        parity = parity and set(decision.isolated) == set(result.get("isolated") or {})
+    quality = batch.to_dict()
+    quality["partition_decision"] = decision.to_dict()
+    quality["protocol_parity"] = bool(parity)
+    return quality, parity
+
+
+def _apply_buy_data_disposition(data_status: dict, result: dict | None = None,
+                                bars: dict | None = None) -> dict:
+    """写回审计字段；统一协议与旧裁决不一致时 fail-closed，绝不自行放宽。"""
     result = result or classify_buy_data_disposition(data_status)
+    quality = None
+    if bars is not None:
+        try:
+            quality, parity = _buy_data_quality_projection(data_status, bars, result)
+        except Exception as exc:
+            quality = {"schema": "data-batch/v1", "quality_status": "invalid",
+                       "protocol_parity": False,
+                       "error": f"{type(exc).__name__}:{str(exc)[:160]}"}
+            parity = False
+        if not parity:
+            result = dict(result)
+            result.update(decision="block", reason="data_invalid", isolated={},
+                          eligible_codes=[])
+            blockers = list(result.get("blocking_global") or [])
+            blockers.append("partition_protocol_parity_failed")
+            result["blocking_global"] = list(dict.fromkeys(blockers))
     data_status["isolated"] = dict(result.get("isolated") or {})
     data_status["isolated_count"] = len(data_status["isolated"])
     data_status["isolatable"] = dict(result.get("isolatable") or {})
@@ -761,6 +863,9 @@ def _apply_buy_data_disposition(data_status: dict, result: dict | None = None) -
     data_status["eligible_codes"] = list(result.get("eligible_codes") or [])
     data_status["blocking_invalid"] = dict(result.get("blocking_invalid") or {})
     data_status["blocking_global"] = list(result.get("blocking_global") or [])
+    if quality is not None:
+        quality["final_disposition"] = result.get("decision")
+        data_status["data_quality"] = quality
     return result
 
 
@@ -1160,7 +1265,7 @@ def fetch_10am_bars(rt, codes, now, monotonic=None, sleep_fn=None):
         "config": {"time_budget_sec": budget, "retry_rounds": retry_limit,
                    "retry_chunk_size": chunk_size, "retry_sleep_sec": retry_sleep},
     }
-    _apply_buy_data_disposition(status)
+    _apply_buy_data_disposition(status, bars=bars)
     return bars, status
 
 
@@ -1591,7 +1696,7 @@ def try_buy(rt, context, now) -> int:
     }
     # 决策 now / 窗口 / 频率 / 字段 / 复权方式在本次 try_buy 内固定；绝不交给后续 on_bar 重试。
     _bars, _data_status = fetch_10am_bars(rt, _codes, now)
-    _disp = _apply_buy_data_disposition(_data_status)
+    _disp = _apply_buy_data_disposition(_data_status, bars=_bars)
     _isolated_codes = set(str(c) for c in (_disp.get("isolated") or {}))
     _data_tail = ""
     if _disp.get("decision") == "block":

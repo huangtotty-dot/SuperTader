@@ -282,8 +282,11 @@ def build_monitor(store: pd.DataFrame, ic_end: pd.Timestamp, as_of: pd.Timestamp
             "roll60": round(last_roll, 4) if last_roll is not None else None,
             "consec_neg_days": n_neg,
             "status": status_of(n_neg),
-            "suggested_weight_mult": ((0.5 if n_neg >= alarm_days else 1.0)
+            # 本脚本只产出候选值；是否允许调权由 S1/IC 完整版本闭包统一裁决。
+            # 即使 panel 新鲜，scores/nav parity 或 GM 尚未闭合并不能直接放行。
+            "candidate_weight_mult": ((0.5 if n_neg >= alarm_days else 1.0)
                                       if panel_usable else None),
+            "suggested_weight_mult": None,
             "hist_alarm_days": int(alarm_mask.sum()),
             "hist_max_consec_neg": int(c.max()),
             "hist_last_alarm_date": (str(c.index[alarm_mask].max().date())
@@ -301,9 +304,11 @@ def build_monitor(store: pd.DataFrame, ic_end: pd.Timestamp, as_of: pd.Timestamp
                       f"预期 {expected_ts.date()}（{data_status}）；禁止据此调整生产权重，"
                       "请先更新并核验面板")
     elif alarm_now:
-        action = f"{'/'.join(alarm_now)} roll60 IC 连续<0 ≥{alarm_days}日 → 建议对应因子权重减半"
+        action = (f"{'/'.join(alarm_now)} roll60 IC 连续<0 ≥{alarm_days}日 → "
+                  "候选权重系数已生成；须等待 S1/IC 同版本门禁放行，当前禁止调权")
     elif warn_now:
-        action = f"{'/'.join(warn_now)} 连续<0 ≥{warn_days}日，进入预警观察"
+        action = (f"{'/'.join(warn_now)} 连续<0 ≥{warn_days}日，进入预警观察；"
+                  "生产许可仍由统一版本门禁裁决")
     else:
         action = "无动作"
 
@@ -329,7 +334,8 @@ def build_monitor(store: pd.DataFrame, ic_end: pd.Timestamp, as_of: pd.Timestamp
                     "warn_factors": warn_now if panel_usable else [],
                     "historical_alarm_factors": alarm_now if not panel_usable else [],
                     "historical_warn_factors": warn_now if not panel_usable else [],
-                    "production_weight_change_allowed": panel_usable,
+                    # 独立运行监控永不授予生产许可；publish_s1_ic_snapshot 才能投影放行。
+                    "production_weight_change_allowed": False,
                     "action": action},
     }
     STATUS_JSON.write_text(json.dumps(status, ensure_ascii=False, indent=1),
@@ -429,59 +435,27 @@ def validate(store: pd.DataFrame) -> dict:
 
 # ---------------------------------------------------------------------------
 def resolve_as_of(today=None, cache_dir=None) -> dict:
-    """从本地已完成指数日线解析最近交易日，法定节假日自然回退。
+    """由独立交易所日历解析目标交易日，不读取待验收行情缓存。
 
-    显式历史回放由 ``--date`` 负责；这里只服务生产默认口径。当日行必须带有
-    下游今日行修复链路写入的 ``eod_verified`` 证明才可纳入，否则回退到此前交易日。
-    缓存不可读时保留原工作日回退仅作为展示锚点，但 ``calendar_verified=False``，
-    调用方必须禁止生产调权，不能把它冒充权威交易日历。
+    ``cache_dir`` 仅为旧调用兼容保留。日历回答“目标日应为哪天”；GM／面板是否
+    已经到齐由后续数据质量闸判断，二者不再互相冒充。
     """
-    d = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.now().normalize()
-    today_s = str(d.date())
-    root = Path(cache_dir) if cache_dir is not None else (
-        WORKSPACE / "t_io" / "cache" / "daily_kline")
-    candidates = []
-    for index_code in ("sh000300", "sh000001"):
-        fp = root / f"index_{index_code}.json"
-        try:
-            payload = json.loads(fp.read_text(encoding="utf-8"))
-            forming = {str(x)[:10] for x in (payload.get("forming") or [])}
-            verified_raw = payload.get("eod_verified") or []
-            if isinstance(verified_raw, dict):
-                verified = {str(k)[:10] for k, v in verified_raw.items() if v}
-            else:
-                verified = {str(x)[:10] for x in verified_raw}
-            for row in reversed(payload.get("rows") or []):
-                day = str((row or {}).get("date") or "")[:10]
-                try:
-                    ts = pd.Timestamp(day)
-                except Exception:
-                    continue
-                if not day or ts > d or day in forming:
-                    continue
-                if day == today_s and day not in verified:
-                    continue
-                close = float((row or {}).get("close") or 0)
-                if close <= 0:
-                    continue
-                candidates.append((ts, index_code, str(fp)))
-                break
-        except Exception:
-            continue
-    if candidates:
-        ts, source, fp = max(candidates, key=lambda x: x[0])
-        # 超过最长法定节假日加缓冲仍没有新行，不能声称这份日历仍然可信。
-        verified = 0 <= (d - ts).days <= 15
-        return {"as_of": ts, "calendar_verified": verified,
-                "calendar_source": f"local_index_daily:{source}",
-                "calendar_path": fp,
-                "calendar_reason": None if verified else "local_calendar_stale"}
-    fallback = d
-    while fallback.weekday() >= 5:
-        fallback -= pd.Timedelta(days=1)
-    return {"as_of": fallback, "calendar_verified": False,
-            "calendar_source": "weekday_fallback_unverified", "calendar_path": None,
-            "calendar_reason": "local_index_calendar_unavailable"}
+    from datetime import datetime, time as dtime
+    from core.data_kernel.calendar import get_calendar
+    try:
+        # 测试／历史调用传的是“参考日期”，包含当日；生产空调用仍按真实收盘时刻。
+        now = pd.Timestamp(today).to_pydatetime() if today is not None else datetime.now()
+        close_time = dtime(0, 0) if today is not None else dtime(15, 0)
+        d = get_calendar().latest_completed(now, close_time=close_time)
+        return {"as_of": pd.Timestamp(d), "calendar_verified": True,
+                "calendar_source": "sse_calendar",
+                "calendar_path": str(get_calendar().config_path),
+                "calendar_reason": None}
+    except Exception as exc:
+        d = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.now().normalize()
+        return {"as_of": d, "calendar_verified": False,
+                "calendar_source": "calendar_unverified", "calendar_path": None,
+                "calendar_reason": str(exc)[:300]}
 
 
 def _default_as_of(today=None, cache_dir=None) -> pd.Timestamp:
@@ -513,9 +487,10 @@ def main() -> None:
 
     start = pd.Timestamp(args.start)
     if args.date:
-        as_of = pd.Timestamp(args.date)
-        calendar = {"as_of": as_of, "calendar_verified": True,
-                    "calendar_source": "explicit_date", "calendar_reason": None}
+        from core.data_kernel.calendar import get_calendar
+        calendar = get_calendar().resolve(as_of=args.date)
+        calendar["as_of"] = pd.Timestamp(calendar["as_of"])
+        as_of = calendar["as_of"]
     else:
         calendar = resolve_as_of()
         as_of = calendar["as_of"]

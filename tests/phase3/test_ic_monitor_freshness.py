@@ -61,16 +61,19 @@ class TestICMonitorFreshness(unittest.TestCase):
         persisted = json.loads((self.out / "monitor_status.json").read_text(encoding="utf-8"))
         self.assertEqual(persisted["data_status"], "stale_panel")
 
-    def test_fresh_panel_allows_advice_and_h5_lag_is_not_stale(self):
+    def test_fresh_panel_only_produces_candidates_until_version_gate_allows(self):
         status = self._build("2026-11-27", ic_end="2026-11-18")
         self.assertFalse(status["stale"])
         self.assertEqual(status["data_status"], "ready")
         self.assertEqual(status["ic_end"], "2026-11-18")
         self.assertEqual(status["panel_end"], "2026-11-27")
-        self.assertTrue(status["overall"]["production_weight_change_allowed"])
+        self.assertFalse(status["overall"]["production_weight_change_allowed"])
         self.assertTrue(status["overall"]["any_alarm"])
-        self.assertEqual(status["factors"]["REV10"]["suggested_weight_mult"], 0.5)
-        self.assertEqual(status["factors"]["GAP"]["suggested_weight_mult"], 1.0)
+        self.assertEqual(status["factors"]["REV10"]["candidate_weight_mult"], 0.5)
+        self.assertEqual(status["factors"]["GAP"]["candidate_weight_mult"], 1.0)
+        self.assertTrue(all(s["suggested_weight_mult"] is None
+                            for s in status["factors"].values()))
+        self.assertIn("等待 S1/IC 同版本门禁", status["overall"]["action"])
 
     def test_unknown_panel_end_fails_closed(self):
         status = self._build(None)
@@ -102,7 +105,7 @@ class TestICMonitorFreshness(unittest.TestCase):
         self.assertFalse(status["overall"]["production_weight_change_allowed"])
         self.assertIn("交易日历未核验", status["overall"]["action"])
 
-    def test_default_as_of_uses_cached_sessions_for_weekends_and_holidays(self):
+    def test_default_as_of_uses_independent_calendar_not_cached_sessions(self):
         cache = self.out / "daily"
         cache.mkdir()
         (cache / "index_sh000300.json").write_text(json.dumps({
@@ -113,13 +116,13 @@ class TestICMonitorFreshness(unittest.TestCase):
         }), encoding="utf-8")
         self.assertEqual(str(IM._default_as_of("2026-11-28", cache).date()), "2026-11-27")
         self.assertEqual(str(IM._default_as_of("2026-11-29", cache).date()), "2026-11-27")
-        self.assertEqual(str(IM._default_as_of("2026-11-30", cache).date()), "2026-11-27")
-        holiday = IM.resolve_as_of("2026-10-08", cache)
-        self.assertEqual(str(holiday["as_of"].date()), "2026-09-30")
-        self.assertTrue(holiday["calendar_verified"])
-        self.assertEqual(holiday["calendar_source"], "local_index_daily:sh000300")
+        self.assertEqual(str(IM._default_as_of("2026-11-30", cache).date()), "2026-11-30")
+        reopened = IM.resolve_as_of("2026-10-08", cache)
+        self.assertEqual(str(reopened["as_of"].date()), "2026-10-08")
+        self.assertTrue(reopened["calendar_verified"])
+        self.assertEqual(reopened["calendar_source"], "sse_calendar")
 
-    def test_forming_or_unverified_current_day_is_not_completed_session(self):
+    def test_forming_cache_does_not_redefine_calendar_target(self):
         cache = self.out / "forming"
         cache.mkdir()
         (cache / "index_sh000300.json").write_text(json.dumps({
@@ -129,13 +132,14 @@ class TestICMonitorFreshness(unittest.TestCase):
                      {"date": "2026-11-27", "close": 4700}]
         }), encoding="utf-8")
         got = IM.resolve_as_of("2026-11-27", cache)
-        self.assertEqual(str(got["as_of"].date()), "2026-11-26")
+        self.assertEqual(str(got["as_of"].date()), "2026-11-27")
+        self.assertTrue(got["calendar_verified"])
 
-    def test_missing_cache_is_explicitly_unverified(self):
+    def test_missing_cache_does_not_make_independent_calendar_unverified(self):
         got = IM.resolve_as_of("2026-11-30", self.out / "missing")
         self.assertEqual(str(got["as_of"].date()), "2026-11-30")
-        self.assertFalse(got["calendar_verified"])
-        self.assertEqual(got["calendar_source"], "weekday_fallback_unverified")
+        self.assertTrue(got["calendar_verified"])
+        self.assertEqual(got["calendar_source"], "sse_calendar")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,11 @@
     开板（炸板）后再回封 **不再重复推送**；一直封着的也不重复；
   · 节拍 10s：同花顺涨停聚焦 dataapi（`limit_up_pool`，翻页拉全，~2 页/次）；
   · 每拍至多一张卡片（同一拍里封的多只合并），发送失败**不推进状态** ⇒ 下一拍自动重试。
+  · **相关个股（2026-12-23 owner）**：概念强关联 = 同主概念（`watchlist_concept.json`
+    的概念层级顶层），并用 `linkage_matrix.npz` **近半年（183 自然日，约 125 交易日）**
+    日收益相关性做校验（只保留正相关、按相关度排序取前 25）；再用 QuoteBus 快照筛
+    当日涨幅 **>5%**。同概念涨停合并成一组播报，每组涨停下面紧跟该概念的相关个股；
+    最多列 `_MAX_RELATED_LINES` 只（防信息爆炸），矩阵/行情失败不影响主涨停卡。
 
 状态文件 `t_io/state/limitup_alert_state.json` =
   {"date": "YYYYMMDD", "codes": [...池子快照...], "pushed": [...今日已推送...]}：
@@ -23,11 +28,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import threading as _threading
 import time as _time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from config import FEISHU_KEYWORD, log, send_feishu_payload
 from core.feishu_cards import feishu_card_header as _feishu_card_header
@@ -43,6 +49,14 @@ _UAS = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0 Safari/537.36",
 ]
 _MAX_LINES = 12          # 单卡最多列出的只数（超出的收起为"另 N 只"）
+_MAX_RELATED_LINES = 12  # 每组最多列出的相关个股只数（防信息爆炸；门槛仍为涨幅 >5%）
+_RELATED_THRESHOLD = 5.0 # 相关个股只列当日涨幅严格 >5% 的
+_RELATED_LOOKBACK_DAYS = 183  # 近半年（自然日；约 125 个交易日）
+_RELATED_TOP_N = 25      # 同概念候选按近半年相关度取正相关前 N 只（与个股联动面板默认对齐）
+_RELATED_MIN_OVERLAP_RATIO = 0.6  # 窗口内至少 60% 共同交易日才计算相关
+_BROAD_RELATION_TAGS = frozenset({"成分股"})  # 泛标签不作为"概念强关联"
+_LINKAGE_FP = os.path.join(_ROOT, "t_io", "cache", "linkage_matrix.npz")
+_LINKAGE_CACHE = {"key": None, "data": None}
 _SILENT_TAKEOVER_HM = "09:31"   # 同日此时间之后重启 ⇒ 首拍静默接管，不重推整池
 
 _thread = None
@@ -157,29 +171,330 @@ def _tag_txt(it: dict) -> str:
     return txt
 
 
-def _build_card(new_items, now: datetime):
-    """一拍的新涨停 → 飞书卡片（同拍多只合并；最多列 _MAX_LINES 只）。"""
+def _load_concept_map():
+    """本地概念表 {code: {board, concepts}}（core.concept_tags 同源缓存；失败返回空）。"""
+    try:
+        from core.concept_tags import _build
+        return _build() or {}
+    except Exception:
+        return {}
+
+
+def _strong_concepts(ent):
+    """概念层级顶层（`养殖-水产` → `养殖`），去重保序；剔除泛标签。"""
+    out = []
+    if not isinstance(ent, dict):
+        return out
+    for con in (ent.get("concepts") or []):
+        c = str(con).strip()
+        if not c or c in _BROAD_RELATION_TAGS:
+            continue
+        top = c.split("-")[0].strip()
+        if top and top not in out:
+            out.append(top)
+    return out
+
+
+def _group_limitup_items(new_items, concept_map=None):
+    """把新涨停按**概念强关联**分组（共享任一强概念的涨停合并到同一组）。
+
+    组内 `concepts`：多只合并时取组内共享概念（按首次出现顺序）；单只时取该股全部
+    强概念。无概念的涨停归入"其他"组；每组附带 related=[] 占位。
+    """
+    cmap = _load_concept_map() if concept_map is None else concept_map
+    items = [it for it in (new_items or []) if isinstance(it, dict) and it.get("code")]
+    if not items:
+        return []
+    strong = [_strong_concepts((cmap.get(str(it["code"])) or {})) for it in items]
+    n = len(items)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_concept = {}
+    for i, concepts in enumerate(strong):
+        for c in concepts:
+            by_concept.setdefault(c, []).append(i)
+    for idxs in by_concept.values():
+        for j in idxs[1:]:
+            union(idxs[0], j)
+    no_concept = [i for i, cs in enumerate(strong) if not cs]
+    if len(no_concept) > 1:
+        for j in no_concept[1:]:
+            union(no_concept[0], j)
+
+    grouped, order = {}, []
+    for i in range(n):
+        r = find(i)
+        if r not in grouped:
+            grouped[r] = []
+            order.append(r)
+        grouped[r].append(i)
+    out = []
+    for r in order:
+        idxs = grouped[r]
+        if len(idxs) > 1:
+            counts = {}
+            for i in idxs:
+                for c in strong[i]:
+                    counts[c] = counts.get(c, 0) + 1
+            shared = []
+            for i in idxs:
+                for c in strong[i]:
+                    if counts.get(c, 0) > 1 and c not in shared:
+                        shared.append(c)
+            concepts = shared or list(dict.fromkeys(c for i in idxs for c in strong[i]))
+        else:
+            concepts = list(strong[idxs[0]])
+        out.append({"concepts": concepts,
+                    "items": [items[i] for i in idxs],
+                    "related": []})
+    return out
+
+
+def _load_linkage_matrix():
+    """读取全池日收益矩阵 `linkage_matrix.npz`（按文件 mtime+size 缓存；失败返回 None）。"""
+    try:
+        st = os.stat(_LINKAGE_FP)
+        key = (_LINKAGE_FP, st.st_mtime_ns, st.st_size)
+        if _LINKAGE_CACHE.get("key") == key and _LINKAGE_CACHE.get("data") is not None:
+            return _LINKAGE_CACHE["data"]
+        import numpy as np
+        z = np.load(_LINKAGE_FP, allow_pickle=False)
+        dates = [str(x) for x in z["dates"]]
+        codes = [str(x) for x in z["codes"]]
+        R = z["R"]
+        if len(dates) != R.shape[0] or len(codes) != R.shape[1]:
+            data = None
+        else:
+            data = (dates, codes, R)
+        _LINKAGE_CACHE.update({"key": key, "data": data})
+        return data
+    except Exception:
+        return None
+
+
+def _half_year_rows(dates):
+    """取矩阵中相对最后一个交易日近半年（`_RELATED_LOOKBACK_DAYS` 自然日）的行索引。"""
+    if not dates:
+        return []
+    try:
+        last = datetime.strptime(str(dates[-1])[:10], "%Y-%m-%d")
+        start = (last - timedelta(days=_RELATED_LOOKBACK_DAYS)).strftime("%Y-%m-%d")
+        return [i for i, d in enumerate(dates) if str(d)[:10] >= start]
+    except Exception:
+        return list(range(len(dates)))
+
+
+def _corr_with_target(W, x, min_days):
+    """向量化：窗口收益矩阵 W(T×N) 每列与目标收益 x(T,) 的 Pearson 相关（成对有效日）。"""
+    import numpy as np
+    x = np.asarray(x, dtype=np.float64)
+    W = np.asarray(W, dtype=np.float64)
+    valid = np.isfinite(W) & np.isfinite(x)[:, None]
+    cnt = valid.sum(axis=0)
+    xv = np.where(valid, x[:, None], 0.0)
+    yv = np.where(valid, W, 0.0)
+    sx = xv.sum(axis=0)
+    sy = yv.sum(axis=0)
+    sxx = (xv * xv).sum(axis=0)
+    syy = (yv * yv).sum(axis=0)
+    sxy = (xv * yv).sum(axis=0)
+    corr = np.full(W.shape[1], np.nan, dtype=np.float64)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        n = np.maximum(cnt, 1)
+        cov = sxy - sx * sy / n
+        vx = sxx - sx * sx / n
+        vy = syy - sy * sy / n
+        ok = (cnt >= min_days) & (vx > 1e-12) & (vy > 1e-12)
+        corr[ok] = cov[ok] / np.sqrt(vx[ok] * vy[ok])
+    return corr
+
+
+def _fetch_related_quotes(codes):
+    """相关个股实时快照：走 QuoteBus（共享缓存 + 统一出网；失败返回空，不影响涨停推送）。"""
+    try:
+        from core.market_data.quote_bus import get_quotes
+        return get_quotes(list(codes), max_age_sec=float(_POLL_SEC)) or {}
+    except Exception:
+        return {}
+
+
+def _quote_pct(q, date=None):
+    """快照涨跌幅（%）；带日期字段时拒绝非当日旧快照。"""
+    if not isinstance(q, dict):
+        return None
+    if date:
+        tsd = q.get("ts_date")
+        if tsd and str(tsd)[:10] != str(date):
+            return None
+    try:
+        raw = q.get("pct")
+        if raw is not None:
+            val = float(raw)
+            return val if math.isfinite(val) else None
+        price = float(q.get("price") or 0)
+        pre_close = float(q.get("pre_close") or 0)
+        if price > 0 and pre_close > 0:
+            val = (price / pre_close - 1.0) * 100.0
+            return val if math.isfinite(val) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _group_limitups_with_related(new_items, exclude_codes=None, now=None):
+    """按概念强关联分组涨停，并给每组配同概念、近半年正相关的 >5% 相关个股。
+
+    · 涨停分组：共享任一强概念（概念层级顶层）的合并一组；
+    · 相关候选：同组概念的全部股票（排除本拍涨停及当前涨停池）；
+    · 历史校验：`linkage_matrix.npz` 近半年（183 自然日）日收益 Pearson 相关，
+      只保留正相关，按相关度取前 25；行情经 QuoteBus 读取后仅保留当前涨幅 >5%。
+    """
+    cmap = _load_concept_map()
+    groups = _group_limitup_items(new_items, cmap)
+    if not groups or not cmap:
+        return groups
+    try:
+        import numpy as np
+    except Exception:
+        return groups
+    by_concept = {}
+    for code, ent in cmap.items():
+        for c in _strong_concepts(ent):
+            by_concept.setdefault(c, set()).add(str(code))
+    target_codes = {str(it["code"]) for g in groups for it in g["items"]}
+    excluded = set(target_codes)
+    for c in (exclude_codes or []):
+        excluded.add(str(c))
+
+    mat = _load_linkage_matrix()
+    all_cand = {}
+    if mat:
+        dates, codes, R = mat
+        rows = _half_year_rows(dates)
+        if len(rows) >= 10:
+            W = np.asarray(R[rows, :], dtype=np.float64)
+            min_days = max(10, int(len(rows) * _RELATED_MIN_OVERLAP_RATIO))
+            code_idx = {c: i for i, c in enumerate(codes)}
+            for g in groups:
+                concepts = g.get("concepts") or []
+                if not concepts:
+                    continue
+                cand_set = set()
+                for con in concepts:
+                    cand_set |= by_concept.get(con, set())
+                cand_set -= excluded
+                if not cand_set:
+                    continue
+                best = None
+                for it in g["items"]:
+                    j = code_idx.get(str(it["code"]))
+                    if j is None:
+                        continue
+                    corr = _corr_with_target(W, W[:, j], min_days)
+                    best = corr.copy() if best is None else np.fmax(best, corr)
+                if best is None:
+                    continue
+                pairs = []
+                for c in cand_set:
+                    k = code_idx.get(c)
+                    if k is None:
+                        continue
+                    r = best[k]
+                    if np.isfinite(r) and r > 0:
+                        pairs.append((float(r), c))
+                if not pairs:
+                    continue
+                pairs.sort(key=lambda x: (-x[0], x[1]))
+                picked = pairs[:_RELATED_TOP_N]
+                g["_cand_corr"] = {c: r for r, c in picked}
+                for r, c in picked:
+                    all_cand[c] = True
+    quotes = _fetch_related_quotes(sorted(all_cand)) if all_cand else {}
+    date = now.strftime("%Y-%m-%d") if now is not None else None
+    for g in groups:
+        cand_corr = g.pop("_cand_corr", {})
+        rel = []
+        for c, r in cand_corr.items():
+            q = (quotes or {}).get(c) or {}
+            pct = _quote_pct(q, date=date)
+            if pct is None or pct <= _RELATED_THRESHOLD:
+                continue
+            rel.append({"code": c, "name": str(q.get("name") or c),
+                        "pct": round(pct, 2), "corr": round(float(r), 3),
+                        "via": f"近半年相关 {float(r):.2f}"})
+        rel.sort(key=lambda x: (-x["pct"], -float(x.get("corr") or 0), x["code"]))
+        g["related"] = rel
+    return groups
+
+
+def _build_card(new_items, now: datetime, groups=None):
+    """一拍的新涨停 → 飞书卡片（按概念强关联分组；同概念涨停合并，组下带相关个股）。
+
+    groups: `_group_limitups_with_related()` 的分组结果；None 时仅按概念分组、无相关个股。
+    """
     try:
         from core.concept_tags import label_of
     except Exception:
         label_of = lambda code: {}      # noqa: E731
-    lines = [f"**全市场涨停 · {len(new_items)} 只新封**", ""]
-    for it in new_items[:_MAX_LINES]:
-        tag = ""
-        try:
-            lab = label_of(it["code"]) or {}
-            if lab.get("board"):
-                tag = f"　🏷 **{lab['board']}**"
-                if lab.get("concepts"):
-                    tag += f"（{' · '.join(lab['concepts'][:2])}）"
-        except Exception:
+    if not groups:
+        groups = _group_limitup_items(new_items)
+    if not groups and new_items:
+        groups = [{"concepts": [], "items": list(new_items), "related": []}]
+    lines = [f"**全市场涨停 · {len(new_items)} 只新封 · {len(groups)} 个概念组**", ""]
+    shown = 0
+    for gi, g in enumerate(groups):
+        g_items = list(g.get("items") or [])
+        if not g_items:
+            continue
+        concept_txt = "、".join(g.get("concepts") or []) or "其他"
+        lines.append(f"🏷 **【{concept_txt}】涨停 {len(g_items)} 只**")
+        remain = _MAX_LINES - shown
+        show_items = g_items[:remain] if remain > 0 else []
+        for it in show_items:
             tag = ""
-        lines.append(f"⚡ **{it.get('name') or it['code']}（{it['code']}）**"
-                     f"　{_tag_txt(it)}{tag}　`{now.strftime('%H:%M:%S')}`")
-    if len(new_items) > _MAX_LINES:
-        lines += ["", f"…另 {len(new_items) - _MAX_LINES} 只（见同花顺涨停池）"]
+            try:
+                lab = label_of(it["code"]) or {}
+                if lab.get("board"):
+                    tag = f"　🏷 **{lab['board']}**"
+                    if lab.get("concepts"):
+                        tag += f"（{' · '.join(lab['concepts'][:2])}）"
+            except Exception:
+                tag = ""
+            lines.append(f"⚡ **{it.get('name') or it['code']}（{it['code']}）**"
+                         f"　{_tag_txt(it)}{tag}　`{now.strftime('%H:%M:%S')}`")
+            shown += 1
+        if len(show_items) < len(g_items):
+            lines.append(f"　…另 {len(g_items) - len(show_items)} 只")
+        rel = list(g.get("related") or [])
+        if rel:
+            lines.append("　📈 相关个股(涨幅>5%)：")
+            for r in rel[:_MAX_RELATED_LINES]:
+                try:
+                    pct_txt = f"+{float(r.get('pct') or 0):.2f}%"
+                except (TypeError, ValueError):
+                    pct_txt = ""
+                via = str(r.get("via") or "")
+                lines.append(f"　　↳ **{r.get('name') or r['code']}（{r['code']}）**"
+                             f"　{pct_txt}" + (f"　{via}" if via else ""))
+            if len(rel) > _MAX_RELATED_LINES:
+                lines.append(f"　　…另 {len(rel) - _MAX_RELATED_LINES} 只相关个股")
+        if shown >= _MAX_LINES:
+            break
+    if shown < len(new_items):
+        lines += ["", f"…另 {len(new_items) - shown} 只（见同花顺涨停池）"]
     lines += ["", f"口径：同花顺涨停聚焦（全市场）· 每 {_POLL_SEC}s 轮询，同一只一天只报一次；"
-                  f"本拍 +{len(new_items)}"]
+                  f"相关个股=同概念强关联+近半年历史相关校验且当前涨幅>5%；本拍 +{len(new_items)}"]
     return {"msg_type": "interactive", "notify_type": 1, "card": {
         "config": {"wide_screen_mode": True},
         "header": _feishu_card_header(f"⚡ 涨停快报 - {FEISHU_KEYWORD}", "red"),
@@ -271,7 +586,12 @@ def _tick(now: datetime | None = None) -> list:
         _save_state(d, codes, pushed=pushed, opened=opened,
                     pending_absent=pending, names=names)
         return []
-    ok = send_feishu_payload(_build_card(new_items, now),
+    groups = None
+    try:
+        groups = _group_limitups_with_related(new_items, exclude_codes=codes, now=now)
+    except Exception as e:
+        log.debug(f"涨停概念分组/相关个股计算失败（不影响涨停快报）: {type(e).__name__}: {str(e)[:120]}")
+    ok = send_feishu_payload(_build_card(new_items, now, groups=groups),
                              success_log=f"✅ 涨停快报已推送: {[x['code'] for x in new_items]}",
                              error_prefix="涨停快报推送")
     if ok:

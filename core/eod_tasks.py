@@ -196,10 +196,10 @@ def _maybe_run_tdx_calibrate(now: datetime) -> None:
 
 
 def _refresh_breadth_after_repair(date_str: str) -> dict:
-    """今日行修复成功后的 breadth EOD 钩子，并在真实写盘后串接研究数据链。
+    """今日行修复成功后的 breadth EOD 钩子，并在真实写盘后触发研究 DAG。
 
-    旧实现到“后台已启动”就结束，composite/假说可能整天不跑。完成回调收到失败或
-    陈旧结果时由统一编排器闭锁并落报告，绝不拿旧温度补当日结论。
+    旧实现到“后台已启动”就结束，composite/假说可能整天不跑。回调只负责触发；
+    节点依赖由研究 DAG 裁决，失败或陈旧结果会闭锁对应下游并落报告，绝不拿旧温度补当日结论。
     """
     try:
         from core import breadth_daily as _bd

@@ -320,8 +320,31 @@ def _checkpoint_inventory(cutoff: pd.Timestamp) -> dict:
             "deleted": False}
 
 
+def _recoverable_derived_cutoff(shard_cutoff: pd.Timestamp) -> pd.Timestamp:
+    """分片已推进但 derived 未推进时，只能回到仍完整可验证的旧基准。
+
+    没有同日期有效 baseline 的旧 scores/nav 不能自动当基准，继续保持 fail-fast。
+    """
+    shard_cutoff = pd.Timestamp(shard_cutoff).normalize()
+    scores_end = _scores_max_date(RESULTS / "scores.parquet")
+    nav_end = _nav_max_date(RESULTS / "s1_nav" / "nav_s1_eq_N4_M8_H1_A.csv")
+    if scores_end is None or nav_end is None or scores_end != nav_end:
+        return shard_cutoff
+    if scores_end >= shard_cutoff:
+        return shard_cutoff
+    candidate = RESULTS / f"baseline_{scores_end.strftime('%Y-%m-%d')}"
+    try:
+        _validate_backup_against_cutoff(candidate, scores_end)
+    except Exception:
+        return shard_cutoff
+    _log(f"[backup] 检测到分片已推进至 {shard_cutoff.date()}、derived 仍停在 {scores_end.date()}；"
+         f"从已验证基准 {scores_end.date()} 续跑，不丢增量行")
+    return scores_end
+
+
 def cmd_backup(_args) -> None:
-    cutoff = detect_cutoff()
+    shard_cutoff = detect_cutoff()
+    cutoff = _recoverable_derived_cutoff(shard_cutoff)
     tag = cutoff.strftime("%Y-%m-%d")
     # 断点 inventory 先审计：可续跑 progress/partial 一律保留；旧 overlap 归档改名不删除
     checkpoints = _checkpoint_inventory(cutoff)
@@ -342,11 +365,15 @@ def cmd_backup(_args) -> None:
     for name in ("scores.parquet", "pivots.pkl", "s1_hygiene_mask.pkl"):
         src = RESULTS / name
         if src.exists():
-            shutil.copy2(src, bdir / name)
+            dst = bdir / name
+            if src.resolve() != dst.resolve():
+                shutil.copy2(src, dst)
             copied.append(name)
     nav = RESULTS / "s1_nav" / "nav_s1_eq_N4_M8_H1_A.csv"
     if nav.exists():
-        shutil.copy2(nav, bdir / nav.name)
+        dst = bdir / nav.name
+        if nav.resolve() != dst.resolve():
+            shutil.copy2(nav, dst)
         copied.append(nav.name)
     # 旧 universe（历史段 ST 名单真源）
     uni = PANEL / "universe.parquet"
@@ -816,7 +843,10 @@ def cmd_factors(_args) -> None:
 
 
 def detect_cutoff_for_factors() -> pd.Timestamp:
-    """factors 阶段的基准日：取旧 universe 备份的日期，否则面板最小外一天。"""
+    """factors 必须沿用本轮已验证 backup，不能误用失败残留的最新 universe 备份。"""
+    backup = _load_report().get("backup") or {}
+    if backup.get("cutoff") and not backup.get("fail_fast"):
+        return pd.Timestamp(backup["cutoff"])
     aux = sorted((XSEC / "panel_aux").glob("universe_backup_*.parquet"))
     if aux:
         return pd.Timestamp(aux[-1].stem.replace("universe_backup_", ""))
@@ -955,6 +985,7 @@ def cmd_verify(args) -> None:
 # IC 派生状态（面板与监控状态必须原子地表达依赖，失败即禁止调权）
 # ---------------------------------------------------------------------------
 def _block_ic_status(state: str, reason: str, as_of=None) -> None:
+    from core.data_kernel.readiness import ReadyGate, project_ic_status
     fp = FM / "results" / "ic_monitor" / "monitor_status.json"
     try:
         status = json.loads(fp.read_text(encoding="utf-8")) if fp.exists() else {}
@@ -964,12 +995,9 @@ def _block_ic_status(state: str, reason: str, as_of=None) -> None:
     status["data_status"] = state
     if as_of is not None:
         status["as_of"] = str(as_of)
-    for factor in (status.get("factors") or {}).values():
-        factor["suggested_weight_mult"] = None
-    overall = status.setdefault("overall", {})
-    overall.update({"any_alarm": False, "alarm_factors": [], "warn_factors": [],
-                    "production_weight_change_allowed": False,
-                    "action": f"{reason}；禁止据此调整生产权重"})
+    decision = ReadyGate.blocked("ic.monitor", str(as_of or status.get("as_of") or "1970-01-01"),
+                                 f"legacy_projection:{state}")
+    status = project_ic_status(status, decision, reason)
     fp.parent.mkdir(parents=True, exist_ok=True)
     tmp = fp.with_suffix(".tmp")
     tmp.write_text(json.dumps(status, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -993,11 +1021,24 @@ def cmd_ic_refresh(args) -> None:
             raise RuntimeError(f"ic_monitor returncode={r.returncode}: {err}")
         status_fp = FM / "results" / "ic_monitor" / "monitor_status.json"
         status = json.loads(status_fp.read_text(encoding="utf-8"))
-        if (status.get("data_status") != "ready"
-                or status.get("panel_end") != str(panel_end.date())
-                or not (status.get("overall") or {}).get("production_weight_change_allowed")):
-            raise RuntimeError(f"IC 状态未通过新鲜度验收: {status.get('data_status')}, "
-                               f"panel_end={status.get('panel_end')}")
+        from core.data_kernel.s1_ic import publish_s1_ic_snapshot
+        scores_end = _scores_max_date(RESULTS / "scores.parquet")
+        nav_end = _nav_max_date(RESULTS / "s1_nav" / "nav_s1_eq_N4_M8_H1_A.csv")
+        published = publish_s1_ic_snapshot(
+            root=ROOT, report=rep, status=status,
+            run_id=f"s1_ic_{panel_end.date()}_{time.time_ns()}",
+            scores_end=str(scores_end.date()) if scores_end is not None else "",
+            nav_end=str(nav_end.date()) if nav_end is not None else "")
+        if not published["allowed"]:
+            rep["ic_monitor"] = {"ok": False, "panel_end": str(panel_end.date()),
+                                 "status": "data_gate_blocked",
+                                 "decision": published["decision"],
+                                 "revisions": published["revisions"],
+                                 "ts": time.strftime("%F %T")}
+            _save_report(rep)
+            raise SystemExit("[all] IC 统一数据门禁未通过，建议权重已撤销并禁止调权："
+                             + "、".join(published["decision"]["reasons"][:8]))
+        status = published["status"]
     except Exception as e:
         _block_ic_status("ic_refresh_failed", f"IC 刷新失败：{str(e)[:300]}", panel_end.date())
         rep["ic_monitor"] = {"ok": False, "panel_end": str(panel_end.date()),
@@ -1005,9 +1046,10 @@ def cmd_ic_refresh(args) -> None:
         _save_report(rep)
         raise SystemExit(f"[all] IC 刷新失败，后续状态已闭锁：{e}")
     rep["ic_monitor"] = {"ok": True, "panel_end": str(panel_end.date()),
-                         "status": "ready", "ts": time.strftime("%F %T")}
+                         "status": "ready", "decision": published["decision"],
+                         "revisions": published["revisions"], "ts": time.strftime("%F %T")}
     _save_report(rep)
-    _log(f"[all] IC 派生状态已刷新并对齐面板 {panel_end.date()}")
+    _log(f"[all] IC 派生状态已刷新，同版本门禁通过 revision={published['revisions']['ic']}")
 
 
 # ---------------------------------------------------------------------------

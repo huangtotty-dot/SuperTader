@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _ROOT not in sys.path:
@@ -52,6 +53,25 @@ class TestReportGenHostPatch(unittest.TestCase):
         mods = ds._load_report_gen_modules(self.td)
         self.assertIn("rg_data_loader", mods)
         self.assertIn("rg_scorer", mods)
+
+    def test_missing_external_dir_falls_back_to_project_stock_hunter(self):
+        """外部 report_gen 缺失时，加载项目内同源模块且缓存键使用实际目录。"""
+        with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as missing:
+            local = os.path.join(base, "stock_hunter")
+            moddir = os.path.join(local, "modules")
+            os.makedirs(moddir)
+            with open(os.path.join(moddir, "market_data.py"), "w", encoding="utf-8") as f:
+                f.write(_MARKET_SRC)
+            for name in ("data_loader.py", "scorer.py"):
+                with open(os.path.join(moddir, name), "w", encoding="utf-8") as f:
+                    f.write("# fake\n")
+            missing_dir = os.path.join(missing, "not-installed")
+            with mock.patch.object(ds, "_BASE_DIR", base):
+                resolved = ds._resolve_report_gen_dir(missing_dir)
+                mods = ds._load_report_gen_modules(missing_dir)
+            self.assertEqual(resolved, local)
+            self.assertEqual(ds._RG_MOD_CACHE["dir"], local)
+            self.assertIn("rg_market_data", mods)
 
 
 if __name__ == "__main__":

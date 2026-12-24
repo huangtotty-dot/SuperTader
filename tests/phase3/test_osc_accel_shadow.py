@@ -37,6 +37,17 @@ class TestPure(unittest.TestCase):
         fwd = S._group_fwd(panel, recs, "2026-01-01", "2026-01-05")
         self.assertAlmostEqual(fwd, 0.10, places=4)   # 11.0/10.0 - 1 = 0.10
 
+    def test_group_fwd_empty_is_null_not_nan(self):
+        self.assertIsNone(S._group_fwd({}, [], "2026-01-01", "2026-01-05"))
+
+    def test_atomic_write_is_strict_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "strict.json"
+            S._atomic_write(fp, {"empty_sample": None})
+            self.assertEqual(json.loads(fp.read_text(encoding="utf-8"))["empty_sample"], None)
+            with self.assertRaises(ValueError):
+                S._atomic_write(fp, {"bad": float("nan")})
+
     def test_tstat(self):
         t, n = S._t([0.01, 0.02, 0.03, 0.02, 0.01])
         self.assertGreater(t, 1.0)

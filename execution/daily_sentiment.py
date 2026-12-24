@@ -217,11 +217,13 @@ def t_decision(regime: str, z_S: Optional[float] = None, z_top3: float = 0.0,
     """
     p = params or sentiment_params()
     regime = str(regime or "range")
-    heat = heat_bucket(z_top3, p)
+    concept_unavailable = z_top3 is None
+    heat = heat_bucket(0.0 if concept_unavailable else z_top3, p)
     matrix = p.get("t_matrix") if isinstance(p.get("t_matrix"), dict) else {}
     cell = matrix.get(f"{regime}|{heat}") or ["long", 1.0, "默认正T标准仓"]
     mode, factor, base_reason = str(cell[0]), float(cell[1]), str(cell[2])
-    reasons = [base_reason]
+    reasons = (["概念TOP3数据不可用→内部按中性热度降级，观测值输出NA"]
+               if concept_unavailable else [base_reason])
     k_override = False
 
     if regime == "uni_up" and heat == "overheat" \
@@ -272,7 +274,9 @@ def t_decision(regime: str, z_S: Optional[float] = None, z_top3: float = 0.0,
                 reasons.append(f"市场过热(z_S={_z:.1f}≥{p['z_score_buy_cap_threshold']})→仓位限制≤0.7")
 
     return {"mode": mode, "mode_cn": _MODE_CN.get(mode, mode),
-            "pos_factor": factor, "heat": heat, "heat_cn": _HEAT_CN.get(heat, heat),
+            "pos_factor": factor, "heat": heat,
+            "heat_cn": "数据不可用(中性降级)" if concept_unavailable else _HEAT_CN.get(heat, heat),
+            "concept_data_status": "unavailable" if concept_unavailable else "ready",
             "k_override": k_override,
             "reason": "；".join(reasons),
             "trade_gate": "normal",
@@ -530,9 +534,11 @@ def _rolling_norm(values: List[Optional[float]], const_mean: float, const_std: f
     return float(const_mean), float(const_std), "const108"
 
 
-def _overheat_streak(history: List[Dict[str, Any]], today_z: float, exclude_date: str,
+def _overheat_streak(history: List[Dict[str, Any]], today_z: Optional[float], exclude_date: str,
                      params: Dict[str, Any]) -> int:
-    """连续过热天数（含当日）：从最近历史向回数 z_top3>=阈值 的连续天数"""
+    """连续过热天数（含当日）；当日概念数据缺失时不得伪造连续状态。"""
+    if today_z is None:
+        return 0
     streak = 1 if float(today_z) >= float(params["overheat_z"]) else 0
     if streak == 0:
         return 0
@@ -555,6 +561,19 @@ def _overheat_streak(history: List[Dict[str, Any]], today_z: float, exclude_date
 # ============================================================================
 
 _RG_MOD_CACHE: Dict[str, Any] = {}
+_RG_MODULE_RELS = (os.path.join("modules", "data_loader.py"),
+                   os.path.join("modules", "market_data.py"),
+                   os.path.join("modules", "scorer.py"))
+
+
+def _resolve_report_gen_dir(report_gen_dir: str) -> str:
+    """外部目录缺失时使用项目内同源实现；两者都缺失则明确报错。"""
+    local_dir = os.path.join(_BASE_DIR, "stock_hunter")
+    for candidate in (os.path.abspath(str(report_gen_dir)), os.path.abspath(local_dir)):
+        if all(os.path.exists(os.path.join(candidate, rel)) for rel in _RG_MODULE_RELS):
+            return candidate
+    first_missing = os.path.join(os.path.abspath(str(report_gen_dir)), _RG_MODULE_RELS[0])
+    raise FileNotFoundError(f"report_gen 模块缺失: {first_missing}；项目内 stock_hunter 同源模块也不完整")
 
 
 def _load_report_gen_modules(report_gen_dir: str) -> Dict[str, Any]:
@@ -564,6 +583,7 @@ def _load_report_gen_modules(report_gen_dir: str) -> Dict[str, Any]:
     （不 import 其 main.py / push_feishu.py，避免重链与飞书副作用）。
     """
     global _RG_MOD_CACHE
+    report_gen_dir = _resolve_report_gen_dir(report_gen_dir)
     if _RG_MOD_CACHE.get("dir") == report_gen_dir and _RG_MOD_CACHE.get("mods"):
         return _RG_MOD_CACHE["mods"]
     mods = {}
@@ -602,7 +622,7 @@ def _load_report_gen_modules(report_gen_dir: str) -> Dict[str, Any]:
 def compute_concept_top3(date_str: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """计算指定日期的概念板块平均分 / TOP3 均值（口径与 108 日回测完全一致）"""
     p = params or sentiment_params()
-    rg_dir = str(p["report_gen_dir"])
+    rg_dir = _resolve_report_gen_dir(str(p["report_gen_dir"]))
     mods = _load_report_gen_modules(rg_dir)
     DataLoader = mods["rg_data_loader"].DataLoader
     MarketDataFetcher = mods["rg_market_data"].MarketDataFetcher
@@ -640,24 +660,25 @@ def compute_concept_top3(date_str: str, params: Optional[Dict[str, Any]] = None)
     cat_col = _pick_col("韭研分类", "概念板块", "category")
     if concept_col is None:
         _log.warning("⚠️  watchlist 里没有任何概念标签列（韭研概念/概念板块/concept 全空）"
-                     "⇒ 概念热度记 0，跳过行情获取")
-        return {"date": date_str, "sector_avgs": {}, "top3_avg": 0.0, "top3_names": [],
-                "pool_rows": 0, "pool_codes": 0, "fetch_ok": 0, "fetch_failed": []}
+                     "⇒ 概念热度记 NA，跳过行情获取")
+        return {"date": date_str, "sector_avgs": {}, "top3_avg": None, "top3_names": [],
+                "pool_rows": 0, "pool_codes": 0, "fetch_ok": 0, "fetch_failed": [],
+                "data_status": "unavailable", "module_dir": rg_dir}
     df_pool = watchlist_df[watchlist_df[concept_col].astype(str).str.strip().ne("")].copy()
     codes = list(dict.fromkeys(df_pool["代码"].astype(str).tolist()))
     _log.info(f"📊 概念打分池: {len(df_pool)} 行 / {len(codes)} 只标的"
               f"（列={concept_col}），获取 {date_str} 行情...")
     if not codes:                       # 空池不出网：`fetch_for_date([])` 会 ValueError
-        return {"date": date_str, "sector_avgs": {}, "top3_avg": 0.0, "top3_names": [],
-                "pool_rows": 0, "pool_codes": 0, "fetch_ok": 0, "fetch_failed": []}
+        return {"date": date_str, "sector_avgs": {}, "top3_avg": None, "top3_names": [],
+                "pool_rows": 0, "pool_codes": 0, "fetch_ok": 0, "fetch_failed": [],
+                "data_status": "unavailable", "module_dir": rg_dir}
 
     fetcher = MarketDataFetcher()
     market_df = fetcher.fetch_for_date(codes, date_str)
     failed = list(getattr(fetcher, "last_failed", []) or [])
 
     if market_df is None or market_df.empty:
-        merged_pool = df_pool.copy()
-        _log.warning("⚠️  行情获取为空，全部标的按 0 分处理（热度失真，仅兜底）")
+        raise RuntimeError("概念打分池行情获取为空，拒绝把缺失行情伪记为 0 分")
     else:
         if "名称" in market_df.columns:
             market_df = market_df.drop(columns=["名称"])
@@ -696,7 +717,7 @@ def compute_concept_top3(date_str: str, params: Optional[Dict[str, Any]] = None)
         }
     ranked = sorted(sector_avgs.items(), key=lambda kv: kv[1]["avg"], reverse=True)
     top3 = ranked[:3]
-    top3_avg = round(sum(v["avg"] for _, v in top3) / len(top3), 2) if top3 else 0.0
+    top3_avg = round(sum(v["avg"] for _, v in top3) / len(top3), 2) if top3 else None
     top3_names = [str(k) for k, _ in top3]
 
     return {
@@ -706,8 +727,10 @@ def compute_concept_top3(date_str: str, params: Optional[Dict[str, Any]] = None)
         "top3_names": top3_names,
         "pool_rows": int(len(df_pool)),
         "pool_codes": int(len(codes)),
-        "fetch_ok": int(0 if market_df is None or market_df.empty else len(market_df)),
+        "fetch_ok": int(len(market_df)),
         "fetch_failed": failed,
+        "data_status": "ready" if top3 else "unavailable",
+        "module_dir": rg_dir,
     }
 
 
@@ -806,18 +829,19 @@ def compute_daily_sentiment(mode: str = "tail", as_of: Optional[str] = None) -> 
     # 2026-11-16：概念段**不许拖垮整张日档**。它依赖外部 report_gen（`E:\04_实战资料\report_gen`）
     # 的列名/网络，历史上一次列名错位就让 14:30 的 `push_daily_sentiment` 整个抛错 ⇒
     # e5 涨跌停缓存与 sentiment_daily.jsonl 都缺当天行（市场情绪面板尾盘不更新）。
-    # 这里降级：概念段失败只记 0 并告警，大盘态势/涨跌停照常落盘。
+    # 概念段失败记 NA 并告警，大盘态势/涨跌停照常落盘；0 只能代表真实零分。
     try:
         concept = compute_concept_top3(date_str, params=p)
     except Exception as e:
-        _log.warning(f"⚠️  概念TOP3计算失败（降级为0，不影响落盘）: {type(e).__name__}: {str(e)[:100]}")
-        # 2026-11-18 实报：降级字典缺 `sector_avgs`/`fetch_ok`/`fetch_failed` ⇒ 下面第 913 行
-        # 拼返回值时 KeyError('sector_avgs') ⇒ 整个 14:30 尾盘任务中断（e5 缓存/sentiment_daily
-        # 都没有当天行）。降级字典必须与 `compute_concept_top3` 的返回**同键集**。
-        concept = {"date": date_str, "sector_avgs": {}, "top3_avg": 0.0, "top3_names": [],
-                   "pool_rows": 0, "pool_codes": 0, "fetch_ok": 0, "fetch_failed": []}
-    top3_avg = float(concept["top3_avg"])
+        _log.warning(f"⚠️  概念TOP3计算失败（降级为NA，不影响落盘）: {type(e).__name__}: {str(e)[:100]}")
+        # 降级字典必须与 `compute_concept_top3` 同键集，不能带崩整张日档。
+        concept = {"date": date_str, "sector_avgs": {}, "top3_avg": None, "top3_names": [],
+                   "pool_rows": 0, "pool_codes": 0, "fetch_ok": 0, "fetch_failed": [],
+                   "data_status": "unavailable"}
+    top3_avg = float(concept["top3_avg"]) if concept.get("top3_avg") is not None else None
     top3_names = list(concept["top3_names"])
+    concept_data_status = str(concept.get("data_status")
+                              or ("ready" if top3_avg is not None else "unavailable"))
 
     # 3) 历史 + 滚动归一化（60 日滚动，不足回退 108 日常量）
     history = load_sentiment_history()
@@ -829,7 +853,7 @@ def compute_daily_sentiment(mode: str = "tail", as_of: Optional[str] = None) -> 
                                       p["z_top3_mean"], p["z_top3_std"],
                                       p["rolling_window"], p["rolling_min_samples"])
     z_S = round((score_S - mu_S) / sd_S, 3)
-    z_top3 = round((top3_avg - mu_t) / sd_t, 3)
+    z_top3 = round((top3_avg - mu_t) / sd_t, 3) if top3_avg is not None else None
 
     # 4) 连续状态 / K-day 次日
     overheat_streak = _overheat_streak(hist_excl_today, z_top3, date_str, p)
@@ -862,12 +886,17 @@ def compute_daily_sentiment(mode: str = "tail", as_of: Optional[str] = None) -> 
             + f" ≤{_irc_th}% → 该板持仓减仓确认")
 
     # 6) 决策矩阵 + V2.1 个股级覆盖（P1清仓/P2背离/P3昨日大跌/P4昨日跌停/P5 K-day/P7高开标注）
-    ds = per_stock_decisions(regime=regime, z_S=z_S, z_top3=z_top3,
+    decision_z_top3 = z_top3 if z_top3 is not None else 0.0
+    ds = per_stock_decisions(regime=regime, z_S=z_S, z_top3=decision_z_top3,
                              overheat_streak=overheat_streak, k_day_type=k_day_type,
                              prev_k_down=prev_k_down, uni_down_days=uni_down_days,
                              systemic_risk=False, holdings=_holdings(),
                              date_str=date_str, params=p)
     decision = ds["market"]
+    decision["concept_data_status"] = concept_data_status
+    if z_top3 is None:
+        decision["heat_cn"] = "数据不可用(中性降级)"
+        decision["reason"] = "概念TOP3数据不可用→内部按中性热度降级，观测值输出NA；" + decision["reason"]
     per_stock = ds["per_stock"]
     systemic_risk = bool(ds.get("sysrisk_hit"))           # z_S≤阈值 当日生效
     if systemic_risk and systemic_confirmed:
@@ -883,9 +912,12 @@ def compute_daily_sentiment(mode: str = "tail", as_of: Optional[str] = None) -> 
                 _swallow("exec.daily_sentiment.compute_daily_sentiment")  # 原静默吞点：计数化（P1-6 三批），行为等价
 
     # 7) 汇总理由
+    top3_text = f"{top3_avg:.2f}" if top3_avg is not None else "NA"
+    z_top3_text = f"{z_top3:+.2f}" if z_top3 is not None else "NA"
+    z_top3_src = src_t if z_top3 is not None else "unavailable"
     reasons = [
         f"大盘{regime_name}(持续{days_in_regime}日) S={score_S:.2f} z_S={z_S:+.2f}({src_S})",
-        f"概念TOP3: {'/'.join(top3_names)} 均值={top3_avg:.2f} z_top3={z_top3:+.2f}({src_t}) {decision['heat_cn']}",
+        f"概念TOP3: {'/'.join(top3_names) or 'NA'} 均值={top3_text} z_top3={z_top3_text}({z_top3_src}) {decision['heat_cn']}",
         f"决策: {decision['mode_cn']} ×{decision['pos_factor']} — {decision['reason']}",
     ]
     if k_day_type:
@@ -916,8 +948,9 @@ def compute_daily_sentiment(mode: str = "tail", as_of: Optional[str] = None) -> 
         "z_S_src": src_S,
         "top3_avg": top3_avg,
         "z_top3": z_top3,
-        "z_top3_src": src_t,
+        "z_top3_src": z_top3_src,
         "top3_names": top3_names,
+        "concept_data_status": concept_data_status,
         # 一律走 .get：概念段是**可降级**的旁路，任何缺键都不许把整张日档带崩（2026-11-18）
         "sector_avgs": concept.get("sector_avgs") or {},
         "pool_rows": concept.get("pool_rows", 0),
@@ -1031,9 +1064,13 @@ def build_sentiment_card(result: Dict[str, Any]) -> dict:
     for name in (result.get("top3_names") or []):
         avg = (sector_avgs.get(name) or {}).get("avg", "?")
         top3_bits.append(f"{name}({avg})")
+    card_top3 = result.get("top3_avg")
+    card_z_top3 = result.get("z_top3")
+    top3_txt = f"{float(card_top3):.2f}" if card_top3 is not None else "NA"
+    z_top3_txt = f"{float(card_z_top3):+.2f}" if card_z_top3 is not None else "NA"
     lines.append(
-        f"**概念TOP3**：{' / '.join(top3_bits)} → 均值 {result.get('top3_avg')}"
-        f"｜z_top3={float(result.get('z_top3') or 0):+.2f}（{decision.get('heat_cn', '')}，{result.get('z_top3_src')}）")
+        f"**概念TOP3**：{' / '.join(top3_bits) or 'NA'} → 均值 {top3_txt}"
+        f"｜z_top3={z_top3_txt}（{decision.get('heat_cn', '')}，{result.get('z_top3_src')}）")
 
     lines.append(
         f"**T策略矩阵**：{decision.get('mode_cn')} ×{decision.get('pos_factor')}"

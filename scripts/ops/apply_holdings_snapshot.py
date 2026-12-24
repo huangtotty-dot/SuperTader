@@ -128,6 +128,7 @@ def apply_snapshot(snap: dict, *, replace: bool = False, dry_run: bool = False) 
     by_code = {r["code"]: r for r in rows}
 
     man = hr.load_manual()
+    auto = hr.load_auto()
     drop = []
     if replace:
         drop = sorted(c for c, e in man.items()
@@ -150,7 +151,8 @@ def apply_snapshot(snap: dict, *, replace: bool = False, dry_run: bool = False) 
             e["gm_symbol"] = (("SHSE." if code.startswith(("6", "5")) else
                                "BJSE." if code.startswith(("4", "8", "92")) else "SZSE.") + code)
         e.setdefault("type", "etf" if code.startswith(("5", "1")) else "stock")
-        e.setdefault("pool", "manual")
+        # 成员关系派生：auto 侧已有该码 ⇒ pool 必须是 both（否则 checker 报漂移）
+        e.setdefault("pool", "both" if code in auto else "manual")
         e.setdefault("base", 0)
         e["qty"] = r["qty"]
         e["cost"] = r["cost"]

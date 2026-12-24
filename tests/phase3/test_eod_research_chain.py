@@ -95,6 +95,70 @@ class TestEodResearchChain(unittest.TestCase):
         latest = json.loads((self.root / Chain.OUT_REL / "latest.json").read_text(encoding="utf-8"))
         self.assertEqual(latest["as_of"], self.day)
 
+    def test_dag_metadata_separates_core_and_shadow_dependencies(self):
+        self._breadth()
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=mock.Mock(return_value={"status": "ready", "target_status": "ready"}),
+            hypothesis_runner=mock.Mock(return_value={"status": "ready", "target_status": "ready"}))
+        nodes = {node["name"]: node for node in report["dag"]}
+        self.assertEqual(report["dag_schema"], 1)
+        self.assertEqual(report["sequence"], list(nodes))
+        self.assertEqual(nodes["hypothesis"]["requires"], ["composite"])
+        self.assertEqual(nodes["osc_sentiment_entry_shadow"]["requires"], ["composite"])
+        self.assertEqual(nodes["osc_decision_regime_eod"]["requires"], ["breadth"])
+        for name in ("composite", "hypothesis", "sector_ingest"):
+            self.assertTrue(nodes[name]["critical"])
+        for name in ("h6_shadow_plan", "osc_accel_shadow", "osc_fundamental_shadow",
+                     "osc_sentiment_entry_shadow", "osc_exit_eod_audit",
+                     "osc_decision_regime_eod"):
+            self.assertFalse(nodes[name]["critical"])
+            self.assertEqual(nodes[name]["group"], "shadow")
+
+    def test_non_finite_success_is_failed_and_attempt_chain_are_strict_json(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={
+            "status": "ready", "target_status": "ready", "bad_metric": float("nan")})
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["data_status"], "failed")
+        self.assertEqual(report["error"], "non_finite_json_payload")
+        self.assertEqual(report["requested_status"], "succeeded")
+        self.assertIn("$.steps", " ".join(report["json_audit"]["non_finite_paths"]))
+        paths = [self.root / Chain.OUT_REL / f"chain_{self.day}.json",
+                 self.root / Chain.OUT_REL / "latest.json"]
+        paths += list((self.root / Chain.OUT_REL / "attempts" / self.day).glob("*.json"))
+        self.assertEqual(len(paths), 3)
+        for fp in paths:
+            raw = fp.read_text(encoding="utf-8")
+            self.assertNotIn("NaN", raw)
+            saved = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(
+                AssertionError(f"non-standard JSON constant: {value}")))
+            self.assertEqual(saved["status"], "failed")
+
+    def test_attempt_and_final_write_errors_are_not_silent(self):
+        report = {"as_of": self.day, "run_id": "write-failure", "status": "failed"}
+        for label, fn in (("attempt", lambda: Chain._write_attempt(self.root, report)),
+                          ("final", lambda: Chain._persist_report(self.root, report))):
+            with self.subTest(label=label), \
+                    mock.patch("scripts.ops.rebuild_composite_temp.atomic_json",
+                               side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    fn()
+
+    def test_nested_infinity_marks_failure_with_exact_path(self):
+        report = {"status": "succeeded", "data_status": "ready",
+                  "steps": [{"detail": {"values": [1.0, float("inf")]}}]}
+        out = Chain._strict_final_report(report)
+        self.assertEqual(out["status"], "failed")
+        self.assertEqual(out["requested_status"], "succeeded")
+        self.assertEqual(out["json_audit"]["non_finite_paths"],
+                         ["$.steps[0].detail.values[1]"])
+        self.assertIsNone(out["steps"][0]["detail"]["values"][1])
+
     def test_new_eod_sidecars_are_failure_isolated_and_na_does_not_pass_as_success(self):
         self._breadth()
         composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
@@ -192,13 +256,13 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertEqual(step["status"], "failed")
         self.assertNotIn("error", report)
 
-    def test_composite_failure_never_calls_shadow_or_hypothesis(self):
+    def test_composite_failure_blocks_only_dependents_and_preserves_independent_audit(self):
         self._breadth()
         composite = mock.Mock(side_effect=RuntimeError("composite failed"))
         shadow = mock.Mock()
         hypothesis = mock.Mock()
         exit_eod = mock.Mock()
-        regime_eod = mock.Mock()
+        regime_eod = mock.Mock(return_value={"status": "no_action"})
         report = Chain.run_after_breadth(
             self.day, {"status": "ready"}, self.root,
             composite_runner=composite, shadow_runner=shadow,
@@ -209,7 +273,12 @@ class TestEodResearchChain(unittest.TestCase):
         shadow.assert_not_called()
         hypothesis.assert_not_called()
         exit_eod.assert_not_called()
-        regime_eod.assert_not_called()
+        # regime 只依赖 EOD/breadth，不被无关的 composite 故障抹去审计。
+        regime_eod.assert_called_once()
+        steps = {step["name"]: step for step in report["steps"]}
+        self.assertEqual(steps["hypothesis"]["status"], "not_run")
+        self.assertEqual(steps["hypothesis"]["blocked_by"], ["composite"])
+        self.assertEqual(steps["osc_decision_regime_eod"]["status"], "no_action")
         self.assertFalse((self.root / "t_io" / "validation" /
                           "h6_postpeak_shadow" / "plans").exists())
 
@@ -232,6 +301,11 @@ class TestEodResearchChain(unittest.TestCase):
         hypothesis.assert_not_called()
         exit_eod.assert_not_called()
         regime_eod.assert_not_called()
+        steps = {step["name"]: step for step in report["steps"]}
+        self.assertEqual(steps["composite"]["status"], "not_run")
+        self.assertEqual(steps["composite"]["blocked_by"], ["breadth"])
+        self.assertEqual(steps["sector_ingest"]["status"], "not_run")
+        self.assertEqual(steps["sector_ingest"]["blocked_by"], ["hypothesis"])
 
     def test_target_na_is_partial_and_never_backfilled(self):
         self._breadth()
@@ -255,6 +329,66 @@ class TestEodResearchChain(unittest.TestCase):
             composite_runner=composite, hypothesis_runner=mock.Mock())
         self.assertEqual(report["status"], "blocked_stale")
         composite.assert_not_called()
+
+
+class TestEodInputFingerprintCache(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.day = "2026-12-04"
+        self.fp = self.root / "t_io" / "cache" / "daily_kline" / "600000.json"
+        self.fp.parent.mkdir(parents=True, exist_ok=True)
+        self.fp.write_text('{"v":1}', encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_unchanged_bulk_file_reuses_hash(self):
+        from core.data_kernel.contracts import sha256_file
+        first = Chain.eod_input_fingerprint(self.day, self.root)
+        with mock.patch("core.data_kernel.contracts.sha256_file", wraps=sha256_file) as hashed:
+            second = Chain.eod_input_fingerprint(self.day, self.root)
+        hashed.assert_not_called()
+        self.assertEqual(first["sha256"], second["sha256"])
+        self.assertEqual(second["hash_index"]["hits"], 1)
+        bulk = next(row for row in second["files"] if row["path"].endswith("600000.json"))
+        self.assertIsNotNone(bulk["size_bytes"])
+
+    def test_bulk_content_or_mtime_change_rehashes_and_changes_version(self):
+        from core.data_kernel.contracts import sha256_file
+        first = Chain.eod_input_fingerprint(self.day, self.root)
+        stat = self.fp.stat()
+        self.fp.write_text('{"v":2}', encoding="utf-8")  # 同 size，不能仅按文件长度复用。
+        os.utime(self.fp, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000))
+        with mock.patch("core.data_kernel.contracts.sha256_file", wraps=sha256_file) as hashed:
+            second = Chain.eod_input_fingerprint(self.day, self.root)
+        hashed.assert_called_once_with(self.fp)
+        self.assertNotEqual(first["sha256"], second["sha256"])
+        self.assertEqual(second["hash_index"]["rehashed"], 1)
+
+    def test_corrupt_index_recomputes_but_does_not_change_content_version(self):
+        first = Chain.eod_input_fingerprint(self.day, self.root)
+        index_fp = self.root / "t_io" / "data_control" / "fingerprint_cache" / "eod_inputs.json"
+        index_fp.write_text("not json", encoding="utf-8")
+        second = Chain.eod_input_fingerprint(self.day, self.root)
+        self.assertEqual(first["sha256"], second["sha256"])
+        self.assertEqual(second["hash_index"]["status"], "rebuilt")
+        self.assertEqual(second["hash_index"]["rehashed"], 1)
+
+    def test_file_mutating_during_hash_fails_closed_and_is_not_cached(self):
+        from core.data_kernel import contracts
+        real_hash = contracts.sha256_file
+
+        def changing_hash(fp):
+            digest = real_hash(fp)
+            self.fp.write_text('{"v":3}', encoding="utf-8")
+            return digest
+
+        with mock.patch("core.data_kernel.contracts.sha256_file", side_effect=changing_hash):
+            with self.assertRaisesRegex(RuntimeError, "changed_during_hash"):
+                Chain.eod_input_fingerprint(self.day, self.root)
+        from core.data_kernel.fingerprint_cache import FileHashIndex
+        self.assertEqual(FileHashIndex(self.root)._entries, {})
 
 
 class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
@@ -314,8 +448,13 @@ class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
                                      composite_runner=comp, hypothesis_runner=hyp)
         chain_fp = self.root / Chain.OUT_REL / f"chain_{self.day}.json"
         before = chain_fp.read_text(encoding="utf-8")
+        # 同一市场内容只改变构建/回调时间，并改变 trigger，仍属于同一输入版本。
+        payload = json.loads(self.breadth_fp.read_text(encoding="utf-8"))
+        payload["built_at"] = "2026-12-04 17:20:00"
+        self.breadth_fp.write_text(json.dumps(payload), encoding="utf-8")
         r2 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
-                                     composite_runner=comp, hypothesis_runner=hyp)
+                                     composite_runner=comp, hypothesis_runner=hyp,
+                                     trigger="auto_breadth_callback")
         self.assertTrue(r2.get("reused_existing_success"))
         self.assertEqual(r2["run_id"], r1["run_id"])
         self.assertEqual(calls, ["comp", "hyp"])
@@ -324,6 +463,155 @@ class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         statuses = sorted(json.loads(p.read_text(encoding="utf-8"))["status"] for p in attempts)
         self.assertEqual(statuses, ["duplicate_skipped", "succeeded"])
+
+    def test_breadth_content_change_publishes_new_revision_and_preserves_old(self):
+        from core.data_kernel.contracts import DataRequirement
+        from core.data_kernel.store import SnapshotStore
+        self._breadth()
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        r1 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        store = SnapshotStore(self.root)
+        current1 = store.load_current("eod.research", self.day)
+        self.assertEqual(current1.revision, r1["data_revision"])
+
+        payload = json.loads(self.breadth_fp.read_text(encoding="utf-8"))
+        payload["series"][self.day][0] += 1
+        self.breadth_fp.write_text(json.dumps(payload), encoding="utf-8")
+        r2 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp,
+                                     trigger="auto_breadth_callback")
+        self.assertFalse(r2.get("reused_existing_success", False))
+        self.assertNotEqual(r1["input_fingerprint"]["sha256"],
+                            r2["input_fingerprint"]["sha256"])
+        self.assertNotEqual(r1["data_revision"], r2["data_revision"])
+        self.assertEqual(comp.call_count, 2)
+        self.assertEqual(hyp.call_count, 2)
+        current2 = store.load_current("eod.research", self.day)
+        self.assertEqual(current2.revision, r2["data_revision"])
+        old_manifest = (store.control / "manifests" / "eod.research" / self.day /
+                        current1.revision / "manifest.json")
+        self.assertTrue(old_manifest.is_file())
+        old_report = Path(self.root / r1["input_snapshot_path"]).parent / "report.json"
+        self.assertEqual(json.loads(old_report.read_text(encoding="utf-8"))["run_id"],
+                         r1["run_id"])
+        self.assertTrue(store.resolve(DataRequirement("eod.research", self.day)).allowed)
+
+    def test_late_decision_changes_input_version_and_reruns(self):
+        self._breadth()
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        r1 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        decision = self.root / "t_io" / "state" / "weak_strong_book" / f"decision_{self.day}.json"
+        decision.parent.mkdir(parents=True, exist_ok=True)
+        decision.write_text(json.dumps({"date": self.day, "stocks": []}), encoding="utf-8")
+        r2 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        self.assertFalse(r2.get("reused_existing_success", False))
+        self.assertEqual(comp.call_count, 2)
+        self.assertNotEqual(r1["data_revision"], r2["data_revision"])
+        inputs1 = json.loads((self.root / r1["input_snapshot_path"])
+                             .read_text(encoding="utf-8"))["input"]["files"]
+        inputs2 = json.loads((self.root / r2["input_snapshot_path"])
+                             .read_text(encoding="utf-8"))["input"]["files"]
+        rel = f"t_io/state/weak_strong_book/decision_{self.day}.json"
+        self.assertFalse(next(x for x in inputs1 if x["path"] == rel)["present"])
+        self.assertTrue(next(x for x in inputs2 if x["path"] == rel)["present"])
+
+    def test_crash_before_current_switch_keeps_old_complete_version(self):
+        self._breadth()
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        r1 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        from core.data_kernel.store import SnapshotStore
+        store = SnapshotStore(self.root)
+        current1 = store.load_current("eod.research", self.day)
+        payload = json.loads(self.breadth_fp.read_text(encoding="utf-8"))
+        payload["series"][self.day][1] += 1
+        self.breadth_fp.write_text(json.dumps(payload), encoding="utf-8")
+        with mock.patch("core.data_kernel.store.SnapshotStore.publish",
+                        side_effect=RuntimeError("simulated_crash_before_pointer")):
+            with self.assertRaisesRegex(RuntimeError, "simulated_crash_before_pointer"):
+                Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                        composite_runner=comp, hypothesis_runner=hyp)
+        current_after = store.load_current("eod.research", self.day)
+        self.assertEqual(current_after.sha256(), current1.sha256())
+        legacy = json.loads((self.root / Chain.OUT_REL / f"chain_{self.day}.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(legacy["run_id"], r1["run_id"])
+        attempts = [json.loads(fp.read_text(encoding="utf-8")) for fp in
+                    (self.root / Chain.OUT_REL / "attempts" / self.day).glob("*.json")]
+        unpublished = [x for x in attempts if x.get("publication_status") == "computed_unpublished"]
+        self.assertEqual(len(unpublished), 1)
+        self.assertNotEqual(unpublished[0]["run_id"], r1["run_id"])
+
+    def test_crash_after_current_switch_does_not_reuse_stale_legacy_report(self):
+        from core.data_kernel.store import SnapshotStore
+        self._breadth()
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        r1 = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                     composite_runner=comp, hypothesis_runner=hyp)
+        # 相同输入强制重跑：只有 revision 一致性检查能识别 current 已切换。
+        with mock.patch("core.eod_research_chain._persist_report",
+                        side_effect=OSError("simulated_crash_after_current_switch")):
+            with self.assertRaisesRegex(OSError, "simulated_crash_after_current_switch"):
+                Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                        composite_runner=comp, hypothesis_runner=hyp,
+                                        force=True)
+        legacy_fp = self.root / Chain.OUT_REL / f"chain_{self.day}.json"
+        legacy = json.loads(legacy_fp.read_text(encoding="utf-8"))
+        self.assertEqual(legacy["run_id"], r1["run_id"])
+        self.assertNotEqual(SnapshotStore(self.root).load_current(
+            "eod.research", self.day).revision, r1["data_revision"])
+
+        # 输入指纹相同，但报告和 data_revision 仍是旧的；不得复用旧 run_id。
+        self.assertEqual(legacy["input_fingerprint"]["sha256"],
+                         Chain.eod_input_fingerprint(self.day, self.root)["sha256"])
+        recovered = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                            composite_runner=comp, hypothesis_runner=hyp)
+        self.assertFalse(recovered.get("reused_existing_success", False))
+        self.assertNotEqual(recovered["run_id"], r1["run_id"])
+        self.assertEqual(comp.call_count, 3)
+        self.assertEqual(hyp.call_count, 3)
+
+    def test_corrupt_legacy_json_type_is_recomputed_not_attribute_error(self):
+        self._breadth()
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        out = self.root / Chain.OUT_REL
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"chain_{self.day}.json").write_text("[]", encoding="utf-8")
+        report = Chain.run_after_breadth(self.day, {"status": "ready"}, self.root,
+                                         composite_runner=comp, hypothesis_runner=hyp)
+        self.assertEqual(report["status"], "succeeded")
+        comp.assert_called_once()
+
+    def test_input_mutation_during_run_is_failed_not_published_as_ready(self):
+        from core.data_kernel.contracts import DataRequirement
+        from core.data_kernel.store import SnapshotStore
+        self._breadth()
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+
+        def mutating_composite(day, root):
+            payload = json.loads(self.breadth_fp.read_text(encoding="utf-8"))
+            payload["series"][day][2] += 1
+            self.breadth_fp.write_text(json.dumps(payload), encoding="utf-8")
+            return {"status": "ready", "target_status": "ready"}
+
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=mutating_composite, hypothesis_runner=hyp)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["requested_status"], "succeeded")
+        self.assertEqual(report["error"], "inputs_changed_during_run")
+        self.assertFalse(report["inputs_stable"])
+        decision = SnapshotStore(self.root).resolve(DataRequirement("eod.research", self.day))
+        self.assertFalse(decision.allowed)
+        self.assertIn("declared_check_failed:inputs_stable", decision.reasons)
 
     def test_active_old_lock_is_not_preempted(self):
         self._breadth()

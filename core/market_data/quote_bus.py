@@ -26,6 +26,9 @@ GUI 与 main.py 是**不同进程** ⇒ 共享必须走文件层，不是进程�
 `quote_dict` 口径 = `TencentProvider.snapshot_auction_many` 的每只返回值，
 key 为裸 6 位数字码（输入的 `sh600001` / `600001_SH` 等会先归一）。
 
+决策消费者使用 `get_quotes_with_quality`：返回统一 `DataBatch`，逐票区分新鲜、
+陈旧兜底与缺失；旧 `get_quotes` 字典接口保留给展示和兼容调用方，两者共用同一取数实现。
+
 ## 其它硬约束
 
 - 共享档容量上限 `_MAX_ENTRIES=2000`，超出按 ts 最旧淘汰；文件损坏丢弃重建（fail-open）；
@@ -36,6 +39,7 @@ key 为裸 6 位数字码（输入的 `sh600001` / `600001_SH` 等会先归一�
 """
 import json
 import logging
+import math
 import os
 import threading
 import time as _time
@@ -306,20 +310,22 @@ def get_market_snapshot(codes, chunk_size: int = 600) -> dict:
         return {}
 
 
-def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
-    """共享快照总线读。语义与口径见模块 docstring（P2-13 API 契约）。**永不抛异常**。"""
+def _get_quotes_impl(codes, max_age_sec: float = 8.0):
+    """旧字典接口与质量接口共用的唯一取数实现，避免两套缓存／网络语义。"""
     try:
         max_age = float(max_age_sec if max_age_sec is not None else 8.0)
     except Exception:
         max_age = 8.0
+    want, observed_ts, fetch_attempted = [], {}, set()
+    store_status, degraded = "shared_or_memo", False
     try:
-        want = []
         for c in (codes or []):
             b = _norm(c)
             if b and b not in want:
                 want.append(b)
         if not want:
-            return {}
+            return {}, want, observed_ts, fetch_attempted, {
+                "max_age_sec": max_age, "store_status": store_status, "degraded": degraded}
         now = _time.time()
         store = _read_store()
         out, todo = {}, []
@@ -328,6 +334,7 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
             q = ent.get("q")
             if isinstance(q, dict) and q and now - float(ent.get("ts") or 0) < max_age:
                 out[c] = q
+                observed_ts[c] = ent.get("ts")
                 _STATS["hit"] += 1
             else:
                 todo.append(c)
@@ -336,6 +343,7 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
             with _bus_lock():
                 # 拿锁后**再读一次**共享档（绕过 memo）：别的进程可能刚刷新过
                 store2, _st2 = _load_store_ex()
+                store_status = _st2
                 # 2026-12-16：读错误不能当空档写回！实测 14:40 共享档被某次读失败从 5401 条
                 # 覆盖成 6 条（随后全市场恒 miss）。ioerr ⇒ 多试几次；仍 ioerr 则本次**不写回**
                 # （只返回 fetched 结果），宁可不落盘也不覆盖大档。corrupt/missing 允许重建。
@@ -344,6 +352,7 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                         break
                     _time.sleep(0.03)
                     store2, _st2 = _load_store_ex()
+                store_status = _st2
                 _can_save = (_st2 != "ioerr")
                 still = []
                 for c in todo:
@@ -351,9 +360,11 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                     q = ent.get("q")
                     if isinstance(q, dict) and q and now - float(ent.get("ts") or 0) < max_age:
                         out[c] = q
+                        observed_ts[c] = ent.get("ts")
                     else:
                         still.append(c)
                 if still:
+                    fetch_attempted.update(still)
                     fetched = _fetch(still)
                     ts_now = _time.time()
                     for c, q in (fetched or {}).items():
@@ -361,6 +372,7 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                         if b and isinstance(q, dict) and q:
                             store2[b] = {"ts": ts_now, "q": q}
                             out.setdefault(b, q)
+                            observed_ts[b] = ts_now
                     # 2026-12-02：写盘节流。每次 get_quotes 命中 miss 都会整份 json.dump
                     # （几千条快照），py-spy 里 `_iterencode` 占 6.6% CPU；2s 内只落一次，
                     # 进程内 memo 仍立即更新（同进程读到的就是最新值），跨进程最多晚 2s。
@@ -381,19 +393,102 @@ def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
                 # stale 兜底：取数失败/部分失败时，过期数据照样返回
                 for c in todo:
                     if c not in out:
-                        q = (store2.get(c) or {}).get("q")
+                        ent = store2.get(c) or {}
+                        q = ent.get("q")
                         if isinstance(q, dict) and q:
                             out[c] = q
-        return out
+                            observed_ts[c] = ent.get("ts")
+        return out, want, observed_ts, fetch_attempted, {
+            "max_age_sec": max_age, "store_status": store_status, "degraded": degraded}
     except Exception as e:
+        degraded = True
         log.warning(f"[QuoteBus] get_quotes 异常（不抛，尽力 stale 兜底）: {type(e).__name__}: {str(e)[:120]}")
         try:                                        # 最后兜底：共享档里有什么给什么（含过期）
             store = _load_store()
             out = {}
             for c in (codes or []):
-                q = (store.get(_norm(c)) or {}).get("q")
+                b = _norm(c)
+                ent = store.get(b) or {}
+                q = ent.get("q")
                 if isinstance(q, dict) and q:
-                    out[_norm(c)] = q
-            return out
+                    out[b] = q
+                    observed_ts[b] = ent.get("ts")
+                    if b and b not in want:
+                        want.append(b)
+            return out, want, observed_ts, fetch_attempted, {
+                "max_age_sec": max_age, "store_status": "fallback", "degraded": degraded}
         except Exception:
-            return {}
+            return {}, want, observed_ts, fetch_attempted, {
+                "max_age_sec": max_age, "store_status": "fallback_failed", "degraded": True}
+
+
+def get_quotes(codes, max_age_sec: float = 8.0) -> dict:
+    """旧字典接口（展示与兼容调用方）；决策消费应改用质量接口。"""
+    try:
+        return _get_quotes_impl(codes, max_age_sec)[0]
+    except Exception:
+        return {}
+
+
+def get_quotes_with_quality(codes, max_age_sec: float = 8.0):
+    """返回 ``DataBatch``：新鲜值、陈旧兜底、缺失和取数失败逐票可辨。
+
+    与旧接口共用同一次读取，绝不额外打网络。``values`` 为保持兜底语义可包含陈旧值，
+    但这些分区带 ``stale`` 异常，不会进入生产健康分区；调用方须用统一隔离裁决器。
+    """
+    from core.data_kernel.batch import BATCH_PARTITION, DataBatch
+    from core.data_kernel.contracts import NAReason, PartitionIssue
+
+    out, want, observed, attempted, meta = _get_quotes_impl(codes, max_age_sec)
+    now = _time.time()
+    max_age = float(meta.get("max_age_sec", 8.0))
+    issues, partition_quality = [], {}
+    unexpected = sorted(set(out) - set(want))
+    if unexpected:
+        issues.append(PartitionIssue(
+            partition=BATCH_PARTITION, reason=NAReason.INVALID_SCHEMA,
+            detail="unexpected_quote_partitions:" + ",".join(unexpected), source="tencent"))
+    if meta.get("degraded"):
+        issues.append(PartitionIssue(
+            partition=BATCH_PARTITION, reason=NAReason.INTERNAL_ERROR,
+            detail="quote_bus_internal_fallback", source="tencent", retryable=True))
+    values = {c: out[c] for c in want if c in out}
+    for c in want:
+        if c not in values:
+            attempted_fetch = c in attempted
+            issues.append(PartitionIssue(
+                partition=c,
+                reason=NAReason.SOURCE_UNAVAILABLE if attempted_fetch else NAReason.MISSING_PARTITION,
+                detail="fetch_returned_no_quote" if attempted_fetch else "no_cached_quote",
+                source="tencent", retryable=True))
+            partition_quality[c] = {"state": "missing", "age_sec": None, "observed_ts": None}
+            continue
+        try:
+            ts = float(observed.get(c))
+            raw_age = now - ts
+            if not math.isfinite(ts) or not math.isfinite(raw_age):
+                raise ValueError("non_finite_quote_timestamp")
+        except (TypeError, ValueError, OverflowError):
+            issues.append(PartitionIssue(
+                partition=c, reason=NAReason.INVALID_SCHEMA,
+                detail="quote_timestamp_invalid", source="tencent"))
+            partition_quality[c] = {"state": "invalid", "age_sec": None, "observed_ts": None}
+            continue
+        age = max(0.0, raw_age)
+        fresh = raw_age < max_age
+        if not fresh:
+            issues.append(PartitionIssue(
+                partition=c, reason=NAReason.STALE,
+                detail=f"quote_age_sec={age:.3f};max_age_sec={max_age}",
+                source="tencent", retryable=True))
+        partition_quality[c] = {
+            "state": "fresh" if fresh else "stale",
+            "age_sec": round(age, 3), "observed_ts": ts,
+        }
+    metadata = dict(meta)
+    if not math.isfinite(max_age):
+        metadata["max_age_sec"] = str(max_age)
+    metadata["partitions"] = partition_quality
+    return DataBatch(dataset_id="market.quote.realtime", requested=tuple(want),
+                     values=values, source="tencent", issues=tuple(issues),
+                     metadata=metadata)

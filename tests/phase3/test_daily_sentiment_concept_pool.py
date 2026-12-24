@@ -9,7 +9,7 @@ e5 涨跌停缓存 / sentiment_daily.jsonl 都没有当天行。
 
 这里钉住两条契约：
   A. 概念列按**实际有值的列**取（韭研概念 > 概念板块 > concept），旧档仍可用；
-  B. 一列都没有 / 池子为空 ⇒ 直接返回 0，**不出网、不抛**（不再让异常吞掉整张日档）。
+  B. 一列都没有 / 池子为空 ⇒ 返回 NA/unavailable，**不出网、不抛**（不再让异常吞掉整张日档）。
 
 运行：python -m unittest tests.phase3.test_daily_sentiment_concept_pool -v
 """
@@ -29,7 +29,7 @@ import pandas as pd  # noqa: E402
 import execution.daily_sentiment as ds  # noqa: E402
 
 
-def _fake_mods(df, seen):
+def _fake_mods(df, seen, empty_market=False, score=10):
     """替掉 report_gen 的三个模块：DataLoader / MarketDataFetcher / ConceptScorer。"""
 
     class DataLoader:
@@ -47,6 +47,8 @@ def _fake_mods(df, seen):
             seen["codes"] = list(codes)
             if not codes:                      # 生产里就是这样炸的
                 raise ValueError("max_workers must be greater than 0")
+            if empty_market:
+                return pd.DataFrame()
             return pd.DataFrame({"代码": list(codes), "涨跌幅": [1.0] * len(codes)})
 
     class ConceptScorer:
@@ -57,7 +59,7 @@ def _fake_mods(df, seen):
             out = []
             for s in stock_list:
                 c = dict(s)
-                c["总得分"] = 10
+                c["总得分"] = score
                 out.append(c)
             return out
 
@@ -72,9 +74,9 @@ class TestConceptPoolColumns(unittest.TestCase):
         self.params = {"report_gen_dir": self.td}
         self.seen = {}
 
-    def _run(self, df):
+    def _run(self, df, **kwargs):
         with mock.patch.object(ds, "_load_report_gen_modules",
-                               side_effect=lambda _d: _fake_mods(df, self.seen)):
+                               side_effect=lambda _d: _fake_mods(df, self.seen, **kwargs)):
             return ds.compute_concept_top3("2026-11-16", params=self.params)
 
     def test_jiuyan_concept_column_is_used(self):
@@ -103,12 +105,25 @@ class TestConceptPoolColumns(unittest.TestCase):
         self.assertEqual(self.seen["codes"], ["000001"])
 
     def test_no_concept_column_no_network(self):
-        """一列概念都没有 → 记 0 返回，不调 fetch（原来在这里抛 ValueError）。"""
+        """一列概念都没有 → 记 NA 返回，不调 fetch，不伪造成真实零分。"""
         df = pd.DataFrame({"代码": ["000001", "000002"], "名称": ["A", "B"]})
         r = self._run(df)
         self.assertEqual(r["pool_rows"], 0)
-        self.assertEqual(r["top3_avg"], 0.0)
+        self.assertIsNone(r["top3_avg"])
+        self.assertEqual(r["data_status"], "unavailable")
         self.assertNotIn("codes", self.seen, "空池不许出网")
+
+    def test_empty_market_data_raises_instead_of_fabricating_zero_scores(self):
+        df = pd.DataFrame({"代码": ["000001"], "概念板块": ["AI应用"]})
+        with self.assertRaisesRegex(RuntimeError, "拒绝把缺失行情伪记为 0 分"):
+            self._run(df, empty_market=True)
+
+    def test_real_zero_score_remains_ready_and_is_not_na(self):
+        df = pd.DataFrame({"代码": ["000001"], "概念板块": ["AI应用"]})
+        rec = self._run(df, score=0)
+        self.assertEqual(rec["top3_avg"], 0.0)
+        self.assertEqual(rec["data_status"], "ready")
+        self.assertEqual(rec["fetch_ok"], 1)
 
 
 class TestComputeDailySentimentConceptFallback(unittest.TestCase):
@@ -117,7 +132,7 @@ class TestComputeDailySentimentConceptFallback(unittest.TestCase):
     实报：14:30 尾盘任务 `⚠️ push_daily_sentiment 后台异常（已吞掉）: 'sector_avgs'`
     —— 降级字典只有 4 个键，而拼返回值时读 `concept["sector_avgs"]/["fetch_ok"]/["fetch_failed"]`
     ⇒ KeyError ⇒ e5 缓存 / sentiment_daily.jsonl 当天行全缺（市场情绪面板停在上一交易日）。
-    钢钉：概念段任何异常都只能把概念字段降为 0，不许带崩整张日档。
+    钢钉：概念段任何异常都只能把概念字段降为 NA，不许带崩整张日档。
     """
 
     def test_concept_exception_keeps_payload_complete(self):
@@ -139,7 +154,51 @@ class TestComputeDailySentimentConceptFallback(unittest.TestCase):
         self.assertEqual(out["pool_codes"], 0)
         self.assertEqual(out["fetch_ok"], 0)
         self.assertEqual(out["fetch_failed_n"], 0)
-        self.assertEqual(out["top3_avg"], 0.0)
+        self.assertIsNone(out["top3_avg"])
+        self.assertIsNone(out["z_top3"])
+        self.assertEqual(out["concept_data_status"], "unavailable")
+        self.assertEqual(out["overheat_streak"], 0)
+        self.assertEqual(out["t_decision"]["concept_data_status"], "unavailable")
+        self.assertIn("中性热度降级", out["t_decision"]["reason"])
+        self.assertTrue(any("均值=NA" in reason for reason in out["reasons"]))
+        card = ds.build_sentiment_card(out)
+        rendered = str(card)
+        self.assertIn("均值 NA", rendered)
+        self.assertIn("z_top3=NA", rendered)
+
+    def test_na_survives_real_decision_and_strict_file_serialization(self):
+        history = [{"date": "2026-11-17", "score_S": 0.0,
+                    "top3_avg": None, "z_top3": None}]
+        with mock.patch.object(ds, "_detect_index_regime",
+                               return_value=(None, 0.0, {"date": "2026-11-18",
+                                                         "regime": "range", "score": 0.0})), \
+             mock.patch.object(ds, "compute_concept_top3", side_effect=RuntimeError("boom")), \
+             mock.patch.object(ds, "load_sentiment_history", return_value=history), \
+             mock.patch.object(ds, "fetch_board_index_pct_changes",
+                               return_value={"sh000001": None}), \
+             mock.patch.object(ds, "_holdings", return_value={}):
+            out = ds.compute_daily_sentiment(mode="tail", as_of="2026-11-18")
+        self.assertIsNone(out["top3_avg"])
+        self.assertIsNone(out["z_top3"])
+        self.assertEqual(out["overheat_streak"], 0)
+        self.assertEqual(out["t_decision"]["concept_data_status"], "unavailable")
+        self.assertIn("观测值输出NA", out["t_decision"]["reason"])
+        with tempfile.TemporaryDirectory() as td:
+            jsonl = os.path.join(td, "sentiment.jsonl")
+            csv = os.path.join(td, "sentiment.csv")
+            with mock.patch.object(ds, "sentiment_log_dir", return_value=td), \
+                    mock.patch.object(ds, "sentiment_jsonl_path", return_value=jsonl), \
+                    mock.patch.object(ds, "sentiment_csv_path", return_value=csv):
+                ds.save_sentiment_record(out)
+            with open(jsonl, "r", encoding="utf-8") as f:
+                raw = f.read()
+            self.assertNotIn("NaN", raw)
+            self.assertNotIn("Infinity", raw)
+            import json
+            saved = json.loads(raw)
+            self.assertIsNone(saved["top3_avg"])
+            self.assertIsNone(saved["z_top3"])
+            self.assertEqual(saved["concept_data_status"], "unavailable")
 
 
 if __name__ == "__main__":

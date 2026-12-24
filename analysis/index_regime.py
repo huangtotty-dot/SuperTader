@@ -772,9 +772,42 @@ def _ir_fetch_qvix(end_date: str, p: Dict[str, Any]) -> Tuple[Optional[pd.Series
     return None, "unavailable"
 
 
-def _ir_fetch_spot_breadth(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """当日全市场涨跌家数（ak.stock_zh_a_spot_em 自算；东财接口有 SSL 抖动史，
-    单次硬限时 http_timeout，总重试 http_retry 次）"""
+def _ir_fetch_tencent_breadth(date_str: str, min_coverage: int = 2000) -> Optional[Dict[str, Any]]:
+    """spot_em 失效后的 QuoteBus 全市场快照；只统计目标日有效报价，拒绝残片。"""
+    try:
+        from core.chart_cache import full_pool_codes
+        from core.market_data.quote_bus import get_market_snapshot
+        codes = full_pool_codes()
+        quotes = get_market_snapshot(codes) if codes else {}
+        changes = []
+        for code in codes:
+            q = (quotes or {}).get(code) or {}
+            if str(q.get("ts_date") or "") != str(date_str):
+                continue
+            try:
+                price, pre_close = float(q.get("price")), float(q.get("pre_close"))
+                if price <= 0 or pre_close <= 0:
+                    continue
+                changes.append(price / pre_close - 1.0)
+            except (TypeError, ValueError):
+                continue
+        coverage = len(changes)
+        up = sum(v > 0 for v in changes)
+        down = sum(v < 0 for v in changes)
+        flat = coverage - up - down
+        if coverage < int(min_coverage) or up + down <= 0:
+            _ir_log.warning(f"[index_regime] QuoteBus 宽度覆盖不足: {coverage}/{len(codes)}")
+            return None
+        return {"up": int(up), "down": int(down), "flat": int(flat),
+                "up_ratio": up / (up + down), "source": "quote_bus_tencent",
+                "coverage": coverage, "universe": len(codes), "quote_date": str(date_str)}
+    except Exception as e:
+        _ir_log.warning(f"[index_regime] QuoteBus 宽度兜底失败: {type(e).__name__}")
+        return None
+
+
+def _ir_fetch_spot_breadth(p: Dict[str, Any], date_str: str = None) -> Optional[Dict[str, Any]]:
+    """当日全市场涨跌家数：spot_em 重试后，以 QuoteBus 同日全市场快照兜底。"""
     def _call():
         import akshare as ak
         df = ak.stock_zh_a_spot_em()
@@ -797,10 +830,15 @@ def _ir_fetch_spot_breadth(p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return rec
         is_last = attempt + 1 >= max_retry
         if is_last:
-            _ir_log.warning(f"[index_regime] spot_em 全部{max_retry}次重试失败，最后错误: {type(err).__name__}")
+            _ir_log.info(f"[index_regime] spot_em {max_retry}次均失败({type(err).__name__})，尝试 QuoteBus 全市场快照")
         else:
             _ir_log.debug(f"[index_regime] spot_em 重试{attempt + 1}/{max_retry}: {type(err).__name__}")
             time.sleep(base_sleep * (attempt + 1))  # 指数退避
+    fallback = _ir_fetch_tencent_breadth(date_str or datetime.now().strftime("%Y-%m-%d"))
+    if fallback:
+        _ir_log.info(f"[index_regime] QuoteBus 宽度兜底成功: 覆盖{fallback['coverage']}/{fallback['universe']}")
+        return fallback
+    _ir_log.warning(f"[index_regime] spot_em 与 QuoteBus 宽度均不可用，最后错误: {type(err).__name__}")
     return None
 
 
@@ -1799,7 +1837,7 @@ def _ir_score_breadth(state_dir: str, date_str: str, is_today: bool,
     """
     today_rec = None
     if is_today:
-        today_rec = _ir_fetch_spot_breadth(p)
+        today_rec = _ir_fetch_spot_breadth(p, date_str)
         if today_rec:
             _ir_save_breadth(state_dir, date_str, today_rec)
     series = _ir_load_breadth_series(state_dir, date_str)

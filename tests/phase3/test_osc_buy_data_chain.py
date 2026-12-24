@@ -424,6 +424,41 @@ class TestOscBuyDataChain(unittest.TestCase):
             self.assertEqual(set(sample["coverage"]["missing_bars"]), set(CODES[1:]))
             self.assertFalse(sample["coverage"]["complete"])
 
+    def test_single_missing_after_targeted_retry_isolated_and_remaining_pool_continues(self):
+        good, missing = CODES[:2]
+
+        def history(**kwargs):
+            if set(kwargs["symbol"]) == {_symbol(good), _symbol(missing)}:
+                return _df([_symbol(good)])
+            if kwargs["symbol"] == [_symbol(missing)]:
+                return pd.DataFrame()
+            raise AssertionError("unexpected request")
+
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, history)
+            self._candidates((good, missing))
+            executor_calls = []
+
+            def fake_exec(gateway, date, **kwargs):
+                executor_calls.append(kwargs)
+                return ex._write_fills(date, "live", NOW.isoformat(), [], [],
+                                       gateway.get_cash(), 0.0, dict(ex.DEFAULTS), td,
+                                       note="no_picks")
+
+            with mock.patch.object(hooks.executor, "run_buy_exec", side_effect=fake_exec) as run:
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            run.assert_called_once()
+            self.assertEqual(set(executor_calls[0]["bars"]), {good})
+            self.assertEqual(len(rt.calls), 3, "全池首轮 + 缺棒票两次独立重试")
+            status = next(a["data_status"] for a in rt.audits if a.get("event") == "osc_buy_data")
+            self.assertEqual(status["disposition"], "continue_with_isolation")
+            self.assertEqual(status["isolated"], {missing: ["missing_bars_after_targeted_retry"]})
+            self.assertEqual(status["eligible_codes"], [good])
+            self.assertEqual(status["blocking_global"], [])
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(encoding="utf-8"))
+            self.assertFalse(sample["coverage"]["complete"], "隔离留证不得伪称全池数据完整")
+            self.assertEqual(sample["coverage"]["missing_bars"], [missing])
+
     def test_gate_sample_failure_never_changes_zero_order_data_failure(self):
         for outcome in (False, OSError("snapshot disk offline")):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as td:
@@ -935,6 +970,66 @@ class TestOscBuyDataDisposition(unittest.TestCase):
                 self.assertTrue(res["blocking_global"])
 
 
+class TestOscBuyUnifiedDataQuality(unittest.TestCase):
+    """统一 DataBatch 投影必须与既有严格处置一致，且只留质量元数据。"""
+
+    @staticmethod
+    def _status(**changes):
+        status = {
+            "requested": ["600001", "688130"], "requested_count": 2,
+            "valid": ["600001"], "valid_count": 1,
+            "incomplete": ["688130"], "missing": [],
+            "invalid": {"688130": ["vwap_out_of_range"]},
+            "invalid_row_counts": {"688130": 1},
+            "duplicates": [], "row_errors": [], "errors": [],
+            "attempts": 2, "window": {"frequency": "1800s"},
+        }
+        status.update(changes)
+        return status
+
+    def test_whitelist_isolation_projects_to_same_eligible_partition(self):
+        status = self._status()
+        result = hooks._apply_buy_data_disposition(status, bars={"600001": {"close": 11.0}})
+        self.assertEqual(result["decision"], "continue_with_isolation")
+        quality = status["data_quality"]
+        self.assertTrue(quality["protocol_parity"])
+        self.assertEqual(quality["dataset_id"], "market.equity_intraday")
+        self.assertEqual(quality["partition_decision"]["disposition"],
+                         "continue_with_isolation")
+        self.assertEqual(quality["partition_decision"]["eligible_partitions"], ["600001"])
+        self.assertEqual(set(quality["partition_decision"]["isolated"]), {"688130"})
+        self.assertNotIn("values", quality, "质量留痕不得复制整批行情")
+        json.dumps(status, ensure_ascii=False, allow_nan=False)
+
+    def test_unproven_missing_and_budget_exhaustion_stay_globally_blocked(self):
+        cases = (
+            self._status(invalid={}, invalid_row_counts={}, missing=["688130"]),
+            self._status(stop_reason="time_budget"),
+        )
+        for status in cases:
+            with self.subTest(status=status):
+                result = hooks._apply_buy_data_disposition(
+                    status, bars={"600001": {"close": 11.0}})
+                quality = status["data_quality"]
+                self.assertEqual(result["decision"], "block")
+                self.assertTrue(quality["protocol_parity"])
+                self.assertEqual(quality["partition_decision"]["disposition"], "block")
+                self.assertEqual(quality["partition_decision"]["eligible_partitions"], [])
+                self.assertEqual(quality["final_disposition"], "block")
+
+    def test_protocol_disagreement_forces_zero_eligible_even_if_legacy_would_continue(self):
+        status = self._status()
+        with mock.patch.object(hooks, "_buy_data_quality_projection",
+                               return_value=({"schema": "data-batch/v1"}, False)):
+            result = hooks._apply_buy_data_disposition(
+                status, bars={"600001": {"close": 11.0}})
+        self.assertEqual(result["decision"], "block")
+        self.assertEqual(result["reason"], "data_invalid")
+        self.assertEqual(result["eligible_codes"], [])
+        self.assertIn("partition_protocol_parity_failed", result["blocking_global"])
+        self.assertEqual(status["data_quality"]["final_disposition"], "block")
+
+
 class TestOscBuyDataIsolationIntegration(unittest.TestCase):
     """C. try_buy() 集成（任务书 3.2／3.3／4.2／5）。"""
 
@@ -1044,6 +1139,43 @@ class TestOscBuyDataIsolationIntegration(unittest.TestCase):
             self.assertEqual(detail["isolated"], {bad: ["vwap_out_of_range"]})
             self.assertEqual(detail["disposition"], "continue_with_isolation")
             self.assertIsNone(detail["skip_reason"])
+
+    def test_12_24_600807_missing_bars_isolated_without_global_lock(self):
+        missing, good = "600807", "600001"
+        with tempfile.TemporaryDirectory() as td:
+            rt = _RT(td, self._history("", missing=(missing,)),
+                     {"osc_buy_data_retry_sleep_sec": 0.0})
+            self._candidates((missing, good))
+            calls = []
+
+            def fake_exec(gateway, date, **kwargs):
+                calls.append(kwargs)
+                return ex._write_fills(date, "live", NOW.isoformat(), [], [],
+                                       gateway.get_cash(), 0.0, dict(ex.DEFAULTS), td,
+                                       note="no_picks", data_status=kwargs.get("data_status"))
+
+            with mock.patch.object(hooks.executor, "run_buy_exec", side_effect=fake_exec):
+                self.assertEqual(hooks.try_buy(rt, None, NOW), 0)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(set(calls[0]["bars"]), {good})
+            status = calls[0]["data_status"]
+            self.assertEqual(status["disposition"], "continue_with_isolation")
+            self.assertEqual(status["isolated"],
+                             {missing: ["missing_bars_after_targeted_retry"]})
+            self.assertEqual(status["blocking_global"], [])
+            self.assertEqual(status["eligible_codes"], [good])
+            self.assertTrue(status["data_quality"]["protocol_parity"])
+            decision = status["data_quality"]["partition_decision"]
+            self.assertEqual(decision["eligible_partitions"], [good])
+            self.assertIn(missing, decision["isolated"])
+            self.assertEqual(decision["isolated"][missing][0]["reason"], "missing_partition")
+            sample = json.loads(Path(td, "gate_samples", DAY + ".json").read_text(
+                encoding="utf-8"))
+            self.assertFalse(sample["coverage"]["complete"],
+                             "隔离继续不得把 600807 缺棒洗成全池完整")
+            self.assertEqual(sample["coverage"]["missing_bars"], [missing])
+            self.assertEqual([r["kind"] for r in rt.risks], ["osc_buy_data_isolated"])
+            self.assertEqual(rt.gw.placed, [])
 
     def test_budget_exhausted_real_fetch_status_blocks(self):
         bad, good = "688130", "600001"

@@ -453,7 +453,7 @@ class TestForceRefreshIndexWriteback(unittest.TestCase):
 
 
 class TestResolveAsOfVerifiedIndex(unittest.TestCase):
-    def test_eod_verified_target_is_recognized_but_forming_is_not(self):
+    def test_calendar_target_is_independent_of_eod_and_forming_markers(self):
         from t_io.validation.factor_mining import ic_monitor as IM
         with tempfile.TemporaryDirectory() as td:
             cache = Path(td)
@@ -469,7 +469,10 @@ class TestResolveAsOfVerifiedIndex(unittest.TestCase):
             payload["eod_verified"] = []
             (cache / "index_sh000300.json").write_text(json.dumps(payload), encoding="utf-8")
             got2 = IM.resolve_as_of("2026-12-22", cache)
-            self.assertEqual(str(got2["as_of"].date()), "2026-12-21")
+            # forming/eod_verified 是数据质量状态，不再篡改独立交易日历的目标日。
+            # 目标日数据能否消费由 panel/Manifest 质量闸另行 fail-closed。
+            self.assertEqual(str(got2["as_of"].date()), "2026-12-22")
+            self.assertTrue(got2["calendar_verified"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

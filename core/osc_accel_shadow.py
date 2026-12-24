@@ -104,8 +104,17 @@ def _load_panel(codes, keep, root):
     return panel
 
 
+def _finite_or_none(value):
+    """历史非标准 JSON 可能含 NaN；读入后统一转成明确的无样本 null。"""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if np.isfinite(value) else None
+
+
 def _t(a):
-    a = np.asarray([x for x in a if np.isfinite(x)], dtype=float)
+    a = np.asarray([x for x in (_finite_or_none(v) for v in a) if x is not None], dtype=float)
     if len(a) < 5:
         return float("nan"), len(a)
     m = a.mean(); se = a.std(ddof=1) / np.sqrt(len(a))
@@ -116,8 +125,13 @@ def _atomic_write(path, payload):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1, allow_nan=False),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def record_signal(as_of, root=ROOT, min_boards=MIN_BOARDS) -> dict:
@@ -202,7 +216,7 @@ def _record_day(day, i_today, days, idx, panel, members, code2board, root, min_b
         src = json.loads(rec_fp.read_text(encoding="utf-8"))
         s_fwd = _group_fwd(panel, src.get("signal") or [], src_day, day)
         c_fwd = _group_fwd(panel, src.get("control") or [], src_day, day)
-        excess = (s_fwd - c_fwd) if (np.isfinite(s_fwd) and np.isfinite(c_fwd)) else np.nan
+        excess = (s_fwd - c_fwd) if (s_fwd is not None and c_fwd is not None) else None
         marks[f"H{H}"] = {"signal_fwd": s_fwd, "control_fwd": c_fwd, "excess": excess,
                           "signal_n": len(src.get("signal") or []),
                           "control_n": len(src.get("control") or [])}
@@ -214,6 +228,9 @@ def _record_day(day, i_today, days, idx, panel, members, code2board, root, min_b
     summary_fp = out / "summary.json"
     summary = json.loads(summary_fp.read_text(encoding="utf-8")) if summary_fp.exists() else {}
     series = summary.get("series") or []
+    for item in series:
+        if isinstance(item, dict):
+            item["excess"] = _finite_or_none(item.get("excess"))
     seen = {(s.get("mark_date"), s.get("horizon")) for s in series}
     for add in summary_add:
         if (add["mark_date"], add["horizon"]) in seen:
@@ -224,10 +241,12 @@ def _record_day(day, i_today, days, idx, panel, members, code2board, root, min_b
     summary["updated_at"] = day
     summary["by_horizon"] = {}
     for H in HS:
-        xs = [s["excess"] for s in series if s["horizon"] == H and np.isfinite(s["excess"])]
+        xs = [s["excess"] for s in series
+              if s["horizon"] == H and _finite_or_none(s.get("excess")) is not None]
         t, n = _t(xs)
         summary["by_horizon"][f"H{H}"] = {"n": n, "mean_excess": round(float(np.mean(xs)), 6)
-                                          if xs else None, "t": round(float(t), 2) if n >= 5 else None}
+                                          if xs else None,
+                                          "t": round(float(t), 2) if np.isfinite(t) else None}
     _atomic_write(summary_fp, summary)
 
     return {"status": "ok", "as_of": day, "signal_n": len(signal),
@@ -266,8 +285,10 @@ def _group_fwd(panel, recs, src_day, tgt_day):
         j = loc.get(tgt_day)
         if j is None:
             continue
-        vals.append(float(closes[j]) / float(entry) - 1)
-    return float(np.mean(vals)) if vals else np.nan
+        value = float(closes[j]) / float(entry) - 1
+        if np.isfinite(value):
+            vals.append(value)
+    return float(np.mean(vals)) if vals else None
 
 
 if __name__ == "__main__":

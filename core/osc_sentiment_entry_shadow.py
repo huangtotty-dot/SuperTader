@@ -29,7 +29,7 @@ START_DATE = "2026-12-24"
 TOP_N = 4
 SLOTS = 4
 SCHEMA = 1
-VERSION = "osc-sentiment-entry-shadow-v1"
+VERSION = "osc-sentiment-entry-shadow-v1.1"
 OUT_REL = Path("t_io") / "validation" / "osc_sentiment_entry_shadow"
 STATE_REL = Path("t_io") / "state" / "weak_strong_book"
 CAL_REL = Path("t_io") / "cache" / "daily_kline" / "index_sh000001.json"
@@ -130,8 +130,15 @@ def build_record(as_of, root=ROOT):
     rec_path = out_dir(root) / "records" / f"{day}.json"
     input_hash = _input_hash(paths)
     existing = _read_json(rec_path)
-    if isinstance(existing, dict) and existing.get("input_hash") == input_hash:
+    if (isinstance(existing, dict) and existing.get("input_hash") == input_hash
+            and existing.get("version") == VERSION):
         return existing, {"written": False, "idempotent": True}
+    if isinstance(existing, dict) and existing.get("input_hash") != input_hash:
+        # 同日输入版本变化时保留原自然样本；由外层 EOD 发布新的审计 revision。
+        return existing, {"written": False, "natural_sample_frozen": True,
+                          "late_input_observed": True,
+                          "existing_input_hash": existing.get("input_hash"),
+                          "observed_input_hash": input_hash}
     if isinstance(existing, dict) and existing.get("status") == "ok":
         return existing, {"written": False, "blocked_existing_ok": True}
 
@@ -154,11 +161,15 @@ def build_record(as_of, root=ROOT):
     if not isinstance(dec, dict):
         record["status"] = "missing_decision"
         record["warnings"].append("decision_file_missing")
+        for name in OBS_ARMS:
+            record["arms"][name] = _arm_plan(name, [], False, "decision_file_missing")
         _atomic_write(rec_path, record)
         return record, {"written": True}
     if not isinstance(pre, dict):
         record["status"] = "missing_prescreen"
         record["warnings"].append("prescreen_file_missing")
+        for name in OBS_ARMS:
+            record["arms"][name] = _arm_plan(name, [], False, "prescreen_file_missing")
         _atomic_write(rec_path, record)
         return record, {"written": True}
 
@@ -220,7 +231,11 @@ def record_day(as_of, root=ROOT):
         "arms": {a: {"applied": bool((rec.get("arms") or {}).get(a, {}).get("applied")),
                      "kept": int((rec.get("arms") or {}).get(a, {}).get("n_kept") or 0),
                      "removed": int((rec.get("arms") or {}).get(a, {}).get("n_removed") or 0)} for a in ARMS},
-        "written": bool(info.get("written")), "warnings": rec.get("warnings") or [],
+        "written": bool(info.get("written")),
+        "natural_sample_frozen": bool(info.get("natural_sample_frozen")),
+        "late_input_observed": bool(info.get("late_input_observed")),
+        "observed_input_hash": info.get("observed_input_hash"),
+        "warnings": rec.get("warnings") or [],
     }
 
 
