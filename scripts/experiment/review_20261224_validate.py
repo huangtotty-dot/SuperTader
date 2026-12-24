@@ -75,7 +75,9 @@ assert sent["shadow_interpretation"]["can_claim_new_entries_kept_losing_today"] 
 
 ice = load(ROOT / "t_io/validation/osc_sentiment_entry_shadow/records/2026-12-24.json")
 assert ice["sentiment"]["comp"]["D-1"] == 28.9
-assert ice["arms"]["gap_cap5"]["reason"] == ice["arms"]["dev3"]["reason"] == "outside_comp30"
+assert ice["status"] == "missing_decision"
+# 当前记录是修复后的输入缺失原因；报告中的 outside_comp30 是修复前故障事实。
+assert ice["arms"]["gap_cap5"]["reason"] == ice["arms"]["dev3"]["reason"] == "decision_file_missing"
 
 required = [
     "# 2026-12-24 每日完整复盘", "V3.31", "**今天 auto 模拟账户赚 1,970.73 元",
@@ -83,6 +85,10 @@ required = [
     "**600807 济高发展**", "**总判定：🔴。**", "39.8→33.3→28.9→22.5",
     "**+1,838.00 元**", "outside_comp30", "NOT_CONFIRMED_CROSS_CYCLE",
     "30.31%", "29.89%", "没有推送复盘简报",
+    "### 8. 今天发现了哪些有价值的优化点？",
+    "**有，而且最有价值的优化是提高数据可用性和防错能力，不是根据今日盈亏新增买卖阈值。**",
+    "真实 5 个有效交易日及正式故障演练尚未积累",
+    "不能新增独立情绪过滤器、调整阈值或宣称已经改善绩效",
 ]
 for text in required:
     assert text in report, text

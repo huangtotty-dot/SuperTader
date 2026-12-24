@@ -10,7 +10,8 @@
   · MACD：DIF 白 / DEA 黄 / 柱正红负白；RSI6 黄 / RSI12 绿 / RSI24 蓝
 
 这是**纯视觉**改动，无纯函数 ⇒ 只做静态钉色测试（防止以后被无意识地改回旧配色）。
-⚠️ 三处蜡烛必须同步：主图 / dayModal 分钟图 / 九宫格多窗口。
+⚠️ 蜡烛配色同步：主图 / 九宫格多窗口。
+（2026-12-24 owner：双击日K弹窗改为 1 分钟**分时图** + 当天/昨天量能对比，不再画 5 分钟蜡烛。）
 """
 import re
 import unittest
@@ -22,11 +23,11 @@ _HTML = (_ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
 
 class TestKlinePalette(unittest.TestCase):
-    def test_三处蜡烛都用同花顺配色(self):
-        # 主图 / dayModal 分钟图 / 九宫格 三处 candlestick 的 itemStyle
-        self.assertEqual(_JS.count('color: "#ff3d3d", color0: "#1c1d21"'), 3,
-                         "阳线红实心 / 阴线白空心（fill=画布色）三处必须一致")
-        self.assertEqual(_JS.count('borderColor: "#ff3d3d", borderColor0: "#ffffff"'), 3)
+    def test_两处蜡烛都用同花顺配色(self):
+        # 主图 / 九宫格 两处 candlestick 的 itemStyle（dayModal 2026-12-24 起为分时线图）
+        self.assertEqual(_JS.count('color: "#ff3d3d", color0: "#1c1d21"'), 2,
+                         "阳线红实心 / 阴线白空心（fill=画布色）两处必须一致")
+        self.assertEqual(_JS.count('borderColor: "#ff3d3d", borderColor0: "#ffffff"'), 2)
 
     def test_旧蜡烛体色已清除(self):
         self.assertNotIn('color: "#ef3b3a", color0: "#168d4f"', _JS)
@@ -60,9 +61,8 @@ class TestKlinePalette(unittest.TestCase):
         self.assertIn('{ color: "#1c1d21", borderColor: "#ffffff", borderWidth: 1 }', _JS)
 
     def test_蜡烛加粗(self):
-        # 主图 / dayModal 分钟图 / 九宫格 三处蜡烛更粗 + 缩小类目间隙
+        # 主图 / 九宫格 两处蜡烛更粗 + 缩小类目间隙（dayModal 已改分时图，无蜡烛）
         self.assertIn('barMaxWidth: 18, barCategoryGap: "8%"', _JS)   # 主图
-        self.assertIn('barMaxWidth: 14, barCategoryGap: "8%"', _JS)   # dayModal
         self.assertIn('barMaxWidth: 12, barCategoryGap: "10%"', _JS)  # 九宫格
 
     def test_版本串一致(self):

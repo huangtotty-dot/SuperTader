@@ -48,9 +48,21 @@ class TestDayModalDblClickGuard(unittest.TestCase):
 
     def test_fail_open保护(self):
         i = _JS.index("function _dblHitsCandle(")
-        body = _JS[i:i + 1600]
+        body = _JS[i:i + 2800]
         self.assertIn("return true", body, "取不到 grid/坐标时必须 fail-open")
         self.assertIn("Math.min(hi, lo)", body)
+
+    def test_类目轴换像素只传标量x(self):
+        """2026-12-24 实报：双击日K不出分时。根因是 {xAxisIndex:0} 传了 [x,y]（应传标量 x），
+        ECharts 内部对数组做减法得 NaN，坐标带判定永远失败。钉住所有 xAxisIndex 调用点。"""
+        import re
+        bad = re.findall(r"convertFromPixel\(\{\s*xAxisIndex:\s*0\s*\},\s*\[", _JS)
+        self.assertEqual(bad, [], "{xAxisIndex:0} 必须传标量 x，不能传 [x,y]")
+        # 日K双击仍要具备轴指针悬停日兜底（像素换算失败时还能认那根K线）
+        i = _JS.index("function _dblHitsCandle(")
+        body = _JS[i:i + 2400]
+        self.assertIn("_chartHoverDay", body)
+        self.assertIn("convertFromPixel({ xAxisIndex: 0 }, x)", body)
 
 
 if __name__ == "__main__":

@@ -858,9 +858,9 @@
         · 由 <b>5 分钟两两配对合成</b>（tushare 无原生 10 分钟）：每日 24 根，桶边界 09:40 / 09:50 … 15:00<br>
         · 与建仓表/持仓股的「仓位结构」列<b>同一个合成函数</b>（剔除 09:30 竞价棒），10min 阶段与止损口径一致</div>
       <div class="help-sec"><b class="warn">【双击日K看当日分时】</b>
-        · 在<b>日K</b>视图双击任意一根 K 线的实体/影线 → 弹出该交易日的 <b>5 分钟分时图</b>
-          （含当日累计 VWAP、昨收 0 轴、当日日线均线、MACD）；
-        · 多窗口看盘切到<b>日</b>周期时同样支持双击；历史日期 5 分钟数据不足时会如实提示原因</div>
+        · 在<b>日K</b>视图双击任意一根 K 线的实体/影线 → 弹出该交易日的 <b>分时图</b>
+          （1 分钟价格线 + 均价线 + 昨收 0 轴 + 当日日线均线，下方为当天 vs 昨日同分钟累计量能变化：红放量/绿缩量）；
+        · 多窗口看盘切到<b>日</b>周期时同样支持双击；历史日期 1 分钟数据不足时会如实提示原因</div>
       <div class="help-sec"><b class="warn">【鼠标悬停 / 点击一根 K 线，各字段怎么读】</b>
         · <b>开·高·低·收·涨跌</b>：这一根自己的四个价，涨跌是相对<b>上一根收盘</b><br>
         · <b>成交</b>：这一根的手数（1 手 = 100 股）<br>
@@ -887,23 +887,23 @@
     <div id="stockFlow" class="chart-help" style="display:none">
       <div id="stockFlowBody"></div>
     </div>
-    <div id="stockChart" class="echart stock-chart" title="双击日K的任意一根 → 查看该交易日 5 分钟分时（含 VWAP / 当日日均线 / MACD）"></div>
+    <div id="stockChart" class="echart stock-chart" title="双击日K的任意一根 → 查看该交易日分时图（含均价线与当天/昨日量能对比）"></div>
   </div>
 </div>
 
-<!-- 双击日 K 的某根 → 当天的 5 分钟图（2026-10-26 owner）
-     · 日线 MA5/10/20/30/60/180/365 用**那一天**的值画水平参考线
-     · 另带当日 VWAP（累计均价）与 0 轴（昨收） -->
+<!-- 双击日 K 的某根 → 当天的分时图（2026-12-24 owner：分时图 + 当天/昨天量能变化）
+     · 上窗：1 分钟价格线 + 均价线(VWAP) + 昨收 0 轴（右轴涨跌幅%）
+     · 下窗：累计较昨日同分钟成交额（红放量/绿缩量）+ 10 分钟均线 -->
 <div id="dayModal" class="modal-mask" style="display:none">
   <div class="modal" style="width:1020px;max-width:94vw;height:660px;display:flex;flex-direction:column">
     <div class="modal-title">
-      <span id="dayModalTitle">日内 5 分钟</span>
+      <span id="dayModalTitle">分时图</span>
       <div style="display:flex;gap:6px">
         <button class="mini-btn" onclick="closeDayIntraday()">×</button>
       </div>
     </div>
     <div id="dayModalInfo" class="cell-dim" style="font-size:11px;padding:2px 10px;line-height:1.6"></div>
-    <div id="dayModalChart" style="flex:1;min-height:0;background:#0d1117"></div>
+    <div id="dayModalChart" style="flex:1;min-height:0;background:#1c1d21"></div>
   </div>
 </div>
 
@@ -1071,6 +1071,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261222c"></script>
+<script src="app.js?v=20261224e"></script>
 </body>
 </html>

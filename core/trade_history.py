@@ -32,6 +32,8 @@
 import json
 import os
 import re
+import calendar
+from datetime import date as _py_date
 
 _HEAD_LEFT = ("成交日期", "证券代码", "证券名称")
 _HEAD_RIGHT = ("印花税", "其他杂费", "资金余额")
@@ -360,6 +362,32 @@ def daily_close_on(code, date):
         return m[date]
     prior = [d0 for d0 in m if d0 <= date]
     return m[max(prior)] if prior else m[min(m)]
+
+
+def months_back(day, months):
+    """日期往前推 months 个自然月；目标月没有该日（如 3/31→2/31）则夹到目标月末。"""
+    if not isinstance(day, _py_date):
+        s = str(day or "")[:10]
+        day = _py_date.fromisoformat(s)
+    y, m = day.year, day.month - int(months)
+    while m <= 0:
+        m += 12
+        y -= 1
+    dd = min(day.day, calendar.monthrange(y, m)[1])
+    return _py_date(y, m, dd)
+
+
+def stock_pnl_snapshot(trades, cutoff, price_fn):
+    """截至 cutoff（含）的逐股历史合计盈亏快照 {(account, code): total_pnl}。
+
+    与台账 `build_ledger` 同口径（移动加权成本 + 截止日收盘价重算浮动），
+    供「上月末 / 两个月前」基线与当前合计对比。
+    """
+    cut = str(cutoff or "")[:10]
+    sub = [t for t in (trades or []) if str(t.get("date") or "")[:10] <= cut]
+    led = build_ledger(sub, price_fn=price_fn)
+    return {(s.get("account") or "", s.get("code") or ""):
+            float(s.get("total_pnl") or 0.0) for s in (led.get("stocks") or [])}
 
 
 def monthly_realized_by_stock(trades):

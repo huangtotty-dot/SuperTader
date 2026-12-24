@@ -180,6 +180,31 @@ class TestBuildLedger(unittest.TestCase):
         self.assertEqual(led["range"]["n_trades"], 0)
 
 
+class TestLookbackSnapshot(unittest.TestCase):
+    """2026-12-24：「最近两个月由亏转盈」基线（两个月前/上月末合计快照）。"""
+
+    def test_01_months_back(self):
+        from datetime import date
+        self.assertEqual(j.months_back(date(2026, 12, 24), 2), date(2026, 10, 24))
+        self.assertEqual(j.months_back(date(2026, 3, 31), 1), date(2026, 2, 28))
+        self.assertEqual(j.months_back(date(2024, 3, 31), 1), date(2024, 2, 29))
+        self.assertEqual(j.months_back(date(2026, 1, 15), 2), date(2025, 11, 15))
+
+    def test_02_stock_pnl_snapshot按截止日与给定价(self):
+        trades = j.parse_rows(MAIN)
+        cut = "2026-02-28"
+        sub = [t for t in trades if str(t.get("date") or "")[:10] <= cut]
+        led = j.build_ledger(sub, price_fn=lambda c: 25.0)
+        snap = j.stock_pnl_snapshot(trades, cut, lambda c: 25.0)
+        key = ("", "000001")
+        self.assertAlmostEqual(snap[key], led["stocks"][0]["total_pnl"], places=2)
+        # 截止到清仓日：只有已实现，无浮动
+        snap1 = j.stock_pnl_snapshot(trades, "2026-01-31", lambda c: 25.0)
+        self.assertAlmostEqual(snap1[key], 380.0, places=2)
+        # 截止日早于首笔成交：不包含该票
+        self.assertEqual(j.stock_pnl_snapshot(trades, "2025-12-31", lambda c: 25.0), {})
+
+
 class TestTableRows(unittest.TestCase):
     """xls/xlsx 路径：表头驱动（券商列序/列名不一致）+ 多文件合并（2026-10-10 owner 追加）。"""
 

@@ -1,43 +1,6 @@
 {
-  "updated_at": "2026-12-23 14:50:00",
+  "updated_at": "2026-12-24 14:50:07",
   "open": {
-    "002963": {
-      "entry_date": "2026-12-17",
-      "entry_price": 15.49,
-      "entry_price_exact": 15.489999771118164,
-      "entry_price_source": "fills_filled_price",
-      "qty": 300,
-      "prev_close": 15.16,
-      "ma20": 15.335000000000003,
-      "dev20": -0.011412,
-      "gap": 0.02176781002638517,
-      "board": "地产",
-      "temp": null,
-      "temp_missing_reason": "historical_sent_ma_not_archived_no_fabrication",
-      "days_held": 4,
-      "last_check_date": "2026-12-23",
-      "buy_fee": 5.0,
-      "buy_fee_source": "fills_fee",
-      "order_id": "85deb640-f9bf-11f1-8783-00163e022aa6",
-      "entry_evidence": {
-        "date": "2026-12-17",
-        "filled_qty": 300,
-        "filled_price": 15.489999771118164,
-        "fee": 5.0,
-        "order_id": "85deb640-f9bf-11f1-8783-00163e022aa6",
-        "intent_id": "73e6c2f7-9232-47b9-9532-29f299afca62",
-        "source": "fills_2026-12-17.json"
-      },
-      "recovered_by": "w51_recover_002963_20261218",
-      "recovery_note": "从真实账户持仓与12-17 OSC成交证据恢复；不补造历史fill事件，不补发12-18已错过D+1委托；事故日期2026-12-18漏检记录保留，后续卖窗按真实entry_date重新计算",
-      "missed_sell_window": "2026-12-18 D+1已漏检（仅记录，不补发历史卖单）",
-      "risk_field_missing": null,
-      "days_held_calendar_fixed": {
-        "from": 3,
-        "to": 4,
-        "date": "2026-12-23"
-      }
-    },
     "600518": {
       "entry_date": "2026-12-22",
       "entry_price": 1.22,
@@ -48,12 +11,12 @@
       "gap": 0.008264462809917328,
       "board": "医药",
       "temp": 52.1,
-      "days_held": 1,
-      "last_check_date": "2026-12-23",
+      "days_held": 2,
+      "last_check_date": "2026-12-24",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-23"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-24"
       }
     },
     "600328": {
@@ -66,8 +29,13 @@
       "gap": 0.010101010101010166,
       "board": "化工",
       "temp": 43.4,
-      "days_held": 0,
-      "last_check_date": null
+      "days_held": 1,
+      "last_check_date": "2026-12-24",
+      "days_held_calendar_fixed": {
+        "from": 0,
+        "to": 1,
+        "date": "2026-12-24"
+      }
     }
   },
   "closed": {
@@ -1379,6 +1347,49 @@
       "exit_qty": 23400,
       "exit_reason": "pop_sell",
       "exit_fee": 120.05135517898134,
+      "closed_by": "fill_event"
+    },
+    "002963": {
+      "entry_date": "2026-12-17",
+      "entry_price": 15.49,
+      "entry_price_exact": 15.489999771118164,
+      "entry_price_source": "fills_filled_price",
+      "qty": 300,
+      "prev_close": 15.16,
+      "ma20": 15.335000000000003,
+      "dev20": -0.011412,
+      "gap": 0.02176781002638517,
+      "board": "地产",
+      "temp": null,
+      "temp_missing_reason": "historical_sent_ma_not_archived_no_fabrication",
+      "days_held": 5,
+      "last_check_date": "2026-12-24",
+      "buy_fee": 5.0,
+      "buy_fee_source": "fills_fee",
+      "order_id": "85deb640-f9bf-11f1-8783-00163e022aa6",
+      "entry_evidence": {
+        "date": "2026-12-17",
+        "filled_qty": 300,
+        "filled_price": 15.489999771118164,
+        "fee": 5.0,
+        "order_id": "85deb640-f9bf-11f1-8783-00163e022aa6",
+        "intent_id": "73e6c2f7-9232-47b9-9532-29f299afca62",
+        "source": "fills_2026-12-17.json"
+      },
+      "recovered_by": "w51_recover_002963_20261218",
+      "recovery_note": "从真实账户持仓与12-17 OSC成交证据恢复；不补造历史fill事件，不补发12-18已错过D+1委托；事故日期2026-12-18漏检记录保留，后续卖窗按真实entry_date重新计算",
+      "missed_sell_window": "2026-12-18 D+1已漏检（仅记录，不补发历史卖单）",
+      "risk_field_missing": null,
+      "days_held_calendar_fixed": {
+        "from": 4,
+        "to": 5,
+        "date": "2026-12-24"
+      },
+      "exit_date": "2026-12-24",
+      "exit_price": 14.510000228881836,
+      "exit_qty": 300,
+      "exit_reason": "horizon_expired",
+      "exit_fee": 5.267130155894795,
       "closed_by": "fill_event"
     }
   },

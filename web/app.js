@@ -2204,6 +2204,29 @@ function _thLiveOverlay(d) {
   return d;
 }
 
+/* 2026-12-24 owner：「最近两个月由亏转盈」的个股特殊标记。
+   基线由后端给：`turn2_base_pnl`（两个月前最近交易日合计）、`mtd_base_pnl`（上月末合计）；
+   当前 `total_pnl` 已由 `_thLiveOverlay` 按实时价刷新 ⇒ 这里只做阈值判定和说明文案。 */
+function _thTurn2mInfo(s) {
+  if (!s) return null;
+  const cur = Number(s.total_pnl);
+  if (!isFinite(cur) || cur < 0) return null;
+  const _sg = (x) => (x >= 0 ? "+" : "") + fmt(x, 2);
+  const b2 = Number(s.turn2_base_pnl);
+  if (s.turn2_base_pnl != null && isFinite(b2) && b2 < 0) {
+    const d = s.turn2_base || "两个月前";
+    return { base: d, basePnl: b2, now: cur,
+      title: `近两个月由亏转盈：两个月前（${d}）合计 ${_sg(b2)}（亏损） → 当前 ${_sg(cur)}（盈利）` };
+  }
+  const b1 = Number(s.mtd_base_pnl);
+  if (s.mtd_base_pnl != null && isFinite(b1) && b1 < 0) {
+    const d = s.mtd_base || "上月末";
+    return { base: d, basePnl: b1, now: cur,
+      title: `近两个月由亏转盈：上月末（${d}）合计 ${_sg(b1)}（亏损） → 当前 ${_sg(cur)}（盈利）` };
+  }
+  return null;
+}
+
 /* 该页可见时才重绘，15s 节流 + 价格指纹（收盘后/无变动 ⇒ 一次都不重绘，零 CPU）。 */
 let _thLiveAt = 0, _thLiveSig = "";
 function _thLiveTick() {
@@ -2691,8 +2714,10 @@ function renderTradeHistory(d) {
     return `<div class="h-bar-track" style="margin-top:2px;min-width:90px"><div class="h-bar-fill" `
       + `style="width:${w.toFixed(1)}%;background:${pnlColor(v)}"></div></div>`;
   };
+  const _turnStocks = stocks.filter(s => _thTurn2mInfo(s));
   const rows = stocks.map(s => {
     const t = tMap[`${s.account || ""}|${s.code}`];
+    const _tpInfo = _thTurn2mInfo(s);
     // 回本需涨（2026-12-16 owner 更正：回本指**历史总亏损**「合计」回零，不是当前持仓段）：
     // 以当前持仓规模（实持股数 × 现价 = 市值）涨多少才能补回历史累计亏损
     //   = 历史总亏损 ÷ 当前持仓市值 × 100% = (−合计) ÷ (现价 × 股数) × 100%。
@@ -2709,11 +2734,11 @@ function renderTradeHistory(d) {
     const _beTitle = _beNeed == null
       ? "按当前持仓规模回本需上涨 = 历史累计总亏损（合计）÷ 当前持仓市值 × 100%；仅「合计」为负且有当前持仓的股票显示"
       : `回本指历史总亏损「合计」回零：当前历史总亏损 ${fmt(_lossTot, 0)} 元；按当前持仓 ${fmt(_hq, 0)} 股 × 现价 ${fmt(_px, 3)} = 市值 ${fmt(_beMv, 0)} 元，需每股涨 ${fmt(_bePerShare, 3)} 元（目标价 ${fmt(_beTarget, 3)}，约 ${fmt(_beNeed, 2)}%）`;
-    return `<tr style="cursor:pointer" title="点击查看该股每月盈亏（柱状图）"
-        data-stock-month="1" data-code="${esc(s.code)}" data-acc="${esc(s.account || "")}">
+    return `<tr style="cursor:pointer${_tpInfo ? ';background:rgba(210,153,34,.10);box-shadow:inset 3px 0 0 #d29922' : ''}" title="点击查看该股每月盈亏（柱状图）"
+        data-stock-month="1" data-code="${esc(s.code)}" data-acc="${esc(s.account || "")}"${_tpInfo ? ' data-turn2m="1"' : ""}>
       <td><button class="mini-btn" style="font-size:10px;padding:0 5px;margin-right:4px"
             data-stock-month="1" data-code="${esc(s.code)}" data-acc="${esc(s.account || "")}"
-            title="查看该股每月盈亏柱状图">📊月度</button>${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span>${s.account ? ` <span class="cell-dim" style="font-size:10px">${esc(s.account)}</span>` : ""}</td>
+            title="查看该股每月盈亏柱状图">📊月度</button>${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span>${s.account ? ` <span class="cell-dim" style="font-size:10px">${esc(s.account)}</span>` : ""}${_tpInfo ? ` <span class="badge" data-turn2m="1" style="background:#4a3a0a;color:#ffd666;border:1px solid #d29922;font-weight:700" title="${esc(_tpInfo.title)}">🌟 近两月由亏转盈</span>` : ""}</td>
       <td class="num ${clsOf(s.realized)}">${f(s.realized)}</td>
       <td class="num ${clsOf(s.unrealized || 0)}">${s.unrealized ? f(s.unrealized) : "—"}</td>
       <td class="num ${clsOf(s.total_pnl || 0)}" style="min-width:130px"><b>${f(s.total_pnl || 0)}</b>${pnlBar(s.total_pnl)}</td>
@@ -2731,7 +2756,11 @@ function renderTradeHistory(d) {
       <td class="mono cell-dim" style="font-size:11px">${esc(s.first)} ~ ${esc(s.last)}</td>
     </tr>`;
   }).join("");
-  body.innerHTML = `<div class="card-title">逐股明细（已实现降序，共 ${stocks.length} 只）</div>
+  body.innerHTML = `<div class="card-title">逐股明细（已实现降序，共 ${stocks.length} 只）`
+    + (_turnStocks.length
+        ? ` · <span style="color:#ffd666" title="判定：当前合计盈亏 ≥ 0，且两个月前或上月末的合计盈亏 < 0（实时价刷新后仍成立）">🌟 近两个月由亏转盈 ${_turnStocks.length} 只：${_turnStocks.map(x => esc(x.name || x.code)).join("、")}</span>`
+        : "")
+    + `</div>
     <table><thead><tr><th>股票</th><th class="num">已实现</th><th class="num">浮动</th>
     <th class="num" title="下方条长 = 盈亏幅度（相对全表最大|合计|）">合计</th><th class="num" title="券商口径：实持股数 ×(现价 − 券商摊薄成本) = 券商 App 的「参考盈亏」，只算当前持仓段（清仓后再买会重置）。台账「合计」是全历史，两者之差 = 上一段持仓清仓时已落袋的盈亏。">券商口径<br><span style="font-size:9px;opacity:.6">当前持仓段</span></th><th class="num" title="按当前持仓规模（现持股市值）回本需上涨 = 历史累计总亏损（合计） ÷ (现价 × 股数) × 100%；仅「合计」为负且有当前持仓的股票显示，盈利/清仓显示 —">回本需涨<br><span style="font-size:9px;opacity:.6">按历史总亏损</span></th><th class="num" title="本月减亏额度 = 当前合计盈亏 − 上月末最后一个交易日的合计盈亏（已实现+浮动，同「合计」口径）。正=本月减亏/改善，负=本月增亏/恶化">本月减亏<br><span style="font-size:9px;opacity:.6">较上月末</span></th><th class="num">做T收益</th>
     <th class="num">做T日</th><th class="num">收益率</th>
@@ -9501,12 +9530,10 @@ async function loadStockChartNow(force) {
   }
 }
 
-/* ---- 双击日 K 的某根 → 当天的 5 分钟图（2026-10-26 owner）-------------------
-   ⚠️ 三条参考线都是**那一天**的口径，不是最新值：
-     · MA5/10/20/30/60/180/365 —— 后端按「≤该日的日线序列」算，含当日收盘
-     · 0 轴 = **昨收**（日线缓存里该日之前最后一根收盘）
-     · VWAP = 当日累计成交额 / 累计成交量（开盘重置）
-   历史那天如果不在 5 分钟窗口（腾讯约回溯 3 个月）⇒ 后端返回 error，这里如实显示。 */
+/* ---- 双击日 K 弹窗：当日 1 分钟分时 + 当天/昨天同分钟量能对比（2026-12-24 owner 改口径）----
+   · 上窗：分时价格线 + 均价线（当日累计成交额 / 累计成交股数）+ 昨收虚线 + 当日日线均线（右轴涨跌幅%）
+   · 下窗：累计较昨日同分钟成交额（红放量 / 绿缩量）+ 10 分钟均线
+   取不到该日 1 分钟数据的日期由后端返回 error，这里如实显示。 */
 let dayInst = null;
 
 function closeDayIntraday() {
@@ -9515,7 +9542,7 @@ function closeDayIntraday() {
   if (dayInst) { try { dayInst.dispose(); } catch (e) { /* 忽略 */ } dayInst = null; }
 }
 
-/* 2026-10-26：**双击日 K 的某根 → 那天**的 5 分钟图。
+/* 2026-12-24：**双击日 K 的某根 → 那天**的分时图（1 分钟线；当天 vs 昨天量能对比）。
    ⚠️ 三个坑，逐个绕开：
      ① 用 zrender 的 `dblclick` 不行 —— 它自己判"两次点击 300ms 内"，慢一点就吞掉；
      ② 挂在 `_firstInit` 块里不行 —— 那条路径只在实例刚建时走一次，前面任一步抛错就再也不绑；
@@ -9541,11 +9568,23 @@ function _chartIdxDebug(ev) {
     const r = el.getBoundingClientRect();
     out.x = Math.round(ev.clientX - r.left);
     out.y = Math.round(ev.clientY - r.top);
-    let v = stockChartInst.convertFromPixel({ xAxisIndex: 0 }, [out.x, out.y]);
+    // ⚠️ {xAxisIndex:0} 轴查找器只收**标量像素 x**；传 [x,y] 时 ECharts 内部
+    // axis.toLocalCoord 对数组做减法得 NaN ⇒ 以前一直误诊成"pywebview 换算不出来"。
+    let v = stockChartInst.convertFromPixel({ xAxisIndex: 0 }, out.x);
     if (Array.isArray(v)) v = v[0];
     out.v = v;
-    if (typeof v === "number" && v >= -0.5 && v <= dates.length - 0.5) { out.idx = Math.round(v); return out; }
-    if (typeof v === "string") { out.idx = dates.indexOf(v); return out; }
+    if (typeof v === "number" && isFinite(v) && v >= -0.5 && v <= dates.length - 0.5) { out.idx = Math.round(v); return out; }
+    if (typeof v === "string") {
+      // ECharts 类目轴可能回下标字符串或带时间的日期串，统一按前 10 位对齐
+      if (v !== "" && isFinite(Number(v))) {
+        const n = Number(v);
+        if (n >= -0.5 && n <= dates.length - 0.5) { out.idx = Math.round(n); return out; }
+      } else {
+        const d = v.slice(0, 10);
+        out.idx = dates.findIndex(x => String(x).slice(0, 10) === d);
+        if (out.idx >= 0) return out;
+      }
+    }
     out.err = "convertFromPixel 无有效值";
   } catch (e) {
     out.err = "异常: " + ((e && (e.message || e)) || "未知");
@@ -9577,13 +9616,13 @@ function _dayModalError(msg) {
     const m = _ensureDayModal();
     m.style.display = "flex";
     const t = document.getElementById("dayModalTitle");
-    if (t) t.textContent = "日内 5 分钟 · 出错";
+    if (t) t.textContent = "分时图 · 出错";
     const i = document.getElementById("dayModalInfo");
     if (i) i.innerHTML = `<span style="color:#f85149">${esc(msg)}</span>`;
   } catch (e) { /* 连弹窗都建不出来就只能忽略 */ }
 }
 
-/* 2026-10-26：**双击日 K 的某根 → 那天的 5 分钟图**。
+/* 2026-10-26：**双击日 K 的某根 → 那天的分时图**（2026-12-24 改为 1 分钟分时）。
    ⚠️ 三条路都试过失败过，最后定成 document 级捕获监听（页面加载装一次）：
      · zrender 的 dblclick 自判 300ms，慢双击被吞；
      · `_firstInit` 块里绑 —— 只在实例刚建时走一次；
@@ -9607,9 +9646,17 @@ function _dayModalError(msg) {
       if (!(el === ev.target || el.contains(ev.target))) return;
       if (stockChartPeriod !== "daily") return;
       const r = el.getBoundingClientRect();
-      if (!_dblHitsCandle(ev.clientX - r.left, ev.clientY - r.top)) return;
+      const _dx = ev.clientX - r.left, _dy = ev.clientY - r.top;
+      if (!_dblHitsCandle(_dx, _dy)) {
+        _chartLog("day_dbl_miss", JSON.stringify({code: stockChartCode, x: Math.round(_dx), y: Math.round(_dy)}));
+        return;
+      }
       const day = _chartDayFromEvent(ev);
-      if (!day) return;
+      if (!day) {
+        _chartLog("day_dbl_noday", JSON.stringify({code: stockChartCode, x: Math.round(_dx), y: Math.round(_dy), hover: _chartHoverDay}));
+        return;
+      }
+      _chartLog("day_dbl_open", JSON.stringify({code: stockChartCode, day: day}));
       openDayIntraday(stockChartCode, (stockChartData || {}).name, day);
     } catch (e) { /* 静默：双击只是辅助手势，出错不该再弹框打扰 */ }
   }, true);
@@ -9623,6 +9670,7 @@ function _dblHitsCandle(x, y) {
     if (!inst) return true;
     const pd = (stockChartData && stockChartData.period_data || {}).daily || {};
     const bars = pd.ohlc || [];
+    const dates = pd.dates || [];
     if (!bars.length) return false;
     // ① 主图 grid 矩形（图例/滑块/轴留白都在外面）
     const cs = inst.getModel().getComponent("grid", 0).coordinateSystem;
@@ -9631,10 +9679,27 @@ function _dblHitsCandle(x, y) {
       if (x < g.x - 1 || x > g.x + g.width + 1 || y < g.y - 1 || y > g.y + g.height + 1) return false;
     }
     // ② 该列对应的 K 线纵向像素带
-    let v = inst.convertFromPixel({ xAxisIndex: 0 }, [x, y]);
-    if (Array.isArray(v)) v = v[0];
-    let idx = typeof v === "number" ? Math.round(v) : -1;
-    if (idx < 0 || idx >= bars.length) return false;
+    // 2026-12-24：根因是 {xAxisIndex:0} 只收标量 x，旧代码传 [x,y] ⇒ 内部 NaN，
+    // 12-06 收紧判定时对无效 v 直接 return false，把整条双击路径静默掐死了。
+    // 现在按标量换算（类目 number/string 都收），并由 updateAxisPointer 记下的悬停日兜底。
+    let idx = -1;
+    try {
+      // 轴查找器只收标量 x（传 [x,y] 会得到 NaN），见 _chartIdxDebug 注释
+      let v = inst.convertFromPixel({ xAxisIndex: 0 }, x);
+      if (Array.isArray(v)) v = v[0];
+      if (typeof v === "number" && isFinite(v)) idx = Math.round(v);
+      else if (typeof v === "string") {
+        if (v !== "" && isFinite(Number(v))) idx = Math.round(Number(v));
+        else {
+          const d = v.slice(0, 10);
+          idx = dates.findIndex(z => String(z).slice(0, 10) === d);
+        }
+      }
+    } catch (e) { /* 回退到轴指针记录的悬停日 */ }
+    if ((idx < 0 || idx >= bars.length) && _chartHoverDay) {
+      idx = dates.findIndex(z => String(z).slice(0, 10) === _chartHoverDay);
+    }
+    if (idx < 0 || idx >= bars.length) return true;   // 换算失败：旧行为口径（fail-open）
     const bar = bars[idx];
     if (!bar || bar[2] == null || bar[3] == null) return false;
     let hi = inst.convertToPixel({ yAxisIndex: 0 }, bar[3]);
@@ -9678,7 +9743,7 @@ function _ensureDayModal() {
   m = document.createElement("div");
   m.id = "dayModal"; m.className = "modal-mask"; m.style.display = "none";
   m.innerHTML = `<div class="modal" style="width:1020px;max-width:94vw;height:660px;display:flex;flex-direction:column">
-      <div class="modal-title"><span id="dayModalTitle">日内 5 分钟</span>
+      <div class="modal-title"><span id="dayModalTitle">分时图</span>
         <div style="display:flex;gap:6px"><button class="mini-btn" onclick="closeDayIntraday()">×</button></div></div>
       <div id="dayModalInfo" class="cell-dim" style="font-size:11px;padding:2px 10px;line-height:1.6"></div>
       <div id="dayModalChart" style="flex:1;min-height:0;background:#1c1d21"></div>
@@ -9694,195 +9759,258 @@ async function openDayIntraday(code, name, date) {
   const title = document.getElementById("dayModalTitle");
   const info = document.getElementById("dayModalInfo");
   const box = document.getElementById("dayModalChart");
-  if (title) title.textContent = `${name || code} · ${date} 日内（5 分钟）`;
+  if (title) title.textContent = `${name || code} · ${date} 分时`;
   if (info) info.textContent = "加载中…";
   if (box) box.innerHTML = "";
   if (dayInst) { try { dayInst.dispose(); } catch (e) { /* 忽略 */ } dayInst = null; }
   let d;
-  try { d = await apiCall("load_day_intraday", code, date); } catch (e) { d = { error: String(e && e.message || e) }; }
+  try { d = await apiCall("load_day_intraday", code, date); }
+  catch (e) { d = { error: String(e && e.message || e) }; }
   if (!d || !d.available) {
     if (info) info.innerHTML = `<span style="color:#f85149">${esc((d && d.error) || "取不到该日分时")}</span>`;
     return;
   }
-  try {
-  const MA = d.ma || {};
-  const _maKeys = ["5", "10", "20", "30", "60", "180", "365"];
-  // 2026-12-06：同花顺均线配色（白/黄/品红/绿/蓝/紫/橙红）
-  const _maColors = { "5": "#ffffff", "10": "#ffd000", "20": "#ef39b2", "30": "#16c060",
-                      "60": "#2b8ed6", "180": "#8f6fda", "365": "#ff5c3c" };
-  /* 均线**画几条**取舍（2026-10-26 实测 300821 10-23）：
-     7 条全画时 MA365(12.81) 把 y 轴从 15~16.3 拉到 12.7~17.5，蜡烛只剩 30% 高度看不清；
-     而 MA20/30/60/180/昨收 又都挤在 0.4 元内、标签糊成一团。
-     规则：**离当日收盘 ±15% 以内的画线**，超出的只在信息栏列值并注明未画。
-     这样线始终贴着价格、标签放得开，数字一个不丢。
-     ⚠️ 这段必须在下面 `info.innerHTML` **之前**：那里要用 `_hidden`，
-        放到后面就是 TDZ（`const` 初始化前访问）——owner 第五轮「永远加载中」的真因。 */
-  /* 均线**画哪几根**（2026-10-26 owner：「365 日均线太难看，只显示离得近的几根」）：
-     用**当日振幅**当尺子 —— 只画落在「当日最高/最低再各外扩 1.5 倍振幅」以内的均线。
-     比原来的「收盘 ±15%」更贴合"近不近"：安静的一天（指数常见）振幅很小，
-     远处那些线（MA180/MA365）自然就不画了，蜡烛也不会被压扁；
-     波动大的日子振幅大，能同时容下 5/10/20/30/60 好几根。
-     没画的那几根仍然在信息栏列出来（写明"超出当日振幅 N 倍，未画线"）。 */
-  const _hiD = Math.max(...d.ohlc.map(o => o[3]));
-  const _loD = Math.min(...d.ohlc.map(o => o[2]));
-  const _amp = Math.max(_hiD - _loD, Math.abs(d.last_close || _hiD) * 0.004);  // 防振幅为 0
-  const _bandLo = _loD - 1.5 * _amp;
-  const _bandHi = _hiD + 1.5 * _amp;
-  const _inRange = (v) => v != null && v >= _bandLo && v <= _bandHi;
-  const _shown = _maKeys.filter(k => _inRange(MA[k]));
-  const _hidden = _maKeys.filter(k => MA[k] != null && !_inRange(MA[k]));
-
-  /* 2026-10-26 owner：「要显示缺口」。
-     日内图上唯一成立的缺口 = **昨收 ↔ 今日开盘**那一段的跳空。画成色块
-     （高开红 / 低开绿），并标注当天有没有回补：
-       高开：当日最低 ≤ 昨收 ⇒ 已回补；低开：当日最高 ≥ 昨收 ⇒ 已回补
-     幅度 < 0.3% 不画（噪音）。文字放信息栏，图上只留淡色块 + 边框，不压蜡烛。 */
-  let _gapArea = null, _gapTxt = "";
-  if (d.prev_close != null && d.ohlc.length) {
-    const _o0 = Number(d.ohlc[0][0]);
-    const _gp = (_o0 / d.prev_close - 1) * 100;
-    if (isFinite(_gp) && Math.abs(_gp) >= 0.3) {
-      const _up = _gp > 0;
-      const _filled = _up ? (_loD <= d.prev_close) : (_hiD >= d.prev_close);
-      const _col = _up ? "248,81,73" : "63,185,80";
-      _gapTxt = `<span style="color:rgb(${_col})">跳空${_up ? "高" : "低"}开 `
-        + `<b>${_gp.toFixed(2)}%</b>${_filled ? "（已回补）" : "（未回补）"}</span>`;
-      _gapArea = [[{
-        xAxis: 0, yAxis: d.prev_close,
-        itemStyle: {
-          color: `rgba(${_col},${_filled ? .06 : .13})`,
-          borderColor: `rgba(${_col},${_filled ? .35 : .7})`,
-          borderWidth: 1, borderType: _filled ? "dashed" : "solid",
-        },
-        label: { show: false },
-      }, { xAxis: d.dates.length - 1, yAxis: _o0 }]];
-    }
-  }
-
-  if (info) {
-    info.innerHTML = `开 ${d.ohlc[0][0]} · 收 ${d.last_close ?? "—"} · 昨收 <b>${d.prev_close ?? "—"}</b>`
-      + `　<span style="color:#6e7681">数据源：${d.source === "tdx" ? "通达信本地"
-          : d.source === "tushare" ? "tushare" : "腾讯"}</span>`
-      + `　日线均线（<b>该日</b>）：`
-      + _maKeys.map(k => MA[k] == null ? "" :
-          `<span style="color:${_maColors[k]}">MA${k} <b>${MA[k]}</b></span>`).filter(Boolean).join("　")
-      + (_hidden.length ? `　<span style="color:#6e7681">（MA${_hidden.join("/MA")} 离当日振幅太远，未画线）</span>` : "")
-      + (_gapTxt ? `　${_gapTxt}` : "")
-      + ((d.macd && d.macd_warm === false)
-          ? `　<span style="color:#d29922" title="该日只有当天 48 根数据（tushare 单日取数），EMA 没预热，DIF/DEA 前半段偏差大">MACD 未预热</span>`
-          : "");
-  }
-
-  const _posRound = ["insideEndTop", "insideStartTop", "insideEndBottom", "insideStartBottom"];
-  // 标签位置按**数值从小到大**轮流分配四个方位：数值相邻的两条线一定落在不同方位，
-  // 不会像按 MA 编号分配那样出现 MA180/昨收 两个标签叠在一起。
-  const _lab = _shown.map(k => ({ v: MA[k], txt: `MA${k} ${Number(MA[k]).toFixed(2)}`,
-                                  c: _maColors[k] }));
-  if (d.prev_close != null) _lab.push({ v: d.prev_close, txt: `昨收 ${d.prev_close}`, c: "#8b949e" });
-  _lab.sort((a, b) => a.v - b.v);
-  const _posOf = new Map();
-  _lab.forEach((x, i) => _posOf.set(x.txt, _posRound[i % 4]));
-  const _maLines = _shown.map(k => ({
-    yAxis: MA[k],
-    lineStyle: { color: _maColors[k], type: "dashed", width: 1, opacity: .85 },
-    label: { formatter: `MA${k} ${Number(MA[k]).toFixed(2)}`, color: _maColors[k], fontSize: 9,
-             position: _posOf.get(`MA${k} ${Number(MA[k]).toFixed(2)}`) || "insideEndTop" },
-  }));
-  /* 2026-10-26 owner：「零轴线被其它线遮挡很难看出来」。
-     原来 #8b949e 点线 1.2px，夹在一堆均线里根本看不见。改成：
-     亮白虚线 1.6px + 标签带深色底/描边（chip），压在任何线上都能读。 */
-  const zero = (d.prev_close != null) ? {
-    yAxis: d.prev_close,
-    lineStyle: { color: "#e6edf3", type: "dashed", width: 1.6, opacity: .95 },
-    label: { formatter: `昨收 ${d.prev_close}`, color: "#0d1117", fontSize: 9,
-             backgroundColor: "#e6edf3", padding: [1, 4], borderRadius: 2,
-             position: _posOf.get(`昨收 ${d.prev_close}`) || "insideStartTop" },
-  } : null;
-  // ⚠️ markLine 不会把 y 轴撑开 —— 不显式给 min/max，线会被裁掉。
-  const _maVals = _shown.map(k => MA[k]);
-  const _lo = Math.min(...d.ohlc.map(o => o[2]), ..._maVals,
-                      ...(d.prev_close != null ? [d.prev_close] : []));
-  const _hi = Math.max(...d.ohlc.map(o => o[3]), ..._maVals,
-                      ...(d.prev_close != null ? [d.prev_close] : []));
-  const _pad = ((_hi - _lo) || 1) * 0.02;
-
-  const _vol = d.volume.map((v, i) => {
-    const o = d.ohlc[i] || [];
-    const prev = i > 0 ? d.ohlc[i - 1][1] : d.prev_close;
-    const up = prev == null ? true : o[1] >= prev;
-    // 同花顺：涨=红实心、跌=白空心（与蜡烛同一套）
-    return { value: v, itemStyle: up
-      ? { color: "#ff3d3d", borderColor: "#ff3d3d", borderWidth: 1 }
-      : { color: "#1c1d21", borderColor: "#ffffff", borderWidth: 1 } };
-  });
-  /* MACD（12,26,9；HIST=(DIF-DEA)×2）—— 顺序与配色与主图一致。
-     后端用「截至该日」的整段 5 分钟算（EMA 预热），单日取数时 macd_warm=false 会在信息栏提示。 */
-  const _macdSeries = [];
-  if (d.macd && Array.isArray(d.macd.dif) && d.macd.dif.length === d.dates.length) {
-    _macdSeries.push({ name: "MACD柱", type: "bar", xAxisIndex: 2, yAxisIndex: 2,
-      data: d.macd.hist, z: 1,
-      // 同花顺：MACD 柱 红(正)/白(负)、DIF 白、DEA 黄
-      itemStyle: { color: (p) => (p.value >= 0 ? "#ff3d3d" : "#ffffff"),
-                   borderRadius: [1, 1, 0, 0] },
-      // 零轴提亮（原来 rgba(139,148,158,.45) 被柱子压住看不见）
-      markLine: { silent: true, symbol: "none", data: [{ yAxis: 0, label: { show: false },
-        lineStyle: { color: "rgba(230,237,243,.65)", type: "dashed", width: 1.2 } }] } });
-    _macdSeries.push({ name: "MACD-DIF", type: "line", xAxisIndex: 2, yAxisIndex: 2,
-      data: d.macd.dif, symbol: "none", z: 3,
-      lineStyle: { color: "#ffffff", width: 1.2 }, itemStyle: { color: "#ffffff" } });
-    _macdSeries.push({ name: "MACD-DEA", type: "line", xAxisIndex: 2, yAxisIndex: 2,
-      data: d.macd.dea, symbol: "none", z: 3,
-      lineStyle: { color: "#ffd000", width: 1.2 }, itemStyle: { color: "#ffd000" } });
-  }
-
   try { await _ensureEcharts(); }   // P2-5：按需加载
   catch (e) { if (info) info.innerHTML = '<span style="color:#f85149">ECharts 加载失败</span>'; return; }
-  dayInst = echarts.init(box);
-  dayInst.setOption({
-    backgroundColor: "#1c1d21", animation: false,
-    legend: { top: 4, left: 8, textStyle: { color: "#b4b6b8", fontSize: 10 } },
-    tooltip: { trigger: "axis", axisPointer: { type: "cross" },
-      backgroundColor: "rgba(22,27,34,.96)", borderColor: "#30363d", borderWidth: 1,
-      borderRadius: 8, textStyle: { color: "#e6edf3", fontSize: 11 } },
-    // 三窗：K线 46% / 成交量 10% / MACD 15%（2026-10-26 owner：「画出MACD」）
-    grid: [{ left: 58, right: 76, top: 30, height: "46%" },
-           { left: 58, right: 76, top: "68%", height: "10%" },
-           { left: 58, right: 76, top: "81%", height: "15%" }],
-    xAxis: [
-      { type: "category", data: d.dates, axisLabel: { show: false }, axisLine: { lineStyle: { color: "#3c3d42" } } },
-      { type: "category", data: d.dates, gridIndex: 1, axisLabel: { show: false },
-        axisLine: { lineStyle: { color: "#3c3d42" } } },
-      { type: "category", data: d.dates, gridIndex: 2, axisLabel: { color: "#8b8b8b", fontSize: 9 },
-        axisLine: { lineStyle: { color: "#3c3d42" } } },
-    ],
-    yAxis: [
-      { min: +(_lo - _pad).toFixed(3), max: +(_hi + _pad).toFixed(3),
-        // 指数三四千点、个股十几块，统一 3 位小数会让 y 轴标签变成「3,999.338」
-        axisLabel: { color: "#b4b6b8", fontSize: 9,
-                     formatter: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)) },
-        splitLine: { lineStyle: { color: "#323337" } } },
-      { scale: true, gridIndex: 1, axisLabel: { show: false }, splitLine: { show: false } },
-      { scale: true, gridIndex: 2, axisLabel: { show: false }, splitLine: { show: false } },
-    ],
-    series: [
-      { name: "K线", type: "candlestick", data: d.ohlc, barMaxWidth: 14, barCategoryGap: "8%",
-        // 同花顺：阳线红实心、阴线白空心（fill=底色）
-        itemStyle: { color: "#ff3d3d", color0: "#1c1d21",
-                     borderColor: "#ff3d3d", borderColor0: "#ffffff", borderWidth: 1 },
-        // 缺口色块（zn 放在 K 线之下，别盖住蜡烛）
-        markArea: _gapArea ? { silent: true, z: -1, data: _gapArea } : undefined,
-        markLine: { symbol: "none", silent: true,
-          data: [..._maLines, ...(zero ? [zero] : [])], label: { show: true } } },
-      { name: "VWAP(日内)", type: "line", data: d.vwap, symbol: "none", connectNulls: true,
-        lineStyle: { color: "#f0b429", width: 1.6 }, itemStyle: { color: "#f0b429" } },
-      { name: "成交量(手)", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: _vol,
-        barMaxWidth: 10, itemStyle: { borderRadius: [1, 1, 0, 0] } },
-      ..._macdSeries,
-    ],
-  });
+  try {
+    const times = Array.isArray(d.dates) ? d.dates : [];
+    const prices = (Array.isArray(d.prices) ? d.prices : []).map(Number);
+    const avgs = (Array.isArray(d.avg_prices) ? d.avg_prices : []).map(Number);
+    const amts = (Array.isArray(d.amounts) ? d.amounts : []).map(Number);
+    if (!times.length || prices.length !== times.length) {
+      if (info) info.innerHTML = '<span style="color:#f85149">该日分时数据为空</span>';
+      return;
+    }
+    const prevAmtMap = {};
+    (Array.isArray(d.prev_dates) ? d.prev_dates : []).forEach((t, i) => {
+      prevAmtMap[t] = Number((d.prev_amounts || [])[i]) || 0;
+    });
+    const prevClose = Number(d.prev_close) || 0;
+    const pcts = prices.map(p => prevClose > 0 ? +((p / prevClose - 1) * 100).toFixed(2) : null);
+
+    /* 2026-12-24 owner：「配合当天和昨天的量能变化」——口径同多日分时：
+       累计较昨日(t) = Σ(今日该分钟成交额 − 昨日同分钟成交额)，零轴上红=累计放量、下绿=累计缩量；
+       黄线 = 该累计差的 10 分钟均线。 */
+    let cum = 0, sameT = 0, sameP = 0, matched = 0;
+    const diff = times.map((t, i) => {
+      if (prevAmtMap[t] == null) return null;
+      const a = Number(amts[i]) || 0;
+      const pa = prevAmtMap[t];
+      cum += (a - pa) / 1e8;
+      sameT += a / 1e8;
+      sameP += pa / 1e8;
+      matched++;
+      return +cum.toFixed(3);
+    });
+    const hasBase = matched > 0;
+    const diffMa = diff.map((v, i) => {
+      if (v == null) return null;
+      const w = diff.slice(Math.max(0, i - 9), i + 1).filter(x => x != null);
+      return w.length >= 3 ? +(w.reduce((x, y) => x + y, 0) / w.length).toFixed(3) : null;
+    });
+
+    const open0 = prices[0], last = prices[prices.length - 1];
+    const hiPx = Math.max(...prices), loPx = Math.min(...prices);
+    const lastPct = pcts[pcts.length - 1];
+    const totAmt = amts.reduce((a, x) => a + (isFinite(x) ? x : 0), 0) / 1e8;
+
+    /* 2026-12-24 owner：「分时图中显示日线的均线」——用主图同周期（MA5/13/21/34/55/89/144/233/610）
+       的**该日**日线均值画水平参考线，颜色与主图一致。离当日振幅太远（>1.5×振幅）的不画，
+       否则一条年线会把分时压成一条直线；但信息栏仍把全部数值列出来。 */
+    const maMap = d.ma || {};
+    const _maPeriods = (typeof MA_PERIODS !== "undefined" && Array.isArray(MA_PERIODS))
+      ? MA_PERIODS : [5, 13, 21, 34, 55, 89, 144, 233, 610];
+    const maEntries = [];
+    _maPeriods.forEach((n, idx) => {
+      const raw = maMap[String(n)];
+      const v = Number(raw);
+      if (raw == null || !isFinite(v) || v <= 0) return;
+      const color = n === 233 ? (typeof MA365_COLOR !== "undefined" ? MA365_COLOR : "#ff5c3c")
+        : n === 610 ? (typeof MA_LONG_COLOR !== "undefined" ? MA_LONG_COLOR : "#ffcc66")
+        : n === 144 ? (typeof MA144_COLOR !== "undefined" ? MA144_COLOR : "#a8b4e6")
+        : (typeof MA_COLORS !== "undefined" && MA_COLORS[idx]) || "#e3b341";
+      maEntries.push({ n, v, color });
+    });
+    const _amp = Math.max(hiPx - loPx, Math.abs(last) * 0.004);
+    const _bandLo = loPx - 1.5 * _amp, _bandHi = hiPx + 1.5 * _amp;
+    const maShown = maEntries.filter(e => e.v >= _bandLo && e.v <= _bandHi);
+    const maHidden = maEntries.filter(e => !(e.v >= _bandLo && e.v <= _bandHi));
+    const _posRound = ["insideEndTop", "insideStartTop", "insideEndBottom", "insideStartBottom"];
+    const _labOrders = maShown.map(e => ({ key: "ma" + e.n, v: e.v }))
+      .concat(prevClose > 0 ? [{ key: "prev", v: prevClose }] : [])
+      .sort((a, b) => a.v - b.v);
+    const _labPos = {};
+    _labOrders.forEach((x, i) => { _labPos[x.key] = _posRound[i % 4]; });
+    const _srcName = (s) => s === "tdx" ? "通达信1分"
+      : s === "tushare" ? "tushare 1分" : "腾讯1分";
+    const _sg = (v, dd = 2) => (v >= 0 ? "+" : "") + fmt(v, dd);
+    const _cmpTxt = hasBase
+      ? `同期较昨日 <b class="${clsOf(sameT - sameP)}">${_sg(sameT - sameP)} 亿`
+        + (sameP > 0 ? `（${_sg((sameT / sameP - 1) * 100, 1)}%）` : "") + `</b>`
+        + ` <span class="cell-dim">（今日同期 ${fmt(sameT, 2)} 亿 / 昨日同期 ${fmt(sameP, 2)} 亿，${matched} 分钟可比）</span>`
+      : ` <span class="cell-dim">（无昨日同分钟基准，量能窗改画今日分钟成交额）</span>`;
+    if (info) {
+      info.innerHTML = `开 ${fmt(open0, 3)} · 高 ${fmt(hiPx, 3)} · 低 ${fmt(loPx, 3)}`
+        + ` · 收 <b>${fmt(last, 3)}</b>`
+        + (lastPct != null ? ` <span class="${clsOf(lastPct)}">${_sg(lastPct)}%</span>` : "")
+        + `　昨收 <b>${fmt(prevClose, 3)}</b>`
+        + `　成交额 <b>${fmt(totAmt, 2)} 亿</b>`
+        + `　${_cmpTxt}`
+        + (maEntries.length
+            ? `　日线均线（该日）：`
+              + maEntries.map(e => `<span style="color:${e.color}">MA${e.n} <b>${fmt(e.v, 3)}</b></span>`).join("　")
+              + (maHidden.length ? ` <span style="color:#6e7681">（MA${maHidden.map(e => e.n).join("/MA")} 离当日振幅太远，未画线）</span>` : "")
+            : "")
+        + `　<span style="color:#6e7681">数据源：${_srcName(d.source)}`
+        + (hasBase ? ` / 昨日:${_srcName(d.prev_source)}` : "") + `</span>`;
+    }
+
+    const allPx = prices.concat(avgs, prevClose > 0 ? [prevClose] : [], maShown.map(e => e.v))
+      .filter(v => isFinite(v) && v > 0);
+    let yMin = Math.min(...allPx), yMax = Math.max(...allPx);
+    const pad = Math.max((yMax - yMin) * 0.08, (prevClose || yMax) * 0.003, 0.01);
+    yMin = +(yMin - pad).toFixed(3);
+    yMax = +(yMax + pad).toFixed(3);
+    const pctOf = (v) => prevClose > 0 ? +((v / prevClose - 1) * 100).toFixed(2) : 0;
+    const pctMin = prevClose > 0 ? pctOf(yMin) : undefined;
+    const pctMax = prevClose > 0 ? pctOf(yMax) : undefined;
+
+    const diffAbs = diff.filter(v => v != null).map(v => Math.abs(v));
+    const vMax = Math.max(0.1, ...(diffAbs.length ? diffAbs : [0]) );
+    const vLim = Math.ceil(vMax * 1.1 * 10) / 10;
+    const maxMinAmt = Math.max(0.01, ...amts.map(a => (isFinite(a) ? a : 0) / 1e8));
+
+    const lblTimes = new Set(["09:30", "10:30", "11:30", "13:00", "14:00", "15:00"]);
+    if (!times.includes("13:00") && times.includes("13:01")) lblTimes.add("13:01");
+    const _tickEvery = (idx) => idx === 0 || idx === times.length - 1 || lblTimes.has(times[idx]);
+
+    let volSeries = [];
+    if (hasBase) {
+      const pos = diff.map(v => (v == null || v < 0 ? 0 : v));
+      const neg = diff.map(v => (v == null || v > 0 ? 0 : v));
+      volSeries = [
+        { name: "累计放量", type: "line", xAxisIndex: 1, yAxisIndex: 2, data: pos,
+          symbol: "none", showSymbol: false, connectNulls: false, z: 3,
+          lineStyle: { width: 0.8, color: "rgba(248,81,73,.65)" },
+          areaStyle: { color: "rgba(248,81,73,.45)", origin: 0 } },
+        { name: "累计缩量", type: "line", xAxisIndex: 1, yAxisIndex: 2, data: neg,
+          symbol: "none", showSymbol: false, connectNulls: false, z: 3,
+          lineStyle: { width: 0.8, color: "rgba(46,160,67,.65)" },
+          areaStyle: { color: "rgba(46,160,67,.45)", origin: 0 },
+          markLine: { silent: true, symbol: "none",
+            lineStyle: { color: "rgba(230,237,243,.45)", type: "dashed", width: 1 },
+            label: { show: false }, data: [{ yAxis: 0 }] } },
+        { name: "累计均线", type: "line", xAxisIndex: 1, yAxisIndex: 2, data: diffMa,
+          symbol: "none", showSymbol: false, connectNulls: false, z: 4,
+          lineStyle: { width: 1.1, color: "#f0b90b" } },
+      ];
+    } else {
+      volSeries = [
+        { name: "分钟成交额", type: "bar", xAxisIndex: 1, yAxisIndex: 2,
+          data: amts.map(a => +((Number(a) || 0) / 1e8).toFixed(3)),
+          barMaxWidth: 5, itemStyle: { color: "#f0b90b" } },
+      ];
+    }
+
+    const volAxis = hasBase
+      ? { type: "value", gridIndex: 1, position: "right", min: -vLim, max: vLim, splitNumber: 2,
+          name: "累计较昨日(亿)", nameTextStyle: { color: "#8b949e", fontSize: 9 },
+          axisLabel: { color: "#b4b6b8", fontSize: 9,
+            formatter: v => (v > 0 ? "+" : "") + Number(v).toFixed(2) },
+          splitLine: { lineStyle: { color: "rgba(139,148,158,.12)" } } }
+      : { type: "value", gridIndex: 1, position: "right", min: 0,
+          max: +(maxMinAmt * 1.15).toFixed(2),
+          name: "分钟成交额(亿)", nameTextStyle: { color: "#8b949e", fontSize: 9 },
+          axisLabel: { color: "#b4b6b8", fontSize: 9 },
+          splitLine: { lineStyle: { color: "rgba(139,148,158,.12)" } } };
+
+    dayInst = echarts.init(box);
+    dayInst.setOption({
+      backgroundColor: "#1c1d21", animation: false,
+      legend: { top: 4, left: 8, data: ["分时", "均价"],
+        textStyle: { color: "#b4b6b8", fontSize: 10 } },
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      tooltip: {
+        trigger: "axis", axisPointer: { type: "cross" },
+        backgroundColor: "rgba(22,27,34,.96)", borderColor: "#30363d", borderWidth: 1,
+        borderRadius: 8, textStyle: { color: "#e6edf3", fontSize: 11 },
+        formatter: (ps) => {
+          if (!ps || !ps.length) return "";
+          const i = ps[0].dataIndex;
+          const t = times[i];
+          const dv = diff[i];
+          const pa = prevAmtMap[t];
+          const pc = pcts[i];
+          return `<b>${esc(d.date)} ${t}</b>`
+            + `<br>价格 <b>${fmt(prices[i], 3)}</b>`
+            + (pc != null ? ` · <b style="color:${pc >= 0 ? "#f85149" : "#2ea043"}">`
+                + `${pc >= 0 ? "+" : ""}${pc.toFixed(2)}%</b>` : "")
+            + `<br>均价 <b style="color:#f0b90b">${fmt(avgs[i], 3)}</b>`
+            + `<br>该分钟成交额 <b>${fmt((amts[i] || 0) / 1e8, 3)} 亿</b>`
+            + (pa != null ? `<br>昨日同分钟 <b>${fmt(pa / 1e8, 3)} 亿</b>` : " <span style='color:#8b949e'>（昨日该分钟无数据）</span>")
+            + (dv == null ? "" : `<br>累计较昨日 <b style="color:${dv >= 0 ? "#f85149" : "#2ea043"}">`
+                + `${dv >= 0 ? "+" : ""}${dv.toFixed(2)} 亿（${dv >= 0 ? "累计放量" : "累计缩量"}）</b>`);
+        },
+      },
+      grid: [
+        { left: 58, right: 62, top: 30, height: "51%" },
+        { left: 58, right: 62, top: "63%", height: "29%" },
+      ],
+      xAxis: [
+        { type: "category", data: times, gridIndex: 0, boundaryGap: false,
+          axisLine: { lineStyle: { color: "#3c3d42" } },
+          axisLabel: { show: false }, splitLine: { show: false } },
+        { type: "category", data: times, gridIndex: 1, boundaryGap: false,
+          axisLine: { lineStyle: { color: "#3c3d42" } },
+          axisLabel: { color: "#8b8b8b", fontSize: 9, interval: _tickEvery,
+            formatter: (v) => v },
+          splitLine: { show: false } },
+      ],
+      yAxis: [
+        { type: "value", gridIndex: 0, scale: true, min: yMin, max: yMax,
+          name: "价格", nameTextStyle: { color: "#8b949e", fontSize: 9 },
+          axisLabel: { color: "#b4b6b8", fontSize: 9,
+            formatter: (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Number(v).toFixed(2)) },
+          splitLine: { lineStyle: { color: "#323337" } } },
+        { type: "value", gridIndex: 0, position: "right", show: prevClose > 0,
+          min: pctMin, max: pctMax,
+          axisLabel: { color: "#b4b6b8", fontSize: 9,
+            formatter: (v) => (v > 0 ? "+" : "") + Number(v).toFixed(2) + "%" },
+          splitLine: { show: false } },
+        volAxis,
+      ],
+      series: [
+        { name: "分时", type: "line", data: prices, xAxisIndex: 0, yAxisIndex: 0,
+          symbol: "none", showSymbol: false, sampling: "lttb", z: 5,
+          lineStyle: { width: 1.5, color: "#f0f6fc" },
+          markLine: {
+            silent: true, symbol: "none",
+            lineStyle: { color: "rgba(230,237,243,.55)", type: "dashed", width: 1 },
+            label: { show: true, fontSize: 9 },
+            data: [
+              ...(prevClose > 0 ? [{
+                yAxis: prevClose,
+                lineStyle: { color: "rgba(230,237,243,.55)", type: "dashed", width: 1 },
+                label: { show: true, formatter: `昨收 ${fmt(prevClose, 3)}`, color: "#8b949e",
+                  fontSize: 9, position: _labPos.prev || "insideEndTop" },
+              }] : []),
+              ...maShown.map(e => ({
+                yAxis: e.v,
+                lineStyle: { color: e.color, type: "dashed", width: 1, opacity: .85 },
+                label: { show: true, formatter: `MA${e.n} ${fmt(e.v, 3)}`, color: e.color,
+                  fontSize: 9, position: _labPos["ma" + e.n] || "insideEndTop" },
+              })),
+            ],
+          } },
+        { name: "均价", type: "line", data: avgs, xAxisIndex: 0, yAxisIndex: 0,
+          symbol: "none", showSymbol: false, sampling: "lttb", z: 4,
+          lineStyle: { width: 1.2, color: "#f0b90b" },
+          itemStyle: { color: "#f0b90b" } },
+        ...volSeries,
+      ],
+    });
   } catch (e) {
-    // ⚠️ 之前这里没有 try/catch —— async 函数抛错会变成**未处理的 rejection**，
-    // 界面就永远停在「加载中…」，看起来像后端挂了（实际后端 3.2s 就返回了）。
+    // ⚠️ async 函数抛错会变成未处理的 rejection（界面永远「加载中…」），必须就地显示
     if (info) info.innerHTML = `<span style="color:#f85149">渲染失败：${esc((e && (e.message || e)) || "未知")}</span>`;
     _reportSlow("day_render_err", 0);
   }
@@ -11646,8 +11774,8 @@ function _paPixToData(cx, cy) {
   if (isFinite(out.x) && isFinite(out.y)) return out;
   // ② 分轴
   try {
-    let xv = stockChartInst.convertFromPixel({ xAxisIndex: 0 }, [cx, cy]);
-    let yv = stockChartInst.convertFromPixel({ yAxisIndex: 0 }, [cx, cy]);
+    let xv = stockChartInst.convertFromPixel({ xAxisIndex: 0 }, cx);
+    let yv = stockChartInst.convertFromPixel({ yAxisIndex: 0 }, cy);
     if (Array.isArray(xv)) xv = xv[0];
     if (Array.isArray(yv)) yv = yv[1];
     const nx = Number(xv), ny = Number(yv);
@@ -13590,9 +13718,9 @@ function renderStockChart(applyZoom = true) {
   // 现价胶囊：**等一帧**再定位 —— 主 setOption 是 lazyUpdate，同一 tick 里 convertToPixel
   // 拿到的还是上一帧的 y 轴刻度，直接定位会看到胶囊先跳一下再归位。
   /* 2026-10-26：记录「光标所在的交易日」—— ECharts 自己的轴指针事件，**不碰像素换算**。
-     为什么：`convertFromPixel` 在本机 pywebview 里换算不出来（owner 三次"双击没反应"，
-     第四次终于看到诊断：x/y 都正常、v 无有效值）。轴指针给的 `axesInfo[0].value`
-     就是那个类目值（日期字符串）或下标，双击和「日内5分」按钮都直接用它。 */
+     为什么：当时 `convertFromPixel` 总返回无效值（2026-12-24 查明真因是 {xAxisIndex:0}
+     误传 [x,y] 而非标量 x）；轴指针给的 `axesInfo[0].value` 就是类目值（日期串）或下标，
+     作为不依赖像素换算的可靠兜底继续保留。 */
   if (stockChartInst && !stockChartInst.__apBound) {
     stockChartInst.__apBound = true;
     try {
@@ -13687,7 +13815,7 @@ function renderStockChart(applyZoom = true) {
         const idx = _chartClickIndex(ev);
         if (idx >= 0) showOrderFlowAt(idx);
       });
-      /* 双击日 K → 日内 5 分钟（2026-10-26）。监听器在**模块级**装一次，
+      /* 双击日 K → 当日分时图（2026-10-26；2026-12-24 改 1 分钟分时）。监听器在**模块级**装一次，
          见文件下面的 `_installChartDblClick()` —— 不再挂在 `_firstInit` 里：
          那条路径只在"实例刚建出来"时走一次，任何一步抛错就再也不会绑上。 */
     } catch (e) { /* 桩环境忽略 */ }
@@ -13710,7 +13838,7 @@ function _chartClickIndex(ev) {
   const dates = (pd && pd.dates) || [];
   if (!dates.length) return -1;
   try {
-    let v = stockChartInst.convertFromPixel({ xAxisIndex: 0 }, [ev.offsetX, ev.offsetY]);
+    let v = stockChartInst.convertFromPixel({ xAxisIndex: 0 }, ev.offsetX);   // 标量 x，勿传 [x,y]
     if (Array.isArray(v)) v = v[0];
     if (v === null || v === undefined) return -1;
     // 类目轴：不同 ECharts 版本可能回下标（number）或类目值（string），两种都收
@@ -18980,7 +19108,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261222c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261224e", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
@@ -19313,7 +19441,7 @@ const MW_BUSY_TIMEOUT_MS = 15000;
    4s 一跳、6 格全量重画，盘前/盘后数据根本不变，没必要反复走 ECharts（notMerge 重建）；
    跳过渲染后 JS 主线程空出来，pywebview 的返回通道也不堵（这是"多窗口卡死"的主因之一）。 */
 let mwSig = [];
-/* 2026-12-20：双击多窗口日 K 某根 → 当日 5 分钟分时。保存每格最近一帧数据（含日期/OHLC）与悬停日。 */
+/* 2026-12-20：双击多窗口日 K 某根 → 当日分时图。保存每格最近一帧数据（含日期/OHLC）与悬停日。 */
 let mwSeriesData = [];
 let mwHoverDay = [];
 /* 2026-11-05：每只票**后端帧签名**（sig）—— 传给后端，没变就不回序列（省 ~30KB/格/跳）。 */
@@ -19971,7 +20099,7 @@ function _mwDayFromEvent(i, ev) {
     if (!el || !inst || !ds.length) return null;
     const r = el.getBoundingClientRect();
     const x = ev.clientX - r.left, y = ev.clientY - r.top;
-    let v = inst.convertFromPixel({ xAxisIndex: 0 }, [x, y]);
+    let v = inst.convertFromPixel({ xAxisIndex: 0 }, x);   // 标量 x，勿传 [x,y]
     if (Array.isArray(v)) v = v[0];
     if (typeof v === "number" && v >= -0.5 && v <= ds.length - 0.5) {
       const day = String(ds[Math.max(0, Math.min(ds.length - 1, Math.round(v)))] || "").slice(0, 10);

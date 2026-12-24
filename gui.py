@@ -9963,123 +9963,237 @@ class Api:
         return _clean({"alerts": [], "disabled": True})
 
     # ---------- 个股技术分析弹窗 ----------
-    def load_day_intraday(self, code, date):
-        """**某一天**的 5 分钟图（2026-10-26 owner：双击日 K 的某根 → 看那天的分时）。
+    def _min1_days_tencent(self, code):
+        """腾讯 mkline m1（640 根≈近 2.6 个交易日）→ {date: DataFrame}（含 amount 估算）。
 
-        返回：
-          dates/ohlc/volume/amount —— 该日的 5 分钟序列
-          vwap  —— 当日**累计**成交额 / 累计成交量（每股均价，当日开盘重置）
-          zero  —— **昨收**（0 轴）。从**日线缓存**取该日之前最后一根收盘，不用分钟序列自己推：
-                   5 分钟窗口只有近几个月，历史那天可能压根不在窗里。
-          ma    —— **当天**的日线 MA5/10/20/30/60/180/365（含当日收盘），拿来做水平参考线
-          prev_close / last_close —— 展示与核对用
-        取不到该日 5 分钟数据时 available=False + error，前端如实显示原因。
+        2026-12-24 owner：双击日K要的是**分时图**（1 分钟线），不是 5 分钟 K 线。
+        腾讯 m1 是盘中唯一实时源（含正在形成的那一分钟），但它只有 640 根，最近 3 个交易日。
         """
         import pandas as pd
+        out = {}
+        try:
+            from core.market_data.tencent_provider import minute_kline
+            df = minute_kline(code, "m1", 640)
+            if df is None or getattr(df, "empty", True):
+                return out
+            df = df.copy()
+            df["time"] = pd.to_datetime(df["time"], errors="coerce")
+            df = df.dropna(subset=["time"])
+            for d, sub in df.groupby(df["time"].dt.strftime("%Y-%m-%d")):
+                sub = sub.copy()
+                if "amount" not in sub.columns or sub["amount"].isna().all():
+                    sub["amount"] = (sub["close"].astype(float)
+                                     * sub["volume"].astype(float) * 100.0)
+                out[str(d)] = sub
+        except Exception:
+            _swallow("gui._min1_days_tencent")
+        return out
+
+    def _min1_day_df(self, code, day, tx_days=None):
+        """某一天的 1 分钟分时 → (DataFrame, source)。
+
+        取数顺序：腾讯 mkline m1（近 3 日、盘中含未收盘分钟）→ 通达信本地 .lc1（本机只到
+        2026-10-14，可能陈旧，但本地毫秒级）→ tushare 单日 1min（历史深、盘后当日也全）。
+        历史日优先满 200 根（完整交易日 241 根）；当日允许盘中部分数据。
+        """
+        day = str(day)[:10]
+        today = datetime.now().strftime("%Y-%m-%d")
+        allow_partial = (day >= today)
+
+        def _good(df, partial):
+            if df is None or getattr(df, "empty", True):
+                return False
+            return len(df) >= (20 if partial else 200)
+
+        txd = (tx_days or {}).get(day)
+        if _good(txd, allow_partial):
+            return txd.copy(), "tencent"
+        td = None
+        try:
+            td = self._tdx_min_df(code, 1, day=day)
+        except Exception:
+            _swallow("gui._min1_day_df")
+        if _good(td, allow_partial):
+            return _ensure_amount(td, code), "tdx"
+        try:
+            ts_code = _min_bars_ts_code(code)
+            if ts_code:
+                tdf = _fetch_min_bars_day(ts_code, "1min", day)
+                if _good(tdf, allow_partial):
+                    # tushare stk_mins 的 volume 单位是**股**；本仓分钟帧统一为手（÷100），
+                    # 否则 _ensure_amount 的 ×100 会再放大 100 倍（实测 002432 12-22 得 4193 亿）。
+                    tdf = tdf.copy()
+                    tdf["volume"] = tdf["volume"].astype(float) / 100.0
+                    return _ensure_amount(tdf, code), "tushare"
+        except Exception:
+            _swallow("gui._min1_day_df")
+        # 都不完整时，有部分也比完全没有好（腾讯 640 根截断 / 早盘刚开始几分钟）
+        if txd is not None and not getattr(txd, "empty", True):
+            return txd.copy(), "tencent"
+        if td is not None and not getattr(td, "empty", True):
+            return _ensure_amount(td, code), "tdx"
+        return None, ""
+
+    @staticmethod
+    def _min1_series(df, day=None):
+        """1 分钟分时帧 → {dates(HH:MM), prices, avg_prices, volumes(手), amounts(元)}。
+
+        只保留连续竞价 09:30~11:30 / 13:00~15:00；均价 = 当日累计成交额 / 累计成交股数。
+        """
+        import pandas as pd
+        out = {"dates": [], "prices": [], "avg_prices": [], "volumes": [], "amounts": []}
+        if df is None or getattr(df, "empty", True):
+            return out
+        d = df.copy()
+        d["time"] = pd.to_datetime(d["time"], errors="coerce")
+        d = d.dropna(subset=["time"]).sort_values("time")
+        d = d.drop_duplicates(subset=["time"])
+        if day:
+            d = d[d["time"].dt.strftime("%Y-%m-%d") == str(day)[:10]]
+        if d.empty:
+            return out
+        _hm_num = d["time"].dt.hour * 100 + d["time"].dt.minute
+        d = d[((_hm_num >= 930) & (_hm_num <= 1130))
+              | ((_hm_num >= 1300) & (_hm_num <= 1500))]
+        if d.empty:
+            return out
+        _ca, _cv = 0.0, 0.0
+        for _, r in d.iterrows():
+            try:
+                px = float(r.get("close") or 0)
+                vol = float(r.get("volume") or 0)
+            except (TypeError, ValueError):
+                continue
+            if px <= 0:
+                continue
+            try:
+                amt = float(r.get("amount"))
+            except (TypeError, ValueError):
+                amt = None
+            if amt is None or not (amt > 0):
+                # 指数/缺 amount 的源用典型价×量近似（腾讯 m1 本就没有 amount 列）
+                amt = px * vol * 100.0
+            _ca += amt
+            _cv += vol * 100.0
+            out["dates"].append(r["time"].strftime("%H:%M"))
+            out["prices"].append(round(px, 3))
+            out["avg_prices"].append(round((_ca / _cv) if _cv > 0 else px, 3))
+            out["volumes"].append(round(vol, 2))
+            out["amounts"].append(round(amt, 2))
+        return out
+
+    def load_day_intraday(self, code, date):
+        """**某一天的分时图**（2026-12-24 owner：双击日K弹出分时图 + 当天/昨天量能变化）。
+
+        2026-10-26 初版返回该日 5 分钟 K 线；owner 明确「弹出的应该是分时图，配合当天和
+        昨天的量能变化，而不是 5 分钟图」⇒ 改用 1 分钟序列，并附带前一交易日的同分钟序列
+        供前端画「累计较昨日」量能对比（口径与多日分时一致）。
+
+        返回：
+          dates/prices/avg_prices/volumes/amounts —— 当日 1 分钟分时 + 累计均价
+          prev_dates/prev_prices/prev_avg_prices/prev_volumes/prev_amounts —— 前一交易日同分钟
+          prev_date/prev_close/last_close —— 昨收（画 0 轴）、当日末价
+          source/prev_source —— tencent=腾讯 m1 / tdx=通达信 1min / tushare=单日 1min
+        """
         day = str(date)[:10]
-        out = {"code": code, "name": code, "date": day, "available": False, "error": "",
-               "dates": [], "ohlc": [], "volume": [], "amount": [], "vwap": [],
-               "zero": None, "prev_close": None, "last_close": None, "ma": {}}
+        out = {"code": code, "name": code, "date": day, "prev_date": "",
+               "available": False, "error": "",
+               "dates": [], "prices": [], "avg_prices": [], "volumes": [], "amounts": [],
+               "prev_dates": [], "prev_prices": [], "prev_avg_prices": [],
+               "prev_volumes": [], "prev_amounts": [],
+               "prev_close": None, "last_close": None, "ma": {},
+               "source": "", "prev_source": ""}
+        _base = str(code or "").split("_")[0]
+        if _base[:2].lower() in ("sh", "sz", "bj") and _base[2:].isdigit():
+            _base = _base[2:]
         try:
             jy = _load_json(HUNTER_DIR / "watchlist_concept.json", {})
             _e = jy.get(code) if isinstance(jy.get(code), dict) else {}
-            out["name"] = (_e or {}).get("name") or code
+            if not _e:
+                _e = jy.get(_base) if isinstance(jy.get(_base), dict) else {}
+            out["name"] = (_e or {}).get("name") or _base or code
         except Exception:
             _swallow("gui.load_day_intraday")  # 原裸 pass：计数化（P1-6），行为等价
+
+        # ── 日线缓存：前一交易日日期（用于取昨日分时做同分钟对比）+ 当日日线均线 ──
+        prev_day, daily_prev_close = "", None
+        daily_closes, daily_last_date = [], ""
         try:
-            # ── 日线：昨收 + 当日均线 ───────────────────────────────────────
             import core.chart_cache as _cc
             _fp = _cc.daily_fp(code)
             _rows = (_load_json(_fp, {}) or {}).get("rows") or []
-            _rows = [r for r in _rows if str(r.get("date"))[:10] <= day]
+            _rows = sorted([r for r in _rows if str(r.get("date"))[:10] <= day],
+                           key=lambda r: str(r.get("date") or ""))
             if _rows:
-                _closes = [float(r["close"]) for r in _rows]
-                out["last_close"] = round(_closes[-1], 3)
-                if len(_closes) >= 2:
-                    out["prev_close"] = round(_closes[-2], 3)
-                for n in (5, 10, 20, 30, 60, 180, 365):
-                    out["ma"][str(n)] = (round(sum(_closes[-n:]) / n, 3)
-                                         if len(_closes) >= n else None)
-            # ── 5 分钟：通达信本地 → 近 3 个月（腾讯/tushare 窗口）→ **tushare 单日（近三年）** ──
-            # 顺序理由：通达信是磁盘读（毫秒级）；3 个月内的日期走常规取数（有内存/磁盘缓存）；
-            # 更早的日期常规取数**根本覆盖不到**，直接打 tushare 单日接口，省掉一次白等的取数。
-            # ⚠️ 这里要留住**整段序列** `ser`，不只是当天：MACD 的 EMA 需要预热，
-            #    只用当天 48 根算出来的 DIF/DEA 前后半天都是错的。
-            ser = self._tdx_min_df(code, 5)
-            out["source"] = "tdx"
-            df = None
-            if ser is not None and not getattr(ser, "empty", True):
-                _tc = "time" if "time" in ser.columns else "date"
-                _t = pd.to_datetime(ser[_tc])
-                _d = ser[_t.dt.strftime("%Y-%m-%d") == day]
-                if not _d.empty:
-                    df = _d
-            if df is None:
-                _age = 9999
+                daily_last_date = str(_rows[-1].get("date"))[:10]
+                daily_closes = [float(r.get("close") or 0) for r in _rows
+                                if r.get("close") not in (None, "")]
+            _before = [r for r in _rows if str(r.get("date"))[:10] < day]
+            if _before:
+                prev_day = str(_before[-1].get("date"))[:10]
                 try:
-                    _age = (datetime.now() - datetime.strptime(day, "%Y-%m-%d")).days
-                except Exception:
-                    _swallow("gui.load_day_intraday")  # 原裸 pass：计数化（P1-6），行为等价
-                if _age <= 100:
-                    _r = _fetch_min_bars(code, "5min")
-                    if _r is not None and not getattr(_r, "empty", True):
-                        _tc = "time" if "time" in _r.columns else "date"
-                        _t = pd.to_datetime(_r[_tc])
-                        _d = _r[_t.dt.strftime("%Y-%m-%d") == day]
-                        if not _d.empty:
-                            ser, df, out["source"] = _r, _d, "tencent"
-                if df is None:
-                    _ts = _min_bars_ts_code(code)
-                    if _ts:
-                        _s3 = _fetch_min_bars_day(_ts, "5min", day)
-                        if _s3 is not None and not getattr(_s3, "empty", True):
-                            ser, df, out["source"] = _s3, _s3, "tushare"
-            if df is None or getattr(df, "empty", True):
-                out["error"] = (f"{day} 没有 5 分钟数据：通达信本地没有这天，tushare 也没取到"
-                                f"（权限/交易日/停牌）。可在通达信「盘后数据下载 → 分钟线」里补，"
-                                f"起始日期调到该日之前")
-                return out
-            _tcol = "time" if "time" in df.columns else "date"
-            df = _ensure_amount(df, code)
-            _amt = df["amount"].astype(float).tolist() if "amount" in df.columns else [None] * len(df)
-            _dates = [pd.Timestamp(x).strftime("%Y-%m-%d %H:%M") for x in df[_tcol]]
-            _ohlc = [[round(float(o), 3), round(float(c), 3), round(float(l), 3), round(float(h), 3)]
-                     for o, c, l, h in zip(df["open"], df["close"], df["low"], df["high"])]
-            _vol = [round(float(v)) for v in df["volume"]]
-            out["dates"], out["ohlc"], out["volume"], out["amount"] = _dates, _ohlc, _vol, _amt
-            # VWAP：当日累计成交额 / 累计成交量（手→股要 ×100）
-            _vw, _ca, _cv = [], 0.0, 0.0
-            for i, v in enumerate(_vol):
-                a = _amt[i]
-                if a is None:
-                    o = _ohlc[i]
-                    a = (o[0] + o[1] + o[2]) / 3 * v * 100
-                _ca += float(a)
-                _cv += v * 100.0
-                _vw.append(round(_ca / _cv, 3) if _cv > 0 else None)
-            out["vwap"] = _vw
-            # ── MACD（12,26,9；HIST=(DIF-DEA)×2，与主图同口径）────────────────────
-            # 用**截至该日**的整段收盘算，再取当日那几十个点 —— EMA 要预热，
-            # 只用当天算出来的前半段会整段偏。
-            try:
-                _tc = "time" if "time" in ser.columns else "date"
-                _tt = pd.to_datetime(ser[_tc])
-                _w = ser[_tt <= pd.Timestamp(day + " 23:59:59")]
-                _cl = [float(x) for x in _w["close"]]
-                _n = len(df)
-                if len(_cl) >= _n and _n:
-                    _dif, _dea, _hist = _ema_macd(_cl)
-                    out["macd"] = {"dif": [round(x, 3) for x in _dif[-_n:]],
-                                   "dea": [round(x, 3) for x in _dea[-_n:]],
-                                   "hist": [round(x, 3) for x in _hist[-_n:]]}
-                    out["macd_warm"] = len(_cl) >= 60
-            except Exception:
-                _swallow("gui.load_day_intraday")  # 原裸 pass：计数化（P1-6），行为等价
-            out["available"] = True
+                    daily_prev_close = float(_before[-1].get("close") or 0) or None
+                except (TypeError, ValueError):
+                    daily_prev_close = None
+        except Exception:
+            _swallow("gui.load_day_intraday")
+
+        # ── 腾讯 m1（仅近 7 天内查询；更早日期直接走 TDX/tushare）──
+        tx_days = {}
+        try:
+            _age = abs((datetime.now() - datetime.strptime(day, "%Y-%m-%d")).days)
+            if _age <= 7:
+                tx_days = self._min1_days_tencent(code)
+        except Exception:
+            _swallow("gui.load_day_intraday")
+
+        df, src = self._min1_day_df(code, day, tx_days)
+        if df is None or getattr(df, "empty", True):
+            out["error"] = (f"{day} 没有 1 分钟分时数据：腾讯/TDX/tushare 都没取到"
+                            f"（权限/交易日/停牌）。可在通达信「盘后数据下载 → 分钟线」补本地 1 分钟档")
             return out
-        except Exception as e:
-            out["error"] = f"构建失败: {e}"
+        _s = self._min1_series(df, day)
+        if not _s["dates"]:
+            out["error"] = f"{day} 的分钟数据为空（非连续竞价时段或无成交）"
             return out
+        out.update(_s)
+        out["source"] = src
+        out["last_close"] = out["prices"][-1] if out["prices"] else None
+
+        # ── 当日日线均线（主图同周期：MA5/13/21/34/55/89/144/233/610）──
+        # 口径：日线缓存截至该日（含当日收盘）；当日日线缓存还没落盘时用分时末价补当日。
+        try:
+            _cl = list(daily_closes)
+            if (_cl and daily_last_date != day and day >= datetime.now().strftime("%Y-%m-%d")
+                    and out["last_close"]):
+                _cl.append(float(out["last_close"]))
+            out["ma"] = {str(n): (round(sum(_cl[-n:]) / n, 3) if len(_cl) >= n else None)
+                         for n in _CHART_MA_PERIODS}
+        except Exception:
+            _swallow("gui.load_day_intraday.ma")
+
+        # ── 前一交易日分时（量能同分钟对比的基准）──
+        if not prev_day:
+            _cand = sorted(str(x) for x in tx_days if str(x) < day)
+            if _cand:
+                prev_day = _cand[-1]
+        out["prev_date"] = prev_day
+        if prev_day:
+            pdf, psrc = self._min1_day_df(code, prev_day, tx_days)
+            if pdf is not None and not getattr(pdf, "empty", True):
+                _ps = self._min1_series(pdf, prev_day)
+                if _ps["dates"]:
+                    out["prev_dates"] = _ps["dates"]
+                    out["prev_prices"] = _ps["prices"]
+                    out["prev_avg_prices"] = _ps["avg_prices"]
+                    out["prev_volumes"] = _ps["volumes"]
+                    out["prev_amounts"] = _ps["amounts"]
+                    out["prev_source"] = psrc
+                    out["prev_close"] = _ps["prices"][-1]
+        if out["prev_close"] is None and daily_prev_close:
+            out["prev_close"] = round(float(daily_prev_close), 3)
+        out["available"] = True
+        return out
 
     def load_stock_chart(self, code, version=None, want_minutes=False, period=None, force=False):
         """日线(本地缓存秒回/网络兜底) → 7 条 MA + MACD/RSI/BOLL → resample 周/月 + 30分/60分
@@ -18293,6 +18407,24 @@ class Api:
             # 2026-12-08：把上月末的合计盈亏**存下来** ⇒ 前端用实时价重算 `total_pnl` 后
             # 仍能重算「本月减亏额度」（否则只能看着旧值）。
             s["mtd_base_pnl"] = round(base_v, 2)
+
+        # 2026-12-24 owner：「最近两个月由亏转盈」逐股特殊标记。
+        # 基线 = 两个月前当天（含）之前最近交易日；与上月末 `mtd_base_pnl` 一起交给前端：
+        # 当前合计 >=0 且 两个月前或上月末基线 <0 ⇒ 最近两个月内由亏转盈。
+        # （前端实时价 overlay 会改 total_pnl，所以判定放前端、基线留这里。）
+        try:
+            from core.trade_history import months_back, stock_pnl_snapshot
+            base2 = max((x for x in cal if x <= months_back(now.date(), 2).isoformat()),
+                        default="")
+            if base2:
+                base2_map = stock_pnl_snapshot(
+                    trades, base2, lambda c: daily_close_on(c, base2))
+                for s in d.get("stocks") or []:
+                    key = (s.get("account") or "", s.get("code"))
+                    s["turn2_base"] = base2
+                    s["turn2_base_pnl"] = round(base2_map.get(key, 0.0), 2)
+        except Exception:
+            _swallow("gui.load_trade_history.turn2")
 
     @staticmethod
     def _ledger_eod_target(now):

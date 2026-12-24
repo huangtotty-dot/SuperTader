@@ -87,7 +87,7 @@ function extract(name) {
 }
 
 const NEEDED = ['esc', 'fmt', 'clsOf', 'pnlColor', 'echGuard', '_jgdSlice',
-                '_thLiveOverlay', 'renderTradeHistory'];
+                '_thLiveOverlay', '_thTurn2mInfo', 'renderTradeHistory'];
 const body = NEEDED.map(extract).join('\n\n');
 
 // ---- DOM / ECharts 桩 ----
@@ -270,6 +270,47 @@ try {
   if (!(okLoss && okProfit && okFlat)) bad++;
 } catch (e) {
   console.log(`  ✗ 回本需涨：抛异常 ${e.message}`);
+  bad++;
+}
+
+// ---- 最近两个月由亏转盈（2026-12-24 owner）：基线为两个月前/上月末，当前合计 >= 0 ----
+try {
+  const mkStock = (code, name, cur, b2, b1) => ({
+    account: '东方', code, name, open_qty: 100, cost_basis: 1000,
+    realized: cur, unrealized: 0, market_value: 1000, total_pnl: cur,
+    buy_amt: 1000, sell_amt: 0, fees: 0, n_trades: 1, pnl_pct: 0,
+    first: '2026-01-05', last: '2026-12-01',
+    turn2_base: '2026-10-23', turn2_base_pnl: b2,
+    mtd_base: '2026-11-30', mtd_base_pnl: b1,
+  });
+  const ledTurn = {
+    imported: true,
+    stocks: [
+      mkStock('600001', '两月前亏损', 300, -500, -200),   // 两个月前负 → 现在正：标
+      mkStock('600002', '上月末转盈', 50, 100, -80),      // 两个月前已正，上月末负 → 现在正：标
+      mkStock('600003', '仍然亏损', -10, -500, -20),      // 现在仍负：不标
+      mkStock('600004', '一直盈利', 200, 100, 50),        // 基线都正：不标
+    ],
+    accounts: [{ account: '东方', realized: 0, unrealized: 0, total_pnl: 0, buy_amt: 4000 }],
+    cum: [], cum_all: [], total_realized: 0, total_unrealized: 0, total_pnl: 0,
+  };
+  sandbox.state.quotes = [];
+  mod.renderTradeHistory(JSON.parse(JSON.stringify(ledTurn)));
+  const htmlTurn = els.thBody.innerHTML;
+  const marks = (htmlTurn.match(/data-turn2m="1"/g) || []).length;
+  const okTurn = marks > 0
+    && htmlTurn.includes('两月前亏损') && htmlTurn.includes('上月末转盈')
+    && htmlTurn.includes('近两个月由亏转盈 2 只')
+    && (htmlTurn.match(/🌟 近两月由亏转盈<\/span>/g) || []).length === 2
+    && !htmlTurn.includes('当前 +200')      // 一直盈利的不带标记说明
+    && !htmlTurn.includes('当前 -10')       // 仍然亏损的不带标记说明
+    && htmlTurn.includes('两个月前（2026-10-23）合计 -500（亏损） → 当前 +300（盈利）')
+    && htmlTurn.includes('上月末（2026-11-30）合计 -80（亏损） → 当前 +50（盈利）');
+  console.log(okTurn ? '  ✓ 近两月由亏转盈：两个月前/上月末为亏且当前盈利 → 徽标+行高亮+汇总 2 只'
+                     : '  ✗ 近两月由亏转盈：标记数量/文案不符');
+  if (!okTurn) bad++;
+} catch (e) {
+  console.log(`  ✗ 近两月由亏转盈：抛异常 ${e.message}`);
   bad++;
 }
 
