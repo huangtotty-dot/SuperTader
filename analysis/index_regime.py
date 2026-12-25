@@ -197,6 +197,7 @@ from config import (
     log as _ir_log,
 )
 from core.paths import BASE_DIR as _IR_BASE_DIR
+from core.index_regime_params import INDEX_REGIME_DEFAULT_PARAMS as IR_DEFAULT_PARAMS
 
 _ir_now = datetime.now
 
@@ -204,124 +205,8 @@ _ir_now = datetime.now
 # 参数（宿主可用全局 INDEX_REGIME_PARAMS dict 注入覆盖）
 # ============================================================================
 
-IR_DEFAULT_PARAMS: Dict[str, Any] = {
-    # —— 合成与状态机 ——
-    "trend_weight": 0.60,
-    "env_weight": 0.40,
-    "enter_threshold": 25.0,          # 单边入场阈值 |S|
-    "exit_threshold": 15.0,           # 单边退出阈值 |S|（立即生效）
-    "enter_confirm_days": 2,          # 入场需连续 N 个交易日越过阈值（含当日）
-    "smooth_ema_days": 3,             # S 的 EMA 平滑窗口
-    "hurst_window": 120,              # Hurst R/S 窗口
-    "hurst_smooth": 20,               # H 的平滑日均窗口
-    "exhaust_slope_pct": 0.80,        # 衰竭：|120日斜率| > 近一年 80% 分位
-    "exhaust_bias_pct": 0.90,         # 衰竭：BIAS20 > 近一年 90% 分位
-    "exhaust_factor": 0.7,            # 衰竭修正系数
-    "score_cache_ttl": 1800,          # 内存缓存 TTL（秒），复用 daily_cache_ttl_seconds 语义
-    # —— 趋势维度内权重（V2，合计 1.00；T1 streak 为主导因子）——
-    "w_ma_streak": 0.35, "w_structure": 0.15, "w_adx": 0.18, "w_reg_r2": 0.17,
-    "w_er": 0.08, "w_aroon": 0.07,
-    # —— 环境维度内权重（合计 1.00）——
-    "w_breadth": 0.35, "w_nhnl": 0.25, "w_volume": 0.25, "w_qvix": 0.15,
-    # —— T1 MA streak 累积分曲线（分段线性锚点：第k天 → 分值，±40 封顶）——
-    "streak_curve": ((1, 8.0), (3, 16.0), (5, 24.0), (8, 32.0), (10, 36.0), (13, 40.0)),
-    "streak_cap": 40.0,               # 累积分封顶（第13天起满级）
-    "streak_late_day": 20,            # |streak|>=20 → 晚期警示（不再加分，R1 惩罚加倍）
-    "late_penalty_mult": 2.0,         # 晚期警示下 R1 扣减比例倍数（0.5×2=1.0 → 清零）
-    "r1_half_factor": 0.5,            # R1：streak 内收破 MA5 → 当日累积分扣减比例
-    # —— 止跌退出（站上 MA5 + 阳线确认 → 趋势切换，优先于分数恢复）——
-    "uni_down_exit_above_ma5": True,  # uni_down 中收盘站上 MA5 且至少 1 根阳线 → 切 range
-    # —— 首次站上 MA5 恢复加分（deep streak 止跌初期 low-buffer 加分，弥补 above_ma5_days>=3 高阈值空窗）——
-    "ma5_recover_streak_min": -5,     # 最小 |streak| 才触发恢复（< -5 即 deep streak 才算）
-    "ma5_recover_bonus_base": 5.0,    # 恢复基础加分
-    "ma5_recover_bonus_streak": 0.3,  # 每单位 |streak| 额外加分系数
-    "ma5_recover_bonus_pos20": 0.12,  # 每单位 pos20 额外加分系数（价格从谷底回升越多加越多）
-    "ma5_recover_bonus_cap": 15.0,    # 恢复加分封顶
-    # —— R0 震荡三元组压缩（研究中震荡段 100% 命中 / 趋势段 0% 误判）——
-    "r0_cross_min": 3,                # 近20日 MA5/MA10 交叉次数下限
-    "r0_vol_max": 1.0,                 # 量比 vol_MA5/vol_MA20 上限（缩量）。2026-11-23 对齐 overlay 有效值（原默认 1.15 陈旧，仅靠 config.py overlay 兜底）
-    "r0_pos_lo": 15.0, "r0_pos_hi": 65.0,   # 20日价格区间位置带
-    "r0_factor": 0.6,                 # 命中 → 总分 ×0.6
-    # —— V2.1 K-day 关键日跃迁（校准自 sh000001_daily_features.csv，2026-07-18）——
-    "k_up_pct": 1.0,                  # K-up 大阳线当日涨幅下限%（04-08 实测 +2.70%）
-    "k_down_pct": 1.0,                # K-down 大阴线当日跌幅下限%（05-14 实测 -1.52%）
-    "k_margin": 0.3,                  # K-up 收盘站上两线的最小余量%（04-08 实测 1.74%；06-12 仅 0.08% 排除）
-    "k_boost": 9,                     # K日 streak 等效天数跃迁（第1天按第10天档 36/40 计；校准：+4 不足以过验收锚点）
-    "k_cross_bg": 2,                  # K-up 缠绕背景：近 k_cross_bg_days 日交叉次数下限
-    "k_cross_bg_days": 15,            # 缠绕背景回看窗（04-08 cross15=3；06-16 段 cross15<=1 排除）
-    "k_ma5_up_days": 3,               # K-down 前置：此前连续站上 MA5 天数下限（05-14 实测 8）
-    "k_bull_streak_bg": 8,            # K-down 背景：多头 streak 下限（05-14=24，03-03=9）
-    "k_anchor_recover_days": 2,       # 空头锚点解除：收复 MA5 连续天数
-    # —— V2.2.4 价格结构强化（MA5 持续站稳/跌破 + MA20/MA60 关键线破位）——
-    "ma5_persist_days": 3,           # 连续站上/站下 MA5 的确认天数
-    "ma20_break_bonus": 8,           # 跌破/收复 MA20 的结构分加减
-    "ma60_break_bonus": 18,          # 跌破/收复 MA60 的结构分加减
-    "ma_touch_bonus": 6,             # 触及关键均线后收回/回落的结构分
-    "ma5_slope_eps_pct": 0.0,        # MA5 斜率阈值（绝对值小于视为平）
-    "full_above_ma5_confirm_days": 2,# 全 K 站上 MA5 的确认天数
-    "full_above_ma5_bonus": 8,       # 全 K 站上 MA5 的结构加分
-    "ma60_break_ma5_slope_down_hard": True,  # MA60 破位 + MA5 下行硬切下行
-    "full_above_ma5_hard_up": True,  # 全 K 站上 MA5 硬切上行
-    "struct_hard_before_r2": True,   # 结构硬转向优先于 R2 退出
-    "score_drop_turn_threshold": 15.0,# 分数单日下坠转折阈值
-    "score_rise_turn_threshold": 15.0,# 分数单日上冲转折阈值
-    "score_turn_hard_enabled": True,  # 分数突变硬转向开关
-    # —— V2.2 指标锐化分 SHARP（转折日锐化 + 触发-衰减携带；规格表分值全部参数化）——
-    "sharp_full": 22,                 # 锐化满分（波动9 + 量能5 + 均线8）
-    "sharp_map_max": 40.0,            # sharp_s = sharp_net/sharp_full × 40（±40 封顶）
-    "sharp_trigger": 32.0,            # 【V2.2.2 C6】转折触发线 |sharp_s|（= sharp_net 17.6/22，整数分>=18：聚合修复后满档突破9+均线8=17→30.9 被拦，触发必须带量能确认 9+3+8=20→36.4；V2.2.1 为 28）
-    "structure_trigger": 10.0,        # 价格结构强信号阈值（用于日线主判定/盘中 hint）
-    "sharp_decay": 0.5,               # 触发后每交易日衰减系数（age+1 → ×0.5）
-    "sharp_suppress_same_dir": True,  # 【V2.2.1 C1】同向触发抑制：uni_up 只监测空头锐化、uni_down 只监测多头锐化、range 双向
-    "sharp_fill_cross_bg": True,      # 【V2.2.1 C2】补位缠绕门控：ku_fill/anchor_fill 需近 k_cross_bg_days 日交叉>=k_cross_bg
-    "s_clip_max": 100.0,              # 【V2.2.1 C4】S 量程封顶：EMA 之后 clip 到 ±s_clip_max（detail.pipeline 记 s_pre_clip）
-    # 波动突破侧（用户规格表原值；两档不叠加取高，档内子项以档成立为前提）
-    "sharp_bo5_high": 5,              # 5日档：high > max(前5日 high)
-    "sharp_bo5_close": 2,             # 5日档内：close > max(前5日 close)
-    "sharp_bo3_high": 3,              # 3日档：high > max(前3日 high)（未达5日档时）
-    "sharp_bo3_close": 1,             # 3日档内：close > max(前3日 close)
-    "sharp_gap": 2,                   # 档内竞价高开/低开：open vs prev_close（严格大于/小于）
-    # 量能确认侧【默认补全：用户规格表第 2 项被截断，阈值/分值参数化待校正】
-    "sharp_vol_15": 1.5,              # vol_ma5/vol_ma20 高档（+sharp_vol_hi_score）
-    "sharp_vol_12": 1.2,              # vol_ma5/vol_ma20 低档（+sharp_vol_lo_score）
-    "sharp_vol_hi_score": 5,
-    "sharp_vol_lo_score": 3,
-    # 均线状态侧【默认补全：用户规格表第 3 项被截断】
-    "sharp_ma5": 4,                   # close 站上/跌破 MA5
-    "sharp_ma10": 4,                  # close 站上/跌破 MA10（与 MA5 叠加）
-    # K-day 联动开关
-    "sharp_fast_enter": True,         # 多头锐化触发：RANGE 中 S>=enter 允许单日确认进 uni_up
-    "sharp_fast_enter_down": False,   # 空头锐化单日确认进 uni_down（默认关，对齐 K-down 沿用退出规则）
-    # —— 指标窗口 ——
-    "atr_len": 14, "adx_len": 14,
-    "reg_len": 40,                                   # T3 回归窗口
-    "er_len": 10, "er_smooth": 5,                    # T4
-    "aroon_len": 25, "aroon_smooth": 3,              # T5
-    "exhaust_reg_len": 120, "bias_len": 20,
-    "pct_lookback": 250,                             # 各类“近一年分位”的回看窗
-    "qvix_pct_lookback": 750,                        # QVIX/HV20 近三年分位回看窗
-    # —— E1 广度 ——
-    "breadth_ema_days": 10, "adl_lookback": 60,
-    # —— E3 量能打分档位 ——
-    "vol_ratio_high": 1.2, "vol_ratio_low": 0.8, "vol_fade_factor": 0.4,
-    # —— E4 QVIX 阈值 ——
-    "qvix_panic_pct": 0.85, "qvix_low_pct": 0.20, "qvix_panic_ret20": -0.05,
-    # —— E5 涨跌停规则 ——
-    "e5_dt_count": 30, "e5_dt_delta": -10.0,
-    "e5_zt_count": 80, "e5_zt_delta": 10.0,
-    "e5_zb_ratio": 0.45, "e5_zb_factor": 0.9,
-    "e5_s_threshold": 15.0,
-    # —— E5 数据源（V2：同花顺主源 + 东财近3周兜底）——
-    "e5_source": "ths",               # "ths" 同花顺涨停聚焦（>=8个月历史）；"em" 强制东财
-    "e5_em_fallback": True,           # THS 失败/全0 时东财三池兜底（仅近 ~3 周有效）
-    "e5_ths_cache": None,             # THS 按日期缓存文件；None → <state_dir>/e5_ths_cache.json
-    # —— 数据与 IO ——
-    "index_symbol_sh": "sh000001", "index_symbol_sz": "sz399001",
-    "kline_count_sh": 900, "kline_count_sz": 450,
-    "http_timeout": 15, "http_retry": 2, "http_retry_sleep": 1.0,   # 2026-11-23 对齐 overlay 有效值（原默认 8 陈旧，仅靠 config.py overlay 兜底）
-    "state_dir": None,                               # None → 默认 <BASE_DIR|E:\06_T>\t_io\index_regime
-    "min_bars": 150,                                 # 趋势指标所需最少日线数（不足则逐项降级）
-}
+# 有效默认值唯一定义于 core.index_regime_params；此处仅保留原公开变量名。
+# config.INDEX_REGIME_PARAMS 仍是监控侧兼容覆盖投影，合并语义不变。
 
 
 def _ir_params() -> Dict[str, Any]:

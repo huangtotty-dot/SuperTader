@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -89,11 +90,12 @@ class TestLinkedStocks(unittest.TestCase):
 
     def test_missing_matrix_is_warming(self):
         gui.Api._LINK_BUILD = {"running": False, "at": 0.0}
-        d = self.api.load_linked_stocks("688001", 60)
+        # warming 是同步返回契约；重算调度必须可见，但不能在测试里启动生产子进程。
+        with mock.patch.object(self.api, "_kick_link_matrix_build") as kick:
+            d = self.api.load_linked_stocks("688001", 60)
         self.assertFalse(d["available"])
         self.assertTrue(d.get("warming"))
-        # 不应抛异常；后台重算被节流置位（这里只看 at 被写过）
-        self.assertGreater(gui.Api._LINK_BUILD.get("at") or 0, 0)
+        kick.assert_called_once_with()
 
 
 if __name__ == "__main__":

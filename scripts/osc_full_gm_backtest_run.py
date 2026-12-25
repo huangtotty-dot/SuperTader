@@ -39,6 +39,7 @@ CODE_GLOBS = [
     "execution/auto/framework/*.py",
     "execution/auto/_gm/config/params.py",
     "execution/auto/_gm/analysis/index_regime.py",
+    "core/index_regime_params.py",
     "core/board_index.py",
     "core/osc_gap_pit1.py",
     "core/osc_full_hold_shadow.py",

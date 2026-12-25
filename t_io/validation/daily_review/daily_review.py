@@ -818,139 +818,6 @@ def position_builder_md():
     return "\n".join(L)
 
 
-# ---------- 10. OGR 开盘低开反转段（施工4，2026-09-27 清单V2.0 §八；主策略日内T） ----------
-# 事件名（gm_main.py _ogr_try_buy/_ogr_try_sell 落盘口径）：
-#   成交 ogr_buy / ogr_sell（status==3 回调才落账）；拒单 ogr_buy_rejected / ogr_sell_rejected；
-#   下单 ogr_buy_submit / ogr_sell_submit；跳过 ogr_buy_skip / ogr_sell_skip；诊断 ogr_diag。
-# 数据源：t_io/bridge/events_{yyyymmdd}.jsonl → t_io/logs/auto_backtrace.jsonl（镜像，按 time 前缀筛当日）
-#   → execution/auto/gmcache/backtrace.jsonl；影子期读 t_io/logs/ogr_shadow_{date}.jsonl。
-# 费口径：core/cost_model.py（股票往返 0.06908% / ETF 0.01908%）。无 OGR 活动日输出「无触发」不报错。
-def _ogr_cost_model():
-    import importlib.util as _ilu2
-    _spec = _ilu2.spec_from_file_location("cost_model", BASE / "core" / "cost_model.py")
-    _m = _ilu2.module_from_spec(_spec)
-    _spec.loader.exec_module(_m)
-    return _m
-
-
-def _ogr_fee_venue(code):
-    try:
-        _h = json.load(open(_HOLDINGS_SOURCE_FP, encoding="utf-8"))
-        if str((_h.get(code) or {}).get("type") or "").lower() == "etf":
-            return "etf"
-    except Exception:
-        pass
-    return "stock"
-
-
-def _ogr_events(date):
-    """汇总当日 OGR 事件（多源去重；镜像/主审计文件为跨日追加，按 time 字段前缀筛当日）。"""
-    evts, seen = [], set()
-
-    def _take(fp, filter_date):
-        if not fp.exists():
-            return
-        for line in open(fp, encoding="utf-8", errors="replace"):
-            try:
-                e = json.loads(line)
-            except Exception:
-                continue
-            if not str(e.get("event") or "").startswith("ogr"):
-                continue
-            if filter_date and not str(e.get("time") or e.get("buy_time") or "").startswith(date):
-                continue
-            key = json.dumps(e, sort_keys=True, default=str)
-            if key in seen:
-                continue
-            seen.add(key)
-            evts.append(e)
-
-    _take(BASE / f"t_io/bridge/events_{date.replace('-', '')}.jsonl", False)
-    _take(BASE / "t_io/logs/auto_backtrace.jsonl", True)
-    _take(BASE / "execution/auto/gmcache/backtrace.jsonl", True)
-    return evts
-
-
-ogr_evts = _ogr_events(DATE)
-ogr_shadow_rows = []
-_ogr_shadow_fp = BASE / f"t_io/logs/ogr_shadow_{DATE}.jsonl"
-if _ogr_shadow_fp.exists():
-    for _line in open(_ogr_shadow_fp, encoding="utf-8", errors="replace"):
-        try:
-            ogr_shadow_rows.append(json.loads(_line))
-        except Exception:
-            continue
-
-ogr_stat = None
-if ogr_evts:
-    _cm = _ogr_cost_model()
-    buys = sorted((e for e in ogr_evts if e.get("event") == "ogr_buy"), key=lambda e: str(e.get("time") or ""))
-    sells = sorted((e for e in ogr_evts if e.get("event") == "ogr_sell"), key=lambda e: str(e.get("time") or ""))
-    rejs = [e for e in ogr_evts if e.get("event") in ("ogr_buy_rejected", "ogr_sell_rejected")]
-    skips = [e for e in ogr_evts if e.get("event") in ("ogr_buy_skip", "ogr_sell_skip")]
-    submits = [e for e in ogr_evts if e.get("event") in ("ogr_buy_submit", "ogr_sell_submit")]
-    _buy_q = defaultdict(list)
-    for _b in buys:
-        _buy_q[_b.get("code")].append(_b)
-    legs = []
-    for _s in sells:   # FIFO 配腿：卖成交 pop 同 code 最早买腿；买事件缺失时用卖事件自带 buy_px 兜底
-        c = _s.get("code")
-        _b = _buy_q[c].pop(0) if _buy_q.get(c) else None
-        buy_px = (_b or {}).get("fill_px") or (_b or {}).get("ref_px") or _s.get("buy_px")
-        sell_px = _s.get("fill_px") or _s.get("ref_px")
-        qty = int(_s.get("qty") or (_b or {}).get("qty") or 0)
-        if not (fnum(buy_px) and fnum(sell_px) and qty > 0):
-            legs.append({"code": c, "qty": qty or None, "buy_px": buy_px, "sell_px": sell_px,
-                         "pnl": None, "ret%": None, "note": "缺价/量，未核算"})
-            continue
-        buy_px, sell_px = float(buy_px), float(sell_px)
-        fee_s, fee_b = _cm.fees(_ogr_fee_venue(c))
-        pnl = qty * (sell_px * (1 - fee_s) - buy_px * (1 + fee_b))
-        legs.append({"code": c, "qty": qty, "buy_px": round(buy_px, 4), "sell_px": round(sell_px, 4),
-                     "pnl": round(pnl, 2), "ret%": round(_cm.leg_pnl("long", buy_px, sell_px, fee_s, fee_b), 4),
-                     "note": "" if _b else "买事件缺失(用腿快照价)"})
-    unclosed = [b for ql in _buy_q.values() for b in ql]   # 买成交但当日未卖平
-    ogr_stat = {"legs": legs, "n_legs": len(buys), "n_fills": len(buys) + len(sells),
-                "n_rejected": len(rejs), "n_skip": len(skips), "n_submit": len(submits),
-                "pnl_total": round(sum(l["pnl"] for l in legs if fnum(l.get("pnl"))), 2),
-                "unclosed": [{"code": b.get("code"), "qty": b.get("qty"),
-                              "px": b.get("fill_px") or b.get("ref_px")} for b in unclosed]}
-
-
-def ogr_md():
-    L = ["", "<!-- OGR日段:begin -->", "", f"## OGR 开盘低开反转（{DATE}，触发/成交/拒单/逐腿费后盈亏）", ""]
-    if not ogr_evts and not ogr_shadow_rows:
-        L.append("- 当日 OGR **无触发**（无实单事件、无影子记录）。")
-    else:
-        if ogr_stat:
-            s = ogr_stat
-            L.append(f"- 触发腿 **{s['n_legs']}** ｜ 成交 **{s['n_fills']}** 笔 ｜ 拒单 **{s['n_rejected']}** ｜ "
-                     f"跳过 {s['n_skip']} ｜ 下单 {s['n_submit']} ｜ 费后合计盈亏 **{s['pnl_total']:+.2f}** 元"
-                     + (f" ｜ ⚠️ 未平腿 {len(s['unclosed'])} 条" if s["unclosed"] else ""))
-            if s["legs"]:
-                L += ["", "| 代码 | 股数 | 买价 | 卖价 | 费后盈亏(元) | 费后收益% | 备注 |",
-                      "|---|---|---|---|---|---|---|"]
-                for l in s["legs"]:
-                    L.append(f"| {l['code']} | {l.get('qty') or '—'} | {l.get('buy_px') or '—'} "
-                             f"| {l.get('sell_px') or '—'} | "
-                             + (f"{l['pnl']:+.2f} | {l['ret%']:+.4f} |" if fnum(l.get("pnl")) else "— | — |")
-                             + f" {l.get('note') or '—'} |")
-            if s["unclosed"]:
-                L.append("")
-                L.append("- 未平腿：" + "；".join(f"{u['code']} {u.get('qty')}股@{u.get('px')}" for u in s["unclosed"]))
-        elif ogr_evts:
-            L.append(f"- 当日 OGR 事件 {len(ogr_evts)} 条（无成交腿）。")
-        if ogr_shadow_rows:
-            _sh = ogr_shadow_rows[-1]
-            L.append(f"- 影子记录 {len(ogr_shadow_rows)} 条：池 {_sh.get('pool_n')} 只 ｜ "
-                     f"mkt_gap {_sh.get('mkt_gap')} ｜ 触发 {_sh.get('n_tradable')} 只 "
-                     f"{_sh.get('tradable') or ''}（影子期，未下单）。")
-        L.append("")
-        L.append("> 费口径 core/cost_model.py：股票往返 0.06908% / ETF 0.01908%（逐腿费后=卖×(1−费卖)−买×(1+费买)）。")
-    L += ["", "<!-- OGR日段:end -->", ""]
-    return "\n".join(L)
-
-
 # ---------- 11. α/β 收益日统计段（施工4，清单 §八 口径钉死） ----------
 # 净值法：equity=持仓市值(EOD收盘重估)+现金；account_ret=(equity−flow_adjust)/prev_equity−1；
 # alpha=account_ret−benchmark_ret（主基准沪深300 sh000300，辅基准科创50 sh000688）；费后统一；
@@ -1055,15 +922,6 @@ if report_fp.exists():
                          txt, flags=re.S)
         else:
             txt = txt.rstrip() + "\n" + rs_md
-    # 施工4: OGR 开盘低开反转段（无活动日也注入「无触发」，幂等护栏沿用既有模式）
-    og = ogr_md()
-    if "<!-- OGR日段:begin -->" in txt:
-        txt = re.sub(r"<!-- OGR日段:begin -->.*?<!-- OGR日段:end -->",
-                     og.strip().replace("\n\n<!-- OGR日段:end -->", "\n<!-- OGR日段:end -->")
-                     .replace("<!-- OGR日段:begin -->\n\n", "<!-- OGR日段:begin -->\n"),
-                     txt, flags=re.S)
-    else:
-        txt = txt.rstrip() + "\n" + og
     # 施工4: α/β 收益日统计段（报告尾部新段；未落盘输出 ⚪ 不报错）
     ab = alpha_beta_md()
     if "<!-- αβKPI:begin -->" in txt:
@@ -1090,15 +948,12 @@ result = {"date": DATE, "holdings_source": str(_HOLDINGS_SOURCE_FP),
           "add_watch": add_watch,
           "watch": watch,
           "resonance": {"rows": resonance_rows, "groups": resonance_groups},
-          "ogr": {"events": len(ogr_evts), "stat": ogr_stat, "shadow_n": len(ogr_shadow_rows)},
           "alpha_beta_file": str(BASE / f"t_io/metrics/equity_daily_{DATE}.json")}
 with open(OUT / f"daily_review_{DATE}.json", "w", encoding="utf-8") as f:
     json.dump(result, f, ensure_ascii=False, indent=2, default=str)
 
 print(f"== {DATE} 日复盘数据摘要 ==")
 print(f"CODES(动态持仓池 {len(CODES)}): {CODES}")
-print(f"OGR: 事件{len(ogr_evts)} 影子{len(ogr_shadow_rows)} "
-      + (f"腿{ogr_stat['n_legs']} 成交{ogr_stat['n_fills']} 拒单{ogr_stat['n_rejected']} 费后{ogr_stat['pnl_total']:+.2f}元" if ogr_stat else "无触发"))
 print(f"α/β: {'已落盘' if (BASE / f't_io/metrics/equity_daily_{DATE}.json').exists() else '⚪ 未落盘'}")
 for c in CODES:
     s = sig_stat[c]

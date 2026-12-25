@@ -1,113 +1,74 @@
-# E:\06_T — 做T实盘系统 V2 swing2pt（纯两点日内 + 双通道建仓）
+# superTrader — OSC 自动交易与监控研究平台
 
-本目录承载做T实盘信号系统。2026-08-13 完成 **V2 swing2pt** 改造：日内信号引擎从加权评分/风控闸门/闭环追踪简化为**纯两点规则**；同日落地 W33 建仓加仓专项（双通道建仓 + 单档加仓）与日志数据层（G1~G4，支撑每日/每周 Review V2.1）。
+本目录当前承载一条自动交易策略（超跌跳空确认，OSC），以及独立的市场监控、GUI、S1／IC 数据链和收盘后研究链。旧镜像做 T、开盘强制对齐、OGR、Renko／B7FF 与 S1 日频执行器均已退场；历史报告仅作证据存档，不是现行运行说明。
 
----
+## 一、当前架构
 
-## 一、核心架构
+| 进程／链路 | 入口 | 职责 |
+|---|---|---|
+| 市场监控与任务编排 | `main.py` | 持仓扫描、监控告警、盘前／盘中／盘后钩子；不执行 auto 委托 |
+| OSC 自动交易 | `execution/auto/gm_main.py` | 09:31 预筛、10:00 买卖、14:50 风控；掘金自动委托唯一策略入口 |
+| GUI | `gui.py` + `web/app.js` | 只读展示与人工操作接口；GUI 调用线程不得同步访问网络或做秒级重算 |
+| 选股猎手 | `stock_hunter/main.py` | 概念、行业与选股研究管线，由 GUI 或脚本按需调用 |
+| EOD 研究链 | `core/eod_research_chain.py` | 收盘后 DAG、输入版本幂等、核心研究与只读影子结算 |
+| S1／IC 数据链 | `scripts/s1_daily_runner.py`、`core/s1_daily_scheduler.py` | 面板、scores／nav 一致性和 IC 调权门禁；不是已退役的 S1 日频交易执行器 |
 
-```
-日内信号（signal_engine）    建仓（position_builder）      加仓（position_sizer）
-┌──────────────────┐      ┌─────────────────────┐      ┌──────────────────┐
-│ 纯两点规则        │      │ 双通道（参考级·未验收）│      │ 单档固定比例      │
-│ 5分收盘触轨+RSI(6)│      │ 冰点反转 / 突破跟随  │      │ 接回×0.60        │
-│ 恒推送·最小防重    │      │ 5分冰点=日内择时层   │      │ 首加×0.20        │
-└──────────────────┘      └─────────────────────┘      └──────────────────┘
-```
+### 自动交易包
 
-- **日内信号**：只参考两点（用户 2026-08-13 拍板），不再打分/门控/闭环/冷却。
-- **建仓/加仓**：独立于日内信号的质量跟踪主轴（Review V2.1），走验证管线。
-- **日志数据层**：sizing 逐笔落盘 → 每日 Review 全自动产出，喂周复盘持续优化。
+`execution/auto/oversold_gap_confirm/` 是 OSC 策略实现：`prescreen` 负责预筛，`decision` 负责信号判定，`executor` 负责预算与计划，`gateway` 负责柜台适配，`hooks` 负责时间窗编排，`runtime` 负责运行时状态。
 
-## 二、日内信号：纯两点规则（signal_engine.py）
+`execution/auto/framework/` 只保留通用归属锁、服务和网关。`gm_main.py` 是宿主，不应重新长出策略内部规则。
 
-| 信号 | 触发条件 | 阈值（PARAMS） |
-|------|----------|----------------|
-| **SELL_HIGH 高抛** | 5分收盘触及上轨 **且** 5分RSI(6)>75 | `swing_bb_upper=1.0` / `swing_sell_rsi=75` |
-| **BUY_LOW 低吸** | 5分收盘触及下轨 **且** 5分RSI(6)<35 | `swing_bb_lower=0.0` / `swing_buy_rsi=35` |
+### 数据与控制面
 
-- 专用列 `rsi_5m_p6`（周期 6，`rsi_period_5m_swing`；不动 `rsi_5m`(14) 信息层）。
-- 预热：至少 13 根 5 分钟 K 线（`swing_min_5m_bars`，约 10:35 后可出信号）。
-- **恒推送**：两点满足即推，`qty=0` 也推（仓控0股标注"🔒满仓参考"，仅供参考不记账）。
-- **最小防重**：同 (code, action, 5分钟桶) 每日只推一次。
-- 已删除：ScoringEngine/FACTOR_WEIGHTS 评分链、RiskManager 风控闸门、闭环追踪、30min 冷却、轮次/日限。
+- `core/market_data/`：行情 Provider、QuoteBus 与质量元数据。实时行情消费统一走 QuoteBus；旧字典接口只保留给兼容与展示。
+- `core/data_kernel/`：Manifest、输入指纹、ReadyGate、并行对比与访问注册表。旧状态文件在迁移期内可能是兼容投影，不能冒充独立真源。
+- `core/eod_research_chain.py`：核心主链和可选影子臂分别声明依赖；影子失败不得拖垮核心主链。
+- `core/osc_*_shadow.py`：独立前向研究记录，只写各自验证目录，不得改委托、现金、账本、持仓、官方净值或生产参数。
 
-### 关键模块
+## 二、目录边界
 
-| 文件 | 职责 | 备注 |
-|------|------|------|
-| `main.py` | 主循环 + scan_once 编排 | exec 共享命名空间加载 14 模块 |
-| `signal_engine.py` | 纯两点日内信号 + 决策 trace | `evaluate()` 只判两点，`engine="v2_swing2pt"` |
-| `indicators.py` | 统一指标（1/5/15分钟） | 含 `rsi_5m_p6` 专用列 |
-| `position_sizer.py` | 买卖数量计算（单档） | `calc_buy_qty` 接回×0.60/首加×0.20，ETF×0.25 |
-| `position_builder.py` | 建仓扫描（双通道） | 参考级·未过 W33 A4 离线闸门 |
-| `trend_regime.py` | 5分钟趋势状态机 | 已降级为信息层（仅 state/confidence 展示） |
-| `index_regime.py` | 大盘日线态势 | 信息层 |
-| `config.py` | PARAMS + STOCK_PARAMS + 飞书 | 纯两点/单档参数 |
-| `data_fetcher.py` | 腾讯 ifzq + akshare + 快照 | 缓存 |
+| 目录 | 当前用途 |
+|---|---|
+| `core/` | 生产监控、数据层、EOD 与现行影子模块 |
+| `analysis/` | 指标、趋势与共振等分析算法 |
+| `execution/` | OSC 自动交易宿主、策略包和通用执行框架 |
+| `stock_hunter/` | 选股猎手代码及其运行数据 |
+| `scripts/` | 正式运维入口、回测和研究驱动脚本 |
+| `scripts/experiment/` | 有日期与实验语义的研究脚本；不是生产入口 |
+| `data_cleaning/` | 行业／概念分类与历史数据整理证据 |
+| `tests/` | 架构守卫、集成测试和冒烟测试 |
+| `t_io/` | 运行状态、行情缓存、账本、成交与研究产物；整体不入库，仅明确放行的源码例外可跟踪 |
+| `doc/` | 方案、验收与历史研究证据；历史文档不代表当前架构 |
 
-## 三、建仓：双通道（position_builder.py，参考级）
+## 三、冗余与保留原则
 
-> ⚠️ **验收状态（2026-08-14）**：W33 A4 离线闸门未过（8 组参数变体全 FAIL，假阳性闸门 <40% 为硬约束）。双通道为**参考级·未验收**，信号仅供研究，不作跟单依据。
+1. 生产无引用不自动等于可删：正式运维入口、定时任务、动态加载模块和研究复现脚本必须另行核对。
+2. 已退场策略的执行代码、专属探针、失效测试和死分支应整链删除，不留“开关制复活”路径。
+3. 历史报告、自然样本、成交与账本证据默认保留，不能为减少文件数而删除审计证据。
+4. `backup/`、`tmp/`、`.pytest_cache/`、`__pycache__/` 和 `*.pyc` 是可再生或一次性本地产物，不入库，可定期清理。
+5. 研究结论未晋级不等于研究证据是垃圾；是否删除研究输入与输出应服从数据保留策略，而不是只看导入图。
 
-- **通道一 冰点反转（左侧）**：转向确认(40 必要：近5日MACD金叉 或 站上MA5) + BOLL冰点(20) + 缩量(20)；RSI(<35) 仅展示。signal=80 / approaching=60。
-- **通道二 突破跟随（右侧）**：突破箱体(40) + 放量>1.5(30) + DIF>DEA(30)。signal≥70。
-- **A2 5分钟层**：盘中为择时加分项（即时可建/待日内确认）；盘后冰点恒 approaching（待次日盘中确认）。
-- **A3 股数对齐**：`suggested_qty = min(欠配缺口, ⅓目标批)`，复用 `config.build_position_gap`（与 GUI 仓位管理器同源）。
+## 四、架构硬约束
 
-## 四、加仓：单档固定比例（position_sizer.py）
+- 出网统一走 `core.market_data.http_pool.pooled_get`，不得新增裸 `urlopen` 或绕开连接池。
+- 实时行情统一走 `core.market_data.quote_bus.get_quotes`；禁止新增 `TencentProvider()` 直实例化，登记的 fail-open 回退除外。
+- 新 GUI 端点必须声明 TTL／SWR 语义并登记架构守卫，避免 TTL 与前端轮询形成相位穿透。
+- 测试不得写生产根目录；生产调权不得绕开 ReadyGate。
+- 只读影子不得产生委托，不得补写历史自然样本，不得把测试样本当生产绩效。
 
-V2 纯两点后 strength 恒≥10（score=100/阈值36），三档失效 → W33 B2 简化为单档：
-
-| 场景 | 个股 | ETF |
-|------|------|-----|
-| 接回（未接回量×比例） | ×0.60 | ×0.25 |
-| 首加（t_qty×比例） | ×0.20 | ×0.25 |
-
-## 五、日志数据层（支撑 Review V2.1）
-
-| 产物 | 位置 | 用途 |
-|------|------|------|
-| `sizing_advice_{date}.jsonl` | `t_io/traces/` | 每次 sizing 调用逐笔落盘（买卖双侧） |
-| `forward_tracker.py` | `t_io/validation/daily_review/` | 前瞻收益回填（加仓/建仓两张表，幂等） |
-| `confirm_position` API | `gui.py` + web | 人工确认建仓 → 回写 signal_history |
-| `daily_review.py` | `t_io/validation/daily_review/` | 日复盘自动产出（加仓观察/建仓扫描/阶段看板/sizing汇总/持仓准确性 K2K3） |
-
-Review 体系（V2.1）：`doc/每日复盘/每日Review.md`（加仓+建仓双主轴）、`doc/每周复盘/每周Review.md`（唯一允许改参/上线的时点）、`doc/每周复盘/W33_*.md`（专项方案）。
-
-## 六、运行方式
+## 五、验证
 
 ```bash
-cd E:\06_T
-python main.py                          # 实盘盯盘（自动拉起桌面 GUI 看板；--no-gui 禁用）
-python gui.py                         # 仅打开盘后复盘决策看板（不盯盘）
-python replay_day.py                    # 单日回放
-python position_builder.py --no-feishu  # 建仓扫描（单股 --code）
-python harness_backtest.py --codes 000988 --start 2026-07-24 --end 2026-07-24  # 回测
-python t_io/validation/daily_review/daily_review.py --date 2026-08-13           # 日复盘数据
-python t_io/validation/daily_review/forward_tracker.py --date 2026-08-13        # 前瞻回填
-python t_io/validation/w33_offline_rescan.py                                    # 双通道离线闸门
+# 快速架构守卫：合并前运行
+python scripts/run_regression.py --fast
+
+# 全量回归：失败集须位于脚本顶部既存基线内
+python scripts/run_regression.py
 ```
 
-> **GUI 看板**：`main.py` 默认以子进程启动 `gui.py`（pywebview 桌面壳，只读盘上 JSON/JSONL 数据，失败不影响盯盘）。建仓区块含「✓确认建仓」按钮（回写 signal_history）。
+运行回归前须停止并行改码和写入工作区的任务，并退出 GUI、暂停 `main.py` 监控和 `watcher.py`，完成后恢复；否则生产树写入隔离检查可能把正常运行写入误判为测试污染。不得为追求“全绿”扩大白名单或把新失败塞入基线。
 
-## 七、数据目录 t_io/
+## 六、已退场链
 
-| 子目录 | 内容 | 保留策略 |
-|--------|------|----------|
-| `traces/` | decision_trace / shadow_signals / sizing_advice / position_builder | 日复盘按日期读取；历史定期清理（decision_trace 近 1 月） |
-| `minute_snapshots/` | 盘中分钟快照（回测唯一数据源） | 全量保留 |
-| `cache/` | 当日分钟线缓存 | 系统自管 |
-| `logs/` | t_trader_sys_{date}.log + closure_audit 等 | 近两周，推送通道健康可查 |
-| `state/` | holdings_{date}.json 归档快照（K2/K3 对照） | 全量 |
-| `validation/` | daily_review / forward_tracker / w33 验证产物 | 全量 |
-
-## 八、版本历史
-
-| 版本 | 日期 | 关键变化 |
-|------|------|----------|
-| W33 专项 | 2026-08-13 | 建仓双通道 + 加仓单档 + J6 满仓推送拍板 + 日志数据层 G1~G4 |
-| V2 swing2pt | 2026-08-13 | 日内信号改纯两点规则；删除评分链/风控/闭环/冷却/轮次日限 |
-| V1.2.x | 2026-08-08 | C1' 买信号日限 + 满仓开关 |
-| V3.0 | 2026-08-01 | 5分钟三层信号架构（趋势层/择时层/执行层，后随纯两点改造移除） |
-| V2.0 | 2026-07-24 | V2 重写：状态机删除、阈值静态化 |
+旧镜像做 T、OPEN_ALIGN、OGR、Renko／B7FF 和 S1 日频执行链均已删除。相关历史研究文档可以继续作为决策证据，但不得照旧文档恢复源码、探针、生产开关或委托入口。退场守卫见 `tests/phase3/test_legacy_chain_retired.py` 与 `tests/phase3/test_t_era_removed.py`。

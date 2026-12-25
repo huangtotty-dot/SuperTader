@@ -16,6 +16,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = Path(__file__).resolve().parents[2]
@@ -102,7 +103,16 @@ class TestOtherIndexCards(unittest.TestCase):
 
     def test_load_index_leaders_行带sector(self):
         import gui
-        pay = gui.Api().load_index_leaders()
+        from core import index_leaders as il
+
+        def _skip_rebuild():
+            # get_cached 持锁调度，桩内不能重复获取同一把非重入锁。
+            il._state["running"] = False
+
+        # 本用例只验证 sector 映射；名单与 MACD 标记均可读现有缓存，不启动生产重建。
+        with mock.patch.object(il, "_kick_build", side_effect=_skip_rebuild), \
+             mock.patch.object(gui, "_il_marks_kick", return_value=None):
+            pay = gui.Api().load_index_leaders()
         items = pay.get("items") or {}
         if "上证50" not in items:          # 名单还没建好（后台单飞在建）⇒ 本用例不可判
             self.skipTest("index_leaders 名单尚未就绪")

@@ -49,6 +49,20 @@ class TestTagsColdNonBlocking(unittest.TestCase):
     _MISSING = object()
 
     def setUp(self):
+        # 全量回归与前序 GUI 用例共享 gui 模块。若直接替换 _TAGS_RUNNING，
+        # 前序后台任务的 finally 会丢弃新集合里的键，而 tearDown 又恢复旧集合，
+        # 已结束的任务因此被复活成永不清理的“运行中”键，并污染后续风向标用例。
+        # 先让既有任务在原始函数/全局对象下完全收尾，再保存和替换状态。
+        deadline = time.time() + 120.0
+        while True:
+            with gui._TAGS_LOCK:
+                preexisting = set(gui._TAGS_RUNNING)
+            if not preexisting:
+                break
+            if time.time() >= deadline:
+                self.fail(f"前序标签后台任务未在 120s 内退出：{sorted(preexisting)}")
+            time.sleep(0.01)
+
         self.api = gui.Api()
         self.codes = ["600000", "600001", "600002"]
 

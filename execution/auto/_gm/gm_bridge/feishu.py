@@ -395,6 +395,7 @@ def resend_deadletters(path: str = "", limit: int = 20) -> dict:
     - 失败 → 保留并累加 resend_attempts、记录 last_resend_error/time 与审计；
     - 每条仅单次 _post_once，不调用 send_feishu_payload_ex，不递归重试/落新死信；
     - 原子重写：先写 .tmp 再 os.replace；坏行、未处理行及期间新追加行均保留；
+    - 空文件/仅空白行直接返回，不做无意义重写，避免 watcher 周期任务刷新文件 mtime；
     - 返回 {"total", "resent", "kept", "path", "results"}，results 供 watcher 落 pushes。
     """
     path = path or _deadletter_path()
@@ -406,6 +407,8 @@ def resend_deadletters(path: str = "", limit: int = 20) -> dict:
         batch_limit = 20
     with open(path, encoding="utf-8") as f:
         lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    if not lines:
+        return {"total": 0, "resent": 0, "kept": 0, "path": path, "results": []}
     url = get_webhook() if batch_limit else ""
     kept, results, resent, total = [], [], 0, 0
     for ln in lines:

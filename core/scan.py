@@ -37,7 +37,7 @@ from core.index_alerts import (
     _maybe_check_index_intraday_alert, _maybe_record_index_regime_eod,
 )
 from core.signal_gates import (
-    _below_ma5, _push_intercept_notice, _resonance_gate, _signal_whitelist, _t_gate_bypass,
+    _below_ma5, _push_intercept_notice, _resonance_gate, _signal_whitelist,
 )
 from core.total_equity import _compute_total_equity
 from core.eod_review import (
@@ -468,11 +468,8 @@ def scan_once(engine):
                             if _res.get("bypass"):
                                 _res_status = {
                                     "sell_high": "SELL_HIGH跳过共振(C-1)",
-                                    "t_swing_buy": "做T低吸跳过共振(意图分流)",
                                     "stock_override_disabled": "共振放行(标的禁用)",
                                 }.get(str(_res.get("bypass")), "共振放行(bypass)")
-                                if str(_res.get("bypass")) == "t_swing_buy":
-                                    log.info(f"⏭️ {code} {sig.action} 共振放行(做T低吸意图分流, C-1)，正常推送")
                             elif _res.get("missing"):
                                 _res_status = "指数数据缺失" if not _gate_pass else "指数数据缺失放行"
                             elif _gate_pass:
@@ -489,21 +486,13 @@ def scan_once(engine):
                             pushed = False
                             log.info(f"🚫 {code} {sig.action} 指数共振拦截（{_res_status}）: {(_res or {}).get('gate_reason', '')}")
                     # C-2(2026-08-21): 个股MA5闸——破五日线只卖不买（用户规则系统化）；BUY_LOW 最新收盘<MA5 不推送
-                    # 2026-09-05 意图分流: swing_renko 做T日内低吸(当日14:55了结)不受日线破MA5锁死
-                    # （近一周 588170 整周 0 低吸的主因）。开关 T_INTRADAY_GATE_BYPASS.c2_ma5_for_swing_buy。
                     _ma5_suppressed = False
-                    _is_t_swing_buy = (sig.action == "BUY_LOW"
-                                       and str((sig.factors or {}).get("entry_kind", "")) == "swing_renko")
-                    _c2_released = (_is_t_swing_buy and _t_gate_bypass("c2_ma5_for_swing_buy"))
                     if pushed and sig.action == "BUY_LOW":
                         try:
                             _below5 = _below_ma5(code)
                         except Exception:
                             _below5 = None
-                        if _below5 and _c2_released:
-                            # 可见性: 破线但属做T日内低吸 → 放行（周复盘逐笔可核对）
-                            log.info(f"⏭️ {code} BUY_LOW 破线放行(做T低吸意图分流, C-2)")
-                        elif _below5:
+                        if _below5:
                             _ma5_suppressed = True
                             pushed = False
                             _block_reason = "个股收盘<MA5(破线只卖不买)"

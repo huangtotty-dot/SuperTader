@@ -65,6 +65,10 @@ class TestPrefetch30min(unittest.TestCase):
         self._cache = dict(ad._CACHE)
         ad._RAW.clear()
         ad._CACHE.clear()
+        # 保留真实预取和状态机计算，仅隔离派生快照的生产目录落盘。
+        snap_patch = mock.patch.object(ad, "_snap_add", return_value=None)
+        snap_patch.start()
+        self.addCleanup(snap_patch.stop)
 
     def tearDown(self):
         self.ad._RAW.clear()

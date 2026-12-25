@@ -33,15 +33,6 @@ else:
         print(f"[WARN] index_resonance 加载失败（共振过滤不可用，信号按不过滤放行）: {_e}")
 
 
-def _t_gate_bypass(key: str) -> bool:
-    """读 T_INTRADAY_GATE_BYPASS 开关（config），供做T低吸意图分流用。"""
-    try:
-        from config import T_INTRADAY_GATE_BYPASS as _tgb
-        return bool((_tgb or {}).get(key, False))
-    except Exception:
-        return False
-
-
 def _resonance_gate(code, sig, now):
     """指数5分钟共振门控。返回 (gate_pass, resonance_info)。
 
@@ -50,9 +41,7 @@ def _resonance_gate(code, sig, now):
     每次计算都落盘 index_resonance trace（含被拦截的准信号），供复盘优化。
     C-1(2026-08-21): 做T/接回意图分流——SELL_HIGH(日内了结)跳过共振门控直接放行，
     卖侧不受指数 MA5 尺约束（08-19 破线日 0 卖出信号教训）。
-    2026-08-24 方案A: 按标的启用/禁用共振门控
-    2026-09-05 意图分流(owner 拍板): swing_renko 做T日内低吸(BUY, 14:55 强平了结)同样跳过共振——
-    近一周活跃 T 仓低吸几乎为零的主因之一（002451 多日被 index_ma5_dir 拦）。开关见 T_INTRADAY_GATE_BYPASS。
+    2026-08-24 方案A: 按标的启用/禁用共振门控。
     """
     # 2026-08-24 方案A: 检查该标的是否有分标的覆盖
     try:
@@ -72,11 +61,6 @@ def _resonance_gate(code, sig, now):
     if (_rg.get("enabled", True) and _rg.get("bypass_sell_high", True)
             and str(sig.action) == "SELL_HIGH"):
         return True, {"bypass": "sell_high"}
-    # 2026-09-05 意图分流: 做T日内低吸(swing_renko BUY, 当日14:55强平了结)跳过指数共振 BUY 侧
-    if (_rg.get("enabled", True) and _t_gate_bypass("resonance_for_swing_buy")
-            and str(sig.action) == "BUY_LOW"
-            and str((sig.factors or {}).get("entry_kind", "")) == "swing_renko"):
-        return True, {"bypass": "t_swing_buy"}
     if not _RESONANCE_MODULE_OK or _compute_resonance is None:
         return True, None
     try:

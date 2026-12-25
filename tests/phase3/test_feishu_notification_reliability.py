@@ -166,6 +166,19 @@ class TestDeadletterResend(_FeishuTempBase):
                 f.write(ln + "\n")
         return raw
 
+    def test_empty_deadletter_is_a_true_noop(self):
+        self._seed([])
+        os.utime(self.dl_path, ns=(1_000_000_000, 1_000_000_000))
+        before = os.stat(self.dl_path).st_mtime_ns
+        with mock.patch("feishu.get_webhook",
+                        side_effect=AssertionError("空死信不应读取 webhook")):
+            report = feishu.resend_deadletters(limit=2)
+        self.assertEqual((report["total"], report["resent"], report["kept"]),
+                         (0, 0, 0))
+        self.assertEqual(report["results"], [])
+        self.assertEqual(os.stat(self.dl_path).st_mtime_ns, before,
+                         "空文件补投不得做原子重写或刷新 mtime")
+
     def test_resend_success_removes_and_persists_receipt_and_audit(self):
         self._seed([self._entry(1)])
         with mock.patch("feishu.urllib.request.urlopen",

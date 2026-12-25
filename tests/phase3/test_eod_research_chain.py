@@ -106,12 +106,13 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertEqual(report["sequence"], list(nodes))
         self.assertEqual(nodes["hypothesis"]["requires"], ["composite"])
         self.assertEqual(nodes["osc_sentiment_entry_shadow"]["requires"], ["composite"])
+        self.assertEqual(nodes["osc_cash_buffer_shadow"]["requires"], ["breadth"])
         self.assertEqual(nodes["osc_decision_regime_eod"]["requires"], ["breadth"])
         for name in ("composite", "hypothesis", "sector_ingest"):
             self.assertTrue(nodes[name]["critical"])
         for name in ("h6_shadow_plan", "osc_accel_shadow", "osc_fundamental_shadow",
-                     "osc_sentiment_entry_shadow", "osc_exit_eod_audit",
-                     "osc_decision_regime_eod"):
+                     "osc_sentiment_entry_shadow", "osc_cash_buffer_shadow",
+                     "osc_exit_eod_audit", "osc_decision_regime_eod"):
             self.assertFalse(nodes[name]["critical"])
             self.assertEqual(nodes[name]["group"], "shadow")
 
@@ -231,6 +232,25 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertLess(report["sequence"].index("osc_fundamental_shadow"),
                         report["sequence"].index("osc_sentiment_entry_shadow"))
         step = next(s for s in report["steps"] if s["name"] == "osc_sentiment_entry_shadow")
+        self.assertEqual(step["status"], "failed")
+        runner.assert_called_once_with(self.day, self.root)
+        hypothesis.assert_called_once()
+
+    def test_cash_buffer_shadow_failure_isolated_and_sequence_declared(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        runner = mock.Mock(side_effect=RuntimeError("cash buffer shadow boom"))
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis,
+            osc_cash_buffer_shadow_runner=runner)
+        self.assertEqual(report["status"], "succeeded")
+        self.assertNotIn("error", report)
+        self.assertIn("osc_cash_buffer_shadow", report["sequence"])
+        self.assertLess(report["sequence"].index("osc_sentiment_entry_shadow"),
+                        report["sequence"].index("osc_cash_buffer_shadow"))
+        step = next(s for s in report["steps"] if s["name"] == "osc_cash_buffer_shadow")
         self.assertEqual(step["status"], "failed")
         runner.assert_called_once_with(self.day, self.root)
         hypothesis.assert_called_once()

@@ -17,6 +17,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _ROOT not in sys.path:
@@ -47,13 +48,15 @@ class TestLinkageRanking(unittest.TestCase):
         if not MAT.exists():
             self.skipTest("联动物理档不存在（派生物，不入 git）")
         api = gui.Api()
-        d = api.load_linked_stocks("600362", 120, 10)
-        self.assertTrue(d.get("available"), d.get("error"))
-        top = [r["name"] for r in d["rows"][:5]]
-        self.assertTrue(any(n in top for n in ("云南铜业", "铜陵有色", "北方铜业")),
-                        f"江西铜业 top5 应含铜业链内票：{top}")
-        self.assertGreaterEqual(d["rows"][0]["corr"], 0.7)
-        d2 = api.load_linked_stocks("601398", 120, 10)
+        # 冒烟只验真实矩阵的排序结果；陈旧矩阵重建由联动调度专项测试覆盖。
+        with mock.patch.object(api, "_kick_link_matrix_build", return_value=None):
+            d = api.load_linked_stocks("600362", 120, 10)
+            self.assertTrue(d.get("available"), d.get("error"))
+            top = [r["name"] for r in d["rows"][:5]]
+            self.assertTrue(any(n in top for n in ("云南铜业", "铜陵有色", "北方铜业")),
+                            f"江西铜业 top5 应含铜业链内票：{top}")
+            self.assertGreaterEqual(d["rows"][0]["corr"], 0.7)
+            d2 = api.load_linked_stocks("601398", 120, 10)
         top2 = [r["name"] for r in d2["rows"][:5]]
         self.assertTrue(sum(1 for n in top2 if "银行" in n) >= 3,
                         f"工商银行 top5 应大部分是银行：{top2}")

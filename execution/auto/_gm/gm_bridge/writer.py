@@ -403,13 +403,13 @@ def consume_auto_build(code: str):
 # 主链 gmcache/backtrace.jsonl + 镜像 _AUDIT_MIRROR_PATH=t_io/logs/auto_backtrace.jsonl），
 # 不经过本模块；gm_main.py 本阶段禁改，故实盘侧无法在记录上补 run_type=live。
 # 约定：审计记录「run_type 字段缺失 ⇒ live」（下游按 run_type.isnull()|=="live" 过滤实盘）；
-# 回放/回测入口（replay_verify.py / backtest_holdings.py，非本施工员专属文件）调用
-# install_audit_run_type(gm_main, "replay"/"backtest") 即可在 writer 层完成打标，无需改 gm_main。
+# 通用策略／研究回放与回测入口调用 install_audit_run_type(gm_main, "replay"/"backtest")
+# 即可在 writer 层完成打标，无需改 gm_main。
 
 RUN_TYPE_LIVE = "live"           # 实盘（缺省；实盘记录不落字段，按缺失=live 过滤）
-RUN_TYPE_REPLAY = "replay"       # 通用回放（scripts/replay_renko_t.py 等）
+RUN_TYPE_REPLAY = "replay"       # 通用策略/研究回放
 RUN_TYPE_REPLAY_DAY = "replay_day"   # 单日回放（scripts/replay_day.py）
-RUN_TYPE_BACKTEST = "backtest"   # 回测（execution/auto/backtest_holdings.py 等）
+RUN_TYPE_BACKTEST = "backtest"   # 通用策略／研究回测
 
 
 def stamp_run_type(rec: dict, run_type: str = RUN_TYPE_LIVE) -> dict:

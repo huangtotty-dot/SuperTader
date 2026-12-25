@@ -1,1 +1,1 @@
-from config.params import PARAMS, STOCK_PARAMS, INDEX_REGIME_PARAMS
+from config.params import PARAMS, INDEX_REGIME_PARAMS

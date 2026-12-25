@@ -24,6 +24,28 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import gui  # noqa: E402
+from core import breadth_daily as _breadth_daily  # noqa: E402
+
+
+_BREADTH_KICK_PATCH = None
+
+
+def _skip_breadth_rebuild(*args, **kwargs):
+    """情绪测试只读现有宽度档；get_cached 已置 running 时同步复位。"""
+    # get_cached 在持有 _lock 时调用本函数，不能重复取同一把非重入锁。
+    _breadth_daily._state["running"] = False
+
+
+def setUpModule():
+    global _BREADTH_KICK_PATCH
+    _BREADTH_KICK_PATCH = mock.patch.object(
+        _breadth_daily, "_kick_build", side_effect=_skip_breadth_rebuild)
+    _BREADTH_KICK_PATCH.start()
+
+
+def tearDownModule():
+    if _BREADTH_KICK_PATCH is not None:
+        _BREADTH_KICK_PATCH.stop()
 
 
 def _rec(i, zt, dt, zb=0.2):

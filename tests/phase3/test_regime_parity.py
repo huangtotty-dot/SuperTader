@@ -1,46 +1,21 @@
 # -*- coding: utf-8 -*-
-"""index_regime 双脑一致性对拍闸门（2026-11-23，纯离线、秒级）。
+"""index_regime 双脑一致性对拍闸门（纯离线、秒级）。
 
-背景：系统有两份大盘态势（regime）判定实现——
-  - 完整版  analysis/index_regime.py（V2.2.4 磁滞状态机，GUI 展示用）
-  - 实盘版  execution/auto/_gm/analysis/index_regime.py（830 行精简 fork，gm_main 实盘策略用）
-两侧参数表各自维护，此前无任何一致性测试；风险是一侧调参另一侧没跟上，
-造成"GUI 说多、策略说空"的静默漂移。本测试把"差异只有这些"钉成闸门。
+系统保留两套算法：监控完整版与 GM 精简版；参数数值唯一定义于
+``core/index_regime_params.py``，两侧仅消费不同投影。本测试不把两种算法强行拉齐。
 
-覆盖三层（全部离线，无网络、无 t_io 读写、不 import 生产 config）：
-
-  层A 参数对拍（AST 静态提取，不 import 任何生产模块）
-      完整版有效参数 = analysis/index_regime.py::IR_DEFAULT_PARAMS ← config.py::INDEX_REGIME_PARAMS 覆盖
-      实盘版有效参数 = execution/auto/_gm/config/params.py::INDEX_REGIME_PARAMS（fork 直接全量取用）
-      断言：共有键值逐项相等；full-only 键精确等于白名单（逐项注明"有意差异"理由）。
-
-  层B 运行时对拍（importlib 按路径加载 + sys.modules stub 掉 config/core.paths）
-      完整版 import 链 from config import ... → stub 注入 AST 提取的真实值
-      （绕开生产 config.py 的副作用：代理环境清洗、requests 猴补丁、t_io 目录创建与日志文件句柄）；
-      实盘版 import 链 from config.params import ... → 同名冲突由 sys.modules 预注册
-      "config" 与 "config.params" 两个 stub 解决；全程不碰 gm SDK（fork 本体不 import gm）。
-      断言：两侧 _ir_params() 运行时输出 == AST 层期望，stub 忠实度闭环。
-
-  层C 行为对拍（纯 pandas 合成指数日线，零 I/O）
-      可对拍层（fork 逐字拷贝的纯函数，输出必须完全一致）：
-        _ir_f / _ir_sign / _ir_clip、_ir_hurst_rs_one / _ir_hurst_bar、
-        _ir_streak_features（两侧打分栈共同的特征地基，未来单侧改动即报警）。
-      已知代际差异（fork 冻结于 V2.0 时代精简逻辑，属设计使然，钉住现状不强行拉齐）：
-        _ir_streak_curve_value：完整版=分段线性插值且仅取正值（调用方保证 k>0），
-          fork=阶梯取值+负值镜像；本测试断言正锚点处两侧相等，并把非锚点/负值的
-          当前差值钉成显式基线。
-        _ir_step_regime：完整版含 R2 破位快出/streak 门控/止跌退出/结构硬转向/score 突变，
-          fork 为简单磁滞+K 日强跳；仅在两机的磁滞交集子集断言状态结果一致，
-          K-up 低分场景的语义分歧钉成显式基线。
-      不覆盖（有意）：完整版 detect() 全链路（依赖腾讯/akshare 网络源与 state.json 落盘）、
-        _ir_score_trend/_ir_score_env/_ir_kday_eval/_ir_sharp_eval（fork 为大幅简化版，
-        输出本就不可能一致，属文档化的精简而非漂移）。
+覆盖三层（不 import 生产 config、不联网、不写 t_io）：
+  层A 参数对拍：唯一真源默认表、106 键监控投影、104 键 GM 投影逐项核对；
+      独有键必须精确等于能力边界白名单，防止删除对照关系绕过守卫。
+  层B 运行时对拍：stub config / config.params 后按路径加载两侧算法，
+      断言 ``_ir_params()`` 与参数真源期望一致。
+  层C 行为对拍：共有纯函数输出必须一致；已知代际差异继续钉成显式基线，
+      不覆盖依赖网络或状态文件的全链路。
 
 运行：python -m unittest tests.phase3.test_regime_parity -v
 """
 from __future__ import annotations
 
-import ast
 import importlib.util
 import logging
 import sys
@@ -58,37 +33,26 @@ except Exception:
 
 _ROOT = Path(__file__).resolve().parents[2]
 _FULL_SRC = _ROOT / "analysis" / "index_regime.py"
-_OVERLAY_SRC = _ROOT / "config.py"
-_GM_PARAMS_SRC = _ROOT / "execution" / "auto" / "_gm" / "config" / "params.py"
+_PARAMS_SRC = _ROOT / "core" / "index_regime_params.py"
 _GM_SRC = _ROOT / "execution" / "auto" / "_gm" / "analysis" / "index_regime.py"
 
 
 # ============================================================================
-# 层A：AST 静态参数提取（绝不 import 生产模块；与 scripts/audit_gm_param_drift 同流派）
+# 层A：唯一参数真源与投影（不 import 任何生产配置）
 # ============================================================================
 
-def _extract_dict(path: Path, name: str) -> dict:
-    """从源码提取顶层 dict 字面量；键/值都必须能被 ast.literal_eval 静态求值，
-    求值失败即抛错（不许跳过——出现非字面量说明该表已不再是纯参数表，需人工评审）。"""
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in tree.body:
-        target = value = None
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target, value = node.targets[0], node.value
-        elif isinstance(node, ast.AnnAssign):
-            target, value = node.target, node.value
-        if isinstance(target, ast.Name) and target.id == name and isinstance(value, ast.Dict):
-            out = {}
-            for k_node, v_node in zip(value.keys, value.values):
-                key = ast.literal_eval(k_node)
-                out[key] = ast.literal_eval(v_node)
-            return out
-    raise AssertionError(f"{path} 中找不到顶层 dict：{name}")
+# 层A：加载无 import、无 I/O 的唯一参数真源；不执行任何生产配置模块。
+def _load_pure_params():
+    spec = importlib.util.spec_from_file_location("_ir_canonical_params_test", str(_PARAMS_SRC))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-IR_DEFAULTS = _extract_dict(_FULL_SRC, "IR_DEFAULT_PARAMS")          # 完整版模块默认
-IR_OVERLAY = _extract_dict(_OVERLAY_SRC, "INDEX_REGIME_PARAMS")      # config.py 覆盖层
-IR_GM = _extract_dict(_GM_PARAMS_SRC, "INDEX_REGIME_PARAMS")         # 实盘版参数表
+_PARAMS = _load_pure_params()
+IR_DEFAULTS = dict(_PARAMS.INDEX_REGIME_DEFAULT_PARAMS)
+IR_OVERLAY = dict(_PARAMS.MONITOR_INDEX_REGIME_PARAMS)
+IR_GM = dict(_PARAMS.GM_INDEX_REGIME_PARAMS)
 
 # 完整版运行时有效参数（与 _ir_params() 同语义：模块默认 ← config 覆盖）
 IR_FULL_EFFECTIVE = dict(IR_DEFAULTS)
@@ -139,7 +103,7 @@ PARAM_COUNT_BASELINE = {"defaults": 119, "overlay": 106, "gm": 104, "full_effect
 def _install_config_stubs() -> dict:
     """注册 stub：config（完整版 from config import ...）、config.params（实盘版
     from config.params import ...）、core.paths（完整版取 BASE_DIR）。
-    stub 的参数值来自层A 对真实源码的 AST 提取，保证与生产配置同源。
+    stub 的参数值来自层A 的纯参数真源，保证与生产配置同源。
     返回被替换的原始 sys.modules 条目供恢复。"""
     names = ("config", "config.params", "core", "core.paths")
     saved = {k: sys.modules.get(k) for k in names}
@@ -349,11 +313,11 @@ class TestParamTableParity(unittest.TestCase):
 
 
 # ============================================================================
-# 层B 测试：运行时 _ir_params() 与 AST 层闭环
+# 层B 测试：运行时 _ir_params() 与唯一参数真源闭环
 # ============================================================================
 
 class TestRuntimeParamsMatchAst(unittest.TestCase):
-    """stub 忠实度闭环：按真实源码 AST 注入后，两侧模块运行时取到的参数
+    """stub 忠实度闭环：按纯参数真源注入后，两侧模块运行时取到的参数
     必须与层A 的静态期望完全一致（否则 stub/合并逻辑失真，层C 行为对拍无意义）。"""
 
     def test_full_runtime_params_match_ast(self):

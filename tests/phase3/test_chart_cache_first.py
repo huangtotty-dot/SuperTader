@@ -43,6 +43,11 @@ def _daily_df(n=400, start=10.0):
 class TestCacheFirst(unittest.TestCase):
     def setUp(self):
         self.api = gui.Api()
+        # 本组只验证读缓存与回源分支；payload 落盘由 chart_cache 专项测试覆盖。
+        # 禁止离线单测重建 600000 的生产图表缓存。
+        save_patch = mock.patch.object(cc, "save_payload", return_value=True)
+        save_patch.start()
+        self.addCleanup(save_patch.stop)
 
     def test_01_日线缓存命中_绕开网络(self):
         calls = {"fetch": 0}

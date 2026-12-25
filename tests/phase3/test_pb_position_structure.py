@@ -629,6 +629,19 @@ class TestPanelWiring(unittest.TestCase):
     """持仓体检(OB) 与 猎手板块 复用同一结构层（同一真源、同一渲染）。"""
 
     def setUp(self):
+        # 前序用例可能仍在真实后台预热。若此时暂存并清空 _PB_STRUCT_WARM，
+        # worker 会在被清空的新字典上复位 running，而 tearDown 又恢复旧的 True，
+        # 留下没有线程却永远“运行中”的状态。先等原 worker 收尾，再做快照隔离。
+        deadline = _time_mod.time() + 120.0
+        while True:
+            with gui._PB_STRUCT_WARM_LOCK:
+                warming = bool(gui._PB_STRUCT_WARM.get("running"))
+            if not warming:
+                break
+            if _time_mod.time() >= deadline:
+                self.fail("前序结构预热后台任务未在 120s 内退出")
+            _time_mod.sleep(0.01)
+
         self.api = gui.Api()
         self._saved_cache = dict(gui._PB_STRUCT_CACHE)
         self._saved_warm = dict(gui._PB_STRUCT_WARM)

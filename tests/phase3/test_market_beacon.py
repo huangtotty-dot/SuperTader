@@ -19,11 +19,14 @@
 
 运行：python -m unittest tests.phase3.test_market_beacon -v
 """
+import contextlib
 import json
 import sys
+import threading
 import time as _time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.stdout.reconfigure(encoding="utf-8")
 _ROOT = Path(__file__).resolve().parents[2]
@@ -106,11 +109,72 @@ class TestLoadMarketBeacon(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.api = gui.Api()
+        cls._threads_before = {t.ident for t in threading.enumerate()}
+        cls._isolation = contextlib.ExitStack()
+        # 真跑骨架、重列与标签 SWR，但派生文件和独立预热任务不属于本测试契约。
+        # 所有写者必须在后台任务退出后才恢复，否则会在后续模块里延迟写生产树。
+        for target in (
+                "gui._tags_disk_put",
+                "gui._macd_states_save",
+                "gui._il_marks_kick",
+                "analysis.trend30.adapter._snap_add",
+                "gui.Api._kick_link_matrix_build",
+                "gui.Api._kick_pb_m30_warm",
+                "gui.Api._kick_pb_struct_warm"):
+            cls._isolation.enter_context(mock.patch(target, return_value=None))
+        cls._isolation.enter_context(
+            mock.patch("core.chart_cache.save_payload", return_value=True))
+        cls._isolation.enter_context(
+            mock.patch("core.market_data.quote_bus.get_quotes", return_value={}))
+
+        def _skip_index_leaders_rebuild():
+            from core import index_leaders as il
+            # get_cached 持锁调度，桩内不能重复获取同一把非重入锁。
+            il._state["running"] = False
+
+        cls._isolation.enter_context(mock.patch(
+            "core.index_leaders._kick_build", side_effect=_skip_index_leaders_rebuild))
         # 冷缓存：这样才能证明首帧**不在主线程同步算**（否则会命中上一轮的缓存）
         gui._BEACON_SKELETON.update({"key": None, "ts": 0.0, "val": None, "running": False})
         gui._BEACON_ENRICH.update({"key": None, "ts": 0.0, "rows": None, "running": False})
         cls.first = cls.api.load_market_beacon()          # 冷：骨架都还没算
         cls.r = cls._poll(lambda rr: not rr.get("pending"), 60)   # 等骨架落地
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            deadline = _time.monotonic() + 120.0
+            prefixes = ("beacon-", "tags", "pb-m30", "pb-struct")
+            while True:
+                with gui._BEACON_LOCK:
+                    beacon_busy = any(state.get("running") for state in (
+                        gui._BEACON_SKELETON, gui._BEACON_ENRICH,
+                        gui._BEACON_TAGS_KICK))
+                with gui._BEACON_PKG_LOCK:
+                    package_busy = bool(gui._BEACON_PKG.get("running"))
+                with gui._TAGS_LOCK:
+                    tags_busy = bool(gui._TAGS_RUNNING)
+                with gui._PB_M30_WARM_LOCK:
+                    m30_busy = bool(gui._PB_M30_WARM.get("running"))
+                with gui._PB_STRUCT_WARM_LOCK:
+                    struct_busy = bool(gui._PB_STRUCT_WARM.get("running"))
+                alive = [t for t in threading.enumerate()
+                         if t.ident not in cls._threads_before and t.is_alive()
+                         and t.name.startswith(prefixes)]
+                if not any((beacon_busy, package_busy, tags_busy,
+                            m30_busy, struct_busy, alive)):
+                    break
+                for thread in alive:
+                    thread.join(timeout=0.05)
+                if _time.monotonic() >= deadline:
+                    raise AssertionError(
+                        "风向标后台任务未在 120s 内退出："
+                        f"threads={[t.name for t in alive]}, "
+                        f"beacon={beacon_busy}, package={package_busy}, tags={tags_busy}, "
+                        f"m30={m30_busy}, struct={struct_busy}")
+                _time.sleep(0.05)
+        finally:
+            cls._isolation.close()
 
     @classmethod
     def _poll(cls, done, timeout, top_n=None):

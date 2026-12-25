@@ -52,6 +52,7 @@ _EOD_CODE_FILES = (
     "core/osc_accel_shadow.py",
     "core/osc_fundamental_shadow.py",
     "core/osc_sentiment_entry_shadow.py",
+    "core/osc_cash_buffer_shadow.py",
     "core/osc_exit_shadow.py",
     "scripts/osc_decision_regime.py",
     "execution/auto/oversold_gap_confirm/regime_sidecar.py",
@@ -72,6 +73,7 @@ def eod_dag():
         DagNode("osc_accel_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("osc_fundamental_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("osc_sentiment_entry_shadow", ("composite",), critical=False, group="shadow"),
+        DagNode("osc_cash_buffer_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("osc_exit_eod_audit", ("composite",), critical=False, group="shadow"),
         DagNode("osc_decision_regime_eod", ("breadth",), critical=False, group="shadow"),
         DagNode("hypothesis", ("composite",)),
@@ -262,6 +264,12 @@ def _osc_fundamental_shadow(as_of: str, root: Path):
 def _osc_sentiment_entry_shadow(as_of: str, root: Path):
     """OSC 综合情绪冰点双臂及机会成本（2026-12-24 起）。只读旁路。"""
     from core import osc_sentiment_entry_shadow as shadow
+    return shadow.record_and_settle(as_of, root=root)
+
+
+def _osc_cash_buffer_shadow(as_of: str, root: Path):
+    """OSC 下一首选一手保留及增减量机会成本（2026-12-28 起）。只读旁路。"""
+    from core import osc_cash_buffer_shadow as shadow
     return shadow.record_and_settle(as_of, root=root)
 
 
@@ -722,6 +730,7 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       osc_exit_eod_runner=None, osc_regime_eod_runner=None,
                       osc_fundamental_shadow_runner=None,
                       osc_sentiment_entry_shadow_runner=None,
+                      osc_cash_buffer_shadow_runner=None,
                       trigger=None, force=False) -> dict:
     """按显式 DAG 执行；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。
 
@@ -874,6 +883,8 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
             osc_fundamental_shadow_runner or _osc_fundamental_shadow)(day, root),
         "osc_sentiment_entry_shadow": lambda: (
             osc_sentiment_entry_shadow_runner or _osc_sentiment_entry_shadow)(day, root),
+        "osc_cash_buffer_shadow": lambda: (
+            osc_cash_buffer_shadow_runner or _osc_cash_buffer_shadow)(day, root),
         "osc_exit_eod_audit": lambda: (osc_exit_eod_runner or _osc_exit_eod)(day, root),
         "osc_decision_regime_eod": lambda: (osc_regime_eod_runner or _osc_regime_eod)(day, root),
         "hypothesis": lambda: (hypothesis_runner or _hypothesis)(day, root),

@@ -41,6 +41,31 @@ _DELETED_FILES = [
     "oversold_gap_executor.py",       # 2026-10-12 搬进 oversold_gap_confirm/ 包
 ]
 
+# 2026-12-25 深度清理：旧策略虽已从生产入口断线，但这些规则核、一次性探针、
+# 回测脚本和专属测试仍留在仓内。它们只能被旧研究链自引用，不属于现行 OSC、
+# S1/IC 或 EOD；登记为整链退场，防止日后按过期文档误接回生产。
+_RETIRED_TREE_FILES = [
+    "core/open_gap_reversal.py",
+    "execution/auto/probe_slippage.py",
+    "scripts/launch_probe.py",
+    "scripts/slippage_obs.py",
+    "scripts/capacity_beta.py",
+    "scripts/capacity_check.py",
+    "scripts/renko_builder.py",
+    "scripts/renko_buy_timing_validation.py",
+    "scripts/renko_t_daily_review.py",
+    "scripts/replay_renko_t.py",
+    "scripts/intraday_t_backtest_1year.py",
+    "scripts/param_sensitivity_validation.py",
+    "tests/phase3/test_open_gap_reversal.py",
+    # _gm 旧镜像做 T 的孤立参数消费端；生产与 OSC 回测均无入口。
+    "execution/auto/_gm/signals/position_sizer.py",
+    "execution/auto/_gm/signals/position_builder.py",
+    "execution/auto/_gm/signals/__init__.py",
+    "execution/auto/_gm/data/indicators.py",
+    "execution/auto/_gm/data/__init__.py",
+]
+
 # 不应再出现在 gm_main 里的符号（任何一条命中都说明旧链没删干净）
 _DEAD_IN_GMM = [
     "_s1_mode_on", "_legacy_engine_allowed", "_s1_open_align_allowed", "_s1_legacy_active",
@@ -101,6 +126,23 @@ class TestDeletedFilesStayDeleted(unittest.TestCase):
         for name in _DELETED_FILES:
             self.assertFalse((_AUTO / name).exists(),
                              f"{name} 应随旧引擎/OGR 一并删除（它服务的东西已不存在）")
+
+    def test_retired_research_and_probe_files_are_gone(self):
+        for name in _RETIRED_TREE_FILES:
+            self.assertFalse((_ROOT / name).exists(), f"已退场文件不得复活: {name}")
+
+    def test_retired_runtime_branches_are_gone(self):
+        cfg = (_ROOT / "config.py").read_text(encoding="utf-8")
+        scan = (_ROOT / "core" / "scan.py").read_text(encoding="utf-8")
+        gates = (_ROOT / "core" / "signal_gates.py").read_text(encoding="utf-8")
+        review = (_ROOT / "t_io" / "validation" / "daily_review" / "daily_review.py").read_text(encoding="utf-8")
+        for text in (cfg, scan, gates):
+            self.assertNotIn("T_INTRADAY_GATE_BYPASS", text)
+            self.assertNotIn("swing_renko", text)
+        self.assertNotIn("_t_gate_bypass", scan + gates)
+        self.assertNotIn("OGR日段", review)
+        self.assertNotIn("def ogr_md", review)
+        self.assertNotIn("def _ogr_events", review)
 
 
 class TestGmMainHasNoLegacyWiring(unittest.TestCase):

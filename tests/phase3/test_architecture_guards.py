@@ -689,7 +689,8 @@ class TestDataControlPlaneGuard(unittest.TestCase):
         self.assertIn('DagNode("hypothesis", ("composite",))', graph)
         self.assertIn('DagNode("osc_decision_regime_eod", ("breadth",)', graph)
         for rel in ("core/osc_fundamental_shadow.py",
-                    "core/osc_sentiment_entry_shadow.py"):
+                    "core/osc_sentiment_entry_shadow.py",
+                    "core/osc_cash_buffer_shadow.py"):
             record = _function_source(rel, "build_record")
             self.assertIn("natural_sample_frozen", record)
             self.assertIn("late_input_observed", record)

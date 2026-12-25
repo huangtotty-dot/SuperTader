@@ -75,7 +75,7 @@ _ACCESSES = (
     _a("osc.decision", ("t_io/state/weak_strong_book/decision_{trade_date}.json",),
        ("execution/auto/oversold_gap_confirm/executor.py::_write_decision",),
        ("core/eod_research_chain.py", "core/osc_sentiment_entry_shadow.py",
-        "scripts/osc_decision_regime.py")),
+        "core/osc_cash_buffer_shadow.py", "scripts/osc_decision_regime.py")),
     _a("eod.research",
        ("t_io/validation/eod_research_chain/versions/{trade_date}/{run_id}/inputs.json",
         "t_io/validation/eod_research_chain/versions/{trade_date}/{run_id}/report.json",
