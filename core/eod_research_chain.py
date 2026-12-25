@@ -404,15 +404,58 @@ def _version_dir(root: Path, day: str, run_id: str) -> Path:
     return root / OUT_REL / "versions" / str(day) / str(run_id)
 
 
-def _publish_versioned_report(root: Path, report: dict, input_snapshot: dict):
-    """先固化输入和报告，再切换 current；崩溃不会破坏上一份完整版本。"""
+def _input_snapshot_diff(initial: dict, final: dict | None, error=None) -> dict:
+    """按路径对齐前后文件；最终快照不可用时绝不拿初始值补齐。"""
+    result = {"schema": 1, "status": "unavailable" if final is None else "captured",
+              "error": error, "added": [], "removed": [], "hash_changed": [],
+              "unchanged_count": 0, "change_count": None,
+              "code_version_changed": None}
+    if final is None:
+        return result
+    before = {row.get("path"): row for row in initial.get("files") or []
+              if isinstance(row, dict) and row.get("path")}
+    after = {row.get("path"): row for row in final.get("files") or []
+             if isinstance(row, dict) and row.get("path")}
+    for path in sorted(set(before) | set(after)):
+        old, new = before.get(path), after.get(path)
+        old_present = bool(old and old.get("present"))
+        new_present = bool(new and new.get("present"))
+        if new_present and not old_present:
+            result["added"].append({"path": path, "before_sha256": None,
+                                    "after_sha256": new.get("sha256")})
+        elif old_present and not new_present:
+            result["removed"].append({"path": path, "before_sha256": old.get("sha256"),
+                                      "after_sha256": None})
+        elif old_present and new_present and old.get("sha256") != new.get("sha256"):
+            result["hash_changed"].append({"path": path, "before_sha256": old.get("sha256"),
+                                           "after_sha256": new.get("sha256")})
+        else:
+            result["unchanged_count"] += 1
+    result["change_count"] = sum(len(result[k]) for k in ("added", "removed", "hash_changed"))
+    result["code_version_changed"] = initial.get("code_version") != final.get("code_version")
+    return result
+
+
+def _publish_versioned_report(root: Path, report: dict, input_snapshot: dict,
+                              final_snapshot: dict | None):
+    """先固化双输入快照、差异和报告，再切换 current；崩溃不破坏上一份完整版本。"""
     from core.data_kernel.contracts import NAReason, PartitionIssue, QualityStatus
     from core.data_kernel.store import SnapshotStore, atomic_json
     root = Path(root)
     version_dir = _version_dir(root, report["as_of"], report["run_id"])
     inputs_fp = version_dir / "inputs.json"
+    final_inputs_fp = version_dir / "inputs_final.json"
+    input_diff_fp = version_dir / "input_diff.json"
     report_fp = version_dir / "report.json"
-    atomic_json(inputs_fp, {"as_of": report["as_of"], "input": input_snapshot})
+    fingerprint_error = report.get("input_fingerprint_error")
+    final_status = "unavailable" if final_snapshot is None else "captured"
+    input_diff = _input_snapshot_diff(input_snapshot, final_snapshot, fingerprint_error)
+    atomic_json(inputs_fp, {"as_of": report["as_of"], "status": "captured",
+                            "snapshot_stage": "initial", "input": input_snapshot})
+    atomic_json(final_inputs_fp, {"as_of": report["as_of"], "status": final_status,
+                                  "snapshot_stage": "final", "input": final_snapshot,
+                                  "error": fingerprint_error})
+    atomic_json(input_diff_fp, {"as_of": report["as_of"], **input_diff})
     atomic_json(report_fp, report)
 
     status = report.get("status")
@@ -445,13 +488,14 @@ def _publish_versioned_report(root: Path, report: dict, input_snapshot: dict):
         issues = (PartitionIssue(report["as_of"], NAReason.INTERNAL_ERROR,
                                  str(report.get("error") or status), retryable=True),)
     fingerprint = report.get("input_fingerprint") or {}
-    final_fingerprint = report.get("final_input_fingerprint") or fingerprint
+    final_fingerprint = report.get("final_input_fingerprint") or {}
     store = SnapshotStore(root)
     manifest = store.build_manifest(
         dataset_id="eod.research", trade_date=report["as_of"],
         data_end=report["as_of"], run_id=report["run_id"], source="derived",
-        artifact_paths=(inputs_fp, report_fp), quality_status=quality,
-        coverage=1.0 if breadth_ready else 0.0, checks=checks, issues=issues,
+        artifact_paths=(inputs_fp, final_inputs_fp, input_diff_fp, report_fp),
+        quality_status=quality, coverage=1.0 if breadth_ready else 0.0,
+        checks=checks, issues=issues,
         params={"pipeline": "eod_research/v2",
                 "input_sha256": fingerprint.get("sha256"),
                 "final_input_sha256": final_fingerprint.get("sha256"),
@@ -753,6 +797,10 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
               "input_fingerprint": _public_input_fingerprint(input_snapshot),
               "input_snapshot_path": (_version_dir(root, day, run_id) / "inputs.json")
                                      .relative_to(root).as_posix(),
+              "final_input_snapshot_path": (_version_dir(root, day, run_id) / "inputs_final.json")
+                                           .relative_to(root).as_posix(),
+              "input_diff_path": (_version_dir(root, day, run_id) / "input_diff.json")
+                                 .relative_to(root).as_posix(),
               "run_params": {"apply_board": bool(apply_board),
                              "recap_provided": bool(recap_file)},
               "breadth": {"series_end": fresh0.get("series_end"),
@@ -766,25 +814,27 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
     steps = report["steps"]
 
     def finish(status):
-        nonlocal report, input_snapshot
+        nonlocal report
         try:
             report["status"] = status
             report["finished_at"] = _now()
+            final_snapshot = None
             try:
                 final_snapshot = eod_input_fingerprint(day, root, extra_paths=extra_inputs)
                 stable = final_snapshot["sha256"] == input_snapshot["sha256"]
+                report["final_input_snapshot_status"] = "captured"
             except Exception as exc:
-                final_snapshot = input_snapshot
                 stable = False
+                report["final_input_snapshot_status"] = "unavailable"
                 report["input_fingerprint_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
-            input_snapshot = final_snapshot
-            report["final_input_fingerprint"] = _public_input_fingerprint(final_snapshot)
+            report["final_input_fingerprint"] = _public_input_fingerprint(final_snapshot or {})
             report["inputs_stable"] = bool(stable)
             if not stable:
                 report["requested_status"] = status
                 report["requested_data_status"] = report.get("data_status")
                 status = "failed"
-                report["error"] = "inputs_changed_during_run"
+                report["error"] = ("final_input_fingerprint_unavailable"
+                                   if final_snapshot is None else "inputs_changed_during_run")
             report["status"] = status
             if status == "blocked_stale":
                 report["data_status"] = "blocked_stale"
@@ -794,7 +844,7 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
             unpublished = dict(report)
             unpublished["publication_status"] = "computed_unpublished"
             _write_attempt(root, unpublished)
-            manifest = _publish_versioned_report(root, report, input_snapshot)
+            manifest = _publish_versioned_report(root, report, input_snapshot, final_snapshot)
             report["publication_status"] = "published"
             report["data_revision"] = manifest.revision
             _write_attempt(root, report)

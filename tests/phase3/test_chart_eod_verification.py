@@ -94,6 +94,18 @@ class TestDailyEodProof(unittest.TestCase):
         self.assertTrue(pf.call_args.kwargs["eod_verified"])
         self.assertEqual(pf.call_args.kwargs["eod_source"], "today_bar_repair")
 
+    def test_locked_result_exposes_only_safe_owner_fields(self):
+        info = {"pid": 123, "created_at": 100.0, "mtime": 101.0,
+                "owner": "123 100.0 private text", "path": "private.lock"}
+        with mock.patch.object(cc, "_acquire_lock", return_value=False), \
+                mock.patch.object(cc, "_lock_info", return_value=info):
+            result = cc.run_prefetch(force=True, now=_NOW)
+        self.assertTrue(result["skipped_locked"])
+        self.assertEqual(result["lock_owner"], {"pid": 123, "created_at": 100.0})
+        self.assertNotIn("owner", result["lock_owner"])
+        self.assertNotIn("path", result["lock_owner"])
+        self.assertNotIn("mtime", result["lock_owner"])
+
 
 class TestTodayRepairProof(unittest.TestCase):
     def setUp(self):

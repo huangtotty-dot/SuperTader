@@ -126,6 +126,16 @@ class TestMetalNewMaterialsBoard(unittest.TestCase):
 
     GROUPS = {"磁性材料", "高温合金与特种合金", "粉末冶金与金属粉体",
               "铜铝加工材", "电子与功能材料"}
+    # 2026-12-08 建板时的 36 只不得因后续治理悄然丢失；成分总数不是不变量，
+    # 后续有主营依据的新增（如 2026-12-24 东睦股份）仍走下方同一成对标签校验。
+    BASE_MEMBERS = {
+        "000633", "000795", "000969", "000970", "300127", "300748",
+        "300811", "300835", "300855", "300930", "300963", "301141",
+        "301323", "301522", "301531", "301622", "600255", "600366",
+        "600768", "601137", "603045", "603072", "603124", "603978",
+        "605158", "688077", "688102", "688190", "688379", "688456",
+        "688786", "688811", "920078", "920152", "920576", "920751",
+    }
 
     def _members(self):
         got = {}
@@ -151,7 +161,8 @@ class TestMetalNewMaterialsBoard(unittest.TestCase):
 
     def test_成分都成对带二级与三级(self):
         got = self._members()
-        self.assertEqual(len(got), 36, f"金属新材料成分数 {len(got)}")
+        self.assertFalse(self.BASE_MEMBERS - set(got),
+                         f"建板成分被意外移除：{sorted(self.BASE_MEMBERS - set(got))}")
         for code, pieces in got.items():
             self.assertIn("金属新材料", pieces, f"{code} 缺二级标签")
             l3 = sorted(x for x in pieces if x.startswith("金属新材料-"))

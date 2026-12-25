@@ -19,6 +19,11 @@
   subTest 归一到父测试 id，loader 失败归一到模块名（保证基线匹配稳定）。
 - 2026-11-23 实测警示：全量跑期间若有并发进程改写 gui.py 等生产文件，会造成瞬时失败
   （inspect.getsource 行号错位 / 缓存状态漂移），此类不稳定项**不收入基线**，需重跑确认。
+- 2026-12-25 运行纪律（owner 方案 A，详见 AGENTS.md「全量回归运行纪律」）：
+  回归（含 --fast）须在工作区无并行改码、无并行写工作区任务、且 **GUI 已退出** 时执行。
+  GUI 在线时 production_tree_write_isolation 必把 GUI 运行时写入（thread_cpu／pushes_*／
+  breadth_daily／chart_payload 等）误报为测试污染；此时停 GUI 重跑确认，不收入基线、
+  不扩审计例外清单（例外扩大 = 对测试违规写生产树的漏检）。
 - 必须逐套「边 discover 边跑」（_iter_suites 惰性）：smoke 脚本 import 时做模块级全局补丁
   （core.market_data.get_provider 换假桩不还原），预先全量 discover 会污染 phase3
   （2026-11-23 实测：test_chart_cache_freshness.test_无缓存则下载 因此由绿变红）。

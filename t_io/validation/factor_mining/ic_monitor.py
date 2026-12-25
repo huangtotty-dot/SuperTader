@@ -36,16 +36,18 @@ CLI（单命令 <300s；首次全量重算约 2~4 分钟，日常增量走窗口
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ic_layer import evaluate_factor, load_panel  # noqa: E402
+from ic_layer import evaluate_factor, load_panel, _forward_returns  # noqa: E402
 from volatility_screen import _prep_panel, load_universe  # noqa: E402
 from daily_selection_screen import (  # noqa: E402
     apply_filter,
@@ -75,6 +77,116 @@ PNG_OUT = OUT / "ic_roll60_monitor.png"
 TMP = OUT / "_tmp"
 PANEL_CKPT = TMP / "panel_win.parquet"
 PANEL_META = TMP / "panel_win_meta.json"
+
+
+def _new_run_id() -> str:
+    return f"{pd.Timestamp.now().strftime('%Y%m%dT%H%M%S_%f')}_{uuid.uuid4().hex[:8]}"
+
+
+def _read_status(path: Path) -> dict:
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return payload if isinstance(payload, dict) else {}
+    except Exception:
+        return {}
+
+
+def _payload_sha256(payload: dict) -> str | None:
+    try:
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _atomic_status(path: Path, payload: dict) -> None:
+    """复用数据内核的严格 JSON + fsync + 原子替换，不写生产交易状态。"""
+    if str(WORKSPACE) not in sys.path:
+        sys.path.insert(0, str(WORKSPACE))
+    from core.data_kernel.store import atomic_json
+    atomic_json(Path(path), payload)
+
+
+def _last_success(previous: dict) -> dict | None:
+    if previous.get("data_status") == "ready":
+        return {k: previous.get(k) for k in (
+            "generated_at", "attempted_at", "run_id", "as_of", "data_status",
+            "ic_end", "panel_end", "expected_panel_end")} | {
+                "status_sha256": _payload_sha256(previous)}
+    old = previous.get("last_success")
+    return dict(old) if isinstance(old, dict) else None
+
+
+def _publish_failure_status(*, as_of, run_id: str, attempted_at: str,
+                            stage: str, exc: Exception, previous_status: dict,
+                            calendar: dict | None = None, panel_end=None,
+                            expected_panel_end=None, ic_end=None) -> dict:
+    """失败也留下目标日当前状态和不可变 attempt；许可始终 fail-closed。"""
+    previous = previous_status if isinstance(previous_status, dict) else {}
+    as_of_ts = pd.Timestamp(as_of).normalize()
+    expected_ts = pd.Timestamp(expected_panel_end or as_of_ts).normalize()
+    panel_ts = pd.Timestamp(panel_end).normalize() if panel_end is not None else None
+    ic_ts = pd.Timestamp(ic_end).normalize() if ic_end is not None else None
+    old_factors = previous.get("factors") if isinstance(previous.get("factors"), dict) else {}
+    factors = {}
+    for name in FACTORS:
+        row = dict(old_factors.get(name) or {})
+        row["candidate_weight_mult"] = None
+        row["suggested_weight_mult"] = None
+        factors[name] = row
+    old_overall = previous.get("overall") if isinstance(previous.get("overall"), dict) else {}
+    historical_alarm = list(old_overall.get("historical_alarm_factors")
+                            or old_overall.get("alarm_factors") or [])
+    historical_warn = list(old_overall.get("historical_warn_factors")
+                           or old_overall.get("warn_factors") or [])
+    error_text = str(exc)[:500]
+    cal = {
+        "verified": bool((calendar or {}).get("calendar_verified", False)),
+        "source": (calendar or {}).get("calendar_source", "unavailable_due_to_failure"),
+        "reason": (calendar or {}).get("calendar_reason") or f"{stage}_failed",
+    }
+    status = {
+        "schema": 1,
+        "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "attempted_at": attempted_at,
+        "run_id": run_id,
+        "status": "failed",
+        "as_of": str(as_of_ts.date()),
+        "ic_end": str(ic_ts.date()) if ic_ts is not None else None,
+        "panel_end": str(panel_ts.date()) if panel_ts is not None else None,
+        "expected_panel_end": str(expected_ts.date()),
+        "stale": (bool(panel_ts < expected_ts) if panel_ts is not None else None),
+        "data_status": "ic_calculation_failed",
+        "failed_stage": stage,
+        "error_type": type(exc).__name__,
+        "error": error_text,
+        "calendar": cal,
+        "params": dict(previous.get("params") or {}),
+        "factors": factors,
+        "overall": {
+            "any_alarm": False,
+            "alarm_factors": [],
+            "warn_factors": [],
+            "historical_alarm_factors": historical_alarm,
+            "historical_warn_factors": historical_warn,
+            "production_weight_change_allowed": False,
+            "action": (f"IC 监控失败（{stage}，{type(exc).__name__}: {error_text}）；"
+                       "禁止据此调整生产权重"),
+        },
+        "data_gate": {
+            "consumption": "block", "allowed": False,
+            "reasons": ["ic_monitor_failed"], "dataset_id": "ic.monitor",
+            "trade_date": str(as_of_ts.date()), "revision": None,
+        },
+        "last_success": _last_success(previous),
+    }
+    attempt_path = STATUS_JSON.parent / "attempts" / f"{as_of_ts.date()}_{run_id}.json"
+    status["failure_attempt_path"] = str(attempt_path)
+    _atomic_status(attempt_path, status)
+    _atomic_status(STATUS_JSON, status)
+    return status
+
 
 # D1 归因确认的结构拐点（仅用于图上标注，不参与判定逻辑）
 BP_ANNOTATE = "2026-02-24"
@@ -162,6 +274,14 @@ def _compute_ic(panel: pd.DataFrame, universe, date_min: pd.Timestamp,
     return df.sort_index()
 
 
+def _latest_ic_end(panel: pd.DataFrame, as_of: pd.Timestamp) -> pd.Timestamp | None:
+    """按真实 buy_open 前瞻覆盖选择末端，忽略只有零星股票的部分尾日。"""
+    forward = _forward_returns(panel, (H,))
+    coverage = forward.groupby("date")[f"buy_open_{H}"].count()
+    coverage = coverage[(coverage.index <= as_of) & (coverage >= MIN_COVERAGE)]
+    return pd.Timestamp(coverage.index.max()) if len(coverage) else None
+
+
 def update_ic_store(as_of: pd.Timestamp, start: pd.Timestamp,
                     rebuild: bool, with_panel_end: bool = False) -> tuple:
     """增量维护日度 IC 存储；可选同时返回面板实际末端，供陈旧度判定。"""
@@ -180,9 +300,11 @@ def update_ic_store(as_of: pd.Timestamp, start: pd.Timestamp,
     cal = cal[cal <= min(as_of, cal.max())]
     if len(cal) < FWD_NEED + 1:
         raise RuntimeError(f"面板交易日不足（{len(cal)} 天），无法计算 h{H} 前瞻 IC")
-    ic_end = cal[-(FWD_NEED + 1)]          # 最后一个有完整 t+1..t+6 前瞻窗的日子
+    ic_end = _latest_ic_end(panel, as_of)
+    if ic_end is None:
+        raise RuntimeError(f"面板没有覆盖至少 {MIN_COVERAGE} 只股票的完整 h{H} 前瞻截面")
     print(f"[cal] 面板末端 {cal.max().date()}, as_of={as_of.date()}, "
-          f"最新可算 IC 日 = {ic_end.date()}", flush=True)
+          f"最新可算 IC 日 = {ic_end.date()}（按真实前瞻覆盖）", flush=True)
 
     if store.empty:
         missing_min, missing_max = start, ic_end
@@ -231,7 +353,9 @@ def build_monitor(store: pd.DataFrame, ic_end: pd.Timestamp, as_of: pd.Timestamp
                   expected_panel_end: pd.Timestamp | None = None,
                   calendar_verified: bool = True,
                   calendar_source: str = "unspecified",
-                  calendar_reason: str | None = None) -> dict:
+                  calendar_reason: str | None = None,
+                  run_id: str | None = None,
+                  attempted_at: str | None = None) -> dict:
     """生成 IC 状态；面板或日历不合时点数可以展示，但绝不输出生产调权建议。
 
     h5 的 ``ic_end`` 自然落后面板六个交易日，不属于陈旧。stale 只比较面板实际
@@ -314,6 +438,8 @@ def build_monitor(store: pd.DataFrame, ic_end: pd.Timestamp, as_of: pd.Timestamp
 
     status = {
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "attempted_at": attempted_at or pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "run_id": run_id or _new_run_id(),
         "as_of": str(as_of.date()),
         "ic_end": str(ic_end.date()),
         "panel_end": str(panel_end_ts.date()) if panel_end_ts is not None else None,
@@ -338,8 +464,7 @@ def build_monitor(store: pd.DataFrame, ic_end: pd.Timestamp, as_of: pd.Timestamp
                     "production_weight_change_allowed": False,
                     "action": action},
     }
-    STATUS_JSON.write_text(json.dumps(status, ensure_ascii=False, indent=1),
-                           encoding="utf-8")
+    _atomic_status(STATUS_JSON, status)
     print(f"[status] -> {STATUS_JSON}", flush=True)
     return status
 
@@ -463,7 +588,8 @@ def _default_as_of(today=None, cache_dir=None) -> pd.Timestamp:
     return resolve_as_of(today=today, cache_dir=cache_dir)["as_of"]
 
 
-def main() -> None:
+def _main_impl(context=None) -> None:
+    context = context if isinstance(context, dict) else {}
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="roll60 IC 衰减监控线")
     ap.add_argument("--date", default=None,
@@ -478,6 +604,9 @@ def main() -> None:
                     help="与官方 ic_daily / decay_diag rolling60 对拍")
     ap.add_argument("--no-plot", action="store_true")
     args = ap.parse_args()
+    context["stage"] = "rebuild" if args.rebuild else "resolve_calendar"
+    context["as_of"] = (pd.Timestamp(args.date).normalize() if args.date
+                        else pd.Timestamp.now().normalize())
 
     if args.rebuild:
         for p in (IC_STORE, PANEL_CKPT, PANEL_META):
@@ -486,6 +615,7 @@ def main() -> None:
         print("[rebuild] 已清空 IC 存储与面板窗口缓存", flush=True)
 
     start = pd.Timestamp(args.start)
+    context["stage"] = "resolve_calendar"
     if args.date:
         from core.data_kernel.calendar import get_calendar
         calendar = get_calendar().resolve(as_of=args.date)
@@ -497,17 +627,28 @@ def main() -> None:
         print(f"[cal] 预期面板末端={as_of.date()} source={calendar['calendar_source']} "
               f"verified={calendar['calendar_verified']}", flush=True)
 
+    context["calendar"] = calendar
+    context["as_of"] = as_of
+
     t0 = time.perf_counter()
+    context["stage"] = "update_ic_store"
     store, ic_end, panel_end = update_ic_store(
         as_of, start, args.rebuild, with_panel_end=True)
+    context["ic_end"] = ic_end
+    context["panel_end"] = panel_end
+    context["stage"] = "build_monitor"
     status = build_monitor(store, ic_end, as_of, args.warn, args.alarm,
                            panel_end=panel_end, expected_panel_end=as_of,
                            calendar_verified=calendar["calendar_verified"],
                            calendar_source=calendar["calendar_source"],
-                           calendar_reason=calendar.get("calendar_reason"))
+                           calendar_reason=calendar.get("calendar_reason"),
+                           run_id=context.get("run_id"),
+                           attempted_at=context.get("attempted_at"))
     if not args.no_plot:
+        context["stage"] = "plot_monitor"
         plot_monitor(store, status)
     if args.validate:
+        context["stage"] = "validate"
         validate(store)
 
     print("\n== 监控状态汇总 =", flush=True)
@@ -519,6 +660,35 @@ def main() -> None:
               flush=True)
     print(f"  总体: {status['overall']['action']}", flush=True)
     print(f"[done] 总耗时 {time.perf_counter() - t0:.0f}s, 产物 -> {OUT}", flush=True)
+
+
+def main() -> None:
+    """运行监控；任何计算／发布异常均留下失败证据并保留非零退出。"""
+    run_id = _new_run_id()
+    context = {
+        "run_id": run_id,
+        "attempted_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "stage": "resolve_calendar",
+        "as_of": pd.Timestamp.now().normalize(),
+    }
+    previous_status = _read_status(STATUS_JSON)
+    try:
+        return _main_impl(context)
+    except Exception as exc:
+        as_of = pd.Timestamp(context.get("as_of") or pd.Timestamp.now()).normalize()
+        try:
+            _publish_failure_status(
+                as_of=as_of, run_id=run_id,
+                attempted_at=context["attempted_at"],
+                stage=context.get("stage") or "unknown", exc=exc,
+                previous_status=previous_status,
+                calendar=context.get("calendar"),
+                panel_end=context.get("panel_end"),
+                expected_panel_end=as_of, ic_end=context.get("ic_end"))
+        except Exception as status_exc:
+            print(f"[status] 失败状态落盘也失败: {type(status_exc).__name__}: {status_exc}",
+                  file=sys.stderr, flush=True)
+        raise
 
 
 if __name__ == "__main__":

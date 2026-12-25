@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -223,6 +224,150 @@ class TestOscFundamentalShadow(unittest.TestCase):
         self.assertEqual(res2["status"], "settled")
         summ2 = S.build_summary(root=self.root)
         self.assertEqual(summ2["sample"]["n_settled"], 1)
+
+    def _kline_payload(self, bars):
+        rows = []
+        for day in sorted(bars):
+            for clock in sorted(bars[day]):
+                b = bars[day][clock]
+                rows.append(",".join(str(v) for v in (
+                    f"{day} {clock}:00", b["open"], b["close"], b["high"], b["low"],
+                    b["volume"], b["amount"], 0, 0, 0, 0)))
+        return {"data": {"klines": rows}}
+
+    def test_real_parser_accepts_complete_response_and_settles(self):
+        self._write_day("2026-12-23", n=2, picks_n=2)
+        S.build_record("2026-12-23", root=self.root)
+        payloads = [self._kline_payload(self._bars(c, "2026-12-23", "2026-12-24"))
+                    for c in ("000001", "000002")]
+        with mock.patch("core.market_data.http_pool.pooled_get",
+                        side_effect=[json.dumps(p) for p in payloads]) as get:
+            res = S.settle_record("2026-12-23", "2026-12-24", root=self.root)
+        self.assertEqual(res["status"], "settled")
+        self.assertEqual(get.call_count, 2)
+        mark = json.loads((self.root / S.OUT_REL / "marks" / "2026-12-23.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(mark["bars_sources"], {"000001": "eastmoney_5min",
+                                                "000002": "eastmoney_5min"})
+
+    def test_response_failures_have_distinct_categories(self):
+        valid_bars = self._bars("600328", "2026-12-23", "2026-12-24")
+        invalid_row = "2026-12-24 09:35:00,x,10,10,9,100,1000,0,0,0,0"
+        cases = [
+            ("network", None, OSError("offline"), "network_error"),
+            ("empty_response", "", None, "response_empty"),
+            ("invalid_json", "not-json", None, "invalid_json"),
+            ("empty_data", {"data": None}, None, "empty_data"),
+            ("empty_klines", {"data": {"klines": []}}, None, "empty_klines"),
+            ("structure", {"data": {"klines": {"changed": True}}}, None,
+             "response_structure_error"),
+            ("invalid_ohlc", {"data": {"klines": [invalid_row]}}, None, "all_rows_invalid"),
+        ]
+        for label, payload, error, expected in cases:
+            with self.subTest(label=label):
+                text = json.dumps(payload) if payload is not None else None
+                if label == "empty_response":
+                    text = ""
+                elif label == "invalid_json":
+                    text = "not-json"
+                with mock.patch("core.market_data.http_pool.pooled_get",
+                                return_value=text, side_effect=error):
+                    bars, diag = S.fetch_eastmoney_5min_diagnosed(
+                        "600328", "2026-12-23", "2026-12-24")
+                self.assertEqual(bars, {})
+                self.assertEqual(diag["category"], expected)
+        missing = self._bars("600328", "2026-12-23", "2026-12-24")
+        del missing["2026-12-24"]["09:45"]
+        with mock.patch("core.market_data.http_pool.pooled_get",
+                        return_value=json.dumps(self._kline_payload(missing))):
+            _, diag = S.fetch_eastmoney_5min_diagnosed("600328", "2026-12-23", "2026-12-24")
+        self.assertEqual(diag["category"], "missing_required_bars")
+        self.assertEqual(diag["missing_required"]["2026-12-24"], ["09:45"])
+        # 完整解析路径单独对拍，避免失败用例掩盖正常路径。
+        with mock.patch("core.market_data.http_pool.pooled_get",
+                        return_value=json.dumps(self._kline_payload(valid_bars))):
+            bars, diag = S.fetch_eastmoney_5min_diagnosed("600328", "2026-12-23", "2026-12-24")
+        self.assertEqual(diag["category"], "ok")
+        self.assertEqual(bars, valid_bars)
+
+    def test_cache_complete_corrupt_mismatch_and_invalid_are_audited(self):
+        fp = S._bars_path(self.root, "2026-12-23", "600328")
+        good = self._bars("600328", "2026-12-23", "2026-12-24")
+        S._atomic_write(fp, {"code": "600328", "d0": "2026-12-23",
+                             "d1": "2026-12-24", "bars": good})
+        diagnostics = []
+        bars, src = S._get_bars(self.root, "600328", "2026-12-23", "2026-12-24",
+                                fetch_fn=lambda *a: self.fail("完整缓存不应请求网络"),
+                                diagnostics=diagnostics)
+        self.assertEqual(bars, good)
+        self.assertEqual(src, "cache")
+        self.assertEqual(diagnostics[0]["cache"]["status"], "complete")
+
+        fp.write_text("{broken", encoding="utf-8")
+        diagnostics = []
+        bars, _ = S._get_bars(self.root, "600328", "2026-12-23", "2026-12-24",
+                              fetch_fn=lambda *a: {}, diagnostics=diagnostics)
+        self.assertEqual(bars, {})
+        self.assertEqual(diagnostics[0]["cache"]["status"], "unreadable")
+        self.assertEqual(diagnostics[0]["category"], "empty_fetch_result")
+
+        S._atomic_write(fp, {"code": "600328", "d0": "2026-12-23",
+                             "d1": "2026-12-22", "bars": good})
+        diagnostics = []
+        _, src = S._get_bars(self.root, "600328", "2026-12-23", "2026-12-24",
+                             fetch_fn=lambda *a: good, diagnostics=diagnostics)
+        self.assertEqual(src, "eastmoney_5min")
+        self.assertEqual(diagnostics[0]["cache"]["status"], "range_mismatch")
+
+        bad = json.loads(json.dumps(good))
+        bad["2026-12-24"]["09:35"]["open"] = -1
+        S._atomic_write(fp, {"code": "600328", "d0": "2026-12-23",
+                             "d1": "2026-12-24", "bars": bad})
+        diagnostics = []
+        bars, _ = S._get_bars(self.root, "600328", "2026-12-23", "2026-12-24",
+                              fetch_fn=lambda *a: {}, diagnostics=diagnostics)
+        self.assertEqual(bars, {})
+        self.assertEqual(diagnostics[0]["cache"]["status"], "invalid_bars")
+        self.assertEqual(diagnostics[0]["cache"]["invalid_bar_fields"]
+                         ["2026-12-24 09:35"], ["open"])
+
+    def test_repeated_pending_attempts_keep_history_and_never_partial_settle(self):
+        self._write_day("2026-12-23", n=8)
+        S.build_record("2026-12-23", root=self.root)
+
+        def one_missing(code, d0, d1):
+            return {} if code == "000002" else self._bars(code, d0, d1)
+
+        for expected_attempt in (1, 2):
+            result = S.settle_record("2026-12-23", "2026-12-24", root=self.root,
+                                     fetch_fn=one_missing)
+            self.assertEqual(result["status"], "pending_bars")
+            mark = json.loads((self.root / S.OUT_REL / "marks" / "2026-12-23.json")
+                              .read_text(encoding="utf-8"))
+            self.assertEqual(mark["attempts"], expected_attempt)
+            self.assertEqual(len(mark["attempt_history"]), expected_attempt)
+            self.assertEqual(mark["missing_codes"], ["000002"])
+            self.assertEqual(mark["missing_clocks"]["000002"]["2026-12-24"],
+                             list(S.D1_CLOCKS))
+            self.assertEqual(mark["last_error_categories"]["000002"], "empty_fetch_result")
+            self.assertEqual(mark["arms"], {})
+            summary = S.build_summary(self.root)
+            self.assertEqual(summary["sample"]["n_settled"], 0)
+            self.assertEqual(summary["pending"][0]["last_error_category"],
+                             "empty_fetch_result")
+
+    def test_missing_decision_and_not_settled_remain_distinct(self):
+        self._write_day("2026-12-25", n=1, picks_n=1)
+        result = S.record_and_settle("2026-12-25", root=self.root)
+        self.assertEqual(result["status"], "ok")
+        missing = S.record_day("2026-12-24", root=self.root)
+        self.assertEqual(missing["status"], "missing_decision")
+        summary = S.build_summary(self.root)
+        issue = next(x for x in summary["issues"] if x["date"] == "2026-12-24")
+        pending = next(x for x in summary["pending"] if x["date"] == "2026-12-25")
+        self.assertEqual(issue["status"], "missing_decision")
+        self.assertEqual(pending["mark_status"], "not_settled")
+        self.assertEqual(summary["sample"]["n_settled"], 0)
 
 
 if __name__ == "__main__":

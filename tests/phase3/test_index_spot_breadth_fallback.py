@@ -56,7 +56,22 @@ class TestTencentBreadthFallback(unittest.TestCase):
             rec = ir._ir_fetch_spot_breadth(params, "2026-12-24")
         self.assertEqual(call.call_count, 2)
         fb.assert_called_once_with("2026-12-24")
-        self.assertEqual(rec, fallback)
+        for key, value in fallback.items():
+            self.assertEqual(rec[key], value)
+        self.assertEqual(rec["source"], "quote_bus_tencent")
+        self.assertTrue(rec["degraded"])
+        self.assertEqual(rec["quality_status"], "ready")
+        self.assertEqual(rec["data_status"], "degraded_ready")
+        self.assertTrue(rec["primary_failed"])
+        self.assertTrue(rec["fallback_ready"])
+        self.assertEqual(rec["primary_status"], "failed")
+        self.assertEqual(rec["fallback_status"], "ready")
+        self.assertEqual(rec["primary_source"], "spot_em")
+        self.assertEqual(rec["fallback_source"], "quote_bus_tencent")
+        self.assertEqual(rec["primary_attempts"], 2)
+        self.assertEqual(rec["primary_last_error_type"], "ConnectionError")
+        self.assertEqual(rec["fallback_quote_date"], "2026-12-24")
+        self.assertEqual(rec["as_of"], "2026-12-24")
 
     def test_all_stale_or_all_flat_snapshots_are_not_market_breadth(self):
         codes = ["000001", "000002"]
@@ -83,8 +98,50 @@ class TestTencentBreadthFallback(unittest.TestCase):
         with mock.patch.object(ir, "_ir_call_with_timeout", return_value=(spot, None)), \
                 mock.patch.object(ir, "_ir_fetch_tencent_breadth") as fallback:
             rec = ir._ir_fetch_spot_breadth(params, "2026-12-24")
-        self.assertEqual(rec, spot)
+        for key, value in spot.items():
+            self.assertEqual(rec[key], value)
+        self.assertFalse(rec["degraded"])
+        self.assertEqual(rec["quality_status"], "ready")
+        self.assertEqual(rec["data_status"], "ready")
+        self.assertFalse(rec["primary_failed"])
+        self.assertFalse(rec["fallback_ready"])
+        self.assertEqual(rec["primary_attempts"], 1)
+        self.assertFalse(rec["primary_recovered"])
+        self.assertEqual(rec["as_of"], "2026-12-24")
         fallback.assert_not_called()
+
+    def test_primary_retry_success_is_ready_and_recovered(self):
+        params = {"http_retry": 3, "http_retry_sleep": 0.0, "http_timeout": 0.1}
+        spot = {"up": 2, "down": 1, "flat": 0, "up_ratio": 2 / 3, "source": "spot_em"}
+        with mock.patch.object(ir, "_ir_call_with_timeout",
+                               side_effect=[(None, TimeoutError("slow")), (spot, None)]) as call, \
+                mock.patch.object(ir, "_ir_fetch_tencent_breadth") as fallback:
+            rec = ir._ir_fetch_spot_breadth(params, "2026-12-24")
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(rec["source"], "spot_em")
+        self.assertFalse(rec["degraded"])
+        self.assertEqual(rec["data_status"], "ready")
+        self.assertFalse(rec["primary_failed"])
+        self.assertEqual(rec["primary_attempts"], 2)
+        self.assertTrue(rec["primary_recovered"])
+        fallback.assert_not_called()
+
+    def test_full_coverage_fallback_remains_explicitly_degraded(self):
+        params = {"http_retry": 2, "http_retry_sleep": 0.0, "http_timeout": 0.1}
+        fallback = {"up": 3000, "down": 2000, "flat": 410,
+                    "up_ratio": 0.6, "source": "quote_bus_tencent",
+                    "coverage": 5410, "universe": 5410, "quote_date": "2026-12-24"}
+        with mock.patch.object(ir, "_ir_call_with_timeout",
+                               return_value=(None, ConnectionError("offline"))), \
+                mock.patch.object(ir, "_ir_fetch_tencent_breadth", return_value=fallback):
+            rec = ir._ir_fetch_spot_breadth(params, "2026-12-24")
+        self.assertEqual(rec["coverage"], 5410)
+        self.assertEqual(rec["universe"], 5410)
+        self.assertEqual(rec["source"], "quote_bus_tencent")
+        self.assertNotEqual(rec["source"], "spot_em")
+        self.assertTrue(rec["degraded"])
+        self.assertTrue(rec["primary_failed"])
+        self.assertEqual(rec["data_status"], "degraded_ready")
 
     def test_fallback_failure_does_not_reuse_spot_error_as_data(self):
         params = {"http_retry": 1, "http_retry_sleep": 0.0, "http_timeout": 0.1}

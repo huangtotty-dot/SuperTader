@@ -472,5 +472,32 @@ class TestS1DailyScheduler(unittest.TestCase):
             self.assertEqual(sp.call_count, 1)
 
 
+class TestCliExitCode(unittest.TestCase):
+    """2026-12-25：gm.api 的 atexit(os._exit(0)) 会把进程退出码吞成 0；
+    run_cli 必须把 SystemExit 归一化为真实退出码，且字符串失败消息不丢。"""
+
+    def _run(self, side_effect=None):
+        with mock.patch.object(S1, "main", side_effect=side_effect):
+            return S1.run_cli([])
+
+    def test_normal_return_is_zero(self):
+        self.assertEqual(self._run(), 0)
+
+    def test_int_exit_code_passthrough(self):
+        self.assertEqual(self._run(SystemExit(2)), 2)
+        self.assertEqual(self._run(SystemExit(0)), 0)
+
+    def test_none_exit_code_is_zero(self):
+        self.assertEqual(self._run(SystemExit(None)), 0)
+
+    def test_string_exit_code_is_one_and_message_printed(self):
+        import io
+        buf = io.StringIO()
+        with mock.patch.object(sys, "stderr", buf):
+            rc = self._run(SystemExit("[backup] boom"))
+        self.assertEqual(rc, 1)
+        self.assertIn("[backup] boom", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

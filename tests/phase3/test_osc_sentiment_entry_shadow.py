@@ -203,6 +203,66 @@ class TestOscSentimentEntryShadow(unittest.TestCase):
             self.assertFalse(rec["arms"][a]["applied"])
             self.assertEqual(rec["arms"][a]["reason"], "missing_comp")
 
+    def test_d0_record_and_settle_then_d1_settled_idempotent(self):
+        self.set_comp(25.5, 26.1, 33.3, 39.8)
+        self.write_day()
+        requested = []
+
+        def fetch(code, d0, d5):
+            requested.append((code, d0, d5))
+            return self.fake_bars(code, d0, d5, pop=True)
+
+        result = S.record_and_settle("2026-12-24", root=self.root, fetch_fn=fetch)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["settle"], [{"record_date": "2026-12-24", "status": "pending_open"}])
+        self.assertTrue(all(end == "2026-12-24" for _, _, end in requested))
+        mark_fp = self.root / S.OUT_REL / "marks" / "2026-12-24.json"
+        mark = json.loads(mark_fp.read_text(encoding="utf-8"))
+        self.assertEqual(mark["status"], "pending_open")
+        self.assertEqual(mark["target_d1"], "2026-12-25")
+        self.assertIsNotNone(mark["groups"]["baseline"]["daily"]["d0_close"])
+        self.assertIsNone(mark["groups"]["baseline"]["daily"]["d1_1000"])
+        self.assertIsNone(mark["groups"]["baseline"]["daily"]["full_hold"])
+        self.assertEqual(S.build_summary(self.root)["sample"]["n_settled"], 0)
+
+        settled = S.settle_record("2026-12-24", "2026-12-25", root=self.root, fetch_fn=fetch)
+        self.assertEqual(settled["status"], "settled")
+        self.assertTrue(all(end <= "2026-12-25" for _, _, end in requested))
+        settled_bytes = mark_fp.read_bytes()
+        n_calls = len(requested)
+        again = S.settle_record("2026-12-24", "2026-12-31", root=self.root, fetch_fn=fetch)
+        self.assertEqual(again["status"], "settled")
+        self.assertEqual(len(requested), n_calls)
+        self.assertEqual(mark_fp.read_bytes(), settled_bytes)
+
+    def test_d0_missing_bars_is_pending_not_zero_or_settled(self):
+        self.set_comp(25.5, 26.1, 33.3, 39.8)
+        self.write_day()
+        S.build_record("2026-12-24", root=self.root)
+        result = S.settle_record("2026-12-24", "2026-12-24", root=self.root,
+                                 fetch_fn=lambda c, a, b: {})
+        self.assertEqual(result["status"], "pending_bars")
+        summary = S.build_summary(self.root)
+        self.assertEqual(summary["sample"]["n_settled"], 0)
+        self.assertEqual(summary["sample"]["n_pending"], 1)
+
+    def test_retrospective_d0_repair_is_late_and_preserves_record(self):
+        self.set_comp(25.5, 26.1, 33.3, 39.8)
+        self.write_day()
+        S.build_record("2026-12-24", root=self.root)
+        record_fp = self.root / S.OUT_REL / "records" / "2026-12-24.json"
+        before = record_fp.read_bytes()
+        result = S.settle_record(
+            "2026-12-24", "2026-12-24", root=self.root, repair_mode=True,
+            fetch_fn=lambda c, a, b: self.fake_bars(c, a, b, pop=False))
+        self.assertEqual(result["status"], "pending_open")
+        self.assertTrue(result["late_mark"])
+        self.assertEqual(result["availability_mode"], "retrospective_repair")
+        self.assertEqual(record_fp.read_bytes(), before)
+        mark = json.loads((self.root / S.OUT_REL / "marks" / "2026-12-24.json").read_text(encoding="utf-8"))
+        self.assertEqual(mark["repair_reason"], "late_mark_repair")
+        self.assertEqual(mark["as_of"], "2026-12-24")
+
     def test_pop_settles_at_d1_1000_and_records_removed_opportunity_cost(self):
         self.set_comp(25.5, 26.1, 33.3, 39.8)
         self.write_day()

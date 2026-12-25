@@ -362,6 +362,8 @@ def _group_result(picks, outcomes):
 def _public_mark(mark):
     return {"status": mark.get("status"), "record_date": mark.get("record_date"),
             "as_of": mark.get("as_of"), "target_d5": mark.get("target_d5"),
+            "availability_mode": mark.get("availability_mode"),
+            "late_mark": bool(mark.get("late_mark", False)),
             "groups": {g: {"status": (mark.get("groups", {}).get(v) or {}).get("status"),
                            "daily": (mark.get("groups", {}).get(v) or {}).get("daily"),
                            "n_trades": (mark.get("groups", {}).get(v) or {}).get("n_trades")}
@@ -370,7 +372,7 @@ def _public_mark(mark):
                                     ("dev3_removed", "dev3_removed"))}}
 
 
-def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
+def settle_record(record_date, as_of, root=ROOT, fetch_fn=None, repair_mode=False):
     day, as_of = str(record_date)[:10], str(as_of)[:10]
     root = Path(root)
     out = out_dir(root)
@@ -383,8 +385,10 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
     if day not in days or as_of not in days:
         return {"status": "not_trading_day", "record_date": day, "as_of": as_of}
     i = days.index(day)
-    if i + 1 >= len(days) or days[i + 1] > as_of:
-        return {"status": "pending_next_day", "record_date": day}
+    if day > as_of:
+        return {"status": "pending_record_day", "record_date": day, "as_of": as_of}
+    # D0 当日也生成 marks；未来 D+1/D+5 只保留目标，不提前索取或结算。
+    d1 = days[i + 1] if i + 1 < len(days) else None
     # 日历可能只更新到 as_of：D+5 尚未出现时仍须允许 D+1 pop 提前闭合。
     d5 = days[i + 5] if i + 5 < len(days) else None
     mark_path = out / "marks" / f"{day}.json"
@@ -396,7 +400,8 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
     outcomes = {}
     for p in baseline:
         code = _norm_code(p.get("code"))
-        bars = _get_bars(root, code, day, d5 or as_of, fetch_fn=fetch_fn)
+        request_end = min(d5, as_of) if d5 is not None else as_of
+        bars = _get_bars(root, code, day, request_end, fetch_fn=fetch_fn)
         outcomes[code] = _trade_outcome(p, bars, days, i, as_of)
     groups = {"baseline": _group_result(baseline, outcomes)}
     for a in OBS_ARMS:
@@ -407,8 +412,11 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
     status = "pending_bars" if "pending_bars" in statuses else ("settled" if statuses == {"settled"} else "pending_open")
     mark = {
         "schema": SCHEMA, "version": VERSION, "record_date": day, "as_of": as_of,
-        "target_d1": days[i + 1], "target_d5": d5, "status": status, "attempts": attempts,
+        "target_d1": d1, "target_d5": d5, "status": status, "attempts": attempts,
         "updated_at": _now(), "settled_at": _now() if status == "settled" else None,
+        "availability_mode": "retrospective_repair" if repair_mode else "natural_scheduled",
+        "late_mark": bool(repair_mode),
+        "repair_reason": "late_mark_repair" if repair_mode else None,
         "bars_source": "eastmoney_5min", "sentiment": rec.get("sentiment"),
         "groups": groups, "entry_price_policy": "D 10:00 5min close; fallback decision entry_ref",
         "exit_policy": "D+1 -0.5% pop at 10:00 close; non-pop SL5 deep/D+5 at 14:50 close",
@@ -432,7 +440,7 @@ def settle_pending(as_of, root=ROOT, fetch_fn=None, lookback=12):
     attempts = []
     if day in days:
         idx = days.index(day)
-        for d in days[max(0, idx - int(lookback)):idx]:
+        for d in days[max(0, idx - int(lookback)):idx + 1]:
             if d < START_DATE:
                 continue
             rec = _read_json(out_dir(root) / "records" / f"{d}.json")

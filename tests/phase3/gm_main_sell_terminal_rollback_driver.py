@@ -22,6 +22,10 @@ TMP = Path(tempfile.mkdtemp(prefix="gm_sell_terminal_rollback_"))
 os.environ["GM_BRIDGE_DIR"] = str(TMP / "bridge")
 os.environ["SUPERTRADER_ROOT"] = str(ROOT)
 
+for path in (str(ROOT), str(ROOT / "execution" / "auto")):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
 gm_api = types.ModuleType("gm.api")
 for key, value in {
     "MODE_LIVE": 1, "MODE_BACKTEST": 2,
@@ -46,7 +50,6 @@ gm_api.history = lambda **kwargs: []
 gm_api.current = lambda *args, **kwargs: []
 gm_api.get_orders = lambda *args, **kwargs: []
 sys.modules["gm.api"] = gm_api
-sys.path.insert(0, str(ROOT / "execution" / "auto"))
 
 from oversold_gap_confirm import order_intents  # noqa: E402
 

@@ -445,8 +445,8 @@ def _secid(code):
     return ("1." if c.startswith(("5", "6", "9")) else "0.") + c
 
 
-def fetch_eastmoney_5min(code, d0, d1, timeout=8):
-    """东方财富 5min K 线（不复权）；只用于影子次日结算。失败返回 {}。"""
+def fetch_eastmoney_5min_diagnosed(code, d0, d1, timeout=8):
+    """同一东财不复权请求；返回 bars 与可审计诊断，不吞掉失败阶段。"""
     from core.market_data.http_pool import pooled_get
     params = {
         "secid": _secid(code),
@@ -458,32 +458,113 @@ def fetch_eastmoney_5min(code, d0, d1, timeout=8):
     }
     host = "push2his.eastmoney.com"
     path = "/api/qt/stock/kline/get?" + urllib.parse.urlencode(params)
+    diag = {"source": "eastmoney_5min", "code": _norm_code(code), "d0": d0, "d1": d1,
+            "adjustment": "fqt=0", "category": None, "request_status": "not_run",
+            "error_type": None, "error": None, "response_sha256": None,
+            "raw_count": 0, "parsed_count": 0, "date_range": None,
+            "filtered_reasons": {}, "missing_required": {}, "raw_required": {}}
     try:
         txt = pooled_get(host, path, float(timeout),
                          {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"},
                          encoding="utf-8")
+        diag["request_status"] = "ok"
+        diag["response_sha256"] = hashlib.sha256(txt.encode("utf-8")).hexdigest()
+    except Exception as exc:
+        diag.update({"category": "network_error", "request_status": "failed",
+                     "error_type": type(exc).__name__, "error": str(exc)[:300]})
+        return {}, diag
+    if not txt:
+        diag["category"] = "response_empty"
+        return {}, diag
+    try:
         obj = json.loads(txt)
-        data = obj.get("data") or {}
-        klines = data.get("klines") or []
-    except Exception:
-        return {}
+    except (ValueError, TypeError) as exc:
+        diag.update({"category": "invalid_json", "error_type": type(exc).__name__,
+                     "error": str(exc)[:300]})
+        return {}, diag
+    if not isinstance(obj, dict):
+        diag["category"] = "response_structure_error"
+        return {}, diag
+    data = obj.get("data")
+    if data is None:
+        diag["category"] = "empty_data"
+        return {}, diag
+    if not isinstance(data, dict) or not isinstance(data.get("klines"), list):
+        diag["category"] = "response_structure_error"
+        return {}, diag
+    klines = data["klines"]
+    diag["raw_count"] = len(klines)
+    if not klines:
+        diag["category"] = "empty_klines"
+        return {}, diag
     out = {}
+    reasons = {"too_few_columns": 0, "invalid_timestamp": 0, "invalid_ohlc": 0}
+    stamps = []
+    raw_required = {day: set() for day in (d0, d1)}
     for line in klines:
         parts = str(line).split(",")
+        stamp = parts[0] if parts else ""
+        stamps.append(stamp)
         if len(parts) < 7:
+            reasons["too_few_columns"] += 1
             continue
-        stamp = parts[0]
         if len(stamp) < 16:
+            reasons["invalid_timestamp"] += 1
             continue
         day, hhmm = stamp[:10], stamp[11:16]
+        if day in raw_required:
+            raw_required[day].add(hhmm)
         o, c, h, l = _f(parts[1]), _f(parts[2]), _f(parts[3]), _f(parts[4])
         if None in (o, c, h, l) or min(o, c, h, l) <= 0:
+            reasons["invalid_ohlc"] += 1
             continue
         out.setdefault(day, {})[hhmm] = {
             "open": o, "close": c, "high": h, "low": l,
             "volume": _f(parts[5]), "amount": _f(parts[6]),
         }
-    return out
+    diag.update({"parsed_count": sum(len(v) for v in out.values()),
+                 "date_range": [min(stamps), max(stamps)] if stamps else None,
+                 "filtered_reasons": reasons,
+                 "raw_required": {day: {clock: clock in raw_required[day]
+                                        for clock in (("10:00",) if day == d0 else D1_CLOCKS)}
+                                  for day in (d0, d1)},
+                 "missing_required": _missing_bar_clocks(out, d0, d1)})
+    if not out:
+        diag["category"] = "all_rows_invalid"
+    elif diag["missing_required"][d1]:
+        diag["category"] = "missing_required_bars"
+    else:
+        diag["category"] = "ok"
+    return out, diag
+
+
+def fetch_eastmoney_5min(code, d0, d1, timeout=8):
+    """兼容旧调用：只返回 bars；结算主链使用带诊断的入口。"""
+    bars, _ = fetch_eastmoney_5min_diagnosed(code, d0, d1, timeout=timeout)
+    return bars
+
+
+def _missing_bar_clocks(bars, d0, d1):
+    """D+1 六棒是结算硬条件；D0 10:00 缺失单列，可走既有 decision_ref 回退。"""
+    return {d0: [c for c in ("10:00",)
+                 if not isinstance(((bars or {}).get(d0) or {}).get(c), dict)],
+            d1: [c for c in D1_CLOCKS
+                 if not isinstance(((bars or {}).get(d1) or {}).get(c), dict)]}
+
+
+def _invalid_bar_fields(bars, d0, d1):
+    """缓存也必须验证必要 OHLC，不能只看时间键存在。"""
+    invalid = {}
+    for day, clocks in ((d0, ("10:00",)), (d1, D1_CLOCKS)):
+        for clock in clocks:
+            bar = ((bars or {}).get(day) or {}).get(clock)
+            if not isinstance(bar, dict):
+                continue
+            fields = [k for k in ("open", "close", "high", "low")
+                      if _f(bar.get(k)) is None or _f(bar.get(k)) <= 0]
+            if fields:
+                invalid[f"{day} {clock}"] = fields
+    return invalid
 
 
 def _bars_complete_d1(bars, d1):
@@ -495,20 +576,62 @@ def _bars_path(root, d0, code):
     return out_dir(root) / "bars" / d0 / f"{_norm_code(code)}.json"
 
 
-def _get_bars(root, code, d0, d1, fetch_fn=None):
+def _get_bars(root, code, d0, d1, fetch_fn=None, diagnostics=None):
     fp = _bars_path(root, d0, code)
-    cached = _read_json(fp)
-    if isinstance(cached, dict) and cached.get("d0") == d0 and cached.get("d1") == d1:
-        bars = cached.get("bars") or {}
-        if _bars_complete_d1(bars, d1):
-            return bars, "cache"
-    try:
-        bars = (fetch_fn or fetch_eastmoney_5min)(code, d0, d1) or {}
-    except Exception:
-        bars = {}
+    cache_diag = {"path": str(fp), "status": "missing", "used": False, "error": None}
+    cached = None
+    if fp.exists():
+        try:
+            cached = json.loads(fp.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError, TypeError) as exc:
+            cache_diag.update({"status": "unreadable", "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+    if isinstance(cached, dict):
+        if cached.get("d0") != d0 or cached.get("d1") != d1:
+            cache_diag["status"] = "range_mismatch"
+        else:
+            bars = cached.get("bars") or {}
+            missing = _missing_bar_clocks(bars, d0, d1)
+            invalid = _invalid_bar_fields(bars, d0, d1)
+            if not missing[d1] and not invalid:
+                cache_diag.update({"status": "complete", "used": True})
+                if diagnostics is not None:
+                    diagnostics.append({"code": _norm_code(code), "category": "ok",
+                                        "source": "cache", "cache": cache_diag,
+                                        "missing_required": missing, "invalid_bar_fields": invalid})
+                return bars, "cache"
+            cache_diag.update({"status": "invalid_bars" if invalid else "incomplete",
+                               "missing_required": missing, "invalid_bar_fields": invalid})
+    elif cached is not None:
+        cache_diag["status"] = "invalid_payload"
+    if fetch_fn is None:
+        bars, fetch_diag = fetch_eastmoney_5min_diagnosed(code, d0, d1)
+    else:
+        fetch_diag = {"source": "injected_fetch", "code": _norm_code(code),
+                      "d0": d0, "d1": d1, "category": None,
+                      "error_type": None, "error": None}
+        try:
+            bars = fetch_fn(code, d0, d1) or {}
+        except Exception as exc:
+            bars = {}
+            fetch_diag.update({"category": "fetch_error", "error_type": type(exc).__name__,
+                               "error": str(exc)[:300]})
+        if not isinstance(bars, dict):
+            bars = {}
+            fetch_diag["category"] = "invalid_fetch_payload"
+        elif not bars and fetch_diag["category"] is None:
+            fetch_diag["category"] = "empty_fetch_result"
+        elif bars:
+            fetch_diag["missing_required"] = _missing_bar_clocks(bars, d0, d1)
+            fetch_diag["invalid_bar_fields"] = _invalid_bar_fields(bars, d0, d1)
+            fetch_diag["category"] = ("invalid_bars" if fetch_diag["invalid_bar_fields"]
+                                      else "missing_required_bars" if fetch_diag["missing_required"][d1]
+                                      else "ok")
+    fetch_diag["cache"] = cache_diag
     if isinstance(bars, dict) and bars:
         _atomic_write(fp, {"code": _norm_code(code), "d0": d0, "d1": d1,
                            "fetched_at": _now(), "source": "eastmoney_5min", "bars": bars})
+    if diagnostics is not None:
+        diagnostics.append(fetch_diag)
     return bars, "eastmoney_5min" if bars else "failed"
 
 
@@ -578,6 +701,38 @@ def _arm_result(arm, bars, d0, d1):
             "n_trades": n, "mean_trade": mean_trade}
 
 
+def _pending_bars_mark(old, attempts, day, d1, missing_codes, bar_diagnostics,
+                       missing_clocks, *, invalid_outcome_codes=(), error_category=None):
+    """pending 保留本次分类与逐次审计；历史未逐项记录的次数绝不补猜。"""
+    old = old if isinstance(old, dict) else {}
+    old_history = old.get("attempt_history")
+    old_history = old_history if isinstance(old_history, list) else []
+    history = list(old_history)
+    categories = {str(d.get("code")): d.get("category") or "unknown"
+                  for d in bar_diagnostics if isinstance(d, dict)}
+    for code in invalid_outcome_codes:
+        categories[code] = "outcome_invalid"
+    primary = error_category or next((categories[c] for c in missing_codes
+                                      if categories.get(c) not in (None, "ok")), "pending_bars")
+    now = _now()
+    history.append({"attempt": attempts, "at": now, "missing_codes": list(missing_codes),
+                    "last_error_category": primary, "last_error_categories": categories,
+                    "missing_clocks": missing_clocks, "bar_diagnostics": bar_diagnostics})
+    return {
+        "schema": SCHEMA, "version": VERSION, "record_date": day,
+        "settle_date": d1, "status": "pending_bars",
+        "updated_at": now, "attempts": attempts,
+        "missing_codes": list(missing_codes), "missing_clocks": missing_clocks,
+        "last_error_category": primary, "last_error_categories": categories,
+        "invalid_outcome_codes": list(invalid_outcome_codes),
+        "bar_diagnostics": bar_diagnostics,
+        "attempt_history": history,
+        "history_note": ("prior_attempts_not_itemized"
+                         if int(old.get("attempts") or 0) > len(old_history) else "complete"),
+        "bars_source": "eastmoney_5min", "arms": {},
+    }
+
+
 def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
     """结算 record_date 的 D+1（D+1 <= as_of）；幂等，缺棒保持 pending。"""
     day = str(record_date)[:10]
@@ -608,27 +763,31 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
                     for a in ASSET_ARMS for p in (arms.get(a, {}).get("picks") or [])
                     if isinstance(p, dict) and p.get("code")})
     bars_by_code = {}
+    bars_sources = {}
+    bar_diagnostics = []
     missing = []
+    missing_clocks = {}
     for code in codes:
-        bars, src = _get_bars(root, code, day, d1, fetch_fn=fetch_fn)
-        if not bars or not _bars_complete_d1(bars, d1):
+        bars, src = _get_bars(root, code, day, d1, fetch_fn=fetch_fn,
+                              diagnostics=bar_diagnostics)
+        bars_sources[code] = src
+        missing_here = _missing_bar_clocks(bars, d0=day, d1=d1)
+        if (not bars or missing_here[d1]
+                or _invalid_bar_fields(bars, day, d1)):
             missing.append(code)
+            missing_clocks[code] = missing_here
         else:
             bars_by_code[code] = bars
     attempts = int((old or {}).get("attempts") or 0) + 1 if isinstance(old, dict) else 1
     if missing:
-        mark = {
-            "schema": SCHEMA, "version": VERSION, "record_date": day,
-            "settle_date": d1, "status": "pending_bars",
-            "updated_at": _now(), "attempts": attempts,
-            "missing_codes": missing,
-            "bars_source": "eastmoney_5min", "arms": {},
-        }
+        mark = _pending_bars_mark(old, attempts, day, d1, missing, bar_diagnostics,
+                                  missing_clocks)
         _atomic_write(mark_path, mark)
         return mark
 
     # 逐 arm 计算；同一代码共享 bars
     arm_results = {}
+    invalid_outcome_codes = set()
     for a in ASSET_ARMS:
         arm = arms.get(a) or {}
         picks = arm.get("picks")
@@ -644,6 +803,7 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
             o = _outcome_for_pick(p, bars, day, d1) if bars else None
             if o is None:
                 ok_all = False
+                invalid_outcome_codes.add(code)
                 break
             row = {k: p.get(k) for k in ("code", "name", "board", "gap",
                                          "profit_yoy", "gross_margin",
@@ -651,13 +811,12 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
             row.update(o)
             outs.append(row)
         if not ok_all:
-            mark = {
-                "schema": SCHEMA, "version": VERSION, "record_date": day,
-                "settle_date": d1, "status": "pending_bars",
-                "updated_at": _now(), "attempts": attempts,
-                "missing_codes": missing or ["outcome_invalid"],
-                "bars_source": "eastmoney_5min", "arms": {},
-            }
+            mark = _pending_bars_mark(
+                old, attempts, day, d1, sorted(invalid_outcome_codes), bar_diagnostics,
+                {code: _missing_bar_clocks(bars_by_code.get(code), day, d1)
+                 for code in invalid_outcome_codes},
+                invalid_outcome_codes=sorted(invalid_outcome_codes),
+                error_category="outcome_invalid")
             _atomic_write(mark_path, mark)
             return mark
         n = len(outs)
@@ -682,6 +841,7 @@ def settle_record(record_date, as_of, root=ROOT, fetch_fn=None):
         "settle_date": d1, "settled_at": _now(), "status": "settled",
         "attempts": attempts,
         "bars_source": "eastmoney_5min",
+        "bars_sources": bars_sources,
         "entry_price_policy": "D 10:00 5min close; fallback decision entry_ref",
         "arms": arm_results,
         "changed_vs_baseline": changed,
@@ -795,7 +955,9 @@ def build_summary(root=ROOT):
         elif isinstance(mark, dict) and mark.get("status") == "pending_bars":
             pending_days.append({"date": d, "mark_status": mark.get("status"),
                                  "missing_codes": mark.get("missing_codes") or [],
-                                 "attempts": mark.get("attempts")})
+                                 "attempts": mark.get("attempts"),
+                                 "last_error_category": mark.get("last_error_category"),
+                                 "last_error_categories": mark.get("last_error_categories")})
         else:
             pending_days.append({"date": d, "mark_status": "not_settled"})
 

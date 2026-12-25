@@ -824,20 +824,39 @@ def _ir_fetch_spot_breadth(p: Dict[str, Any], date_str: str = None) -> Optional[
 
     max_retry = max(1, int(p["http_retry"]))
     base_sleep = float(p["http_retry_sleep"])
+    as_of = str(date_str or datetime.now().strftime("%Y-%m-%d"))
+    err = None
     for attempt in range(max_retry):
         rec, err = _ir_call_with_timeout(_call, float(p["http_timeout"]))
         if err is None:
-            return rec
+            out = dict(rec)
+            out.update({"as_of": as_of, "degraded": False,
+                        "quality_status": "ready", "data_status": "ready",
+                        "primary_failed": False, "fallback_ready": False,
+                        "primary_source": "spot_em", "primary_status": "ready",
+                        "primary_attempts": attempt + 1,
+                        "primary_recovered": attempt > 0})
+            return out
         is_last = attempt + 1 >= max_retry
         if is_last:
             _ir_log.info(f"[index_regime] spot_em {max_retry}次均失败({type(err).__name__})，尝试 QuoteBus 全市场快照")
         else:
             _ir_log.debug(f"[index_regime] spot_em 重试{attempt + 1}/{max_retry}: {type(err).__name__}")
             time.sleep(base_sleep * (attempt + 1))  # 指数退避
-    fallback = _ir_fetch_tencent_breadth(date_str or datetime.now().strftime("%Y-%m-%d"))
+    fallback = _ir_fetch_tencent_breadth(as_of)
     if fallback:
         _ir_log.info(f"[index_regime] QuoteBus 宽度兜底成功: 覆盖{fallback['coverage']}/{fallback['universe']}")
-        return fallback
+        out = dict(fallback)
+        out.update({"as_of": as_of, "degraded": True,
+                    "quality_status": "ready", "data_status": "degraded_ready",
+                    "primary_failed": True, "fallback_ready": True,
+                    "primary_source": "spot_em", "primary_status": "failed",
+                    "primary_attempts": max_retry,
+                    "primary_last_error_type": type(err).__name__ if err is not None else None,
+                    "fallback_source": fallback.get("source"),
+                    "fallback_status": "ready",
+                    "fallback_quote_date": fallback.get("quote_date")})
+        return out
     _ir_log.warning(f"[index_regime] spot_em 与 QuoteBus 宽度均不可用，最后错误: {type(err).__name__}")
     return None
 

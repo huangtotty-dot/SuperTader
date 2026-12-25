@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-24 14:50:07",
+  "updated_at": "2026-12-25 14:50:01",
   "open": {
     "600518": {
       "entry_date": "2026-12-22",
@@ -11,12 +11,12 @@
       "gap": 0.008264462809917328,
       "board": "医药",
       "temp": 52.1,
-      "days_held": 2,
-      "last_check_date": "2026-12-24",
+      "days_held": 3,
+      "last_check_date": "2026-12-25",
       "days_held_calendar_fixed": {
-        "from": 1,
-        "to": 2,
-        "date": "2026-12-24"
+        "from": 2,
+        "to": 3,
+        "date": "2026-12-25"
       }
     },
     "600328": {
@@ -29,13 +29,52 @@
       "gap": 0.010101010101010166,
       "board": "化工",
       "temp": 43.4,
-      "days_held": 1,
-      "last_check_date": "2026-12-24",
+      "days_held": 2,
+      "last_check_date": "2026-12-25",
       "days_held_calendar_fixed": {
-        "from": 0,
-        "to": 1,
-        "date": "2026-12-24"
+        "from": 1,
+        "to": 2,
+        "date": "2026-12-25"
       }
+    },
+    "603159": {
+      "entry_date": "2026-12-25",
+      "entry_price": 21.1798,
+      "qty": 4700,
+      "dev20": -0.026421,
+      "prev_close": 19.29,
+      "ma20": 19.8135,
+      "gap": 0.10005184033177805,
+      "board": "汽车",
+      "temp": 33.5,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "603650": {
+      "entry_date": "2026-12-25",
+      "entry_price": 52.0,
+      "qty": 500,
+      "dev20": -0.001148,
+      "prev_close": 49.58,
+      "ma20": 49.637,
+      "gap": 0.049415086728519686,
+      "board": "化工",
+      "temp": 33.5,
+      "days_held": 0,
+      "last_check_date": null
+    },
+    "001255": {
+      "entry_date": "2026-12-25",
+      "entry_price": 19.85,
+      "qty": 100,
+      "dev20": -0.134938,
+      "prev_close": 19.71,
+      "ma20": 22.784499999999998,
+      "gap": 0.007102993404363378,
+      "board": "化工",
+      "temp": 33.5,
+      "days_held": 0,
+      "last_check_date": null
     }
   },
   "closed": {

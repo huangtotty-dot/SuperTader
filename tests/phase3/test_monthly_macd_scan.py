@@ -77,9 +77,17 @@ class TestMonthlyScanApi(unittest.TestCase):
         self.td = tempfile.TemporaryDirectory()
         self._orig_fp = gui._FOCUS_FP
         self._orig_mm = gui._MM_STATE_FP
+        self._orig_wm = gui._WM_STATE_FP
         gui._FOCUS_FP = Path(self.td.name) / "focus_stocks.json"
         gui._MM_STATE_FP = Path(self.td.name) / "monthly_macd_scan.json"
+        # 本类有一项会调用周线轮巡；其状态文件也必须脱离生产树。
+        gui._WM_STATE_FP = Path(self.td.name) / "weekly_macd_scan.json"
         gui._MM_LAST = {}
+        gui._WM_LAST = {}
+        with gui._WM_LOCK:
+            gui._WM_SCAN.update({"running": False, "done": 0, "total": 0,
+                                 "hits": [], "matched": [], "error": "",
+                                 "started_at": None, "finished_at": None})
         with gui._MM_LOCK:
             gui._MM_SCAN.update({"running": False, "done": 0, "total": 0,
                                  "hits": [], "matched": [], "error": "",
@@ -89,6 +97,9 @@ class TestMonthlyScanApi(unittest.TestCase):
     def tearDown(self):
         self.tg._FOCUS_FP = self._orig_fp
         self.tg._MM_STATE_FP = self._orig_mm
+        self.tg._WM_STATE_FP = self._orig_wm
+        with self.tg._WM_LOCK:
+            self.tg._WM_SCAN.update({"running": False})
         with self.tg._MM_LOCK:
             self.tg._MM_SCAN.update({"running": False})
 
@@ -265,11 +276,16 @@ class TestBeaconMonthlyLogo(unittest.TestCase):
         gui_src = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
         self.assertIn('"mm": _mm_state_of_code(c)', gui_src)
         import gui
-        st = gui._mm_state_of_code("603028")
-        self.assertIsInstance(st, dict)
-        self.assertIn("red", st)
-        self.assertEqual(st, gui._mm_state_of_code("603028"), "应按文件指纹记忆")
-        self.assertIsNone(gui._mm_state_of_code("999999"))
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(gui, "_MACD_STATE_FP", Path(td) / "macd_states.json"), \
+                mock.patch.object(gui, "_MACD_STATE_MEM", {}), \
+                mock.patch.object(gui, "_MACD_STATE_META",
+                                  {"loaded": False, "dirty": 0, "last_save": 0.0}):
+            st = gui._mm_state_of_code("603028")
+            self.assertIsInstance(st, dict)
+            self.assertIn("red", st)
+            self.assertEqual(st, gui._mm_state_of_code("603028"), "应按文件指纹记忆")
+            self.assertIsNone(gui._mm_state_of_code("999999"))
 
     def test_前端风向标画两个logo(self):
         css = (Path(_ROOT) / "web" / "style.css").read_text(encoding="utf-8")

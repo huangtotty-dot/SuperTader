@@ -1092,7 +1092,7 @@ def cmd_all(args) -> None:
         _release_update_lock(lock)
 
 
-def main() -> None:
+def main(argv=None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1106,11 +1106,47 @@ def main() -> None:
     ap.add_argument("--ic-timeout", type=float, default=600, help="面板更新后的 IC 重算超时秒")
     ap.add_argument("--baseline-date", default=None,
                     help="断档恢复专用：factors/verify 共用同一原始基线日期（如 2026-09-17）")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     dict(probe=cmd_probe, backup=cmd_backup, universe=cmd_universe,
          fetch=cmd_fetch, factors=cmd_factors, derived=cmd_derived,
          verify=cmd_verify, all=cmd_all)[args.cmd](args)
 
 
+def run_cli(argv=None) -> int:
+    """把 SystemExit 归一化为真实进程退出码（__main__ 出口与单测共用）。
+
+    gm.api 导入时注册 ``atexit: os._exit(0)``（gm/api/__init__.py exit_handler），
+    解释器正常关闭时无条件把退出码改写为 0——2026-12-25 实测导入 gm.api 后
+    SystemExit(3) 也返回 0。因此 __main__ 出口必须在 atexit 之前用
+    ``os._exit(run_cli())`` 落定真实退出码，否则 daily_runner_state.json 的
+    exit_code 永远失真（失败也记 0）。
+    字符串 SystemExit 的消息在此打印到 stderr（原由解释器顶层打印），保证
+    runner 合并日志不丢失败原因；argparse 的 --help(0)/用法错误(2) 原样透传。
+    """
+    try:
+        main(argv)
+    except SystemExit as e:
+        if e.code is None:
+            return 0
+        if isinstance(e.code, int):
+            return e.code
+        print(e.code, file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    # 真实退出码必须在 gm.api 的 atexit(os._exit(0)) 之前落定；os._exit 跳过
+    # atexit，先 flush 保证 stdout/stderr 日志完整。非 SystemExit 异常显式打印
+    # traceback 后归 1（否则既丢 traceback 又被吞退出码）。
+    try:
+        _code = run_cli()
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        _code = 1
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(_code)

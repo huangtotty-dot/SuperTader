@@ -191,7 +191,12 @@ class TestScanApi(unittest.TestCase):
         saved = json.loads(self.tg._FOCUS_FP.read_text(encoding="utf-8"))
         ent = saved["codes"]["603028"]
         # ago 必须等于**真实数据**算出的 flip_bars_ago（不硬编码几周，随周数漂移）
-        _expected = self.tg._wm_state_of_code("603028")["flip_bars_ago"]
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(self.tg, "_MACD_STATE_FP", Path(td) / "macd_states.json"), \
+                mock.patch.object(self.tg, "_MACD_STATE_MEM", {}), \
+                mock.patch.object(self.tg, "_MACD_STATE_META",
+                                  {"loaded": False, "dirty": 0, "last_save": 0.0}):
+            _expected = self.tg._wm_state_of_code("603028")["flip_bars_ago"]
         self.assertEqual(ent.get("ago"), _expected, "命中时须把 flip_bars_ago 写进关注表（前端据此加深紫色）")
         self.assertTrue(str(ent.get("src")).startswith("weekly_macd:"))
 
@@ -228,16 +233,21 @@ class TestBeaconWm(unittest.TestCase):
 
     def test_按代码取状态且带记忆(self):
         import gui
-        st = gui._wm_state_of_code("603028")
-        self.assertIsInstance(st, dict)
-        self.assertTrue(st["red"])
-        self.assertFalse(st["flip"])
-        # 603028 很久前就翻红 ⇒ flip_bars_ago 是随周数漂移的真实值，只钉"非负整数"不钉具体周数
-        self.assertIsInstance(st["flip_bars_ago"], int)
-        self.assertGreaterEqual(st["flip_bars_ago"], 0)
-        st2 = gui._wm_state_of_code("603028")
-        self.assertEqual(st, st2)
-        self.assertIsNone(gui._wm_state_of_code("999999"))
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(gui, "_MACD_STATE_FP", Path(td) / "macd_states.json"), \
+                mock.patch.object(gui, "_MACD_STATE_MEM", {}), \
+                mock.patch.object(gui, "_MACD_STATE_META",
+                                  {"loaded": False, "dirty": 0, "last_save": 0.0}):
+            st = gui._wm_state_of_code("603028")
+            self.assertIsInstance(st, dict)
+            self.assertTrue(st["red"])
+            self.assertFalse(st["flip"])
+            # 603028 很久前就翻红 ⇒ flip_bars_ago 是随周数漂移的真实值，只钉"非负整数"不钉具体周数
+            self.assertIsInstance(st["flip_bars_ago"], int)
+            self.assertGreaterEqual(st["flip_bars_ago"], 0)
+            st2 = gui._wm_state_of_code("603028")
+            self.assertEqual(st, st2)
+            self.assertIsNone(gui._wm_state_of_code("999999"))
 
     def test_enrich里带wm(self):
         src = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")

@@ -563,6 +563,21 @@ def _add_row_reason(item: dict, reason: str) -> None:
         reasons.append(reason)
 
 
+def _data_status_codes(value):
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        value = list(value.keys())
+    if isinstance(value, (str, bytes)):
+        value = [value]
+    out = []
+    for item in value:
+        code = str(item)
+        if code and code not in out:
+            out.append(code)
+    return out
+
+
 def classify_buy_data_disposition(data_status: dict) -> dict:
     """集中判定 10:00 买侧数据链最终处置（纯函数，2026-12-21）。
 
@@ -571,20 +586,7 @@ def classify_buy_data_disposition(data_status: dict) -> dict:
     请求异常、全池无有效棒或任何其他阻断项仍然整日零委托。
     """
     status = data_status if isinstance(data_status, dict) else {}
-
-    def _codes(value):
-        if value is None:
-            return []
-        if isinstance(value, dict):
-            value = list(value.keys())
-        if isinstance(value, (str, bytes)):
-            value = [value]
-        out = []
-        for item in value:
-            code = str(item)
-            if code and code not in out:
-                out.append(code)
-        return out
+    _codes = _data_status_codes
 
     requested_raw = status.get("requested")
     valid_list = _codes(status.get("valid"))
@@ -786,7 +788,17 @@ def classify_buy_data_disposition(data_status: dict) -> dict:
 def _buy_data_quality_projection(data_status: dict, bars: dict, result: dict):
     """买侧旧状态 → 统一 DataBatch；隔离许可只来自既有严格证明结果。"""
     status = data_status if isinstance(data_status, dict) else {}
-    requested = tuple(str(c) for c in (status.get("requested") or []))
+    # 与 classify_buy_data_disposition 保持同一兼容契约：旧调用方可省略 requested，
+    # 此时由全部状态集合推导；不得把“字段缺席”误投影成空请求而触发 parity 闭锁。
+    requested_raw = status.get("requested")
+    if requested_raw is None:
+        requested = tuple(sorted(set(_data_status_codes(status.get("valid")))
+                                 | set(_data_status_codes(status.get("incomplete")))
+                                 | set(_data_status_codes(status.get("invalid")))
+                                 | set(_data_status_codes(status.get("duplicates")))
+                                 | set(_data_status_codes(status.get("missing")))))
+    else:
+        requested = tuple(_data_status_codes(requested_raw))
     requested_set = set(requested)
     values = {c: v for c, v in (bars or {}).items() if str(c) in requested_set}
     values = {str(c): v for c, v in values.items()}

@@ -613,6 +613,77 @@ class TestAttemptsWaitingAndIdempotency(unittest.TestCase):
         self.assertFalse(decision.allowed)
         self.assertIn("declared_check_failed:inputs_stable", decision.reasons)
 
+        # 初始快照必须保持不变，最终快照单独记录真实变化，失败版本不可被后续成功覆盖。
+        version_dir = Chain._version_dir(self.root, self.day, report["run_id"])
+        initial = json.loads((version_dir / "inputs.json").read_text(encoding="utf-8"))
+        final = json.loads((version_dir / "inputs_final.json").read_text(encoding="utf-8"))
+        diff = json.loads((version_dir / "input_diff.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(initial["input"]["sha256"], final["input"]["sha256"])
+        self.assertEqual(initial["input"]["file_count"], final["input"]["file_count"])
+        self.assertEqual([row["path"] for row in diff["hash_changed"]],
+                         ["t_io/cache/breadth_daily.json"])
+        self.assertGreater(diff["unchanged_count"], 0)
+        self.assertIsNone(diff["error"])
+        failed_initial_bytes = (version_dir / "inputs.json").read_bytes()
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        recovered = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=comp, hypothesis_runner=hyp)
+        self.assertEqual(recovered["status"], "succeeded")
+        self.assertEqual((version_dir / "inputs.json").read_bytes(), failed_initial_bytes)
+        attempts = list((self.root / Chain.OUT_REL / "attempts" / self.day).glob("*.json"))
+        self.assertEqual(len(attempts), 2)
+
+    def test_input_diff_records_added_removed_and_unchanged(self):
+        initial = {"code_version": "v1", "files": [
+            {"path": "changed.json", "present": True, "sha256": "old"},
+            {"path": "removed.json", "present": True, "sha256": "removed"},
+            {"path": "same.json", "present": True, "sha256": "same"},
+            {"path": "still_missing.json", "present": False, "sha256": None}]}
+        final = {"code_version": "v2", "files": [
+            {"path": "changed.json", "present": True, "sha256": "new"},
+            {"path": "removed.json", "present": False, "sha256": None},
+            {"path": "same.json", "present": True, "sha256": "same"},
+            {"path": "still_missing.json", "present": False, "sha256": None},
+            {"path": "added.json", "present": True, "sha256": "added"}]}
+        diff = Chain._input_snapshot_diff(initial, final)
+        self.assertEqual([r["path"] for r in diff["added"]], ["added.json"])
+        self.assertEqual([r["path"] for r in diff["removed"]], ["removed.json"])
+        self.assertEqual(diff["hash_changed"], [{"path": "changed.json",
+                                                "before_sha256": "old", "after_sha256": "new"}])
+        self.assertEqual(diff["unchanged_count"], 2)
+        self.assertEqual(diff["change_count"], 3)
+        self.assertTrue(diff["code_version_changed"])
+
+    def test_final_fingerprint_failure_is_not_backfilled_from_initial(self):
+        from core.data_kernel.store import SnapshotStore
+        self._breadth()
+        initial = Chain.eod_input_fingerprint(self.day, self.root)
+        comp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hyp = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        with mock.patch.object(Chain, "eod_input_fingerprint",
+                               side_effect=[initial, OSError("final_hash_failed")]):
+            report = Chain.run_after_breadth(
+                self.day, {"status": "ready"}, self.root,
+                composite_runner=comp, hypothesis_runner=hyp)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["error"], "final_input_fingerprint_unavailable")
+        self.assertFalse(report["inputs_stable"])
+        self.assertIsNone(report["final_input_fingerprint"]["sha256"])
+        version_dir = Chain._version_dir(self.root, self.day, report["run_id"])
+        initial_record = json.loads((version_dir / "inputs.json").read_text(encoding="utf-8"))
+        final_record = json.loads((version_dir / "inputs_final.json").read_text(encoding="utf-8"))
+        diff = json.loads((version_dir / "input_diff.json").read_text(encoding="utf-8"))
+        self.assertEqual(initial_record["input"]["sha256"], initial["sha256"])
+        self.assertIsNone(final_record["input"])
+        self.assertEqual(final_record["status"], "unavailable")
+        self.assertIn("final_hash_failed", final_record["error"])
+        self.assertEqual(diff["status"], "unavailable")
+        self.assertIsNone(diff["change_count"])
+        manifest = SnapshotStore(self.root).load_current("eod.research", self.day)
+        self.assertEqual(len(manifest.artifacts), 4)
+        self.assertFalse(manifest.checks["inputs_stable"])
+
     def test_active_old_lock_is_not_preempted(self):
         self._breadth()
         fp = Chain._chain_lock_path(self.root, self.day)

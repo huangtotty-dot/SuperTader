@@ -765,6 +765,21 @@ class TestOscBuyDataDisposition(unittest.TestCase):
         status.update(extra)
         return status
 
+    def test_legacy_status_without_requested_preserves_projection_parity(self):
+        """旧调用方省略 requested 时，投影与旧裁决必须从同一状态集合推导请求域。"""
+        st = self._status(["600001", "600002"], ["600001", "600002"])
+        st.pop("requested")
+        bars = {code: {"close": 10.0} for code in st["valid"]}
+        legacy = hooks.classify_buy_data_disposition(st)
+        quality, parity = hooks._buy_data_quality_projection(st, bars, legacy)
+        self.assertTrue(parity, quality)
+        self.assertEqual(quality["requested"], ["600001", "600002"])
+        self.assertEqual(quality["partition_decision"]["eligible_partitions"],
+                         ["600001", "600002"])
+        applied = hooks._apply_buy_data_disposition(st, legacy, bars)
+        self.assertEqual(applied["decision"], "continue_complete")
+        self.assertNotIn("partition_protocol_parity_failed", applied["blocking_global"])
+
     def test_single_whitelist_invalid_plus_valid_isolates(self):
         st = self._status(["600001", "688130"], ["600001"],
                           invalid={"688130": ["vwap_out_of_range"]},

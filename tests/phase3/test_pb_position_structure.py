@@ -22,6 +22,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -679,15 +680,19 @@ class TestPanelWiring(unittest.TestCase):
 
     def test_03_batch_contract(self):
         """批量接口：只回已热的 + 报告 pending；空入参安全。"""
-        r = self.api.load_structure_batch(["000001", "000002"])
-        self.assertEqual(r["structures"], {})
-        self.assertEqual(r["pending"], 2)
-        gui._PB_STRUCT_CACHE[f"000001_{gui._min_bars_slot()}"] = {"ok": True, "stop_level": 1.0}
-        r2 = self.api.load_structure_batch(["000001", "000002"])
-        self.assertEqual(list(r2["structures"].keys()), ["000001"])
-        self.assertEqual(r2["pending"], 1)
-        for bad in ([], None):
-            self.assertEqual(self.api.load_structure_batch(bad), {"structures": {}, "pending": 0})
+        # 本用例只验证批量返回契约；真实后台预热会让线程泄漏到后续测试，
+        # 并在后者替换 position_structure_feed._cc 后造成跨用例调用污染。
+        with mock.patch.object(self.api, "_kick_pb_struct_warm") as kick:
+            r = self.api.load_structure_batch(["000001", "000002"])
+            self.assertEqual(r["structures"], {})
+            self.assertEqual(r["pending"], 2)
+            gui._PB_STRUCT_CACHE[f"000001_{gui._min_bars_slot()}"] = {"ok": True, "stop_level": 1.0}
+            r2 = self.api.load_structure_batch(["000001", "000002"])
+            self.assertEqual(list(r2["structures"].keys()), ["000001"])
+            self.assertEqual(r2["pending"], 1)
+            for bad in ([], None):
+                self.assertEqual(self.api.load_structure_batch(bad), {"structures": {}, "pending": 0})
+        self.assertEqual(kick.call_count, 2)
 
     def test_05_hist_warm_is_async_and_capped(self):
         """历史日结构预热**必须异步**：它单只中位 0.72s、50 只 ≈55s，

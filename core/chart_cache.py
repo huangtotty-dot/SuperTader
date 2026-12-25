@@ -959,8 +959,12 @@ def run_prefetch(small=True, full=True, minutes=True, days_full=800,
     if not force and now.weekday() >= 5:
         return {"skipped": "weekend"}
     if not _acquire_lock():
+        info = _lock_info() or {}
+        # 审计只暴露可核对的持有者身份，不复制锁文件完整文本或路径。
+        lock_owner = {k: info.get(k) for k in ("pid", "created_at") if info.get(k) is not None}
         return {"skipped": "locked", "locked": True, "skipped_locked": True,
-                "skip_reason_counts": {"skipped_locked": 1}}
+                "skip_reason_counts": {"skipped_locked": 1},
+                "lock_owner": lock_owner or None}
 
     def _stage_ok(res):
         if not isinstance(res, dict):

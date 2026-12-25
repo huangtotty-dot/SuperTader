@@ -8,12 +8,14 @@ import unittest
 from unittest import mock
 
 import pandas as pd
+import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from t_io.validation.factor_mining import ic_monitor as IM  # noqa: E402
+from t_io.validation.factor_mining import ic_layer as IL  # noqa: E402
 
 
 class TestICMonitorFreshness(unittest.TestCase):
@@ -140,6 +142,97 @@ class TestICMonitorFreshness(unittest.TestCase):
         self.assertEqual(str(got["as_of"].date()), "2026-11-30")
         self.assertTrue(got["calendar_verified"])
         self.assertEqual(got["calendar_source"], "sse_calendar")
+
+
+class TestICEmptyAndFailureState(unittest.TestCase):
+    def test_empty_order_rank_and_all_nan_factor_return_na(self):
+        empty_f = np.array([], dtype=float)
+        empty_g = np.array([], dtype=np.int64)
+        order = IL._group_order(empty_f, empty_g)
+        self.assertEqual(order.size, 0)
+        self.assertTrue(np.issubdtype(order.dtype, np.integer))
+        self.assertEqual(IL._avg_rank_contig(empty_f, empty_g).size, 0)
+        with self.assertRaisesRegex(ValueError, "等长一维数组"):
+            IL._group_order(np.array([1.0]), np.array([], dtype=np.int64))
+
+        dates = pd.bdate_range("2026-12-01", periods=8)
+        panel = pd.DataFrame({
+            "symbol": ["600000"] * len(dates), "date": dates,
+            "open": np.linspace(10, 10.7, len(dates)),
+            "high": np.linspace(10.1, 10.8, len(dates)),
+            "low": np.linspace(9.9, 10.6, len(dates)),
+            "close": np.linspace(10.05, 10.75, len(dates)),
+            "volume": [100000] * len(dates), "amount": [1000000] * len(dates),
+        })
+        factor = pd.DataFrame({"date": dates, "symbol": ["600000"] * len(dates),
+                               "value": [np.nan] * len(dates)})
+        result = IL.evaluate_factor(factor, panel, horizons=(1,), min_coverage=1)
+        self.assertEqual(result[1]["buy_open"]["n_days"], 0)
+        self.assertTrue(result[1]["buy_open"]["ic_series"].empty)
+        self.assertTrue(np.isnan(result[1]["buy_open"]["rank_ic_mean"]))
+
+    def test_partial_tail_day_cannot_advance_ic_end(self):
+        dates = pd.bdate_range("2026-12-01", periods=8)
+        symbols = [str(600000 + i) for i in range(30)]
+        rows = []
+        for symbol in symbols:
+            for i, day in enumerate(dates):
+                rows.append({"symbol": symbol, "date": day, "open": 10.0 + i * 0.1,
+                             "close": 10.05 + i * 0.1})
+        full = pd.DataFrame(rows)
+        self.assertEqual(IM._latest_ic_end(full, dates[-1]), dates[1])
+        partial = full[~((full["symbol"] != symbols[0]) & (full["date"] == dates[-1]))]
+        self.assertEqual(int((partial["date"] == dates[-1]).sum()), 1)
+        self.assertEqual(IM._latest_ic_end(partial, dates[-1]), dates[0])
+
+    def test_main_failure_persists_target_date_attempts_and_last_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            previous = {
+                "generated_at": "2026-12-24 23:51:45", "run_id": "old-success",
+                "as_of": "2026-12-24", "data_status": "ready",
+                "ic_end": "2026-12-14", "panel_end": "2026-12-24",
+                "expected_panel_end": "2026-12-24",
+                "factors": {f: {"suggested_weight_mult": 0.5,
+                                "candidate_weight_mult": 0.5} for f in IM.FACTORS},
+                "overall": {"alarm_factors": ["GAP"], "warn_factors": []},
+            }
+            status_fp = out / "monitor_status.json"
+            status_fp.write_text(json.dumps(previous), encoding="utf-8")
+            error = ValueError("zero-size array to reduction operation fmin which has no identity")
+            with mock.patch.object(IM, "STATUS_JSON", status_fp), \
+                    mock.patch.object(IM, "ROLL_CSV", out / "roll60.csv"), \
+                    mock.patch.object(IM, "update_ic_store", side_effect=error), \
+                    mock.patch.object(sys, "argv", ["ic_monitor.py", "--date", "2026-12-25", "--no-plot"]):
+                for _ in range(2):
+                    with self.assertRaises(ValueError):
+                        IM.main()
+            status = json.loads(status_fp.read_text(encoding="utf-8"))
+            self.assertEqual(status["status"], "failed")
+            self.assertEqual(status["data_status"], "ic_calculation_failed")
+            self.assertEqual(status["as_of"], "2026-12-25")
+            self.assertEqual(status["failed_stage"], "update_ic_store")
+            self.assertEqual(status["error_type"], "ValueError")
+            self.assertFalse(status["overall"]["production_weight_change_allowed"])
+            self.assertFalse(status["data_gate"]["allowed"])
+            self.assertEqual(status["last_success"]["run_id"], "old-success")
+            self.assertTrue(all(v["suggested_weight_mult"] is None
+                                for v in status["factors"].values()))
+            attempts = list((out / "attempts").glob("2026-12-25_*.json"))
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(len({json.loads(p.read_text(encoding="utf-8"))["run_id"]
+                                  for p in attempts}), 2)
+
+    def test_atomic_status_failure_preserves_previous_bytes(self):
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "monitor_status.json"
+            fp.write_bytes(b'{"data_status":"ready"}')
+            before = fp.read_bytes()
+            with mock.patch("core.data_kernel.store.os.replace", side_effect=OSError("injected")):
+                with self.assertRaises(OSError):
+                    IM._atomic_status(fp, {"data_status": "failed"})
+            self.assertEqual(fp.read_bytes(), before)
+            self.assertEqual(list(fp.parent.glob("*.tmp")), [])
 
 
 if __name__ == "__main__":

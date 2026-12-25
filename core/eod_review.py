@@ -137,13 +137,22 @@ def _maybe_run_daily_review(now: datetime) -> None:
         log.warning(f"⚠️ 收盘复盘自动触发失败（10 分钟重试）: {str(e)[:120]}")
 
 
-def _handle_chart_prefetch_exit(rc: int, today: str, log_fp: str) -> None:
-    """rc=3 是活跃锁合并后的延期补漏，不是预下载失败；rc>=4 才是真实失败。"""
-    if rc == 0:
+def _handle_chart_prefetch_exit(rc: int, today: str, log_fp: str, *,
+                                child_pid=None, watcher_error=None) -> None:
+    """rc=3 是活跃锁合并后的延期补漏，rc>=4 是真实失败；所有退出均独立留痕。"""
+    from core.chart_prefetch_audit import record_watcher
+
+    active = _chart_prefetch_state.get("date") == today
+    next_try = _now().timestamp() + 600 if rc != 0 and active else None
+    try:
+        record_watcher(_ROOT, today, rc, pid=child_pid, next_try=next_try,
+                       watcher_error=watcher_error)
+    except Exception as audit_error:
+        # 审计失败不得改变既有调度，也不得冒称审计已经写入。
+        log.warning(f"⚠️ K线预下载退出审计写入失败: {type(audit_error).__name__}")
+    if rc == 0 or not active:
         return
-    if _chart_prefetch_state.get("date") != today:
-        return
-    _chart_prefetch_state.update({"date": "", "next_try": _now().timestamp() + 600})
+    _chart_prefetch_state.update({"date": "", "next_try": next_try})
     if rc == 3:
         log.info(f"ℹ️ K线预下载与其他进程合并(rc=3)，{today} 600s 后检查补漏 → {log_fp}")
     else:
@@ -174,9 +183,12 @@ def _maybe_run_chart_prefetch(now: datetime) -> None:
         os.makedirs(log_dir, exist_ok=True)
         log_fp = os.path.join(log_dir, f"chart_prefetch_{today}.log")
         _py = (
-            "import sys\n"
+            "import os, sys, time\n"
             f"sys.path.insert(0, {_ROOT!r})\n"
             "from core.chart_cache import run_prefetch\n"
+            "from core.chart_prefetch_audit import record_attempt\n"
+            f"base = {_ROOT!r}\n"
+            "today = sys.argv[1]\n"
             "res = run_prefetch(eod_verified=True, eod_source='today_bar_repair')\n"
             "print('prefetch:', res, flush=True)\n"
             "# 活跃锁被占：rc=3 由 watcher 记延期补漏，600s 后检查；不冒称本轮成功。\n"
@@ -189,26 +201,42 @@ def _maybe_run_chart_prefetch(now: datetime) -> None:
             "    if str(v.get('skipped') or '') in ('provider_down', 'empty') or str(v.get('skipped') or '').startswith('provider_init'):\n"
             "        return True\n"
             "    return False\n"
+            "rc = 0\n"
             "if isinstance(res, dict) and res.get('skipped') == 'locked':\n"
-            "    sys.exit(3)\n"
-            "if isinstance(res, dict) and any(_stage_failed(v) for v in res.values()):\n"
-            "    sys.exit(4)\n"
+            "    rc = 3\n"
+            "elif isinstance(res, dict) and any(_stage_failed(v) for v in res.values()):\n"
+            "    rc = 4\n"
+            "try:\n"
+            "    record_attempt(base, today, rc, res, pid=os.getpid(),\n"
+            "                   next_try=time.time() + 600 if rc else None)\n"
+            "except Exception as audit_error:\n"
+            "    print('prefetch audit failed: ' + type(audit_error).__name__ + ': ' + str(audit_error)[:200], flush=True)\n"
+            "    rc = 5\n"
+            "sys.exit(rc)\n"
         )
         out_fp = open(log_fp, "a", encoding="utf-8")
         try:
-            proc = subprocess.Popen([sys.executable, "-c", _py],
+            proc = subprocess.Popen([sys.executable, "-c", _py, today],
                                     cwd=_ROOT, creationflags=flags,
                                     stdout=out_fp, stderr=subprocess.STDOUT)
         finally:
             out_fp.close()
+        try:
+            from core.chart_prefetch_audit import record_launch
+            record_launch(_ROOT, today, proc.pid, log_fp)
+        except Exception as audit_error:
+            log.warning(f"⚠️ K线预下载启动审计写入失败: {type(audit_error).__name__}")
         _chart_prefetch_state.update({"date": today, "next_try": 0})
 
-        def _watch_chart_prefetch(pr=proc, _today=today):
+        def _watch_chart_prefetch(pr=proc, _today=today, _pid=proc.pid):
+            watcher_error = None
             try:
                 rc = pr.wait()
-            except Exception:
+            except Exception as _we:
                 rc = -1
-            _handle_chart_prefetch_exit(rc, _today, log_fp)
+                watcher_error = f"{type(_we).__name__}: {str(_we)[:200]}"
+            _handle_chart_prefetch_exit(rc, _today, log_fp, child_pid=_pid,
+                                        watcher_error=watcher_error)
 
         _threading.Thread(target=_watch_chart_prefetch, daemon=True).start()
         log.info(f"📈 K线缓存预下载已触发 → {log_fp} (pid={proc.pid})")

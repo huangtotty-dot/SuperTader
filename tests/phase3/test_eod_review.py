@@ -24,6 +24,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import core.eod_review as er  # noqa: E402
+import core.chart_prefetch_audit as audit  # noqa: E402
 
 FRIDAY = datetime(2026, 11, 13, 15, 30, 0)    # 周五，各阈值都已过
 SATURDAY = datetime(2026, 11, 14, 15, 30, 0)  # 周六，周末闸
@@ -167,8 +168,19 @@ class TestTodayRepairState(unittest.TestCase):
 
 
 class TestChartPrefetchGate(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_root = er._ROOT
+        self.old_state = dict(er._chart_prefetch_state)
+        er._ROOT = self.tmp.name
+        er._chart_prefetch_state.clear()
+        er._chart_prefetch_state.update({"date": "", "next_try": 0.0})
+
     def tearDown(self):
-        er._chart_prefetch_state.clear(); er._chart_prefetch_state.update({"date": "", "next_try": 0.0})
+        er._ROOT = self.old_root
+        er._chart_prefetch_state.clear()
+        er._chart_prefetch_state.update(self.old_state)
+        self.tmp.cleanup()
 
     def test_weekend_gate(self):
         er._chart_prefetch_state.clear()
@@ -193,6 +205,12 @@ class TestChartPrefetchGate(unittest.TestCase):
         self.assertEqual(er._chart_prefetch_state["next_try"], FRIDAY.timestamp() + 600)
         logger.info.assert_called_once()
         logger.warning.assert_not_called()
+        status = audit.load_status(er._ROOT, "2026-11-13")
+        self.assertEqual(status["status"], "deferred_locked")
+        self.assertEqual(status["final_backfill_status"], "pending")
+        self.assertEqual(status["lock_semantics"], "active_lock_merge_defer_backfill")
+        self.assertEqual(status["next_try_at"],
+                         datetime.fromtimestamp(FRIDAY.timestamp() + 600).isoformat(timespec="seconds"))
 
     def test_real_prefetch_failure_remains_warning(self):
         er._chart_prefetch_state.update({"date": "2026-11-13", "next_try": 0.0})
@@ -202,6 +220,76 @@ class TestChartPrefetchGate(unittest.TestCase):
         self.assertEqual(er._chart_prefetch_state["next_try"], FRIDAY.timestamp() + 600)
         logger.warning.assert_called_once()
         logger.info.assert_not_called()
+        self.assertEqual(audit.load_status(er._ROOT, "2026-11-13")["status"], "failed")
+
+    def test_success_keeps_daily_gate_and_records_attempt_and_watcher(self):
+        er._chart_prefetch_state.update({"date": "2026-11-13", "next_try": 0.0})
+        audit.record_launch(er._ROOT, "2026-11-13", 1234, "prefetch.log")
+        audit.record_attempt(er._ROOT, "2026-11-13", 0,
+                             {"daily_full": {"requested": 2, "got": 2, "failed": 0}},
+                             pid=1234)
+        er._handle_chart_prefetch_exit(0, "2026-11-13", "prefetch.log", child_pid=1234)
+        self.assertEqual(er._chart_prefetch_state["date"], "2026-11-13")
+        status = audit.load_status(er._ROOT, "2026-11-13")
+        self.assertEqual(status["status"], "succeeded")
+        self.assertEqual(status["final_backfill_status"], "succeeded")
+        self.assertEqual(len(status["attempts"]), 1)
+        self.assertEqual(len(status["watcher_events"]), 1)
+        self.assertIsNone(status["next_try"])
+        self.assertIsNone(status["next_try_at"])
+
+    def test_watcher_wait_exception_has_distinct_status(self):
+        er._chart_prefetch_state.update({"date": "2026-11-13", "next_try": 0.0})
+        with mock.patch.object(er, "log"):
+            er._handle_chart_prefetch_exit(-1, "2026-11-13", "prefetch.log",
+                                           child_pid=1234, watcher_error="RuntimeError: wait broke")
+        status = audit.load_status(er._ROOT, "2026-11-13")
+        self.assertEqual(status["status"], "watcher_error")
+        self.assertEqual(status["final_backfill_status"], "unknown")
+        self.assertIn("wait broke", status["watcher_events"][-1]["watcher_error"])
+        self.assertEqual(status["watcher_events"][-1]["pid"], 1234)
+
+    def test_final_backfill_failure_appends_attempts_and_failed_codes(self):
+        locked = {"skipped": "locked", "locked": True,
+                  "skip_reason_counts": {"skipped_locked": 1},
+                  "lock_owner": {"pid": 99, "created_at": 1.0}}
+        failed = {"daily_full": {
+            "requested": 3, "got": 1, "skipped": 0, "failed": 2,
+            "failed_codes": [{"code": "920001", "reason": "provider_no_data"},
+                             {"code": "920002", "reason": "provider_no_data"}]}}
+        audit.record_attempt(er._ROOT, "2026-11-13", 3, locked, next_try=123.0)
+        audit.record_attempt(er._ROOT, "2026-11-13", 4, failed)
+        status = audit.load_status(er._ROOT, "2026-11-13")
+        self.assertEqual(len(status["attempts"]), 2)
+        self.assertEqual(status["attempts"][0]["status"], "deferred_locked")
+        self.assertEqual(status["final_backfill_status"], "failed")
+        self.assertEqual([x["code"] for x in status["failed_codes"]], ["920001", "920002"])
+        self.assertEqual(status["attempts"][1]["result"]["stages"]["daily_full"]["got"], 1)
+
+    def test_later_success_replaces_final_failure_without_erasing_attempts(self):
+        failed = {"daily_full": {"requested": 1, "got": 0, "failed": 1,
+                                 "failed_codes": [{"code": "920001", "reason": "provider_no_data"}]}}
+        audit.record_attempt(er._ROOT, "2026-11-13", 4, failed)
+        audit.record_attempt(er._ROOT, "2026-11-13", 0,
+                             {"daily_full": {"requested": 1, "got": 1, "failed": 0}})
+        status = audit.load_status(er._ROOT, "2026-11-13")
+        self.assertEqual(len(status["attempts"]), 2)
+        self.assertEqual(status["final_backfill_status"], "succeeded")
+        self.assertEqual(status["failed_codes"], [])
+
+    def test_launch_and_wait_exception_are_audited(self):
+        proc = mock.Mock(pid=4321)
+        proc.wait.side_effect = RuntimeError("wait broke")
+        with mock.patch.object(er, "_today_repair_succeeded", return_value=True), \
+                mock.patch.object(er._threading, "Thread") as thread, \
+                mock.patch("subprocess.Popen", return_value=proc), \
+                mock.patch.object(er, "log"):
+            er._maybe_run_chart_prefetch(FRIDAY)
+            thread.call_args.kwargs["target"]()
+        status = audit.load_status(er._ROOT, "2026-11-13")
+        self.assertEqual(status["last_launch"]["pid"], 4321)
+        self.assertEqual(status["status"], "watcher_error")
+        self.assertEqual(status["watcher_events"][-1]["pid"], 4321)
 
 
 class TestFreshnessPatrolGate(unittest.TestCase):

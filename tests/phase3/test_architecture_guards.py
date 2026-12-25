@@ -706,7 +706,7 @@ class TestDataControlPlaneGuard(unittest.TestCase):
 
     def test_parallel_acceptance_uses_latest_versions_and_separates_retirement(self):
         run = _function_source("core/eod_research_chain.py", "run_after_breadth")
-        self.assertLess(run.index("_publish_versioned_report(root, report, input_snapshot)"),
+        self.assertLess(run.index("_publish_versioned_report(root, report, input_snapshot, final_snapshot)"),
                         run.index("_persist_report(root, report)"))
         self.assertLess(run.index("_persist_report(root, report)"),
                         run.index("_observe_parallel_safely(root, day)"))
