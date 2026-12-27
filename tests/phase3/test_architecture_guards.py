@@ -137,6 +137,10 @@ _TTL_REGISTRY = [
          exempt=("P1-3 起为到期 SWR：旧值立返 + 后台单飞重算（全量 fill 重算 3~5s "
                  "不进调用线程）——TTL 到期不阻塞调用方，无相位病，登记豁免。"
                  "（120s > 10s 本也满足错位关系。）")),
+    dict(endpoint="load_sector_rotation_auto", ttl_name="_SROT_AUTO_TTL",
+         ttl_re=r"_SROT_AUTO_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r'_startStaggered\("auto"[\s\S]{0,500}?,\s*(\d+)\s*,\s*\d+\s*\)',
+         exempt=None),                       # 15s > 10s：自动盘·板块轮动页只读本地小 JSON，缓存隔拍命中
     dict(endpoint="load_market_style_rotator", ttl_name="_STYLE_ROTATOR_TTL",
          ttl_re=r"_STYLE_ROTATOR_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r'_startStaggered\("styleRotation"[\s\S]{0,300}?,\s*(\d+)\s*,\s*\d+\s*\)',

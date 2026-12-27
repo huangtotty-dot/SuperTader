@@ -8,17 +8,25 @@
   1. 板块打分（概念主板块 / 自定义板块映射均可）：
        s_breakout2 = 0.35*rank(b_ret1) + 0.25*(rank(b_pct5)-rank(b_pct20))
                    + 0.20*(1-rank(b_ret20)) + 0.20*rank(b_reclaim_frac)
-     取 Top3（成分数 >=20，剔除风格指数板块）。
-  2. 触发（Top3 板块内）：
+     取 Top5（R2；成分数 >=20，剔除风格指数板块）。
+  2. 触发（Top5 板块内，R2 放宽：2026-12-27 起 Top3→Top5；
+     v1.6 综合情绪温度分区放宽：comp>=40 时 launch→线下>=2日&dd<=-10%、
+     板块触发仍要求绝对 b_ret1>=2%（不追普跌日相对强）；
+     平稳(40~60) 弱过滤→0.2/0.2，强势(>=60) 取消 60/20 日弱过滤；
+     仅“放宽后才达标”的信号要求全市场当日均涨幅 mkt_ret1>0，
+     槽位排序严格 R2 信号优先于放宽信号；弱势(<40)/无数据维持 R2 严格）：
        - 今日收盘 > MA5 且 昨日收盘 < 昨日 MA5（首次回站）
        - launch：截至昨日连续在 MA5 下方 >=5 日，且距60日最高收盘回撤 <= -15%
        - 当日涨幅 ret1 >= 5%，所属板块当日涨幅 b_ret1 >= 2%
   3. 精选（「相对强势」的正确买法 = 当日绝对强 + 历史相对弱 + 不当龙头）：
        - ret1 >= 8%
        - 板块内当日涨幅排名非第 1（rank_ret1 > 1）
-       - 板块内 60 日涨幅排名后 40%（pct_ret60 >= 0.6）
-       - 板块内 20 日涨幅排名后 50%（pct_ret20 >= 0.5）
-       - 回避板块内成交额前 20%（pct_amt > 0.2）—— 中军是负贡献
+       - 板块内 60 日涨幅排名后 60%（pct_ret60 >= 0.4，R2 放宽）
+       - 板块内 20 日涨幅排名后 60%（pct_ret20 >= 0.4，R2 放宽）
+       - 大成交额回避默认关闭（avoid_large_amount=False；需要时仍可开启，
+         large_amount_pct=0.2 回避成交额前 20%）
+     R2 依据：doc/research/2026-12-27_板块轮动策略_放宽条件研究.md
+     （申万 8.5 年：信号日 83→193、5槽空仓率 81.7%→62.0%、单笔均值 +5.57%/9年全正）
   4. 离场：收盘跌破 MA5（等价于 价格 < 前 4 日收盘均值），次日开盘卖；
      盘中版本：价格跌破 前 4 日收盘均值 即触发（阈值 = 前 4 日收盘均值）。
 
@@ -26,7 +34,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -40,7 +48,8 @@ import pandas as pd
 BASE = Path(__file__).resolve().parents[1]
 DAILY_DIR_DEFAULT = BASE / "t_io" / "cache" / "daily_kline"
 WATCHLIST_DEFAULT = BASE / "stock_hunter" / "watchlist_concept.json"
-VERSION = "sector-rotation-ma5-v1.1"
+COMPOSITE_TEMP_DEFAULT = BASE / "t_io" / "index_regime" / "composite_temp.json"
+VERSION = "sector-rotation-ma5-v1.9"
 ALLOWED_CODE_PREFIXES = ("00", "30", "60", "68")   # 仅 A 股（剔北交所/ B 股）
 MIN_HISTORY_BARS = 250                             # 与扩展样本面板口径一致（剔除次新/历史不足）
 
@@ -54,17 +63,41 @@ EXCLUDE_BOARDS = ("同花顺中特估100", "同花顺漂亮100")
 class StrategyConfig:
     board_min_members: int = 20
     exclude_boards: tuple[str, ...] = EXCLUDE_BOARDS
-    top_n_boards: int = 3
+    top_n_boards: int = 5                # R2：Top3→Top5（2026-12-27 放宽）
     launch_below_days: int = 5
     launch_dd60_pct: float = -15.0
     trigger_ret1_pct: float = 5.0
     trigger_board_ret1_pct: float = 2.0
     strong_ret1_pct: float = 8.0
     require_non_leader: bool = True
-    weak_ret60_pct: float = 0.6
-    weak_ret20_pct: float = 0.5
-    avoid_large_amount: bool = True
-    large_amount_pct: float = 0.2        # 成交额前 20%（desc rank pct <= 0.2）回避
+    weak_ret60_pct: float = 0.4          # R2：60日弱 0.6→0.4
+    weak_ret20_pct: float = 0.4          # R2：20日弱 0.5→0.4
+    avoid_large_amount: bool = False     # R2：默认不再回避大成交额（可显式开启）
+    large_amount_pct: float = 0.2        # 仅 avoid_large_amount=True 时生效：成交额前20%回避
+    # 2026-12-27 综合情绪温度放宽（v1.5；comp 来自 t_io/index_regime/composite_temp.json）：
+    #   comp<40 或缺失：维持 R2 严格；
+    #   comp>=40（平稳/强势）：launch 放宽到 线下>=2日 & dd60<=-10%；
+    #     平稳(40~60) 60/20 日弱过滤放宽到 0.2/0.2；
+    #     强势(>=60) 取消 60/20 日弱过滤（阈值 0.0）；
+    #     板块触发仍保留绝对 b_ret1>=2%（研究：普跌日里相对强信号 relaxed-only 均值为负，不追）；
+    #     仅放宽后才达标的信号（relaxed_only）要求全市场当日均涨幅 mkt_ret1>0；
+    #     槽位排序：同板块排名内“核心”（仍满足 R2 弱转强 pct60/20>=0.4）优先于
+    #     宽口径信号（避免弱信号挤占强信号槽位；也保留浅回踩但历史弱的强势票）；
+    #     弱势区 comp<40 暂停新开仓；comp 缺失（2023-10 前）退回 R2 严格。
+    sentiment_relax_enabled: bool = True
+    sentiment_weak_no_entry: bool = True
+    sentiment_stable_min: float = 40.0
+    sentiment_strong_min: float = 60.0
+    sentiment_relax_launch_below_days: int = 2
+    sentiment_relax_launch_dd60_pct: float = -10.0
+    sentiment_relax_weak_ret60_pct: float = 0.2
+    sentiment_relax_weak_ret20_pct: float = 0.2
+    sentiment_strong_weak_ret60_pct: float = 0.0
+    sentiment_strong_weak_ret20_pct: float = 0.0
+    sentiment_relax_rel_board: bool = False
+    sentiment_relax_require_mkt_up: bool = True
+    sentiment_relax_mkt_min: float = 0.0
+    board_trigger_rel: bool = False       # True 时触发条件用 板块涨幅>=全市场均涨幅（而非绝对2%）
     max_slots: int = 5                   # 资金分成 5 个槽
     slot_pct: float = 0.20               # 每槽资金 <= 总资金的 20%
     lot_size: int = 100                  # A 股 1 手=100 股
@@ -72,6 +105,57 @@ class StrategyConfig:
 
 
 DEFAULT_CONFIG = StrategyConfig()
+
+
+def load_composite_temp(path: str | Path = COMPOSITE_TEMP_DEFAULT) -> dict[str, float]:
+    """读取综合情绪温度 comp（0.37*sent_ma+0.33*breadth+0.30*vol）；读不到返回 {}。"""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    out: dict[str, float] = {}
+    if not isinstance(raw, dict):
+        return out
+    for d, rec in raw.items():
+        if not isinstance(rec, dict):
+            continue
+        v = _num(rec.get("comp"))
+        if v is not None:
+            out[str(d)[:10]] = float(v)
+    return out
+
+
+def sentiment_zone(comp: float | None, cfg: StrategyConfig = DEFAULT_CONFIG) -> str:
+    """综合情绪温度分区：weak(<40) / stable(40~60) / strong(>=60) / missing。"""
+    v = _num(comp)
+    if v is None:
+        return "missing"
+    if v >= float(cfg.sentiment_strong_min):
+        return "strong"
+    if v >= float(cfg.sentiment_stable_min):
+        return "stable"
+    return "weak"
+
+
+def config_for_sentiment(comp: float | None, cfg: StrategyConfig = DEFAULT_CONFIG) -> StrategyConfig:
+    """按综合情绪温度返回有效配置：comp<40 或缺失保持 R2 严格；comp>=40 放宽。"""
+    if not cfg.sentiment_relax_enabled:
+        return cfg
+    z = sentiment_zone(comp, cfg)
+    if z == "stable":
+        w60 = cfg.sentiment_relax_weak_ret60_pct
+        w20 = cfg.sentiment_relax_weak_ret20_pct
+    elif z == "strong":
+        w60 = cfg.sentiment_strong_weak_ret60_pct
+        w20 = cfg.sentiment_strong_weak_ret20_pct
+    else:
+        return cfg
+    return replace(cfg,
+                   launch_below_days=cfg.sentiment_relax_launch_below_days,
+                   launch_dd60_pct=cfg.sentiment_relax_launch_dd60_pct,
+                   weak_ret60_pct=w60,
+                   weak_ret20_pct=w20,
+                   board_trigger_rel=bool(cfg.sentiment_relax_rel_board))
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -217,7 +301,7 @@ def generate_signals(
     names: dict[str, str] | None = None,
     cfg: StrategyConfig = DEFAULT_CONFIG,
 ) -> dict[str, Any]:
-    """给定 T 日收盘后的个股特征 + 板块映射，产出 Top3 板块与最终买入信号。
+    """给定 T 日收盘后的个股特征 + 板块映射，产出 TopN（默认 Top5）板块与最终买入信号。
 
     features: {code: stock_features(...)}；board_map: {code: 板块名}。
     返回 {top_boards: [...], signals: [...], diagnostics: {...}}。
@@ -247,9 +331,14 @@ def generate_signals(
             s = pd.Series({c: features[c].get(field) for c in codes}, dtype=float)
             dst.update({c: float(v) for c, v in _rank_desc_pct(s).items()})
 
+    ret1_vals = [_num(f.get("ret1")) for f in features.values()]
+    ret1_vals = [v for v in ret1_vals if v is not None]
+    mkt_ret1 = float(np.mean(ret1_vals)) if ret1_vals else None
     diag = {"n_features": len(features), "n_boards_eligible": int(len(scored)),
             "n_top_boards": len(top_names), "n_reclaim": 0, "n_launch": 0,
-            "n_trigger": 0, "n_strong": 0, "n_final": 0}
+            "n_trigger": 0, "n_strong": 0, "n_final": 0,
+            "mkt_ret1": round(mkt_ret1, 2) if mkt_ret1 is not None else None,
+            "board_trigger_rel": bool(cfg.board_trigger_rel)}
     signals: list[dict[str, Any]] = []
     for code, f in features.items():
         b = board_map.get(code, "")
@@ -272,7 +361,12 @@ def generate_signals(
         b_ret1 = _num(bs.get("b_ret1"))
         if ret1 is None or b_ret1 is None:
             continue
-        if ret1 < cfg.trigger_ret1_pct or b_ret1 < cfg.trigger_board_ret1_pct:
+        if ret1 < cfg.trigger_ret1_pct:
+            continue
+        if cfg.board_trigger_rel:
+            if mkt_ret1 is None or b_ret1 < mkt_ret1:
+                continue
+        elif b_ret1 < cfg.trigger_board_ret1_pct:
             continue
         diag["n_trigger"] += 1
         # 精选条件
@@ -340,6 +434,7 @@ def plan_slot_orders(
     lot_size: int = 100,
     fee_buy: float = 0.0000954,
     used_slots: dict[str, int] | None = None,
+    min_fill_ratio: float = 0.5,
 ) -> list[dict]:
     """按「5 槽 × 每槽 ≤ 总资金 20%」把候选信号转成可下单的数量。
 
@@ -385,7 +480,8 @@ def plan_slot_orders(
         if px is None or px <= 0:
             continue
         budget = min(cap, cash_left)
-        if budget <= 0:
+        # 剩余现金不足半槽时不强开“碎仓”（否则会白占一个槽位）
+        if budget <= 0 or budget < cap * float(min_fill_ratio):
             break
         qty = int(budget // (px * (1.0 + float(fee_buy)) * float(lot_size))) * int(lot_size)
         if qty <= 0:
@@ -560,19 +656,80 @@ def run_scan(
     watchlist_path: str | Path = WATCHLIST_DEFAULT,
     cfg: StrategyConfig = DEFAULT_CONFIG,
     min_history_bars: int = MIN_HISTORY_BARS,
+    composite_temp_path: str | Path = COMPOSITE_TEMP_DEFAULT,
 ) -> dict[str, Any]:
     """执行一次收盘后扫描，返回可落盘的信号结果。"""
     features, board_map, names, used_asof = load_features_asof(
         as_of, daily_dir=daily_dir, watchlist_path=watchlist_path,
         min_history_bars=min_history_bars)
-    res = generate_signals(features, board_map, names=names, cfg=cfg)
+    comp_map = load_composite_temp(composite_temp_path)
+    comp = comp_map.get(str(used_asof or "")[:10])
+    eff_cfg = config_for_sentiment(comp, cfg)
+    weak_paused = bool(cfg.sentiment_weak_no_entry and comp is not None
+                       and float(comp) < float(cfg.sentiment_stable_min))
+    res = generate_signals(features, board_map, names=names, cfg=eff_cfg)
+    relaxed_only_n = 0
+    mkt = res.get("diagnostics", {}).get("mkt_ret1")
+    if eff_cfg != cfg:
+        strict_res = generate_signals(features, board_map, names=names, cfg=cfg)
+        strict_codes = {str(s.get("code")) for s in (strict_res.get("signals") or [])}
+        kept = []
+        for sig in res.get("signals") or []:
+            sig["relaxed_only"] = str(sig.get("code")) not in strict_codes
+            if (sig["relaxed_only"] and bool(cfg.sentiment_relax_require_mkt_up)
+                    and (mkt is None or float(mkt) <= float(cfg.sentiment_relax_mkt_min))):
+                continue
+            kept.append(sig)
+        for sig in kept:
+            p60 = _num(sig.get("pct_ret60_in_board"))
+            p20 = _num(sig.get("pct_ret20_in_board"))
+            sig["core"] = bool(p60 is not None and p20 is not None
+                               and p60 >= float(cfg.weak_ret60_pct)
+                               and p20 >= float(cfg.weak_ret20_pct))
+        kept.sort(key=lambda x: (x.get("board_rank", 99), 0 if x.get("core") else 1,
+                                 -float(x.get("ret1", 0.0) or 0.0), str(x.get("code", ""))))
+        res["signals"] = kept
+        relaxed_only_n = sum(1 for x in kept if x.get("relaxed_only"))
+        core_n = sum(1 for x in kept if x.get("core"))
+        res.setdefault("diagnostics", {})["n_final"] = len(kept)
+        res["diagnostics"]["n_relaxed_only"] = relaxed_only_n
+        res["diagnostics"]["n_core"] = core_n
+        res["diagnostics"]["mkt_up_guard"] = bool(cfg.sentiment_relax_require_mkt_up)
+    else:
+        for sig in res.get("signals") or []:
+            sig["relaxed_only"] = False
+            sig["core"] = True
+        res.setdefault("diagnostics", {})["n_relaxed_only"] = 0
+        res["diagnostics"]["n_core"] = len(res.get("signals") or [])
+        res["diagnostics"]["mkt_up_guard"] = False
+    if weak_paused:
+        res["signals"] = []
+        res.setdefault("diagnostics", {})["n_final"] = 0
+        res["diagnostics"]["n_core"] = 0
+        res["diagnostics"]["weak_paused"] = True
+    else:
+        res.setdefault("diagnostics", {})["weak_paused"] = False
     return {
         "version": VERSION,
         "as_of": used_asof,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "entry": "t+1 开盘价买入（次日开盘一字/涨停买不进则放弃）",
         "exit_rule": "收盘跌破 MA5 → 次日开盘卖；盘中可按 前4日收盘均值 阈值触发",
-        "config": cfg.__dict__,
+        "sentiment": {
+            "comp": comp, "zone": sentiment_zone(comp, cfg),
+            "relax_applied": eff_cfg != cfg,
+            "launch_below_days": eff_cfg.launch_below_days,
+            "launch_dd60_pct": eff_cfg.launch_dd60_pct,
+            "weak_ret60_pct": eff_cfg.weak_ret60_pct,
+            "weak_ret20_pct": eff_cfg.weak_ret20_pct,
+            "board_trigger_rel": bool(eff_cfg.board_trigger_rel),
+            "require_mkt_up": bool(cfg.sentiment_relax_require_mkt_up),
+            "mkt_min": float(cfg.sentiment_relax_mkt_min),
+            "relaxed_only_count": relaxed_only_n,
+            "mkt_ret1": mkt,
+            "weak_paused": bool(weak_paused),
+        },
+        "config": eff_cfg.__dict__,
         **res,
     }
 
@@ -582,5 +739,6 @@ __all__ = [
     "stock_features", "build_board_features", "score_boards", "generate_signals",
     "exit_on_close", "intraday_exit_level", "should_exit_intraday", "plan_slot_orders",
     "primary_board_of", "load_watchlist", "load_features_asof", "run_scan",
-    "ALLOWED_CODE_PREFIXES", "MIN_HISTORY_BARS",
+    "load_composite_temp", "sentiment_zone", "config_for_sentiment",
+    "COMPOSITE_TEMP_DEFAULT", "ALLOWED_CODE_PREFIXES", "MIN_HISTORY_BARS",
 ]

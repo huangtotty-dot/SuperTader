@@ -6,12 +6,13 @@
 
 流程（仅 MODE_LIVE 模拟盘；不下真实单）：
   T 日收盘（15:05 起按 15:05/15:35/16:05/16:35 重试，直到本地日线缓存更新到当日）:
-    · run_scan(as_of=T) 产出 Top3 板块 + 信号（10:00 之外不追）；
+    · run_scan(as_of=T) 产出 Top5 板块 + 信号（10:00 之外不追）；
     · 持仓收盘跌破 MA5 的加入次日开盘卖出队列；
     · 信号与卖出队列写入 t_io/state/sector_rotation_ma5/pending.json。
   T+1 开盘（09:30~09:45 首根 60s bar）:
     · 先卖后买；资金 5 个槽，每槽投入 <= 当日账户总资金的 20%（含买入费）；
-    · 按策略信号顺序（板块排名→当日涨幅→代码）依次占用空槽，股数按 100 股取整；
+    · 按策略信号顺序（板块排名→核心口径(pct60/20>=0.4)优先→当日涨幅→代码）依次占用空槽，
+      股数按 100 股取整，剩余现金不足半槽不碎仓占位；
     · 买入用限价 = 现价×1.02，并按该限价计算股数（含费 <= 槽预算），保证每槽成本严格 <= 20% 总资金；
     · 槽位上限 5 个并发持仓，已持有代码不重复买。
   盘中（09:31~14:57，持仓 60s bar）:
@@ -53,7 +54,7 @@ from strategies.sector_rotation_ma5 import (  # noqa: E402
     exit_on_close, intraday_exit_level, plan_slot_orders, run_scan,
 )
 
-VERSION = "sector-rotation-gm-v1.0"
+VERSION = "sector-rotation-gm-v1.9"
 STRATEGY_ID = "842bcd59-013d-11f2-a35e-98fa9b8df5e7"
 DEFAULT_ROOT = Path(os.environ.get("SUPERTRADER_ROOT", r"E:\superTrader"))
 STATE_REL = Path("t_io") / "state" / "sector_rotation_ma5"
@@ -126,7 +127,15 @@ def _write_json(fp, payload):
     fp.parent.mkdir(parents=True, exist_ok=True)
     tmp = fp.with_name(".%s.%s.tmp" % (fp.name, os.getpid()))
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    os.replace(tmp, fp)
+    last = None
+    for i in range(8):
+        try:
+            os.replace(tmp, fp)
+            return
+        except PermissionError as e:
+            last = e
+            _time.sleep(0.05 * (i + 1))
+    raise last
 
 
 def _append_event(rec, root=None):
@@ -533,6 +542,7 @@ def run_daily_scan(context, now):
         "sell": sell_codes,
         "top_boards": res.get("top_boards") or [],
         "diagnostics": res.get("diagnostics") or {},
+        "sentiment": res.get("sentiment") or {},
         "strategy_version": res.get("version"),
     }
     _write_json(sdir / "pending.json", pending)
@@ -541,10 +551,12 @@ def run_daily_scan(context, now):
                    "top_boards": [b["board"] for b in pending["top_boards"]],
                    "signals": [s["code"] for s in pending["buy"]],
                    "pending_sell": sell_codes,
+                   "sentiment": pending["sentiment"],
                    "diagnostics": pending["diagnostics"]})
-    _log("[srot] scan ok %s: top3=%s signals=%s pending_sell=%s diag=%s" % (
+    _log("[srot] scan ok %s: top5=%s signals=%s pending_sell=%s sentiment=%s diag=%s" % (
         today, [b["board"] for b in pending["top_boards"]],
-        [s["code"] for s in pending["buy"]], sell_codes, pending["diagnostics"]))
+        [s["code"] for s in pending["buy"]], sell_codes,
+        pending["sentiment"], pending["diagnostics"]))
     return {"ok": True, "signals": len(pending["buy"]), "pending_sell": sell_codes}
 
 
@@ -668,6 +680,16 @@ def _heartbeat_loop(stop_event, context):
             now = datetime.now()
             b = _state_brief()
             nxt = "15:35 收盘扫描" if now.weekday() < 5 else "下一交易日"
+            try:
+                _write_json(_state_dir() / "heartbeat.json", {
+                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                    "phase": _phase_label(now), "version": VERSION,
+                    "strategy_id": STRATEGY_ID, "running": True,
+                    "pending_buy": b["pending_buy"], "pending_sell": b["pending_sell"],
+                    "last_scan_as_of": b["last_scan_as_of"],
+                })
+            except Exception:
+                pass
             _log("[srot] HB %s 运行中 | 阶段=%s | 待买=%d 待卖=%d | last_scan=%s | 持仓=%s | 资金=%s | 下次动作=%s" % (
                 now.strftime("%H:%M:%S"), _phase_label(now),
                 b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
@@ -741,7 +763,7 @@ def init(context):
         os.makedirs(_state_dir(), exist_ok=True)
     except Exception:
         pass
-    _log("[srot] 配置: Top3板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱) | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场 09:31-14:57 | 收盘扫描 15:35/16:05/16:35/17:05")
+    _log("[srot] 配置: Top5板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱>=0.4; 不回避大额) + 综合情绪分区放宽v1.9(comp>=40: launch>=2日/dd<=-10%; 平稳弱>=0.2/0.2 强势取消弱过滤; 板块仍要求绝对b_ret1>=2%; 放宽信号需全市场mkt>0; 板块内核心pct>=0.4优先占槽; comp<40弱势暂停新开仓) | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场 09:31-14:57 | 收盘扫描 15:35/16:05/16:35/17:05")
     # 订阅基准指数 60s：即使空仓也有每分钟节拍驱动 on_bar
     try:
         subscribe(symbols=[BENCH_SYMBOL], frequency="60s", count=1,
@@ -789,7 +811,7 @@ def init(context):
     # 当前状态摘要
     try:
         b = _state_brief()
-        _log("[srot] 当前状态: 待买=%d 待卖=%d | last_scan=%s | 上次扫描Top3=%s" % (
+        _log("[srot] 当前状态: 待买=%d 待卖=%d | last_scan=%s | 上次扫描Top5=%s" % (
             b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
             ",".join(b["last_scan_top"]) or "-"))
     except Exception:
@@ -805,6 +827,15 @@ def init(context):
     except Exception as e:
         _log("[srot] init scan skipped: %s" % e)
     _start_heartbeat(context)
+    try:
+        _hb_now = datetime.now()
+        _write_json(_state_dir() / "heartbeat.json", {
+            "ts": _hb_now.strftime("%Y-%m-%d %H:%M:%S"),
+            "phase": _phase_label(_hb_now), "version": VERSION,
+            "strategy_id": STRATEGY_ID, "running": True,
+        })
+    except Exception:
+        pass
     _log("[srot] 启动完成: 策略运行中（阶段=%s；交易时段每分钟打印 RUN，非交易时段每%ds打印 HB）" % (
         _phase_label(datetime.now()), HEARTBEAT_SEC))
 

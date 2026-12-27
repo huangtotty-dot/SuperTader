@@ -1,0 +1,268 @@
+# -*- coding: utf-8 -*-
+"""板块轮动策略（sector_rotation_ma5）自动盘 UI 只读数据组装。
+
+数据源（全部本地小文件，零网络、毫秒级）：
+  t_io/state/sector_rotation_ma5/{heartbeat,live_status,pending,slot_ledger,scan_latest}.json
+  t_io/state/sector_rotation_ma5/events.jsonl（尾部）
+  t_io/cache/daily_kline/{code}.json（仅当前持仓 ≤5 只取最新收盘价）
+  stock_hunter/watchlist_concept.json（名称/主板块展示）
+
+供 gui.py::Api.load_sector_rotation_auto 调用；纯函数，便于离线单测。
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parents[1]
+STATE_REL = Path("t_io") / "state" / "sector_rotation_ma5"
+DAILY_REL = Path("t_io") / "cache" / "daily_kline"
+WL_REL = Path("stock_hunter") / "watchlist_concept.json"
+MAX_SLOTS = 5
+SLOT_PCT = 20.0
+MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
+NON_BOARD = {"北交所", "央企"}
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if v == v and abs(v) != float("inf") else None
+
+
+def _read_json(fp, default=None):
+    try:
+        return json.loads(Path(fp).read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _board_of(info: dict) -> str:
+    cats = []
+    for i in range(1, 10):
+        v = str(info.get(f"category{i}", "") or "").strip()
+        if v:
+            cats.append(MERGES.get(v, v))
+    if not cats:
+        v0 = str(info.get("category", "") or "")
+        cats = [MERGES.get(x.strip(), x.strip()) for x in v0.split("|") if x.strip()]
+    cats = [c for c in cats if c and c not in NON_BOARD]
+    return cats[0] if cats else ""
+
+
+def _load_watchlist(root: Path):
+    wl = _read_json(root / WL_REL, {}) or {}
+    names, boards = {}, {}
+    if isinstance(wl, dict):
+        for code, info in wl.items():
+            if isinstance(info, dict):
+                c = str(code).zfill(6)
+                names[c] = str(info.get("name", "") or "").strip()
+                boards[c] = _board_of(info)
+    return names, boards
+
+
+def _last_close(root: Path, code: str):
+    rows = (_read_json(root / DAILY_REL / f"{str(code).zfill(6)}.json", {}) or {}).get("rows") or []
+    for r in reversed(rows):
+        v = _num(r.get("close"))
+        if v is not None and v > 0:
+            return v
+    return None
+
+
+def _tail_events(state_dir: Path, limit: int = 20):
+    fp = state_dir / "events.jsonl"
+    if not fp.exists():
+        return []
+    try:
+        size = fp.stat().st_size
+        with open(fp, "rb") as f:
+            if size > 80000:
+                f.seek(size - 80000)
+                data = f.read()
+                data = data[data.find(b"\n") + 1:]
+            else:
+                data = f.read()
+        out = []
+        for raw in data.split(b"\n"):
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except Exception:
+                continue
+        return out[-limit:]
+    except Exception:
+        return []
+
+
+def _age_seconds(ts: str, now: datetime):
+    try:
+        t = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S")
+        return max(0, int((now - t).total_seconds()))
+    except Exception:
+        return None
+
+
+def build_view(root=None, now=None) -> dict:
+    """组装自动盘·板块轮动策略页全部展示数据。"""
+    root = Path(root) if root else BASE
+    now = now or datetime.now()
+    sd = root / STATE_REL
+    live = _read_json(sd / "live_status.json", {}) or {}
+    hb = _read_json(sd / "heartbeat.json", {}) or {}
+    pending = _read_json(sd / "pending.json", {}) or {}
+    ledger = _read_json(sd / "slot_ledger.json", {}) or {}
+    scan = _read_json(sd / "scan_latest.json", {}) or {}
+    names, boards = _load_watchlist(root)
+
+    positions_raw = live.get("positions") or {}
+    entries = ledger.get("entries") if isinstance(ledger, dict) else []
+    entries = entries if isinstance(entries, list) else []
+    by_code = {}
+    for e in entries:
+        if isinstance(e, dict) and e.get("code"):
+            by_code[str(e["code"]).split("_")[0]] = e
+
+    # 当前持仓（≤5 只）：按账本补齐槽位/成本/最新价/浮动
+    positions = []
+    used_slots = {}
+    total_mv = 0.0
+    for code, p in positions_raw.items():
+        code = str(code).split("_")[0]
+        qty = int(_num((p or {}).get("qty")) or 0) if isinstance(p, dict) else int(_num(p) or 0)
+        if qty <= 0:
+            continue
+        ent = by_code.get(code) or {}
+        slot = int(_num(ent.get("slot")) or 0) or None
+        entry_px = _num(ent.get("price"))
+        total_cost = _num(ent.get("total_cost"))
+        last_px = _last_close(root, code)
+        if last_px is None:
+            last_px = entry_px
+        mv = round(last_px * qty, 2) if last_px is not None else None
+        if mv is not None:
+            total_mv += mv
+        upnl = round(mv - total_cost, 2) if (mv is not None and total_cost is not None) else None
+        upct = round(upnl / total_cost * 100.0, 2) if (upnl is not None and total_cost) else None
+        positions.append({
+            "code": code,
+            "name": names.get(code, ""),
+            "board": boards.get(code, ""),
+            "slot": slot,
+            "qty": qty,
+            "available": int(_num((p or {}).get("available")) or 0) if isinstance(p, dict) else 0,
+            "entry_date": ent.get("date"),
+            "entry_price": round(entry_px, 3) if entry_px is not None else None,
+            "total_cost": round(total_cost, 2) if total_cost is not None else None,
+            "pct_of_total": round(_num(ent.get("pct_of_total")), 2) if _num(ent.get("pct_of_total")) is not None else None,
+            "last_price": round(last_px, 3) if last_px is not None else None,
+            "market_value": mv,
+            "unreal_pnl": upnl,
+            "unreal_pct": upct,
+        })
+        if slot:
+            used_slots[slot] = code
+    positions.sort(key=lambda x: (x["slot"] or 99, x["code"]))
+
+    # 5 槽视图（1..5）：空槽也列出，证明“5槽”约束
+    pos_by_code = {p["code"]: p for p in positions}
+    slot_rows = []
+    next_free = [s for s in range(1, MAX_SLOTS + 1) if s not in used_slots]
+    for s in range(1, MAX_SLOTS + 1):
+        code = used_slots.get(s)
+        if not code:
+            # 账本缺 slot 的持仓按顺序补显示位
+            if next_free and next_free[0] == s and any(p.get("slot") is None for p in positions):
+                for p in positions:
+                    if p.get("slot") is None:
+                        code = p["code"]; p["slot"] = s; used_slots[s] = code
+                        next_free.pop(0)
+                        break
+        if code and code in pos_by_code:
+            p = pos_by_code[code]
+            slot_rows.append({
+                "slot": s, "occupied": True, "code": code, "name": p["name"], "board": p["board"],
+                "qty": p["qty"], "entry_date": p["entry_date"], "entry_price": p["entry_price"],
+                "total_cost": p["total_cost"], "pct_of_total": p["pct_of_total"],
+                "last_price": p["last_price"], "market_value": p["market_value"],
+                "unreal_pnl": p["unreal_pnl"], "unreal_pct": p["unreal_pct"],
+            })
+        else:
+            slot_rows.append({"slot": s, "occupied": False, "code": "", "name": ""})
+
+    total_cap = _num(live.get("total_capital"))
+    cash_obj = live.get("cash") if isinstance(live.get("cash"), dict) else {}
+    cash_avail = _num(cash_obj.get("available"))
+    if cash_avail is None:
+        cash_avail = _num(cash_obj.get("available_cash"))
+    exposure = round(total_mv / total_cap * 100.0, 2) if (total_cap and total_cap > 0 and total_mv) else None
+
+    def _enrich_sig(s):
+        if not isinstance(s, dict):
+            return s
+        d = dict(s)
+        c = str(d.get("code", "")).split("_")[0]
+        d["name"] = names.get(c, d.get("name") or "")
+        d["board"] = boards.get(c, d.get("board") or "")
+        return d
+
+    pending_buy = [_enrich_sig(x) for x in (pending.get("buy") or [])]
+    pending_sell = [str(x).split("_")[0] for x in (pending.get("sell") or [])]
+    signals = [_enrich_sig(x) for x in (scan.get("signals") or [])]
+
+    hb_ts = hb.get("ts") or live.get("ts")
+    hb_age = _age_seconds(hb_ts, now) if hb_ts else None
+    phase = hb.get("phase") or live.get("phase") or ""
+    running = bool(hb_ts and hb_age is not None and hb_age <= 180)
+
+    available = bool(live or hb or pending or scan or positions or entries)
+    return {
+        "schema": "sector-rotation-auto-ui.v1",
+        "available": available,
+        "strategy": "板块轮动 × 首次站上5日线（弱转强）",
+        "strategy_id": hb.get("strategy_id") or live.get("strategy_id") or "842bcd59-013d-11f2-a35e-98fa9b8df5e7",
+        "version": hb.get("version") or live.get("version") or "",
+        "heartbeat": {"ts": hb_ts, "phase": phase, "age_sec": hb_age,
+                      "running": running, "stale": bool(hb_age is not None and hb_age > 180)},
+        "account": {
+            "total_capital": round(total_cap, 2) if total_cap is not None else None,
+            "cash_available": round(cash_avail, 2) if cash_avail is not None else None,
+            "positions_count": len(positions),
+            "slots_used": len([p for p in positions if p.get("qty", 0) > 0]),
+            "slots_max": MAX_SLOTS,
+            "slot_pct": SLOT_PCT,
+            "market_value": round(total_mv, 2) if positions else 0.0,
+            "exposure_pct": exposure,
+        },
+        "slots": slot_rows,
+        "positions": positions,
+        "pending": {
+            "generated_on": pending.get("generated_on"),
+            "consumed_on": pending.get("consumed_on"),
+            "generated_at": pending.get("generated_at"),
+            "buy": pending_buy,
+            "sell": pending_sell,
+            "buy_n": len(pending_buy),
+            "sell_n": len(pending_sell),
+        },
+        "scan": {
+            "as_of": scan.get("as_of"),
+            "generated_at": scan.get("generated_at"),
+            "top_boards": scan.get("top_boards") or pending.get("top_boards") or [],
+            "signals": signals,
+            "diagnostics": scan.get("diagnostics") or pending.get("diagnostics") or {},
+        },
+        "events": _tail_events(sd, 20),
+        "state_dir": str(sd),
+        "built_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+__all__ = ["build_view", "MAX_SLOTS", "SLOT_PCT"]

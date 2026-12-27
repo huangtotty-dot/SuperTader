@@ -48,7 +48,7 @@ def main(argv=None) -> int:
     if not a.no_write:
         _atomic_write_json(out, res)
     print(f"[{res.get('version')}] as_of={as_of} top_boards={len(res['top_boards'])} "
-          f"signals={len(res['signals'])} diagnostics={res['diagnostics']}")
+          f"signals={len(res['signals'])} sentiment={res.get('sentiment')} diagnostics={res['diagnostics']}")
     for b in res["top_boards"]:
         print(f"  板块#{b['rank']} {b['board']} score={b['s_breakout2']} n={b['n']} "
               f"b_ret1={b['b_ret1']}% pct5={b['b_pct5']}% pct20={b['b_pct20']}% "

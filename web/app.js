@@ -8645,6 +8645,230 @@ function renderAutoPositions(positions) {
   els.forEach(el => { el.innerHTML = html; });
 }
 
+/* ===== 自动盘 · 多策略分页（2026-12-27）：OSC / 板块轮动 =====
+   OSC 读 t_io/bridge（原有逻辑不变）；板块轮动读 t_io/state/sector_rotation_ma5/（新掘金ID独立模拟盘）。
+   两个页面各自只显示本策略指标；分页状态存 localStorage。 */
+const AUTO_STRATEGY_LS_KEY = "superTrader.autoStrategy";
+let _autoStrategy = "osc";
+try {
+  const _as = localStorage.getItem(AUTO_STRATEGY_LS_KEY);
+  if (_as === "osc" || _as === "sector_rotation") _autoStrategy = _as;
+} catch (e) { /* 隐私模式 */ }
+let _srotAutoSig = "";
+
+function initAutoStrategyTabs() {
+  switchAutoStrategy(_autoStrategy, false);
+}
+
+function switchAutoStrategy(key, doLoad) {
+  if (key !== "osc" && key !== "sector_rotation") key = "osc";
+  _autoStrategy = key;
+  try { localStorage.setItem(AUTO_STRATEGY_LS_KEY, key); } catch (e) { /* 忽略 */ }
+  document.querySelectorAll(".auto-strategy-tab").forEach(b => {
+    b.classList.toggle("active", b.dataset.strategy === key);
+  });
+  const osc = document.getElementById("auto-strategy-osc");
+  const srot = document.getElementById("auto-strategy-sector_rotation");
+  if (osc) osc.style.display = (key === "osc") ? "" : "none";
+  if (srot) srot.style.display = (key === "sector_rotation") ? "" : "none";
+  if (doLoad === false) return;
+  if (key === "sector_rotation") {
+    loadSectorRotationAuto(true);
+  } else {
+    loadAutoStatus();
+    loadAutoPnl();
+    loadOscDay(true);
+    if (state.autoLedger) renderAutoLedger(state.autoLedger);
+  }
+}
+
+async function loadSectorRotationAuto(force) {
+  try {
+    const d = await apiCall("load_sector_rotation_auto");
+    renderSectorRotationAuto(d);
+  } catch (e) {
+    const el = document.getElementById("srotStatusBody");
+    if (el) el.innerHTML = `<div class="empty">板块轮动状态读取失败：${esc(e && e.message || e)}</div>`;
+  }
+}
+
+function _srotNum(v, dgt) {
+  return (v == null || isNaN(Number(v))) ? "—" : Number(v).toFixed(dgt == null ? 2 : dgt);
+}
+function _srotMoney(v) {
+  return (v == null || isNaN(Number(v))) ? "—" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 0 });
+}
+function _srotPnlCell(v, pct) {
+  if (v == null || isNaN(Number(v))) return "—";
+  const n = Number(v);
+  const sign = n >= 0 ? "+" : "";
+  const cls = n >= 0 ? "pos" : "neg";
+  return `<span class="${cls}">${sign}${fmt(n, 0)}${pct != null ? ` (${sign}${_srotNum(pct, 1)}%)` : ""}</span>`;
+}
+
+function renderSectorRotationAuto(d) {
+  const statusEl = document.getElementById("srotStatusBody");
+  const slotsEl = document.getElementById("srotSlotsBody");
+  const posEl = document.getElementById("srotPositionsBody");
+  const boardsEl = document.getElementById("srotBoardsBody");
+  const sigEl = document.getElementById("srotSignalsBody");
+  const evEl = document.getElementById("srotEventsBody");
+  if (!statusEl) return;
+  if (!d || !d.available) {
+    const msg = (d && (d.error || d.message)) || "暂无板块轮动运行记录（先启动掘金新 ID 项目 842bcd59…）";
+    statusEl.innerHTML = `<div class="empty">${esc(msg)}</div>`;
+    [slotsEl, posEl, boardsEl, sigEl, evEl].forEach(el => { if (el) el.innerHTML = '<div class="empty">—</div>'; });
+    _srotAutoSig = "";
+    return;
+  }
+  const sig = JSON.stringify(d);
+  if (sig === _srotAutoSig) return;
+  _srotAutoSig = sig;
+
+  const hb = d.heartbeat || {}, acc = d.account || {}, pd = d.pending || {}, sc = d.scan || {};
+  const dot = hb.running
+    ? '<span class="live-dot"></span><span class="badge" style="background:#1f7a45;color:#fff">运行中</span>'
+    : '<span class="badge" style="background:#5a3a2a;color:#ffb454">心跳离线/超时</span>';
+  const kpi = (k, v, extra) => `<div class="srot-kpi"><div class="k">${esc(k)}</div><div class="v">${v}${extra || ""}</div></div>`;
+  const kpis = [
+    kpi("总资金", _srotMoney(acc.total_capital)),
+    kpi("可用现金", _srotMoney(acc.cash_available)),
+    kpi("仓位", acc.exposure_pct == null ? "—" : _srotNum(acc.exposure_pct, 1) + "%"),
+    kpi("持仓槽位", `${acc.slots_max || 5} 槽 · 已用 ${acc.slots_used != null ? acc.slots_used : "—"}`, ` <span class="cell-dim">/ 每槽≤${_srotNum(acc.slot_pct || 20, 0)}%</span>`),
+    kpi("待买信号", pd.buy_n != null ? pd.buy_n : "—"),
+    kpi("待卖队列", pd.sell_n != null ? pd.sell_n : "—"),
+    kpi("最新扫描", esc(sc.as_of || "—"), sc.generated_at ? ` <span class="cell-dim" style="font-size:11px">${esc(String(sc.generated_at).slice(11, 19))}</span>` : ""),
+  ].join("");
+  const dg = sc.diagnostics || {};
+  const diagTxt = Object.keys(dg).length
+    ? `扫描漏斗：全市场 ${dg.n_features ?? "—"} → 回站 ${dg.n_reclaim ?? "—"} → launch ${dg.n_launch ?? "—"} → 触发 ${dg.n_trigger ?? "—"} → 精选 ${dg.n_strong ?? "—"} → 最终 ${dg.n_final ?? "—"}`
+    : "";
+  statusEl.innerHTML = `<div class="card">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      ${dot}<b>${esc(d.strategy || "板块轮动策略")}</b>
+      <span class="badge">${esc(d.strategy_id || "")}</span>
+      <span class="cell-dim mono">${esc(hb.ts || "无心跳")}${hb.age_sec != null ? " · " + hb.age_sec + "s 前" : ""}</span>
+      ${hb.phase ? `<span class="badge">${esc(hb.phase)}</span>` : ""}
+      ${hb.stale ? '<span class="badge" style="background:#5a3a2a;color:#ffb454">心跳 &gt;180s</span>' : ""}
+    </div>
+    <div class="srot-kpi-grid">${kpis}</div>
+    <div class="cell-dim" style="font-size:12px">${esc(diagTxt)}${diagTxt ? " · " : ""}状态目录 ${esc(d.state_dir || "")}</div>
+  </div>`;
+
+  // 5 槽表
+  const slots = d.slots || [];
+  if (slotsEl) {
+    const rows = slots.map(s => {
+      if (!s.occupied) {
+        return `<tr class="srot-slot-free"><td class="srot-slot-badge">${s.slot}</td><td>空闲</td><td>—</td><td>—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>`;
+      }
+      return `<tr>
+        <td class="srot-slot-badge">${s.slot}</td><td><span class="badge" style="background:#1f7a45;color:#fff">持仓</span></td>
+        <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
+        <td>${esc(s.board || "")}</td>
+        <td class="num">${_srotMoney(s.total_cost)}</td>
+        <td class="num">${s.pct_of_total == null ? "—" : _srotNum(s.pct_of_total, 2) + "%"}</td>
+        <td class="num">${_srotNum(s.last_price, 3)}</td>
+        <td class="num">${_srotMoney(s.market_value)}</td>
+        <td class="num">${_srotPnlCell(s.unreal_pnl, s.unreal_pct)}</td>
+      </tr>`;
+    }).join("");
+    slotsEl.innerHTML = `<table><thead><tr><th>槽</th><th>状态</th><th>股票</th><th>板块</th><th class="num">投入成本</th><th class="num">占总资金</th><th class="num">最新价</th><th class="num">市值</th><th class="num">浮动盈亏</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  // 持仓表
+  const positions = d.positions || [];
+  if (posEl) {
+    if (!positions.length) {
+      posEl.innerHTML = '<div class="empty">当前空仓（无持仓）</div>';
+    } else {
+      const rows = positions.map(p => `<tr>
+        <td>${esc(p.name || "")} <span class="mono cell-dim">${esc(p.code || "")}</span></td>
+        <td>${esc(p.board || "")}</td><td class="num">${p.slot != null ? p.slot : "—"}</td>
+        <td class="num">${fmt(p.qty, 0)}${p.available != null && p.available < p.qty ? ` <span class="cell-dim">(可用${fmt(p.available, 0)})</span>` : ""}</td>
+        <td>${esc(p.entry_date || "—")}</td><td class="num">${_srotNum(p.entry_price, 3)}</td>
+        <td class="num">${_srotMoney(p.total_cost)}</td><td class="num">${_srotNum(p.last_price, 3)}</td>
+        <td class="num">${_srotMoney(p.market_value)}</td><td class="num">${_srotPnlCell(p.unreal_pnl, p.unreal_pct)}</td>
+      </tr>`).join("");
+      posEl.innerHTML = `<table><thead><tr><th>股票</th><th>板块</th><th class="num">槽</th><th class="num">持仓/可用</th><th>入场日</th><th class="num">入场价</th><th class="num">投入成本</th><th class="num">最新价</th><th class="num">市值</th><th class="num">浮动盈亏</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+  }
+
+  // Top3 板块
+  const boards = sc.top_boards || [];
+  if (boardsEl) {
+    if (!boards.length) {
+      boardsEl.innerHTML = '<div class="empty">暂无扫描结果</div>';
+    } else {
+      const rows = boards.map(b => `<tr>
+        <td class="srot-slot-badge">#${b.rank}</td><td><b>${esc(b.board || "")}</b></td>
+        <td class="num">${_srotNum(b.s_breakout2, 4)}</td><td class="num">${b.n ?? "—"}</td>
+        <td class="num">${b.b_ret1 == null ? "—" : (Number(b.b_ret1) >= 0 ? "+" : "") + _srotNum(b.b_ret1, 2) + "%"}</td>
+        <td class="num">${_srotNum(b.b_pct5, 1)}%</td><td class="num">${_srotNum(b.b_pct20, 1)}%</td>
+        <td class="num">${b.b_ret20 == null ? "—" : (Number(b.b_ret20) >= 0 ? "+" : "") + _srotNum(b.b_ret20, 2) + "%"}</td>
+        <td class="num">${_srotNum(b.b_reclaim_frac, 1)}%</td>
+      </tr>`).join("");
+      boardsEl.innerHTML = `<table><thead><tr><th>排名</th><th>板块</th><th class="num">启动分</th><th class="num">成分</th><th class="num">板块当日</th><th class="num">站上5日线</th><th class="num">站上20日线</th><th class="num">20日涨幅</th><th class="num">回站占比</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+  }
+
+  // 待买/待卖 + 信号
+  if (sigEl) {
+    const buys = pd.buy || [];
+    const meta = `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">信号生成日 <b>${esc(pd.generated_on || "—")}</b> · 已执行日 <b>${esc(pd.consumed_on || "待执行")}</b> · 待买 <b>${buys.length}</b> · 待卖 <b>${(pd.sell || []).length}</b></div>`;
+    let html = meta;
+    if (buys.length) {
+      const rows = buys.map(s => `<tr>
+        <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
+        <td>${esc(s.board || "")}</td><td class="num">#${s.board_rank ?? "—"}</td>
+        <td class="num">${_srotNum(s.board_score, 3)}</td>
+        <td class="num">+${_srotNum(s.ret1, 2)}%</td><td class="num">${_srotNum(s.close, 3)}</td>
+        <td class="num">${_srotNum(s.ret20, 2)}%</td><td class="num">${_srotNum(s.ret60, 2)}%</td>
+        <td class="num">${s.rank_ret1_in_board ?? "—"}</td>
+        <td class="num">${_srotNum(s.pct_ret60_in_board, 2)}</td><td class="num">${_srotNum(s.pct_ret20_in_board, 2)}</td>
+        <td class="num">${_srotNum(s.pct_amt_in_board, 2)}</td><td class="num">${_srotNum(s.dd60, 1)}%</td>
+      </tr>`).join("");
+      html += `<table><thead><tr><th>待买股票</th><th>板块</th><th class="num">板块名次</th><th class="num">启动分</th><th class="num">当日涨幅</th><th class="num">收盘</th><th class="num">20日涨幅</th><th class="num">60日涨幅</th><th class="num">板块内涨幅名次</th><th class="num">60日分位</th><th class="num">20日分位</th><th class="num">额分位</th><th class="num">60日回撤</th></tr></thead><tbody>${rows}</tbody></table>`;
+    } else {
+      html += '<div class="cell-dim" style="margin-bottom:6px">今日无待买信号（未到扫描时点 / 无候选 / 已执行）</div>';
+    }
+    const sells = pd.sell || [];
+    html += sells.length
+      ? `<div style="margin-top:8px"><span class="badge" style="background:#5a3a2a;color:#ffb454">待卖</span> <span class="mono">${esc(sells.join(", "))}</span> <span class="cell-dim">（次日开盘先卖）</span></div>`
+      : `<div class="cell-dim" style="margin-top:8px">待卖队列：无</div>`;
+    sigEl.innerHTML = html;
+  }
+
+  // 事件
+  if (evEl) {
+    const evs = (d.events || []).slice().reverse();
+    if (!evs.length) {
+      evEl.innerHTML = '<div class="empty">暂无事件记录</div>';
+    } else {
+      const typeColor = t => t === "order_error" || t === "scan_error" || t === "open_exec_error" ? "#f85149"
+        : t === "order" || t === "open_executed" ? "#3fb950"
+        : t === "intraday_exit" ? "#ffb454" : "#8ad4ff";
+      const rows = evs.map(e => {
+        const t = String(e.event || "");
+        let extra = "";
+        if (e.code) extra += ` ${e.code}`;
+        if (e.side) extra += ` ${e.side}`;
+        if (e.qty) extra += ` ${e.qty}`;
+        if (e.reason) extra += ` · ${e.reason}`;
+        if (e.error) extra += ` · ${e.error}`;
+        if (e.signals) extra += ` · 信号 ${Array.isArray(e.signals) ? e.signals.length : e.signals}`;
+        if (e.top_boards) extra += ` · Top3 ${Array.isArray(e.top_boards) ? e.top_boards.join("/") : e.top_boards}`;
+        if (e.result && e.result.bought) extra += ` · 买 ${e.result.bought.length}`;
+        return `<div style="font-size:11px;line-height:1.7;border-bottom:1px solid #333;display:flex;gap:6px;align-items:center">
+          <span class="badge" style="background:${typeColor(t)};color:#111">${esc(t)}</span>
+          <span class="mono cell-dim">${esc(String(e.ts || e.now || "").slice(11, 19))}</span>
+          <span class="cell-dim">${esc(extra)}</span></div>`;
+      }).join("");
+      evEl.innerHTML = `<div class="card">${rows}</div>`;
+    }
+  }
+}
+
 /* ---- 自动盘盈亏账单（2026-10-10 需求5）：每次建仓→清仓为一周期 ----
    2026-11-22 P1-3：流水增量瘦帧 —— 每拍记住 fills 指纹（append-only：条数+最新一条的 md5），
    下拍回传 `fills_sig` + `fills_limit=AUTO_FILLS_SHOW`（界面本来就只显示尾 200 条）。
@@ -17855,13 +18079,8 @@ function switchTab(tab) {
   if (tab === "fund") { _efEnsureTimer(); loadEtfFund(false); }
   // P4-3 切到自动盘：加载 t_io/bridge 状态 + 每日选股记录
   if (tab === "auto") {
-    loadAutoStatus();
-    loadMarketStyleRotator(false);                              // 市场风格轮动器（日频指标 + 盘中实时叠加）
-    loadOscDay(true);                                           // 每日选股记录（日期跟随全局选中日，强制刷新）
-    if (state.autoLedger) renderAutoLedger(state.autoLedger);   // 已有数据先渲染，避免空白
-    // 2026-10-24：逐股盈亏账单已挪进本页 ⇒ 切进来立刻拉一次（后端 120s 缓存，便宜），
-    // 不然要等下面 10s 的 auto 轮询才出表
-    loadAutoPnl();
+    switchAutoStrategy(_autoStrategy, true);                    // 2026-12-27：按策略分页加载
+    loadMarketStyleRotator(false);                              // 市场风格轮动器（共享市场指标）
   }
 }
 
@@ -18095,6 +18314,7 @@ function startLivePoll() {
     const act = document.querySelector(".sidebar-item.active");
     const t = act && act.dataset.tab;
     if (t !== "auto") return;
+    if (_autoStrategy === "sector_rotation") return loadSectorRotationAuto(false);
     // 2026-10-10: auto tab 也要流水/每日盈亏
     return Promise.all([loadAutoStatus(), loadAutoPnl()]);
   }, 10000, 2200);
@@ -19377,6 +19597,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 8000);
   refreshScreenerPresets();   // 启动时回填「筛选预设」下拉
   initSidebarSummary();       // 侧栏盈亏汇总默认收起
+  initAutoStrategyTabs();     // 自动盘策略分页默认选中（不立即拉数）
 });
 
 /* ══════════════════════════════════════════════════════════════════════

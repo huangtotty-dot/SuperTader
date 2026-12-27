@@ -1919,6 +1919,10 @@ _AUTO_PNL_TTL = 120.0
 # 2026-10-10: 自动盘持仓成本派生缓存（load_auto_status 10s 轮询，避免每轮重读 events_*.jsonl）
 _AUTO_COST_CACHE = {"ts": 0.0, "data": None}
 _AUTO_COST_TTL = 120.0     # 2026-10-20：同 _AUTO_PNL_TTL（全量 fill 重算 3~5s）
+# 2026-12-27：自动盘·板块轮动策略页（只读 t_io/state/sector_rotation_ma5 小 JSON）。
+# 纯磁盘组装 ~毫秒级、零网络；TTL=15s > auto 10s 轮询（铁律①已登记 _TTL_REGISTRY）。
+_SROT_AUTO_CACHE = {"ts": 0.0, "data": None}
+_SROT_AUTO_TTL = 15.0
 
 # 2026-12-20：自动盘「市场风格轮动器」——按周更新（每周取最后交易日打分）。
 # 后台单飞加载指数日线 + 板块广度 + 涨跌停宽度，算出最近 40 周的风格快照；
@@ -17570,6 +17574,26 @@ class Api:
         out["events"] = dict(ev_st["counts"])
         out["latest"] = list(ev_st["latest"])
         return _clean(out)
+
+    def load_sector_rotation_auto(self):
+        """自动盘·板块轮动策略页（2026-12-27）：只读本地状态文件，毫秒级返回。
+
+        数据源：t_io/state/sector_rotation_ma5/*.json + daily_kline 最新收盘价。
+        与 OSC 自动盘完全独立（新掘金 ID 的独立模拟盘账户）。TTL=15s 缓存，
+        js_api 线程零网络、零重算；已登记 `_TTL_REGISTRY`。
+        """
+        import time as _t
+        c = _SROT_AUTO_CACHE
+        if c.get("data") is not None and (_t.time() - float(c.get("ts") or 0.0)) < _SROT_AUTO_TTL:
+            return c["data"]
+        try:
+            from core import sector_rotation_ui as _srui
+            data = _srui.build_view()
+        except Exception as _e:
+            data = {"schema": "sector-rotation-auto-ui.v1", "available": False,
+                    "error": "%s: %s" % (type(_e).__name__, str(_e)[:160])}
+        c.update({"ts": _t.time(), "data": _clean(data)})
+        return c["data"]
 
     def load_market_style_rotator(self, force=False, week=None):
         """自动盘「市场风格轮动器」（周度口径，2026-12-20）。

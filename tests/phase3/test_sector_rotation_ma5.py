@@ -4,9 +4,11 @@
 覆盖：
   · stock_features：回站 / launch（线下天数、回撤）/ 收益字段
   · score_boards：s_breakout2 公式、成分数<20 与风格指数剔除、排序
-  · generate_signals：触发条件 + 精选条件（ret1≥8%、非龙头、60/20日弱、回避大成交额前20%）
+  · generate_signals：触发条件 + 精选条件（R2: Top5、ret1≥8%、非龙头、60/20日弱≥0.4、
+    默认不回避大成交额但可显式开启）
   · 离场：收盘破 MA5 / 盘中阈值=前4日收盘均值
   · run_scan：本地 daily_kline + watchlist 读取端到端（临时目录）
+  · 综合情绪分区：弱势/缺失严 R2；平稳 launch 放宽；强势再取消 60/20 日弱过滤
 """
 import json
 import sys
@@ -130,14 +132,23 @@ class TestGenerateSignals(unittest.TestCase):
 
     def test_selects_weak_to_strong_non_leader(self):
         feats, bmap, names, cfg, cand = self._universe()
+        self.assertEqual(cfg.top_n_boards, 5)
+        self.assertEqual(cfg.weak_ret60_pct, 0.4)
+        self.assertEqual(cfg.weak_ret20_pct, 0.4)
+        self.assertFalse(cfg.avoid_large_amount)
+        self.assertTrue(cfg.sentiment_weak_no_entry)
         res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
         self.assertEqual([b["board"] for b in res["top_boards"]][0], "A")
+        self.assertEqual(len(res["top_boards"]), 4)  # 4 个板块均落在 Top5 内
+        # 显式收紧回 Top3 时只返回 3 个板块（验证 top_n_boards 配置生效）
+        res3 = S.generate_signals(feats, bmap, names=names, cfg=replace(cfg, top_n_boards=3))
+        self.assertEqual(len(res3["top_boards"]), 3)
         codes = [s["code"] for s in res["signals"]]
         self.assertIn(cand, codes)
         sig = next(s for s in res["signals"] if s["code"] == cand)
         self.assertEqual(sig["rank_ret1_in_board"], 2)
-        self.assertGreaterEqual(sig["pct_ret60_in_board"], 0.6)
-        self.assertGreaterEqual(sig["pct_ret20_in_board"], 0.5)
+        self.assertGreaterEqual(sig["pct_ret60_in_board"], 0.4)
+        self.assertGreaterEqual(sig["pct_ret20_in_board"], 0.4)
         self.assertGreater(sig["pct_amt_in_board"], 0.2)
         # 龙头不满足 launch，不应入选
         self.assertNotIn("600018", codes)
@@ -162,20 +173,31 @@ class TestGenerateSignals(unittest.TestCase):
         res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
         self.assertNotIn(cand, [s["code"] for s in res["signals"]])
 
-    def test_reject_large_amount_top20(self):
+    def test_large_amount_r2_default_allows_but_flag_can_reject(self):
         feats, bmap, names, cfg, cand = self._universe({"amount": 1e12})
+        # R2 默认关闭大成交额回避 → 大额票可入选
         res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
-        self.assertNotIn(cand, [s["code"] for s in res["signals"]])
-        # 关闭回避后应可入选（其余条件均满足）
-        cfg2 = replace(cfg, avoid_large_amount=False)
+        self.assertIn(cand, [s["code"] for s in res["signals"]])
+        # 显式开启回避后应被剔除（其余条件均满足）
+        cfg2 = replace(cfg, avoid_large_amount=True)
         res2 = S.generate_signals(feats, bmap, names=names, cfg=cfg2)
-        self.assertIn(cand, [s["code"] for s in res2["signals"]])
+        self.assertNotIn(cand, [s["code"] for s in res2["signals"]])
 
     def test_reject_launch_fail(self):
         for ov in ({"below_streak_prev": 4}, {"dd60": -10.0}):
             feats, bmap, names, cfg, cand = self._universe(ov)
             res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
             self.assertNotIn(cand, [s["code"] for s in res["signals"]])
+
+    def test_board_trigger_relative_mode(self):
+        # comp>=40 时 board_trigger_rel 用 板块涨幅 >= 全市场均涨幅 替代绝对 >=2%
+        feats, bmap, names, cfg, cand = self._universe()
+        cfg_rel = replace(cfg, board_trigger_rel=True)
+        res = S.generate_signals(feats, bmap, names=names, cfg=cfg_rel)
+        self.assertIn(cand, [s["code"] for s in res["signals"]])
+        self.assertTrue(res["diagnostics"]["board_trigger_rel"])
+        # 绝对阈值仍生效（默认 R2）
+        self.assertFalse(S.generate_signals(feats, bmap, names=names, cfg=cfg)["diagnostics"]["board_trigger_rel"])
 
 
 class TestSlotAllocation(unittest.TestCase):
@@ -225,6 +247,22 @@ class TestSlotAllocation(unittest.TestCase):
         )
         self.assertEqual([o["code"] for o in orders], ["600002"])
 
+    def test_min_fill_ratio_skips_fragment_slot(self):
+        # 可用现金 350k，槽上限 200k：第 1 槽 200k，第 2 槽仅 150k(>=50% 半槽)可开；不足半槽则跳过
+        orders = S.plan_slot_orders(
+            self._cands(3), total_capital=1_000_000, available_cash=260_000,
+            held_codes=[], prices={f"600{i:03d}": 10.0 for i in range(1, 4)},
+        )
+        # 第1槽 200k 后剩 60k < 0.5*200k → 不再开碎仓
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0]["code"], "600001")
+        # 默认允许 >=半槽：150k 可开第2槽
+        orders2 = S.plan_slot_orders(
+            self._cands(3), total_capital=1_000_000, available_cash=350_000,
+            held_codes=[], prices={f"600{i:03d}": 10.0 for i in range(1, 4)},
+        )
+        self.assertEqual(len(orders2), 2)
+
     def test_no_slot_when_full(self):
         orders = S.plan_slot_orders(
             self._cands(2), total_capital=1_000_000, available_cash=1_000_000,
@@ -245,6 +283,52 @@ class TestExit(unittest.TestCase):
         self.assertAlmostEqual(S.intraday_exit_level(prev), 11.5)
         self.assertTrue(S.should_exit_intraday(11.4, prev))
         self.assertFalse(S.should_exit_intraday(11.5, prev))
+
+
+class TestSentimentRelax(unittest.TestCase):
+    def test_zone_and_config(self):
+        cfg = S.DEFAULT_CONFIG
+        # R2 基线：Top5 / launch 5,-15 / weak .4 / 不回避大额
+        self.assertEqual(cfg.top_n_boards, 5)
+        self.assertEqual(cfg.launch_below_days, 5)
+        self.assertEqual(cfg.launch_dd60_pct, -15.0)
+        self.assertEqual(cfg.weak_ret60_pct, 0.4)
+        self.assertFalse(cfg.avoid_large_amount)
+        self.assertTrue(cfg.sentiment_weak_no_entry)
+        # 缺失 / 弱势：维持 R2 严格
+        for comp in (None, 30.0, 39.99):
+            c = S.config_for_sentiment(comp, cfg)
+            self.assertEqual((c.launch_below_days, c.launch_dd60_pct, c.weak_ret60_pct, c.weak_ret20_pct),
+                             (5, -15.0, 0.4, 0.4))
+            self.assertEqual(S.sentiment_zone(comp, cfg), "missing" if comp is None else "weak")
+        # 平稳（40~60）：launch>=2日 & dd<=-10%、weak 0.2/0.2、板块仍绝对 b_ret1>=2%
+        c = S.config_for_sentiment(50.0, cfg)
+        self.assertEqual(S.sentiment_zone(50.0, cfg), "stable")
+        self.assertEqual((c.launch_below_days, c.launch_dd60_pct), (2, -10.0))
+        self.assertEqual((c.weak_ret60_pct, c.weak_ret20_pct), (0.2, 0.2))
+        self.assertFalse(c.board_trigger_rel)
+        # 强势（>=60）：launch 同上，取消弱过滤（0.0/0.0）
+        c = S.config_for_sentiment(70.0, cfg)
+        self.assertEqual(S.sentiment_zone(70.0, cfg), "strong")
+        self.assertEqual((c.launch_below_days, c.launch_dd60_pct), (2, -10.0))
+        self.assertEqual((c.weak_ret60_pct, c.weak_ret20_pct), (0.0, 0.0))
+        self.assertFalse(c.board_trigger_rel)
+        # 关闭开关 → 永远严格
+        off = replace(cfg, sentiment_relax_enabled=False)
+        c = S.config_for_sentiment(70.0, off)
+        self.assertEqual((c.launch_below_days, c.weak_ret60_pct, c.board_trigger_rel), (5, 0.4, False))
+
+    def test_load_composite_temp(self):
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "comp.json"
+            fp.write_text(json.dumps({
+                "2026-11-27": {"comp": 53.3, "sent_ma": 67.8},
+                "2026-11-26": {"comp": 34.1},
+                "2026-11-25": {"comp": None},
+            }), encoding="utf-8")
+            m = S.load_composite_temp(fp)
+            self.assertEqual(m, {"2026-11-27": 53.3, "2026-11-26": 34.1})
+            self.assertEqual(S.load_composite_temp(Path(td) / "missing.json"), {})
 
 
 class TestEndToEndScan(unittest.TestCase):
@@ -288,15 +372,46 @@ class TestEndToEndScan(unittest.TestCase):
         self.wl.write_text(json.dumps(wl, ensure_ascii=False), encoding="utf-8")
 
     def test_run_scan(self):
-        res = S.run_scan(self.days[-1], daily_dir=self.daily, watchlist_path=self.wl, min_history_bars=60)
+        comp_fp = self.root / "comp_weak.json"
+        comp_fp.write_text(json.dumps({self.days[-1]: {"comp": 25.0}}), encoding="utf-8")
+        res = S.run_scan(self.days[-1], daily_dir=self.daily, watchlist_path=self.wl,
+                         min_history_bars=60, composite_temp_path=comp_fp)
         self.assertEqual(res["as_of"], self.days[-1])
         self.assertEqual([b["board"] for b in res["top_boards"]][0], "A")
-        codes = [s["code"] for s in res["signals"]]
+        self.assertEqual(res["sentiment"]["zone"], "weak")
+        self.assertFalse(res["sentiment"]["relax_applied"])
+        self.assertTrue(res["sentiment"]["weak_paused"])
+        # v1.9：弱势区 comp<40 暂停新开仓
+        self.assertEqual(res["signals"], [])
+        self.assertTrue(res["diagnostics"]["weak_paused"])
+        self.assertEqual(res["diagnostics"]["n_final"], 0)
+        # 关闭弱势暂停开关 → 仍按 R2 严格要求产出信号
+        cfg_np = replace(S.DEFAULT_CONFIG, sentiment_weak_no_entry=False)
+        res_np = S.run_scan(self.days[-1], daily_dir=self.daily, watchlist_path=self.wl,
+                            cfg=cfg_np, min_history_bars=60, composite_temp_path=comp_fp)
+        codes = [s["code"] for s in res_np["signals"]]
         self.assertIn("600019", codes)
         self.assertNotIn("600018", codes)  # 龙头不满足 launch
-        f = res["diagnostics"]
+        self.assertFalse(res_np["sentiment"]["weak_paused"])
+        f = res_np["diagnostics"]
         self.assertGreater(f["n_trigger"], 0)
-        self.assertEqual(f["n_final"], len(res["signals"]))
+        self.assertEqual(f["n_final"], len(res_np["signals"]))
+        # 强势情绪：配置放宽并在结果里可见
+        comp_fp.write_text(json.dumps({self.days[-1]: {"comp": 70.0}}), encoding="utf-8")
+        res2 = S.run_scan(self.days[-1], daily_dir=self.daily, watchlist_path=self.wl,
+                          min_history_bars=60, composite_temp_path=comp_fp)
+        self.assertEqual(res2["sentiment"]["zone"], "strong")
+        self.assertTrue(res2["sentiment"]["relax_applied"])
+        self.assertEqual(res2["sentiment"]["launch_below_days"], 2)
+        self.assertEqual(res2["sentiment"]["weak_ret60_pct"], 0.0)
+        self.assertFalse(res2["sentiment"]["board_trigger_rel"])
+        self.assertTrue(res2["sentiment"]["require_mkt_up"])
+        self.assertEqual(res2["sentiment"]["mkt_min"], 0.0)
+        for sig in res2["signals"]:
+            self.assertIn("relaxed_only", sig)
+            self.assertIn("core", sig)
+        self.assertTrue(all("core" in s for s in res2["signals"]))
+        self.assertFalse(res2["sentiment"]["weak_paused"])
 
     def test_stale_code_excluded(self):
         # 把候选最后一根日期改成昨日 → 不应进入当日特征/信号

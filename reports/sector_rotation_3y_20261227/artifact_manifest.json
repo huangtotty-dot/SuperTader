@@ -1,0 +1,96 @@
+{
+  "schema": "sector-rotation-backtest-artifact-manifest.v1",
+  "readiness": "review_ready",
+  "hero_artifacts": [
+    "E:\\superTrader\\reports\\sector_rotation_3y_20261227\\板块轮动策略_近三年专业回测_20231222_20261222.md",
+    "E:\\superTrader\\reports\\sector_rotation_3y_20261227\\板块轮动策略_近三年专业回测_20231222_20261222.xlsx"
+  ],
+  "support_files": [
+    "E:\\superTrader\\t_io\\validation\\sector_rotation_professional_20261227\\summary.json",
+    "E:\\superTrader\\t_io\\validation\\sector_rotation_professional_20261227\\daily.csv",
+    "E:\\superTrader\\t_io\\validation\\sector_rotation_professional_20261227\\trades.csv",
+    "E:\\superTrader\\t_io\\validation\\sector_rotation_professional_20261227\\scenario_metrics.csv"
+  ],
+  "sources": [
+    {
+      "source_id": "SRC-PANEL",
+      "evidence_class": "market_observation",
+      "path": "E:\\superTrader\\t_io\\validation\\sector_rotation_ma5_ext_20261226\\ext_panel.npz",
+      "as_of": "2026-12-22"
+    },
+    {
+      "source_id": "SRC-MODEL",
+      "evidence_class": "model_result",
+      "path": "E:\\superTrader\\t_io\\validation\\sector_rotation_professional_20261227\\summary.json",
+      "as_of": "2026-12-22"
+    }
+  ],
+  "key_figures": [
+    {
+      "metric": "total_return",
+      "value": 28.673784262293943,
+      "unit": "pct",
+      "workbook_cell": "核心指标 Metrics!B3",
+      "tie_status": "formula_check"
+    },
+    {
+      "metric": "cagr",
+      "value": 8.764800161802967,
+      "unit": "pct",
+      "workbook_cell": "核心指标 Metrics!B4",
+      "tie_status": "formula_check"
+    },
+    {
+      "metric": "max_drawdown",
+      "value": -20.03860264978631,
+      "unit": "pct",
+      "workbook_cell": "核心指标 Metrics!B7",
+      "tie_status": "formula_check"
+    },
+    {
+      "metric": "sharpe",
+      "value": 0.5709670671929209,
+      "unit": "ratio",
+      "workbook_cell": "核心指标 Metrics!B6",
+      "tie_status": "formula_check"
+    }
+  ],
+  "visuals": [
+    {
+      "path": "E:\\superTrader\\reports\\sector_rotation_3y_20261227\\assets\\equity_curves.png",
+      "source": "daily.csv",
+      "purpose": "equity comparison"
+    },
+    {
+      "path": "E:\\superTrader\\reports\\sector_rotation_3y_20261227\\assets\\drawdown.png",
+      "source": "daily.csv",
+      "purpose": "drawdown comparison"
+    },
+    {
+      "path": "E:\\superTrader\\reports\\sector_rotation_3y_20261227\\assets\\yearly_returns.png",
+      "source": "yearly_returns.csv",
+      "purpose": "subperiod robustness"
+    },
+    {
+      "path": "E:\\superTrader\\reports\\sector_rotation_3y_20261227\\assets\\scenario_returns.png",
+      "source": "scenario_metrics.csv",
+      "purpose": "cost/execution sensitivity"
+    }
+  ],
+  "review_issues": [
+    {
+      "id": "ISS-BOARD-SNAPSHOT",
+      "status": "open",
+      "release_blocker": false,
+      "consequence": "当前板块快照可能造成前视/幸存者偏差",
+      "remedy": "重建历史板块成员并前向验证"
+    },
+    {
+      "id": "ISS-IN-SAMPLE",
+      "status": "open",
+      "release_blocker": false,
+      "consequence": "阈值样本内选择，alpha不显著",
+      "remedy": "冻结规则进行前向影子"
+    }
+  ]
+}
