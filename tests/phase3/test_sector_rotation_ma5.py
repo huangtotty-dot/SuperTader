@@ -14,6 +14,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -137,6 +138,13 @@ class TestGenerateSignals(unittest.TestCase):
         self.assertEqual(cfg.weak_ret20_pct, 0.4)
         self.assertFalse(cfg.avoid_large_amount)
         self.assertTrue(cfg.sentiment_weak_no_entry)
+        # v1.10 弱勢区防御子策略默认（避风港核心33 / 20%小预算 / 最多1只 / 仅comp>=40清仓）
+        self.assertTrue(cfg.weak_defense_enabled)
+        self.assertEqual(len(cfg.weak_defense_core_codes), 33)
+        self.assertEqual(cfg.weak_defense_max_positions, 1)
+        self.assertAlmostEqual(cfg.weak_defense_slot_pct, 0.20)
+        self.assertTrue(cfg.weak_defense_exit_on_comp_recovery)
+        self.assertTrue(cfg.weak_defense_ignore_ma5_exit)
         res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
         self.assertEqual([b["board"] for b in res["top_boards"]][0], "A")
         self.assertEqual(len(res["top_boards"]), 4)  # 4 个板块均落在 Top5 内
@@ -271,6 +279,37 @@ class TestSlotAllocation(unittest.TestCase):
         )
         self.assertEqual(orders, [])
 
+    def test_max_per_board_cap_four(self):
+        cands = [{"code": f"600{i:03d}", "board": "A"} for i in range(1, 6)]
+        cands.append({"code": "600006", "board": "B"})
+        prices = {c["code"]: 10.0 for c in cands}
+        orders = S.plan_slot_orders(
+            cands, total_capital=1_000_000, available_cash=1_000_000,
+            held_codes=[], prices=prices, max_per_board=4,
+        )
+        self.assertEqual(len(orders), 5)
+        self.assertEqual([o["code"] for o in orders[:4]], ["600001", "600002", "600003", "600004"])
+        self.assertEqual(orders[4]["code"], "600006")  # 第 5 个 A 板被 cap4 跳过，改买 B 板
+
+    def test_max_per_board_counts_held_boards(self):
+        cands = [{"code": "600001", "board": "A"}, {"code": "600002", "board": "A"},
+                 {"code": "600003", "board": "A"}]
+        orders = S.plan_slot_orders(
+            cands, total_capital=1_000_000, available_cash=1_000_000,
+            held_codes=["600101"], prices={c["code"]: 10.0 for c in cands},
+            board_map={"600101": "A"}, max_per_board=4,
+        )
+        # 已持 1 只 A 板 → 还能买 3 只 A(总4)；全候选均 A，允许3
+        self.assertEqual([o["code"] for o in orders], ["600001", "600002", "600003"])
+        cands2 = cands + [{"code": "600004", "board": "A"}, {"code": "600005", "board": "A"}]
+        orders2 = S.plan_slot_orders(
+            cands2, total_capital=1_000_000, available_cash=1_000_000,
+            held_codes=["600101", "600102", "600103"], prices={c["code"]: 10.0 for c in cands2},
+            board_map={"600101": "A", "600102": "A", "600103": "A"}, max_per_board=4,
+        )
+        # 已持 3 只 A → 只能再买 1 只 A
+        self.assertEqual([o["code"] for o in orders2], ["600001"])
+
 
 class TestExit(unittest.TestCase):
     def test_exit_on_close(self):
@@ -295,6 +334,13 @@ class TestSentimentRelax(unittest.TestCase):
         self.assertEqual(cfg.weak_ret60_pct, 0.4)
         self.assertFalse(cfg.avoid_large_amount)
         self.assertTrue(cfg.sentiment_weak_no_entry)
+        # v1.10 弱勢区防御子策略默认（避风港核心33 / 20%小预算 / 最多1只 / 仅comp>=40清仓）
+        self.assertTrue(cfg.weak_defense_enabled)
+        self.assertEqual(len(cfg.weak_defense_core_codes), 33)
+        self.assertEqual(cfg.weak_defense_max_positions, 1)
+        self.assertAlmostEqual(cfg.weak_defense_slot_pct, 0.20)
+        self.assertTrue(cfg.weak_defense_exit_on_comp_recovery)
+        self.assertTrue(cfg.weak_defense_ignore_ma5_exit)
         # 缺失 / 弱势：维持 R2 严格
         for comp in (None, 30.0, 39.99):
             c = S.config_for_sentiment(comp, cfg)
@@ -307,11 +353,11 @@ class TestSentimentRelax(unittest.TestCase):
         self.assertEqual((c.launch_below_days, c.launch_dd60_pct), (2, -10.0))
         self.assertEqual((c.weak_ret60_pct, c.weak_ret20_pct), (0.2, 0.2))
         self.assertFalse(c.board_trigger_rel)
-        # 强势（>=60）：launch 同上，取消弱过滤（0.0/0.0）
+        # 强势（>=60）：v1.12 strong_weak40 恢复 R2 弱过滤 0.4/0.4，launch 仍放宽
         c = S.config_for_sentiment(70.0, cfg)
         self.assertEqual(S.sentiment_zone(70.0, cfg), "strong")
         self.assertEqual((c.launch_below_days, c.launch_dd60_pct), (2, -10.0))
-        self.assertEqual((c.weak_ret60_pct, c.weak_ret20_pct), (0.0, 0.0))
+        self.assertEqual((c.weak_ret60_pct, c.weak_ret20_pct), (0.4, 0.4))
         self.assertFalse(c.board_trigger_rel)
         # 关闭开关 → 永远严格
         off = replace(cfg, sentiment_relax_enabled=False)
@@ -329,6 +375,63 @@ class TestSentimentRelax(unittest.TestCase):
             m = S.load_composite_temp(fp)
             self.assertEqual(m, {"2026-11-27": 53.3, "2026-11-26": 34.1})
             self.assertEqual(S.load_composite_temp(Path(td) / "missing.json"), {})
+
+
+class TestWeakDefense(unittest.TestCase):
+    def test_generate_weak_defense_signals_only_core33_reclaim(self):
+        feats = {
+            "601398": {"reclaim": True, "ret1": 2.1, "vol20": 12.0, "close": 5.6, "ret5": 1.0,
+                       "ret20": 2.0, "ret60": 3.0, "below_streak_prev": 4, "dd60": -12.0},
+            "601939": {"reclaim": True, "ret1": 4.5, "vol20": 18.0, "close": 6.1, "ret5": 2.0,
+                       "ret20": 3.0, "ret60": 4.0, "below_streak_prev": 6, "dd60": -18.0},
+            "600000": {"reclaim": True, "ret1": 9.9, "vol20": 5.0, "close": 8.0, "ret5": 3.0,
+                       "ret20": 4.0, "ret60": 5.0, "below_streak_prev": 5, "dd60": -20.0},
+            "600900": {"reclaim": False, "ret1": 3.0, "vol20": 8.0, "close": 30.0, "ret5": 0.0,
+                       "ret20": 0.0, "ret60": 0.0, "below_streak_prev": 2, "dd60": -10.0},
+        }
+        bmap = {"601398": "金融", "601939": "金融", "600000": "金融", "600900": "电力"}
+        names = {"601398": "工商银行", "601939": "建设银行", "600000": "浦发银行", "600900": "长江电力"}
+        sigs = S.generate_weak_defense_signals(feats, bmap, names=names)
+        # v1.11：核心33内按 20日波动率 vol20 升序（低波优先），同波再 ret1 降序；非核心33(600000)剔除
+        self.assertEqual([x["code"] for x in sigs], ["601398", "601939"])
+        self.assertTrue(all(x["strategy"] == "defense_weak" and x["defense"] for x in sigs))
+        self.assertEqual(sigs[0]["name"], "工商银行")
+        self.assertEqual(sigs[0]["board"], "金融")
+        self.assertEqual(sigs[0]["vol20"], 12.0)
+        # vol20 缺失回落按 ret1 排序（不崩溃）
+        f2 = {k: dict(v) for k, v in feats.items()}
+        f2["601398"].pop("vol20", None)
+        sigs2 = S.generate_weak_defense_signals(f2, bmap, names=names)
+        self.assertEqual(sigs2[0]["code"], "601939")   # 601398 vol20 缺失置后
+
+    def test_weak_zone_run_scan_uses_defense_and_flags(self):
+        # 直接 mock load_features_asof/composite：验证弱势区主策略暂停但防御候选被输出
+        feats = {
+            "601398": {"reclaim": True, "ret1": 2.1, "vol20": 12.0, "close": 5.6, "ret5": 1.0,
+                       "ret20": 2.0, "ret60": 3.0, "below_streak_prev": 4, "dd60": -12.0},
+            "601939": {"reclaim": True, "ret1": 4.5, "vol20": 18.0, "close": 6.1, "ret5": 2.0,
+                       "ret20": 3.0, "ret60": 4.0, "below_streak_prev": 6, "dd60": -18.0},
+        }
+        bmap = {"601398": "金融", "601939": "金融"}
+        names = {"601398": "工商银行", "601939": "建设银行"}
+        with tempfile.TemporaryDirectory() as td:
+            comp_fp = Path(td) / "comp.json"
+            comp_fp.write_text(json.dumps({"2026-12-25": {"comp": 22.2}}), encoding="utf-8")
+            with mock.patch.object(S, "load_features_asof", return_value=(feats, bmap, names, "2026-12-25")):
+                res = S.run_scan("2026-12-25", daily_dir=td, watchlist_path=Path(td) / "wl.json",
+                                 composite_temp_path=comp_fp)
+            self.assertTrue(res["sentiment"]["weak_paused"])
+            self.assertTrue(res["sentiment"]["weak_defense_active"])
+            self.assertEqual([s["code"] for s in res["signals"]], ["601398"])  # v1.11 lowvol20 优先 + max_positions=1
+            self.assertEqual(res["signals"][0]["strategy"], "defense_weak")
+            self.assertEqual(res["diagnostics"]["n_defense_candidates"], 2)
+            # 关闭防御 → 弱势区无信号
+            cfg2 = replace(S.DEFAULT_CONFIG, weak_defense_enabled=False)
+            with mock.patch.object(S, "load_features_asof", return_value=(feats, bmap, names, "2026-12-25")):
+                res2 = S.run_scan("2026-12-25", daily_dir=td, watchlist_path=Path(td) / "wl.json",
+                                  cfg=cfg2, composite_temp_path=comp_fp)
+            self.assertEqual(res2["signals"], [])
+            self.assertFalse(res2["sentiment"]["weak_defense_active"])
 
 
 class TestEndToEndScan(unittest.TestCase):
@@ -403,7 +506,8 @@ class TestEndToEndScan(unittest.TestCase):
         self.assertEqual(res2["sentiment"]["zone"], "strong")
         self.assertTrue(res2["sentiment"]["relax_applied"])
         self.assertEqual(res2["sentiment"]["launch_below_days"], 2)
-        self.assertEqual(res2["sentiment"]["weak_ret60_pct"], 0.0)
+        self.assertEqual(res2["sentiment"]["weak_ret60_pct"], 0.4)
+        self.assertEqual(res2["sentiment"]["weak_ret20_pct"], 0.4)
         self.assertFalse(res2["sentiment"]["board_trigger_rel"])
         self.assertTrue(res2["sentiment"]["require_mkt_up"])
         self.assertEqual(res2["sentiment"]["mkt_min"], 0.0)

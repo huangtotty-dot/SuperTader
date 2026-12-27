@@ -3817,6 +3817,9 @@ const SECTOR_STAR_RISE_MID = "#f0883e";    // 上升 3~5 名
 const SECTOR_STAR_RISE_FAST = "#bf3989";   // 上升 ≥6 名（速度最快的一档）
 const STAR_RISE_MID_MIN = 3;               // 中档阈值（名次）
 const STAR_RISE_FAST_MIN = 6;              // 快档阈值（名次）
+// 星轨图点击板块 → 近3个月排名走势：前端缓存 60s（后端 _SECTOR_RANK_HIST_TTL=120s 兜底）
+const SECTOR_RANK_HIST_CACHE_MS = 60000;
+const SECTOR_RANK_HIST_DAYS = 66;
 const SECTOR_STAR_MUTED = "#b9c2cf";       // 未上升板块：中性灰，作为背景星
 function starRiseColor(up) {
   const u = Number(up) || 0;
@@ -4233,7 +4236,7 @@ function renderSectorStars(d) {
     // 外层给了 max-height + 滚动，所以列全不会把面板撑爆。
     const rows = shownSecs.map(s => `<tr>
       <td><a href="javascript:void(0)" style="color:inherit;text-decoration:underline dotted"
-             onclick='selectStarBoard(${JSON.stringify(s.name)})'>${esc(s.name)}</a></td>
+             onclick='selectStarBoardFromTable(${JSON.stringify(s.name)})'>${esc(s.name)}</a></td>
       <td class="num" title="${s.box ? esc(`箱体位置 ${s.box.pos}% · 振幅 ${s.box.amp}% · 斜率 ${s.box.slope}%/日 · 距上沿 ${s.box.up_dist}% / 下沿 ${s.box.dn_dist}%`) : "箱体计算中"}">${
         s.box ? `${s.box.osc ? "📦 " : ""}${s.box.pos}%｜${s.box.amp}%` : "—"
       }</td>
@@ -4297,6 +4300,18 @@ function selectStarBoard(name) {
   if (!name) return;
   _starSelBoard = name;
   loadSectorContrib(name);
+  loadSectorRankHistory(name);      // 2026-12-27 owner：点击板块显示近3个月排名
+}
+
+/* 表格板块名点击入口：同样弹出含「近3个月排名」的浮层 */
+function selectStarBoardFromTable(name) {
+  if (!name) return;
+  selectStarBoard(name);
+  const anchor = document.getElementById("echSectorStars") || document.getElementById("sectorStarsTable");
+  const r = anchor ? anchor.getBoundingClientRect() : { left: 120, top: 120, width: 600, height: 300 };
+  const x = r.left + Math.max(40, r.width * 0.42);
+  const y = r.top + Math.max(40, r.height * 0.3);
+  showStarContribPop(name, Math.min(window.innerWidth - 430, x), Math.min(window.innerHeight - 260, y));
 }
 
 /* 下拉选择入口：在**下拉框下方**弹浮层（不依赖图上点击命中） */
@@ -4326,7 +4341,7 @@ async function loadSectorContrib(name) {
     if (_starSelBoard === name) {
       renderSectorContrib(d);
       if (_starLast) echGuard("板块星轨图", () => renderSectorStars(_starLast));   // 右侧标签展开
-      if (_starPopEl && _starSelBoard === name) _fillStarPop(name, d);  // 弹出框填充（node 在 = 打开中）
+      if (_starPopEl && _starSelBoard === name) _renderStarPop(name);   // 弹出框填充（含近3个月排名）
     }
   } catch (e) {
     el.innerHTML = `<span class="down" style="font-size:11px">取数失败：${esc(e.message || e)}</span>`;
@@ -4347,7 +4362,8 @@ function _ensureStarPop() {
   // ⚠️ 2026-11-08 owner 报「取消后仍有窗口残影」：WebView2 对 position:fixed 的浮层
   //    只设 display:none 时，被盖住的画布区域不一定重绘 ⇒ 屏幕上残留旧画面。
   //    对策 = 关闭时**把节点整个移除**（DOM 删除会强制那块区域重绘），打开时再建。
-  el.style.cssText = "position:fixed;z-index:9600;min-width:320px;max-width:470px;"
+  el.style.cssText = "position:fixed;z-index:9600;min-width:380px;max-width:560px;"
+    + "max-height:min(620px,86vh);overflow-y:auto;"
     + "background:#fff;border:1px solid #d3d9e3;border-radius:8px;"
     + "box-shadow:0 10px 28px rgba(40,60,90,.20);padding:10px 12px;font-size:12px;color:#1f2937;"
     + "transform:translateZ(0);";
@@ -4357,7 +4373,12 @@ function _ensureStarPop() {
   if (!_starPopBound) {
     _starPopBound = true;
     document.addEventListener("mousedown", e => {
-      if (_starPopEl && !_starPopEl.contains(e.target)) hideStarContribPop();
+      if (!_starPopEl || _starPopEl.contains(e.target)) return;
+      // 2026-12-27：点击星轨图/板块表内**其它板块**时不能先把弹窗关掉（否则 mousedown
+      // 触发 renderSectorStars 会吞掉随后的 ECharts click，第二个板块再也弹不出来）。
+      const t = e.target;
+      if (t && t.closest && t.closest("#echSectorStars, #sectorStarsTable, #starBoardSel, #sectorContrib")) return;
+      hideStarContribPop();
     }, true);
     document.addEventListener("keydown", e => {
       if (e.key === "Escape") hideStarContribPop();
@@ -4368,6 +4389,10 @@ function _ensureStarPop() {
 
 /* 关闭 = 移除节点（强制重绘）+ 收起右侧多行标签（否则图上会留下展开的贡献度文字）。 */
 function hideStarContribPop() {
+  if (echInstances["starRankChart"]) {
+    try { echInstances["starRankChart"].dispose(); } catch (e) { /* 已销毁 */ }
+    delete echInstances["starRankChart"];
+  }
   if (_starPopEl) {
     try { _starPopEl.remove(); } catch (e) { /* 忽略 */ }
     _starPopEl = null;
@@ -4392,26 +4417,153 @@ function _placeStarPop(x, y) {
 
 function _starPopHead(name) {
   return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">`
-    + `<b>${esc(name)}</b><span class="cell-dim" style="font-size:11px">二级细分贡献</span>`
+    + `<b>${esc(name)}</b><span class="cell-dim" style="font-size:11px">近3个月排名 · 二级细分贡献</span>`
     + `<span style="margin-left:auto;cursor:pointer;color:#6b7280;font-size:14px;line-height:1"`
     + ` onclick="hideStarContribPop()" title="关闭">×</span></div>`;
 }
 
-function _fillStarPop(name, d) {
-  const el = _ensureStarPop();
-  el.innerHTML = _starPopHead(name) + _contribHtml(d);
-  _placeStarPop(_starPopXY.x, _starPopXY.y);      // 内容尺寸变了，重新夹位置
+/* 2026-12-27 owner：点击板块显示近3个月排名走势。
+   数据 = 后端 `load_sector_rank_history(board, 66, end_date)`，与星轨图同口径（按平均分重排名）。
+   前端按 (板块, date) 缓存 60s；后端另用 _SECTOR_RANK_HIST_TTL 兜底。 */
+let _starRankCache = { key: "", ts: 0, data: null };
+let _starRankInflight = false;
+let _starRankPending = null;
+function _starRankKey(name) { return `${name}|${String(_panelDate() || "")}`; }
+function _starRankData(name) {
+  const k = _starRankKey(name);
+  return (_starRankCache.key === k && _starRankCache.data) ? _starRankCache.data : null;
 }
-
+function _starContribData(name) {
+  const k = `${name}|${String(_panelDate())}`;
+  return (_starContribCache.key === k && _starContribCache.data) ? _starContribCache.data : null;
+}
+function _fmtYmd(s) {
+  s = String(s || "");
+  return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : s;
+}
+async function loadSectorRankHistory(name) {
+  if (!name) return;
+  const key = _starRankKey(name);
+  if (_starRankCache.key === key && _starRankCache.data
+      && Date.now() - _starRankCache.ts < SECTOR_RANK_HIST_CACHE_MS) {
+    if (_starPopEl && _starSelBoard === name) _renderStarPop(name);
+    return;
+  }
+  if (_starRankInflight) { _starRankPending = name; return; }
+  _starRankInflight = true;
+  try {
+    const d = await apiCall("load_sector_rank_history", name, SECTOR_RANK_HIST_DAYS, _panelDate());
+    _starRankCache = { key, ts: Date.now(), data: d };
+    if (_starPopEl && _starSelBoard === name) _renderStarPop(name);
+  } catch (e) {
+    _starRankCache = { key, ts: Date.now(), data: { available: false, board: name,
+      error: String(e && e.message || e) } };
+    if (_starPopEl && _starSelBoard === name) _renderStarPop(name);
+  } finally {
+    _starRankInflight = false;
+    if (_starRankPending) {
+      const n = _starRankPending; _starRankPending = null;
+      if (_starSelBoard === n) loadSectorRankHistory(n);
+    }
+  }
+}
+function _rankHistoryHtml(name) {
+  const d = _starRankData(name);
+  if (!d) {
+    return `<div class="cell-dim" style="font-size:11px;margin:0 0 6px">近3个月板块排名加载中…</div>`;
+  }
+  if (!d.available) {
+    return `<div class="cell-dim" style="font-size:11px;margin:0 0 6px">`
+      + `近3个月排名：${esc(d.error || "无数据")}</div>`;
+  }
+  const l = d.latest || {}, f = d.first || {};
+  const delta = Number(d.delta || 0);
+  const dtxt = delta > 0 ? `<span class="up">↑${delta}</span>`
+    : (delta < 0 ? `<span class="down">↓${-delta}</span>` : `<span class="cell-dim">持平</span>`);
+  const best = d.best || {}, worst = d.worst || {};
+  return `<div style="font-size:12px;margin-bottom:2px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline">`
+    + `<b>近3个月排名</b><span class="cell-dim" style="font-size:11px">`
+    + `${esc(_fmtYmd(d.date_start))} ~ ${esc(_fmtYmd(d.date_end))} · ${d.n_days}个交易日</span>`
+    + `<span style="margin-left:auto">最新 <b>#${l.rank}</b>/${l.total || d.max_rank || "—"} ${dtxt}</span></div>`
+    + `<div style="font-size:11px;color:#6b7280;margin-bottom:2px">`
+    + `区间最好 #${best.rank}（${esc(best.label || "")}）· 最差 #${worst.rank}（${esc(worst.label || "")}）`
+    + ` · 均值 #${d.avg_rank} · 上榜 ${d.present_days}/${d.n_days} 天</div>`
+    + `<div id="starRankChart" style="width:100%;height:176px"></div>`;
+}
+function _renderStarRankChart(name) {
+  const d = _starRankData(name);
+  if (!d || !d.available) return;
+  const labels = (d.dates || []).map(x => x.label || "");
+  const vals = (d.ranks || []).map(v => (v == null ? null : v));
+  const maxRk = Math.max(5, Number(d.max_rank) || 20);
+  const _tickEvery = Math.max(1, Math.floor(labels.length / 6));
+  _ensureEcharts().then(() => {
+    echRender("starRankChart", {
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 40, right: 10, top: 8, bottom: 22 },
+      tooltip: {
+        trigger: "axis", backgroundColor: "#fff", borderColor: "#d3d9e3", borderWidth: 1,
+        textStyle: { color: "#1f2937", fontSize: 12 },
+        formatter: params => {
+          const i = (params && params[0] && params[0].dataIndex) || 0;
+          const dt = (d.dates || [])[i] || {};
+          const rk = (d.ranks || [])[i];
+          if (rk == null) {
+            return `<b>${esc(_fmtYmd(dt.ymd || ""))}</b><br><span style="color:#6b7280">当日未上榜</span>`;
+          }
+          const p = (d.points || []).find(x => x.ymd === dt.ymd) || {};
+          return `<b>${esc(_fmtYmd(dt.ymd || ""))}</b><br>排名 <b>#${rk}</b> / ${p.total || maxRk}`
+            + `<br>平均分 ${p.score != null ? Number(p.score).toFixed(2) : "—"}`
+            + ` · 涨停 ${p.lu != null ? p.lu : "—"} · 股票 ${p.n != null ? p.n : "—"}`;
+        },
+      },
+      xAxis: {
+        type: "category", data: labels, boundaryGap: false,
+        axisLine: { lineStyle: { color: "#d3d9e3" } }, axisTick: { show: false },
+        axisLabel: { color: "#6b7280", fontSize: 10, interval: _tickEvery },
+      },
+      yAxis: {
+        type: "value", inverse: true, min: 1, max: maxRk,
+        interval: Math.max(1, Math.ceil((maxRk - 1) / 5)),
+        splitLine: { lineStyle: { color: "#eef1f6" } },
+        axisLabel: { color: "#9ca3af", fontSize: 10,
+          formatter: v => (Number.isInteger(v) ? v : "") },
+      },
+      series: [{
+        name: d.board, type: "line", data: vals,
+        showSymbol: false, symbol: "circle", symbolSize: 5, connectNulls: false,
+        smooth: 0.2,
+        lineStyle: { color: "#c2410c", width: 1.8 },
+        itemStyle: { color: "#c2410c" },
+        areaStyle: { color: "rgba(240,136,62,.10)" },
+        emphasis: { focus: "series" },
+      }],
+    });
+  }).catch(() => { /* ECharts 加载失败不影响文字区 */ });
+}
+function _renderStarPop(name) {
+  if (!name) return;
+  const el = _ensureStarPop();
+  const cd = _starContribData(name);
+  el.innerHTML = _starPopHead(name)
+    + _rankHistoryHtml(name)
+    + `<div style="margin-top:4px">`
+    + (cd ? _contribHtml(cd)
+          : `<div class="cell-dim" style="font-size:11px">二级细分贡献加载中…</div>`)
+    + `</div>`;
+  _placeStarPop(_starPopXY.x, _starPopXY.y);
+  _renderStarRankChart(name);
+}
+function _fillStarPop(name, d) {
+  _renderStarPop(name);
+}
 function showStarContribPop(name, x, y) {
   if (!name) return;
   const el = _ensureStarPop();
-  el.innerHTML = _starPopHead(name) + `<div class="cell-dim" style="font-size:11px">加载中…</div>`;
   _placeStarPop(x, y);
-  const _key = `${name}|${String(_panelDate())}`;
-  if (_starContribCache.key === _key && _starContribCache.data) {
-    _fillStarPop(name, _starContribCache.data);
-  }
+  _renderStarPop(name);
+  loadSectorRankHistory(name);
 }
 
 /* 贡献度正文（面板与浮层共用） */

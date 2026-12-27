@@ -445,3 +445,156 @@ codec.to_gm 剥离多账户后缀: 600481_A → 600481
     … 已跑 975 条
     … 已跑 1000 条
     … 已跑 1025 条
+    … 已跑 1050 条
+    … 已跑 1075 条
+⚠️ 异常监控池站上5日线推送异常（不写去重，下轮重试）: TypeError: TestHunterMa5Push.test_少传参数会炸出来而不是静默.<locals>.<lambda>() got an unexpected keyword argument 'success_log'
+⚠️ 异常监控池站上5日线推送返回失败（不写去重，下轮重试）
+    … 已跑 1100 条
+⚠️ 猎手轮询异常推送返回失败（不写去重，下轮重试）
+⚠️ 猎手轮询异常推送抛异常（不写去重，下轮重试）: RuntimeError: webhook 炸了
+    … 已跑 1125 条
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 行情覆盖率仅 43%（阈值 50%）
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 行情覆盖率仅 43%
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 行情覆盖率仅 43%
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 覆盖低
+    … 已跑 1150 条
+[hunter_worker] 启动: date=2026-11-20 pid=7612 parent=0
+[hunter_worker] 结束: rc=1 available=False error=猎手子进程未捕获异常: RuntimeError: 管线炸
+[hunter_worker] 启动: date=2026-11-20 pid=7612 parent=0
+[hunter_worker] 结束: rc=0 available=True error=
+    … 已跑 1175 条
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmpw0zl8ff8\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmpw0zl8ff8\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmp97uyygbj\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmp97uyygbj\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmpg_8ydw3r\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmpg_8ydw3r\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmp6s20v3vt\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmp6s20v3vt\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmpk8yz8f_7\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmpk8yz8f_7\monitor_status.json
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+GM 指数日线缺目标日/占位/成交额不完整(sh000300,2026-11-18) → 尝试腾讯/东财
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+    … 已跑 1200 条
+    … 已跑 1225 条
+    … 已跑 1250 条
+18:53:35 [WARNING] [index_regime] QuoteBus 宽度覆盖不足: 0/2
+18:53:35 [WARNING] [index_regime] QuoteBus 宽度覆盖不足: 2/2
+18:53:35 [INFO] [index_regime] spot_em 1次均失败(ConnectionError)，尝试 QuoteBus 全市场快照
+18:53:35 [WARNING] [index_regime] spot_em 与 QuoteBus 宽度均不可用，最后错误: ConnectionError
+18:53:35 [INFO] [index_regime] spot_em 2次均失败(ConnectionError)，尝试 QuoteBus 全市场快照
+18:53:35 [INFO] [index_regime] QuoteBus 宽度兜底成功: 覆盖5410/5410
+18:53:35 [WARNING] [index_regime] QuoteBus 宽度覆盖不足: 2/2
+18:53:35 [WARNING] [index_regime] QuoteBus 宽度兜底失败: RuntimeError
+18:53:35 [INFO] [index_regime] spot_em 2次均失败(ConnectionError)，尝试 QuoteBus 全市场快照
+18:53:35 [INFO] [index_regime] QuoteBus 宽度兜底成功: 覆盖5100/5400
+    … 已跑 1275 条
+    … 已跑 1300 条
+    … 已跑 1325 条
+    … 已跑 1350 条
+    … 已跑 1375 条
+    … 已跑 1400 条
+    … 已跑 1425 条
+    … 已跑 1450 条
+    … 已跑 1475 条
+    … 已跑 1500 条
+补当日 bar 的腾讯快照失败(000001): 腾讯快照挂了（保持原 df，不影响 GM 判定）
+补当日 bar 的腾讯快照失败(000001): read timed out（保持原 df，不影响 GM 判定）
+    … 已跑 1525 条
+    … 已跑 1550 条
+    … 已跑 1575 条
+    … 已跑 1600 条
+    … 已跑 1625 条
+    … 已跑 1650 条
+    … 已跑 1675 条
+    … 已跑 1700 条
+    … 已跑 1725 条
+    … 已跑 1750 条
+    … 已跑 1775 条
+    … 已跑 1800 条
+    … 已跑 1825 条
+    … 已跑 1850 条
+[WS] BUY 600002 gap=0.0800 10000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=100000.0 
+[WS] BUY 600003 gap=0.0700 10000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=100000.0 
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpavwoc8o7\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpavwoc8o7\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpveojwm3t\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpveojwm3t\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] BUY 600002 gap=0.0800 10000股@参考10.000/实际限价10.00 → filled 实际=100000.0 预留=0.0 
+[FB] BUY 终态 600001 1000股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+1（shift_from=['600001']）⇒ buys_placed=1
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 0 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 0
+[OSC] 10:00 首个未过关: 非超跌 3
+[OSC] 10:00 最接近(gap 降序 3/3 只):
+        600001 600001   测试         gap+15.00%  差:非超跌 最低/昨收+1.00%  昨收10.00 低10.10 收11.50
+        600002 600002   测试         gap+15.00%  差:非超跌 最低/昨收+1.00%  昨收10.00 低10.10 收11.50
+        000001 000001   测试         gap+15.00%  差:非超跌 最低/昨收+1.00%  昨收10.00 低10.10 收11.50
+[WS] 2026-12-02 无超跌跳空确认候选（fail-closed，当日不下单） pool_n=3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-02 候选=3 现金=1000000 预算=400000 picks=[('000001', 0.15), ('600001', 0.15), ('600002', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600002 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-02 候选=3 现金=1000000 预算=400000 picks=[('600001', 0.15), ('600002', 0.15), ('600003', 0.15)]
+[WS] BUY 600001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600002 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600003 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 ⛔ 真实可用现金恢复未确认，零 BUY: {'cash_target': 105456.53, 'cash_target_confirmed': False, 'cash_available': None, 'cash_read_ok': False, 'cash_source': None, 'cash_poll_attempts': 1, 'cash_read_errors': ['attempt=1:ValueError:cash_snapshot_unavailable:mock account unavailable'], 'cash_wait_reason': 'cash_read_failed', 'cash_floor': 105456.53, 'cash_floor_applied': False}
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=3 现金=105457 预算=7000 picks=[('600001', 0.0526), ('600002', 0.0526), ('600003', 0.0526)]
+[WS] BUY 600001 gap=0.0526 500股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=5000.0 
+[WS] BUY 600002 gap=0.0526 100股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=1000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=100000 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=55457 预算=55457 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=-）⇒ buys_placed=0
+[watchdog] decide ⇒ run (卖侧产物缺失且在补跑窗 [14:52,14:58) 内)
+[watchdog] 干跑重放 2026-10-15 卖侧（账本副本 C:\Users\Lenovo\AppData\Local\Temp\osc_watchdog_dry_psmqll1i，prices={}）
+[WS] 2026-10-15 卖侧检查 账本=0只 现价=0 决策=[]
+[watchdog] summary: {"sells_planned": 0, "sells_placed": 0, "sells_filled": 0, "rejected_count": 0, "cancelled_count": 0, "order_expired_count": 0, "error_count": 0, "terminal_counts": {"rejected": 0, "cancelled": 0, "expired": 0, "error": 0}, "stop_count": 0, "expired_count": 0, "horizon_expired_count": 0, "pop_count": 0, "open_before": 0, "open_after": 0, "open_after_decision": 0, "open_after_scope": "stage_sells_union_book_open", "open_confirmed": 0, "open_confirmed_at": "2026-12-27 18:54:34", "open_confirmed_scope": "stage_sells_union_book_open", "book_open_current_total": 0, "notional_placed": 0}
+[watchdog] decide ⇒ run (卖侧产物缺失且在补跑窗 [14:52,14:58) 内)
+[watchdog] 干跑重放 2026-10-15 卖侧（账本副本 C:\Users\Lenovo\AppData\Local\Temp\osc_watchdog_dry_yswkjyb6，prices={'605198': 62.0, '688003': 65.6, '301373': 108.0}）    … 已跑 1875 条
+    … 已跑 1900 条
+    … 已跑 1925 条
+    … 已跑 1950 条
+    … 已跑 1975 条

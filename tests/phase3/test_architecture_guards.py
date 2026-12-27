@@ -160,6 +160,11 @@ _TTL_REGISTRY = [
          poll_re=r"_STOCK_BOARDS_TTL_MS\s*=\s*(\d+)",
          exempt=None),                       # 900s > 600s：纯本地概念表（按 mtime 失效），
                                              # 调用线程零网络零重算，前端同码重开只读内存
+    dict(endpoint="load_sector_rank_history（星轨点击近3个月排名）", ttl_name="_SECTOR_RANK_HIST_TTL",
+         ttl_re=r"_SECTOR_RANK_HIST_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"SECTOR_RANK_HIST_CACHE_MS\s*=\s*(\d+)",
+         exempt=None),                       # 120s > 60s：点击触发（非轮询），日频数据；
+                                             # daily_summary mtime 记忆化 + 后端 TTL + 前端 60s 缓存
 ]
 
 

@@ -108,11 +108,15 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertEqual(nodes["osc_sentiment_entry_shadow"]["requires"], ["composite"])
         self.assertEqual(nodes["osc_cash_buffer_shadow"]["requires"], ["breadth"])
         self.assertEqual(nodes["osc_decision_regime_eod"]["requires"], ["breadth"])
+        self.assertEqual(nodes["sector_rotation_tp20_shadow"]["requires"], ["breadth"])
+        self.assertEqual(nodes["sector_rotation_strong_weak40_shadow"]["requires"], ["breadth"])
         for name in ("composite", "hypothesis", "sector_ingest"):
             self.assertTrue(nodes[name]["critical"])
         for name in ("h6_shadow_plan", "osc_accel_shadow", "osc_fundamental_shadow",
                      "osc_sentiment_entry_shadow", "osc_cash_buffer_shadow",
-                     "osc_exit_eod_audit", "osc_decision_regime_eod"):
+                     "osc_exit_eod_audit", "osc_decision_regime_eod",
+                     "sector_rotation_tp20_shadow",
+                     "sector_rotation_strong_weak40_shadow"):
             self.assertFalse(nodes[name]["critical"])
             self.assertEqual(nodes[name]["group"], "shadow")
 
@@ -251,6 +255,44 @@ class TestEodResearchChain(unittest.TestCase):
         self.assertLess(report["sequence"].index("osc_sentiment_entry_shadow"),
                         report["sequence"].index("osc_cash_buffer_shadow"))
         step = next(s for s in report["steps"] if s["name"] == "osc_cash_buffer_shadow")
+        self.assertEqual(step["status"], "failed")
+        runner.assert_called_once_with(self.day, self.root)
+        hypothesis.assert_called_once()
+
+    def test_sector_rotation_tp20_shadow_failure_isolated_and_sequence_declared(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        runner = mock.Mock(side_effect=RuntimeError("tp20 shadow boom"))
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis,
+            sector_rotation_tp20_shadow_runner=runner)
+        self.assertEqual(report["status"], "succeeded")
+        self.assertNotIn("error", report)
+        self.assertIn("sector_rotation_tp20_shadow", report["sequence"])
+        self.assertLess(report["sequence"].index("osc_decision_regime_eod"),
+                        report["sequence"].index("sector_rotation_tp20_shadow"))
+        step = next(s for s in report["steps"] if s["name"] == "sector_rotation_tp20_shadow")
+        self.assertEqual(step["status"], "failed")
+        runner.assert_called_once_with(self.day, self.root)
+        hypothesis.assert_called_once()
+
+    def test_sector_rotation_strong_weak40_shadow_failure_isolated_and_sequence_declared(self):
+        self._breadth()
+        composite = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        hypothesis = mock.Mock(return_value={"status": "ready", "target_status": "ready"})
+        runner = mock.Mock(side_effect=RuntimeError("strong weak40 shadow boom"))
+        report = Chain.run_after_breadth(
+            self.day, {"status": "ready"}, self.root,
+            composite_runner=composite, hypothesis_runner=hypothesis,
+            sector_rotation_strong_weak40_shadow_runner=runner)
+        self.assertEqual(report["status"], "succeeded")
+        self.assertNotIn("error", report)
+        self.assertIn("sector_rotation_strong_weak40_shadow", report["sequence"])
+        self.assertLess(report["sequence"].index("sector_rotation_tp20_shadow"),
+                        report["sequence"].index("sector_rotation_strong_weak40_shadow"))
+        step = next(s for s in report["steps"] if s["name"] == "sector_rotation_strong_weak40_shadow")
         self.assertEqual(step["status"], "failed")
         runner.assert_called_once_with(self.day, self.root)
         hypothesis.assert_called_once()

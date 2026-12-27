@@ -1,0 +1,15 @@
+{
+ "start_date": "2026-04-13",
+ "end_date": "2026-10-09",
+ "initial_cash": 500000.0,
+ "final_equity": 333164.7388557046,
+ "total_return_pct": -33.36705222885907,
+ "max_drawdown_pct": -39.952740536729415,
+ "sharpe": -1.8288654430854516,
+ "trading_days": 120,
+ "fills": 630,
+ "buys": 318,
+ "sells": 312,
+ "picks_total": 397,
+ "feed_codes": 361
+}

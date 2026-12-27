@@ -1892,6 +1892,10 @@ _HUNTER_CONF_RUN_LOCK = threading.Lock()
 # 「排名持续提升」的判定阈值（load_sector_constellation）：至少过半天数名次变好 + 净提升 ≥5 名。
 _SUSTAIN_UPS_MIN = 5
 _SUSTAIN_NET_MIN = 5
+# 星轨图点击板块 → 近3个月排名走势（load_sector_rank_history）。
+# 日频数据 + 本地 daily_summary 缓存，调用线程零网络；TTL 120s > 前端缓存周期 60s。
+_SECTOR_RANK_HIST_TTL = 120.0
+_SECTOR_RANK_HIST_MEM = {"key": None, "ts": 0.0, "val": None}
 _ROTATION_CACHE_MEM = {}
 # 2026-08-23: 每日大盘复盘（LLM）运行状态；2026-11-23 起改**子进程**执行
 # （core/review_worker.py，骨架公共件 core/subprocess_job.py）——此前在同进程后台
@@ -16867,6 +16871,128 @@ class Api:
         except Exception as e:
             out["error"] = f"读取历史失败: {e}"
             return out
+
+    def load_sector_rank_history(self, board, days=66, end_date=None):
+        """某板块近 N 个交易日（默认近3个月≈66交易日）的排名走势（星轨图点击板块用）。
+
+        口径与 `load_sector_constellation` 完全一致：
+          · 数据源 `stock_hunter/history/daily_summary.json`（写入方按日覆盖，一次运行一日一档）；
+          · 只保留真正交易日（index_sh000001 日线日历）；周末/假日手动快照不画；
+          · 每日按**平均分**重排名（不信任旧「排名」字段；别名归并、同分按板块名排序）；
+          · 当天未上榜的日期 ranks/score 返回 None（前端折线在该日断开）。
+        数据为日频、本地 mtime 记忆化读取；js_api 调用线程零网络，返回前做短 TTL 缓存。
+        """
+        board = str(board or "").strip()
+        if not board:
+            return {"available": False, "error": "缺少板块名"}
+        try:
+            n = max(5, min(int(days or 66), 120))
+        except Exception:
+            n = 66
+        end = str(end_date or "").replace("-", "")[:8]
+        fp = _dsum_stat_fp()
+        _ck = (fp, board, n, end)
+        _now = _time_mod.time()
+        _mem = _SECTOR_RANK_HIST_MEM
+        if (_mem.get("key") == _ck and _mem.get("val") is not None
+                and _now - float(_mem.get("ts") or 0) < _SECTOR_RANK_HIST_TTL):
+            return _mem["val"]
+        d = _daily_summary_rows()
+        if not d:
+            return {"available": False, "error": "读 daily_summary.json 失败",
+                    "board": board, "dates": [], "ranks": [], "points": []}
+        keys_all = sorted(k for k, v in d.items()
+                          if isinstance(v, list) and v and (not end or str(k) <= end))
+        # 交易日过滤（与星轨图同口径）
+        try:
+            _idx = json.loads((BASE / "t_io" / "cache" / "daily_kline" / "index_sh000001.json")
+                              .read_text(encoding="utf-8")).get("rows", [])
+            _trading = {str(r.get("date"))[:10].replace("-", "") for r in _idx if r.get("date")}
+        except Exception:
+            _trading = None
+        if _trading:
+            keys = [k for k in keys_all if k in _trading]
+        else:
+            def _weekday(k):
+                try:
+                    return datetime.strptime(k, "%Y%m%d").weekday() < 5
+                except Exception:
+                    return True
+            keys = [k for k in keys_all if _weekday(k)]
+        keys = keys[-n:]
+        if not keys:
+            return {"available": False, "error": "该日期之前没有板块排名记录",
+                    "board": board, "dates": [], "ranks": [], "points": []}
+        _alias = {"超节点": "华为产业链", "冰雪经济": "大消费", "有机硅": "化工", "煤化工": "化工"}
+        _target = _alias.get(board, board)
+        dates, ranks, scores, totals, points = [], [], [], [], []
+        for k in keys:
+            _day_rows = {}
+            for r in d[k]:
+                nm = str(r.get("板块") or "").strip()
+                if not nm:
+                    continue
+                nm = _alias.get(nm, nm)
+                try:
+                    _row = {
+                        "score": float(r.get("平均分") or 0.0),
+                        "lu": int(r.get("涨停数") or 0),
+                        "n": int(r.get("股票数") or 0),
+                    }
+                except Exception:
+                    continue
+                if nm not in _day_rows or _row["score"] > _day_rows[nm]["score"]:
+                    _day_rows[nm] = _row
+            _ranked = sorted(_day_rows, key=lambda x: (-_day_rows[x]["score"], x))
+            _total = len(_ranked)
+            dates.append({"ymd": k, "label": f"{k[4:6]}-{k[6:]}"})
+            totals.append(_total)
+            if _target in _day_rows:
+                _rk = _ranked.index(_target) + 1
+                _r = _day_rows[_target]
+                ranks.append(_rk)
+                scores.append(round(float(_r["score"]), 3))
+                points.append({
+                    "ymd": k, "date": f"{k[:4]}-{k[4:6]}-{k[6:]}",
+                    "label": f"{k[4:6]}-{k[6:]}",
+                    "rank": _rk, "score": round(float(_r["score"]), 3),
+                    "lu": int(_r["lu"]), "n": int(_r["n"]), "total": _total,
+                })
+            else:
+                ranks.append(None)
+                scores.append(None)
+        if not points:
+            return {"available": False, "error": f"{board} 在最近 {len(keys)} 个交易日没有排名记录",
+                    "board": board, "dates": dates, "ranks": ranks, "scores": scores, "points": []}
+        latest = points[-1]
+        first = points[0]
+        best = min(points, key=lambda p: p["rank"])
+        worst = max(points, key=lambda p: p["rank"])
+        avg_rank = round(sum(p["rank"] for p in points) / len(points), 2)
+        out = _clean({
+            "available": True,
+            "board": board,
+            "n_days": len(keys),
+            "present_days": len(points),
+            "date_start": keys[0],
+            "date_end": keys[-1],
+            "latest": latest,
+            "first": first,
+            "delta": int(first["rank"] - latest["rank"]),   # >0 = 相比窗口起点名次前进
+            "best": best,
+            "worst": worst,
+            "avg_rank": avg_rank,
+            "max_rank": max(totals) if totals else 0,
+            "dates": dates,
+            "ranks": ranks,
+            "scores": scores,
+            "totals": totals,
+            "points": points,
+            "note": f"近{len(keys)}个交易日（约3个月）· 按当日平均分重排名（含当前池重算口径）；"
+                    "未上榜日期折线断开。",
+        })
+        _SECTOR_RANK_HIST_MEM.update({"key": _ck, "ts": _now, "val": out})
+        return out
 
     def load_sector_contrib(self, board, days=10, end_date=None):
         """某板块最近 N 个交易日的**二级细分贡献**（星轨图点板块时用）。

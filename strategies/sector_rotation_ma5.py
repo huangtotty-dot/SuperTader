@@ -49,7 +49,7 @@ BASE = Path(__file__).resolve().parents[1]
 DAILY_DIR_DEFAULT = BASE / "t_io" / "cache" / "daily_kline"
 WATCHLIST_DEFAULT = BASE / "stock_hunter" / "watchlist_concept.json"
 COMPOSITE_TEMP_DEFAULT = BASE / "t_io" / "index_regime" / "composite_temp.json"
-VERSION = "sector-rotation-ma5-v1.9"
+VERSION = "sector-rotation-ma5-v1.12"
 ALLOWED_CODE_PREFIXES = ("00", "30", "60", "68")   # 仅 A 股（剔北交所/ B 股）
 MIN_HISTORY_BARS = 250                             # 与扩展样本面板口径一致（剔除次新/历史不足）
 
@@ -57,6 +57,15 @@ MIN_HISTORY_BARS = 250                             # 与扩展样本面板口径
 MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
 NON_BOARD_LABELS = {"北交所", "央企"}
 EXCLUDE_BOARDS = ("同花顺中特估100", "同花顺漂亮100")
+# 2026-12-27 v1.10：弱勢区(comp<40)防御子策略股票池 = 避风港湾核心33
+# 来源 t_io/validation/safe_harbor/safe_harbor_20261205.json（核心33：银行/能源公用/消费制造）
+DEFENSE_CORE33 = (
+    "601077", "601939", "601088", "601988", "601398", "600900", "600941",
+    "600919", "601229", "002966", "600015", "601998", "601818", "600028",
+    "600938", "601898", "601328", "600886", "600066", "601288", "601009",
+    "601728", "002028", "000895", "601169", "600660", "000333", "601665",
+    "600018", "601816", "600016", "002948", "002128",
+)
 
 
 @dataclass(frozen=True)
@@ -78,7 +87,7 @@ class StrategyConfig:
     #   comp<40 或缺失：维持 R2 严格；
     #   comp>=40（平稳/强势）：launch 放宽到 线下>=2日 & dd60<=-10%；
     #     平稳(40~60) 60/20 日弱过滤放宽到 0.2/0.2；
-    #     强势(>=60) 取消 60/20 日弱过滤（阈值 0.0）；
+    #     强势(>=60) v1.12 恢复 R2 弱过滤 0.4/0.4（研究：strong_weak40；保留 launch 放宽）；
     #     板块触发仍保留绝对 b_ret1>=2%（研究：普跌日里相对强信号 relaxed-only 均值为负，不追）；
     #     仅放宽后才达标的信号（relaxed_only）要求全市场当日均涨幅 mkt_ret1>0；
     #     槽位排序：同板块排名内“核心”（仍满足 R2 弱转强 pct60/20>=0.4）优先于
@@ -92,14 +101,26 @@ class StrategyConfig:
     sentiment_relax_launch_dd60_pct: float = -10.0
     sentiment_relax_weak_ret60_pct: float = 0.2
     sentiment_relax_weak_ret20_pct: float = 0.2
-    sentiment_strong_weak_ret60_pct: float = 0.0
-    sentiment_strong_weak_ret20_pct: float = 0.0
+    sentiment_strong_weak_ret60_pct: float = 0.4
+    sentiment_strong_weak_ret20_pct: float = 0.4
     sentiment_relax_rel_board: bool = False
     sentiment_relax_require_mkt_up: bool = True
     sentiment_relax_mkt_min: float = 0.0
+    # 2026-12-27 v1.10：弱勢区(comp<40)防御子策略（用户拍板接入生产）
+    #   · 买：避风港核心33中，T 日首次站上 MA5（close>MA5 且 前收<前MA5）→ T+1 开盘买，
+    #     v1.11 起按 20 日已实现波动率 vol20 升序（低波优先；同波再按 ret1 降序）取候选；
+    #     单独小预算 20% 总资金、最多并发 1 只；
+    #   · 卖：仅当 comp≥40（情绪恢复）→ 次日开盘清仓全部防御持仓；防御单不做破5日止损。
+    weak_defense_enabled: bool = True
+    weak_defense_core_codes: tuple[str, ...] = DEFENSE_CORE33
+    weak_defense_max_positions: int = 1
+    weak_defense_slot_pct: float = 0.20
+    weak_defense_exit_on_comp_recovery: bool = True
+    weak_defense_ignore_ma5_exit: bool = True
     board_trigger_rel: bool = False       # True 时触发条件用 板块涨幅>=全市场均涨幅（而非绝对2%）
     max_slots: int = 5                   # 资金分成 5 个槽
     slot_pct: float = 0.20               # 每槽资金 <= 总资金的 20%
+    max_per_board: int = 4               # v1.12：单板块最多占 4/5 槽（禁止单一板块占满 5 槽）
     lot_size: int = 100                  # A 股 1 手=100 股
     fee_buy: float = 0.0000954           # 单边买入费用（core.cost_model.FEE_BUY_STOCK）
 
@@ -182,7 +203,7 @@ def stock_features(closes, volume=None, amount=None) -> dict[str, Any] | None:
     """由收盘价序列（末根=当日）计算个股特征（百分比口径）。不足 20 根返回 None。
 
     返回字段：close, ma5, ma10, ma20, ma60, prev_close, prev_ma5, reclaim,
-    below_streak_prev, dd60, ret1, ret5, ret20, ret60, amount, has_ret60。
+    below_streak_prev, dd60, ret1, ret5, ret20, ret60, vol20, amount, has_ret60。
     """
     c = np.asarray([float(x) for x in closes if _num(x) is not None], dtype=float)
     n = len(c)
@@ -210,6 +231,18 @@ def stock_features(closes, volume=None, amount=None) -> dict[str, Any] | None:
     def _ret(k: int):
         return (close_t / float(c[-1 - k]) - 1.0) * 100.0 if n > k and c[-1 - k] > 0 else np.nan
 
+    # 2026-12-27 v1.11：20 日已实现波动率（年化%，最后 20 个日收益；核心33低波选股用）
+    # 至少 15 个有效日收益才计算；历史不足返回 None（排序时置后）
+    vol20 = None
+    if n >= 16:
+        _seg = c[-min(21, n):]
+        _rr = _seg[1:] / _seg[:-1] - 1.0
+        _rr = _rr[np.isfinite(_rr)]
+        if len(_rr) >= 15:
+            _sd = float(np.std(_rr, ddof=1))
+            if _sd > 0:
+                vol20 = _sd * math.sqrt(252.0) * 100.0
+
     amt = _num(amount)
     if amt is None or amt <= 0:
         v = _num(volume)
@@ -228,6 +261,7 @@ def stock_features(closes, volume=None, amount=None) -> dict[str, Any] | None:
         "below_streak_prev": int(streak),
         "dd60": float(dd60),
         "ret1": _ret(1), "ret5": _ret(5), "ret20": _ret(20), "ret60": _ret(60),
+        "vol20": vol20,
         "amount": amt,
         "has_ret60": n >= 61,
     }
@@ -386,6 +420,7 @@ def generate_signals(
             continue
         diag["n_strong"] += 1
         br, score = top_rank[b]
+        vol20 = _num(f.get("vol20"))
         signals.append({
             "code": code,
             "name": names.get(code, ""),
@@ -394,6 +429,7 @@ def generate_signals(
             "board_score": round(score, 4),
             "close": round(float(f["close"]), 3),
             "ret1": round(float(ret1), 2),
+            "vol20": round(float(vol20), 2) if vol20 is not None else None,
             "ret5": round(float(f["ret5"]), 2) if _num(f.get("ret5")) is not None else None,
             "ret20": round(float(f["ret20"]), 2) if _num(f.get("ret20")) is not None else None,
             "ret60": round(float(f["ret60"]), 2) if _num(f.get("ret60")) is not None else None,
@@ -435,6 +471,8 @@ def plan_slot_orders(
     fee_buy: float = 0.0000954,
     used_slots: dict[str, int] | None = None,
     min_fill_ratio: float = 0.5,
+    max_per_board: int = 0,
+    board_map: dict[str, str] | None = None,
 ) -> list[dict]:
     """按「5 槽 × 每槽 ≤ 总资金 20%」把候选信号转成可下单的数量。
 
@@ -468,11 +506,22 @@ def plan_slot_orders(
     out: list[dict] = []
     if cap <= 0 or not free_slots:
         return out
+    board_cap = int(max_per_board or 0)
+    bmap = dict(board_map or {})
+    board_counts: dict[str, int] = {}
+    if board_cap > 0:
+        for c in held:
+            b = str(bmap.get(c) or "")
+            if b:
+                board_counts[b] = board_counts.get(b, 0) + 1
     for cand in candidates or []:
         if not free_slots:
             break
         code = str(cand.get("code", "")).split("_")[0]
         if not code or code in picked:
+            continue
+        cand_board = str(cand.get("board") or bmap.get(code) or "")
+        if board_cap > 0 and cand_board and board_counts.get(cand_board, 0) >= board_cap:
             continue
         px = _num((prices or {}).get(code))
         if px is None:
@@ -494,6 +543,8 @@ def plan_slot_orders(
         slot = free_slots.pop(0)
         cash_left -= total_cost
         picked.add(code)
+        if board_cap > 0 and cand_board:
+            board_counts[cand_board] = board_counts.get(cand_board, 0) + 1
         out.append({
             "code": code,
             "slot": slot,
@@ -649,6 +700,63 @@ def load_features_asof(
     return features, board_map, names, as_of
 
 
+def generate_weak_defense_signals(
+    features: dict[str, dict],
+    board_map: dict[str, str],
+    *,
+    names: dict[str, str] | None = None,
+    cfg: StrategyConfig = DEFAULT_CONFIG,
+) -> list[dict[str, Any]]:
+    """弱勢区(comp<40)防御子策略候选：仅避风港核心33，T 日首次站上 MA5。
+
+    规则：`reclaim`（close>MA5 且 前收<前MA5）→ T+1 开盘买；
+    v1.11 排序 = **20日波动率 vol20 升序（低波优先）**，同波再按当日涨幅 ret1 降序；
+    不做 launch/板块/历史弱/龙头等主策略过滤；返回候选列表（run_scan 截取 max_positions）。
+    """
+    names = names or {}
+    core = set(str(c).zfill(6) for c in (cfg.weak_defense_core_codes or ()))
+    out: list[dict[str, Any]] = []
+    for code in sorted(core):
+        f = features.get(code)
+        if not f or not f.get("reclaim"):
+            continue
+        ret1 = _num(f.get("ret1"))
+        if ret1 is None:
+            continue
+        dd60 = _num(f.get("dd60"))
+        vol20 = _num(f.get("vol20"))
+        out.append({
+            "code": code,
+            "name": names.get(code, ""),
+            "board": board_map.get(code, ""),
+            "board_rank": 1,
+            "board_score": None,
+            "close": round(float(f.get("close", 0.0) or 0.0), 3),
+            "ret1": round(float(ret1), 2),
+            "vol20": round(float(vol20), 2) if vol20 is not None else None,
+            "ret5": round(float(f["ret5"]), 2) if _num(f.get("ret5")) is not None else None,
+            "ret20": round(float(f["ret20"]), 2) if _num(f.get("ret20")) is not None else None,
+            "ret60": round(float(f["ret60"]), 2) if _num(f.get("ret60")) is not None else None,
+            "below_streak_prev": int(f.get("below_streak_prev") or 0),
+            "dd60": round(float(dd60), 2) if dd60 is not None else None,
+            "board_ret1": None,
+            "rank_ret1_in_board": None,
+            "pct_ret60_in_board": None,
+            "pct_ret20_in_board": None,
+            "pct_amt_in_board": None,
+            "strategy": "defense_weak",
+            "defense": True,
+            "relaxed_only": False,
+            "core": False,
+        })
+    out.sort(key=lambda x: (
+        float(x["vol20"]) if _num(x.get("vol20")) is not None else 1e9,
+        -float(x.get("ret1", 0.0) or 0.0),
+        str(x.get("code", "")),
+    ))
+    return out
+
+
 def run_scan(
     as_of: str | None = None,
     *,
@@ -702,13 +810,34 @@ def run_scan(
         res.setdefault("diagnostics", {})["n_relaxed_only"] = 0
         res["diagnostics"]["n_core"] = len(res.get("signals") or [])
         res["diagnostics"]["mkt_up_guard"] = False
+    n_def_cands = 0
+    weak_defense_active = False
     if weak_paused:
-        res["signals"] = []
-        res.setdefault("diagnostics", {})["n_final"] = 0
+        res.setdefault("diagnostics", {})["weak_paused"] = True
         res["diagnostics"]["n_core"] = 0
-        res["diagnostics"]["weak_paused"] = True
+        if bool(cfg.weak_defense_enabled):
+            cands = generate_weak_defense_signals(features, board_map, names=names, cfg=cfg)
+            n_def_cands = len(cands)
+            try:
+                max_pos = max(1, int(cfg.weak_defense_max_positions))
+            except Exception:
+                max_pos = 1
+            res["signals"] = cands[:max_pos]
+            weak_defense_active = True
+            res["diagnostics"]["n_final"] = len(res["signals"])
+            res["diagnostics"]["n_defense_candidates"] = n_def_cands
+            res["diagnostics"]["defense_signals"] = len(res["signals"])
+        else:
+            res["signals"] = []
+            res["diagnostics"]["n_final"] = 0
+            res["diagnostics"]["n_defense_candidates"] = 0
+            res["diagnostics"]["defense_signals"] = 0
     else:
         res.setdefault("diagnostics", {})["weak_paused"] = False
+        res["diagnostics"]["n_defense_candidates"] = 0
+        res["diagnostics"]["defense_signals"] = 0
+    res["diagnostics"]["weak_defense_active"] = bool(weak_defense_active)
+    res["diagnostics"]["weak_defense_enabled"] = bool(cfg.weak_defense_enabled)
     return {
         "version": VERSION,
         "as_of": used_asof,
@@ -728,6 +857,12 @@ def run_scan(
             "relaxed_only_count": relaxed_only_n,
             "mkt_ret1": mkt,
             "weak_paused": bool(weak_paused),
+            "weak_defense_enabled": bool(cfg.weak_defense_enabled),
+            "weak_defense_active": bool(weak_defense_active),
+            "weak_defense_candidates": int(n_def_cands),
+            "weak_defense_max_positions": int(cfg.weak_defense_max_positions),
+            "weak_defense_slot_pct": float(cfg.weak_defense_slot_pct),
+            "weak_defense_ignore_ma5_exit": bool(cfg.weak_defense_ignore_ma5_exit),
         },
         "config": eff_cfg.__dict__,
         **res,
@@ -737,8 +872,10 @@ def run_scan(
 __all__ = [
     "StrategyConfig", "DEFAULT_CONFIG", "VERSION",
     "stock_features", "build_board_features", "score_boards", "generate_signals",
+    "generate_weak_defense_signals",
     "exit_on_close", "intraday_exit_level", "should_exit_intraday", "plan_slot_orders",
     "primary_board_of", "load_watchlist", "load_features_asof", "run_scan",
     "load_composite_temp", "sentiment_zone", "config_for_sentiment",
     "COMPOSITE_TEMP_DEFAULT", "ALLOWED_CODE_PREFIXES", "MIN_HISTORY_BARS",
+    "DEFENSE_CORE33",
 ]
