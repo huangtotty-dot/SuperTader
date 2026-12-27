@@ -244,7 +244,16 @@ class TestAddAndScan(unittest.TestCase):
             gui.TRACES, gui.STATE_DIR = td / "traces", td / "state"
             gui.HOLDINGS_MANUAL = td / "state" / "holdings_manual.json"   # 不存在 → 无持仓
             try:
-                agg = self.api._agg_position_builder(DATE)
+                # 本用例只验 auto 池可见性；标签与 30min/结构预热是无关后台增强，
+                # 真实调用会启动 tags/_bg 并经 QuoteBus 写生产 quote_bus.json。
+                from unittest import mock
+                with mock.patch.object(self.api, "load_stock_tags_batch",
+                                       return_value={"tags": {}}), \
+                        mock.patch.object(self.api, "_kick_pb_m30_warm",
+                                          return_value=None), \
+                        mock.patch.object(self.api, "_kick_pb_struct_warm",
+                                          return_value=None):
+                    agg = self.api._agg_position_builder(DATE)
             finally:
                 gui.TRACES, gui.STATE_DIR, gui.HOLDINGS_MANUAL = o_tr, o_sd, o_hl
 

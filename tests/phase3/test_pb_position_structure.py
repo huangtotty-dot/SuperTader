@@ -677,12 +677,73 @@ class TestPanelWiring(unittest.TestCase):
                 self.fail("前序结构预热后台任务未在 120s 内退出")
             _time_mod.sleep(0.01)
 
+        self._threads_before = {t.ident for t in _th.enumerate()}
         self.api = gui.Api()
         self._saved_cache = dict(gui._PB_STRUCT_CACHE)
         self._saved_warm = dict(gui._PB_STRUCT_WARM)
         self._saved_load_json = gui._load_json
         gui._PB_STRUCT_CACHE.clear()
         gui._PB_STRUCT_WARM.clear()
+
+        # `_load_ob_analysis_impl` 会起 ob-scan/tags 后台线程：标签批算写 stock_tags，
+        # trend30 写 slot 快照，QuoteBus 原子替换 t_io/state/quote_bus.json。
+        # 统一重定向缓存目录、保存全部相关内存态并离线化外部取数；恢复前等本用例线程退出。
+        import tempfile
+        from pathlib import Path
+        from analysis.trend30 import adapter as _adapter
+        self._adapter = _adapter
+        env_root = os.environ.get("REGRESSION_ISOLATION_SANDBOX")
+        if env_root:
+            self._iso_tmp = None
+            iso = Path(env_root) / "panel_wiring"
+        else:
+            self._iso_tmp = tempfile.TemporaryDirectory(prefix="test_pb_panel_wiring_iso_")
+            iso = Path(self._iso_tmp.name)
+        iso.mkdir(parents=True, exist_ok=True)
+        self._saved_tags_dir = gui._TAGS_DISK_DIR
+        self._saved_tags_disk = dict(gui._TAGS_DISK)
+        self._saved_tags_one = dict(gui._TAGS_ONE_CACHE)
+        self._saved_tags_cache = dict(gui._TAGS_CACHE)
+        self._saved_tags_running = set(gui._TAGS_RUNNING)
+        self._saved_snap_dir = _adapter._SNAP_DIR
+        self._saved_snap = {
+            "raw": dict(_adapter._RAW),
+            "cache": dict(_adapter._CACHE),
+            "pending": {k: dict(v) for k, v in _adapter._SNAP_PENDING.items()},
+            "loaded": _adapter._SNAP_LOADED,
+            "at": _adapter._SNAP_AT,
+        }
+        gui._TAGS_DISK_DIR = iso / "stock_tags"
+        gui._TAGS_DISK_DIR.mkdir(parents=True, exist_ok=True)
+        with gui._TAGS_DISK_LOCK:
+            gui._TAGS_DISK.clear()
+            gui._TAGS_DISK.update({"date": None, "mtime": None, "map": {},
+                                   "dirty": 0, "last_flush": 0.0})
+        gui._TAGS_ONE_CACHE.clear()
+        gui._TAGS_CACHE.clear()
+        with gui._TAGS_LOCK:
+            gui._TAGS_RUNNING.clear()
+        _adapter._SNAP_DIR = str(iso / "trend30_slot")
+        Path(_adapter._SNAP_DIR).mkdir(parents=True, exist_ok=True)
+        _adapter._RAW.clear()
+        _adapter._CACHE.clear()
+        _adapter._SNAP_PENDING.clear()
+        _adapter._SNAP_LOADED = None
+        _adapter._SNAP_AT = 0.0
+
+        self._patches = []
+        for patcher in (
+                mock.patch("core.market_data.quote_bus.get_quotes", return_value={}),
+                mock.patch.object(_adapter, "_fetch_30min",
+                                  lambda *a, **k: pd.DataFrame())):
+            patcher.start()
+            self._patches.append(patcher)
+        # 本类验证 `_kick_pb_struct_warm` 的调度契约，不能把它全局禁掉；仅屏蔽无关辅助预热。
+        for name in ("_kick_ma_reclaim_warm", "_kick_cold_chart_warm"):
+            patcher = mock.patch.object(gui.Api, name, return_value=None)
+            patcher.start()
+            self._patches.append(patcher)
+
         # 持仓：一只；图表缓存：命中（否则 OB 会记 pending 并跳过，测不到注入）
         self._today = datetime.now().strftime("%Y-%m-%d")
         self.api._stock_chart_cache = {f"{self._today}_000001": (0, _chart_payload())}
@@ -695,12 +756,51 @@ class TestPanelWiring(unittest.TestCase):
 
         gui._load_json = _fake
 
+    def _wait_bg_threads(self):
+        # 包含未命名 `_bg`、ob-scan/tags 及历史预热线程；否则恢复目录和 mock 后仍会写生产树。
+        deadline = _time_mod.time() + 60.0
+        alive = []
+        while _time_mod.time() < deadline:
+            alive = [t for t in _th.enumerate()
+                     if t.is_alive() and t is not _th.main_thread()
+                     and t.ident not in self._threads_before]
+            if not alive:
+                return
+            for t in alive:
+                t.join(timeout=0.2)
+        self.fail("PanelWiring 后台线程未在 60s 内退出: %s" % [t.name for t in alive])
+
     def tearDown(self):
+        self._wait_bg_threads()
+        for patcher in reversed(self._patches):
+            patcher.stop()
         gui._load_json = self._saved_load_json
         gui._PB_STRUCT_CACHE.clear()
         gui._PB_STRUCT_CACHE.update(self._saved_cache)
         gui._PB_STRUCT_WARM.clear()
         gui._PB_STRUCT_WARM.update(self._saved_warm)
+        gui._TAGS_DISK_DIR = self._saved_tags_dir
+        with gui._TAGS_DISK_LOCK:
+            gui._TAGS_DISK.clear()
+            gui._TAGS_DISK.update(self._saved_tags_disk)
+        gui._TAGS_ONE_CACHE.clear()
+        gui._TAGS_ONE_CACHE.update(self._saved_tags_one)
+        gui._TAGS_CACHE.clear()
+        gui._TAGS_CACHE.update(self._saved_tags_cache)
+        with gui._TAGS_LOCK:
+            gui._TAGS_RUNNING.clear()
+            gui._TAGS_RUNNING.update(self._saved_tags_running)
+        self._adapter._SNAP_DIR = self._saved_snap_dir
+        self._adapter._RAW.clear()
+        self._adapter._RAW.update(self._saved_snap["raw"])
+        self._adapter._CACHE.clear()
+        self._adapter._CACHE.update(self._saved_snap["cache"])
+        self._adapter._SNAP_PENDING.clear()
+        self._adapter._SNAP_PENDING.update(self._saved_snap["pending"])
+        self._adapter._SNAP_LOADED = self._saved_snap["loaded"]
+        self._adapter._SNAP_AT = self._saved_snap["at"]
+        if self._iso_tmp is not None:
+            self._iso_tmp.cleanup()
 
     def test_01_ob_row_carries_structure_from_same_cache(self):
         """OB 行的 structure 必须来自**同一个** `_PB_STRUCT_CACHE`（与建仓表同源）。"""
