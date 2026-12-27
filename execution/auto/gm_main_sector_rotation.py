@@ -1,0 +1,928 @@
+# -*- coding: utf-8 -*-
+"""gm_main_sector_rotation.py — 板块轮动×首次站上5日线 策略的掘金入口（新 ID 专用）。
+
+部署壳：C:\\Users\\Lenovo\\.gszq\\projects\\842bcd59-013d-11f2-a35e-98fa9b8df5e7\\main.py
+        → importlib 加载本文件（业务代码唯一真源在 E:\\superTrader）。
+
+流程（仅 MODE_LIVE 模拟盘；不下真实单）：
+  T 日收盘（15:05 起按 15:05/15:35/16:05/16:35 重试，直到本地日线缓存更新到当日）:
+    · run_scan(as_of=T) 产出 Top3 板块 + 信号（10:00 之外不追）；
+    · 持仓收盘跌破 MA5 的加入次日开盘卖出队列；
+    · 信号与卖出队列写入 t_io/state/sector_rotation_ma5/pending.json。
+  T+1 开盘（09:30~09:45 首根 60s bar）:
+    · 先卖后买；资金 5 个槽，每槽投入 <= 当日账户总资金的 20%（含买入费）；
+    · 按策略信号顺序（板块排名→当日涨幅→代码）依次占用空槽，股数按 100 股取整；
+    · 买入用限价 = 现价×1.02，并按该限价计算股数（含费 <= 槽预算），保证每槽成本严格 <= 20% 总资金；
+    · 槽位上限 5 个并发持仓，已持有代码不重复买。
+  盘中（09:31~14:57，持仓 60s bar）:
+    · 现价 < 前 4 日收盘均值（= 跌破 MA5 的等价阈值）→ 市价卖出可用数量（T+1 可用）；
+    · 每只票当日只触发一次，卖单在途不重复发。
+  收盘（15:05 后）:
+    · 用本地日线缓存复核收盘破 MA5，未卖出的加入次日开盘卖出队列。
+
+纪律：
+  · 只读本地日线缓存 / watchlist；不修改 OSC 账本、事件桥、持仓、通知；
+  · 状态与审计只写 t_io/state/sector_rotation_ma5/；
+  · 任何数据缺失/缓存未更新/账户读取失败 → 当日不下买单（fail-closed），只记事件；
+  · 不接回测模式（GM 回测会重放 bar；本策略的离线回测在 research 脚本里）。
+"""
+from __future__ import print_function, absolute_import, division
+
+from gm.api import *
+
+import concurrent.futures as _cfmod
+import json
+import math
+import os
+import sys
+import threading
+import time as _time
+from datetime import datetime, time as dtime
+from functools import partial as _partial
+from pathlib import Path
+
+PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
+# ⚠️ 不向 sys.path 前部插入 execution/auto 或 _gm（会遮蔽仓根 analysis 包，破坏同进程测试/审计）；
+#    本模块只依赖仓根 strategies.*，用 append 追加仓根即可。
+_ROOT_DIR = os.environ.get("SUPERTRADER_ROOT") or os.path.dirname(os.path.dirname(PROJECT_DIR))
+if _ROOT_DIR not in sys.path:
+    sys.path.append(_ROOT_DIR)
+
+from strategies.sector_rotation_ma5 import (  # noqa: E402
+    DEFAULT_CONFIG, DAILY_DIR_DEFAULT, WATCHLIST_DEFAULT,
+    exit_on_close, intraday_exit_level, plan_slot_orders, run_scan,
+)
+
+VERSION = "sector-rotation-gm-v1.0"
+STRATEGY_ID = "842bcd59-013d-11f2-a35e-98fa9b8df5e7"
+DEFAULT_ROOT = Path(os.environ.get("SUPERTRADER_ROOT", r"E:\superTrader"))
+STATE_REL = Path("t_io") / "state" / "sector_rotation_ma5"
+BENCH_SYMBOL = "SHSE.000001"
+MAX_SLOTS = 5
+SLOT_PCT = 0.20
+SCAN_SLOTS = ((15, 35), (16, 5), (16, 35), (17, 5))
+BUY_WINDOW = (dtime(9, 30), dtime(9, 45))
+PRICE_PROTECT_PCT = 0.02   # 买入限价 = 现价×1.02；据此算股数，保证成交成本(含费)严格 <= 槽预算
+HEARTBEAT_SEC = 60          # 非交易时段也每 60s 打印一次存活心跳
+RUN_LOG_SEC = 60            # 交易时段每 60s 打印一次运行状态
+_HB_LOCK = threading.Lock()
+_HB_STOP = None
+_HB_THREAD = None
+EXIT_WINDOW = (dtime(9, 31), dtime(14, 57))
+_SDK_TIMEOUT = 15.0
+_SDK_POOL = _cfmod.ThreadPoolExecutor(max_workers=1, thread_name_prefix="srot-gm-sdk")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 基础工具
+# ══════════════════════════════════════════════════════════════════════
+def _log(msg):
+    """GBK 安全 print（避免控制台编码异常打断策略回调）。"""
+    try:
+        print(msg, flush=True)
+    except Exception:
+        try:
+            print(str(msg).encode("ascii", "replace").decode("ascii"), flush=True)
+        except Exception:
+            pass
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _sdk_call(desc, fn, *a, **k):
+    """GM SDK 调用硬超时包装（与 gm_main 同型；超时弃池重建）。"""
+    global _SDK_POOL
+    fut = _SDK_POOL.submit(fn, *a, **k)
+    try:
+        return fut.result(timeout=_SDK_TIMEOUT)
+    except _cfmod.TimeoutError:
+        try:
+            _SDK_POOL.shutdown(wait=False)
+        except Exception:
+            pass
+        _SDK_POOL = _cfmod.ThreadPoolExecutor(max_workers=1, thread_name_prefix="srot-gm-sdk")
+        raise TimeoutError("gm SDK %s timeout>%ss" % (desc, _SDK_TIMEOUT))
+
+
+def _state_dir(root=None) -> Path:
+    return Path(root or DEFAULT_ROOT) / STATE_REL
+
+
+def _read_json(fp, default=None):
+    try:
+        return json.loads(Path(fp).read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _write_json(fp, payload):
+    fp = Path(fp)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = fp.with_name(".%s.%s.tmp" % (fp.name, os.getpid()))
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    os.replace(tmp, fp)
+
+
+def _append_event(rec, root=None):
+    try:
+        p = _state_dir(root) / "events.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rec = dict(rec)
+        rec.setdefault("ts", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+    except Exception:
+        pass
+
+
+def _code_to_gm(code: str) -> str:
+    c = str(code).split("_")[0].zfill(6)
+    return ("SHSE." if c[:1] in "569" else "SZSE.") + c
+
+
+def _gm_to_code(symbol: str) -> str:
+    s = str(symbol or "")
+    return s.split(".")[-1].zfill(6) if s else ""
+
+
+def _field(obj, key, default=None):
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 账户 / 行情解析（纯函数部分可离线单测）
+# ══════════════════════════════════════════════════════════════════════
+def parse_positions(raw) -> dict:
+    """GM positions() → {code: {qty, available, vwap}}。"""
+    out = {}
+    if not raw:
+        return out
+    for p in (raw if isinstance(raw, (list, tuple)) else [raw]):
+        sym = _field(p, "symbol")
+        if not sym:
+            continue
+        qty = int(_num(_field(p, "volume", 0)) or 0)
+        if qty <= 0:
+            continue
+        code = _gm_to_code(sym)
+        out[code] = {
+            "qty": qty,
+            "available": int(_num(_field(p, "available", 0)) or 0),
+            "vwap": _num(_field(p, "vwap")) or 0.0,
+            "symbol": str(sym),
+        }
+    return out
+
+
+def parse_cash(raw) -> dict:
+    """GM account.cash() → {available, nav}。"""
+    if raw is None:
+        return {"available": None, "nav": None}
+    if not isinstance(raw, dict):
+        v = _num(raw)
+        return {"available": v, "nav": None}
+    avail = None
+    for k in ("available", "available_cash", "cash"):
+        v = _num(raw.get(k))
+        if v is not None:
+            avail = v
+            break
+    nav = None
+    for k in ("nav", "account_nav"):
+        v = _num(raw.get(k))
+        if v is not None and v > 0:
+            nav = v
+            break
+    return {"available": avail, "nav": nav}
+
+
+def compute_total_capital(cash: dict, positions: dict, prices: dict) -> float:
+    """总资金 = 账户 NAV（优先）；无 NAV 时 = 可用现金 + 持仓市值（现价优先，缺价用成本价）。"""
+    avail = _num(cash.get("available")) or 0.0
+    nav = _num(cash.get("nav"))
+    if nav and nav > 0:
+        return float(nav)
+    mv = 0.0
+    for code, p in (positions or {}).items():
+        px = _num((prices or {}).get(code)) or _num(p.get("vwap")) or 0.0
+        mv += px * int(p.get("qty", 0) or 0)
+    return float(avail + mv)
+
+
+def _account_snapshot(context):
+    """读账户现金+持仓+现价；失败返回 None（调用方 fail-closed）。"""
+    try:
+        acct = _sdk_call("account", context.account)
+        raw_cash = _field(acct, "cash")
+        raw_cash = raw_cash() if callable(raw_cash) else raw_cash
+        cash = parse_cash(raw_cash)
+        raw_pos = _field(acct, "positions")
+        raw_pos = raw_pos() if callable(raw_pos) else raw_pos
+        positions = parse_positions(raw_pos)
+        prices = {}
+        if positions:
+            try:
+                prices = _get_prices([p["symbol"] for p in positions.values()])
+            except Exception:
+                prices = {}
+        total = compute_total_capital(cash, positions, prices)
+        return {"ok": True, "cash": cash, "positions": positions, "prices": prices,
+                "total_capital": total}
+    except Exception as e:
+        _log("[srot] account snapshot failed: %s: %s" % (type(e).__name__, str(e)[:160]))
+        return {"ok": False, "error": "%s:%s" % (type(e).__name__, str(e)[:160])}
+
+
+def _get_prices(symbols):
+    """GM current() → {code: price}。symbols 可传 gm symbol 或 6 位码。"""
+    syms = []
+    for s in symbols or []:
+        s = str(s)
+        if not s:
+            continue
+        syms.append(s if "." in s else _code_to_gm(s))
+    if not syms:
+        return {}
+    raw = _sdk_call("current", _partial(current, symbols=syms))
+    out = {}
+    rows = raw if isinstance(raw, (list, tuple)) else ([raw] if raw else [])
+    for r in rows:
+        sym = str(_field(r, "symbol") or "")
+        code = _gm_to_code(sym)
+        px = _num(_field(r, "price"))
+        if px is None:
+            px = _num(_field(r, "last"))
+        if code and px and px > 0:
+            out[code] = px
+    return out
+
+
+def _recent_closes_before(code, today: str, n: int = 4, daily_dir=None):
+    """本地日线缓存中严格早于 today 的最近 n 个收盘价；不足返回 None。"""
+    fp = Path(daily_dir or DAILY_DIR_DEFAULT) / ("%s.json" % str(code).zfill(6))
+    try:
+        rows = (json.loads(fp.read_text(encoding="utf-8")).get("rows") or [])
+    except Exception:
+        return None
+    closes = []
+    for r in rows:
+        dt = str(r.get("date", ""))[:10]
+        if dt and dt < str(today)[:10]:
+            c = _num(r.get("close"))
+            if c is not None:
+                closes.append(c)
+    if len(closes) < n:
+        return None
+    return closes[-n:]
+
+
+def _closes_through(code, today: str, daily_dir=None):
+    fp = Path(daily_dir or DAILY_DIR_DEFAULT) / ("%s.json" % str(code).zfill(6))
+    try:
+        rows = (json.loads(fp.read_text(encoding="utf-8")).get("rows") or [])
+    except Exception:
+        return None
+    out = []
+    for r in rows:
+        dt = str(r.get("date", ""))[:10]
+        if dt and dt <= str(today)[:10]:
+            c = _num(r.get("close"))
+            if c is not None:
+                out.append((dt, c))
+    return out or None
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 下单
+# ══════════════════════════════════════════════════════════════════════
+def _place_order(context, code: str, side: str, qty: int, now, reason: str = "",
+                 limit_price=None):
+    """下单：BUY 用限价（limit_price 给定，否则市价）；SELL 市价。
+
+    返回 (ok, order_raw, err)。
+    """
+    if int(qty) <= 0:
+        return False, None, "qty<=0"
+    sym = _code_to_gm(code)
+    if side == "BUY" and limit_price is not None and _num(limit_price):
+        otype, extra = "LIMIT", {"order_type": OrderType_Limit,
+                                 "price": round(float(limit_price), 2)}
+    else:
+        otype, extra = "MARKET", {"order_type": OrderType_Market}
+    kwargs = dict(
+        symbol=sym, volume=int(qty),
+        side=OrderSide_Buy if side == "BUY" else OrderSide_Sell,
+        position_effect=PositionEffect_Open if side == "BUY" else PositionEffect_Close,
+        **extra,
+    )
+    try:
+        raw = _sdk_call("order_volume", _partial(order_volume, **kwargs))
+        _append_event({"event": "order", "strategy_id": STRATEGY_ID, "code": code,
+                       "symbol": sym, "side": side, "qty": int(qty),
+                       "order_type": otype, "limit_price": limit_price, "reason": reason,
+                       "now": str(now), "raw": raw})
+        _log("[srot] ORDER %s %s qty=%s (%s) raw=%s" % (side, code, qty, reason, str(raw)[:200]))
+        return True, raw, ""
+    except Exception as e:
+        err = "%s:%s" % (type(e).__name__, str(e)[:160])
+        _append_event({"event": "order_error", "strategy_id": STRATEGY_ID, "code": code,
+                       "side": side, "qty": int(qty), "error": err, "now": str(now)})
+        _log("[srot] ORDER ERROR %s %s qty=%s: %s" % (side, code, qty, err))
+        return False, None, err
+
+
+def _subscribe_codes(codes):
+    syms = [_code_to_gm(c) for c in codes or [] if c]
+    if not syms:
+        return
+    try:
+        subscribe(symbols=syms, frequency="60s", count=1,
+                  fields="symbol,eob,open,high,low,close,volume,amount")
+    except Exception as e:
+        _log("[srot] subscribe failed %s: %s" % (syms, str(e)[:120]))
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 开盘执行（先卖后买 + 5 槽 × 20%）
+# ══════════════════════════════════════════════════════════════════════
+def execute_open_orders(context, now):
+    """执行 pending.json 里的卖出队列与买入信号。幂等：同一交易日只执行一次。"""
+    today = str(now)[:10]
+    sdir = _state_dir()
+    pfp = sdir / "pending.json"
+    pending = _read_json(pfp) or {}
+    if not pending:
+        _append_event({"event": "open_no_pending", "date": today})
+        return {"ok": True, "skipped": "no_pending"}
+    if pending.get("consumed_on") == today:
+        return {"ok": True, "skipped": "already_consumed"}
+    try:
+        gen = str(pending.get("generated_on") or "")[:10]
+        if gen and gen > today:
+            _append_event({"event": "open_skip_future_pending", "date": today, "generated_on": gen})
+            return {"ok": True, "skipped": "future_pending"}
+        # 过期（>10 天）不执行
+        if gen:
+            d0 = datetime.strptime(gen, "%Y-%m-%d")
+            d1 = datetime.strptime(today, "%Y-%m-%d")
+            if (d1 - d0).days > 10:
+                pending["consumed_on"] = today
+                pending["skip_reason"] = "pending_expired"
+                _write_json(pfp, pending)
+                _append_event({"event": "open_skip_expired", "date": today, "generated_on": gen})
+                return {"ok": True, "skipped": "expired"}
+    except Exception:
+        pass
+
+    snap = _account_snapshot(context)
+    if not snap.get("ok"):
+        _append_event({"event": "open_abort_account", "date": today, "error": snap.get("error")})
+        return {"ok": False, "error": "account_snapshot_failed"}
+    positions = dict(snap["positions"])
+    cash = snap["cash"]
+    avail = _num(cash.get("available"))
+    if avail is None:
+        _append_event({"event": "open_abort_cash", "date": today})
+        return {"ok": False, "error": "cash_unavailable"}
+
+    # ── 1) 卖出队列 ──
+    sold_codes = set()
+    for code in [str(x).split("_")[0] for x in (pending.get("sell") or [])]:
+        pos = positions.get(code)
+        if not pos or int(pos.get("available", 0)) <= 0:
+            _append_event({"event": "sell_skip_no_available", "date": today, "code": code,
+                           "held": bool(pos)})
+            continue
+        ok, raw, err = _place_order(context, code, "SELL", int(pos["available"]), now,
+                                    reason="pending_sell")
+        if ok:
+            sold_codes.add(code)
+
+    # ── 2) 买入（5 槽 × 每槽 <= 总资金 20%） ──
+    result = {"ok": True, "sold": sorted(sold_codes), "bought": [], "skipped": []}
+    buys = pending.get("buy") or []
+    held_after_sell = {c: p for c, p in positions.items() if c not in sold_codes}
+    prices = {}
+    if buys and len(held_after_sell) < MAX_SLOTS:
+        codes = [str(s.get("code", "")).split("_")[0] for s in buys]
+        prices = _get_prices(codes)
+        # 用真实账户 + 现价重算总资金
+        total_cap = compute_total_capital(cash, held_after_sell, prices)
+        if total_cap <= 0:
+            _append_event({"event": "buy_abort_capital", "date": today, "total_capital": total_cap})
+            result["skipped"].append("total_capital<=0")
+        else:
+            used_slots = {}
+            ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
+            for ent in (ledger.get("entries") or []):
+                c = str(ent.get("code", ""))
+                if c in held_after_sell and ent.get("slot"):
+                    used_slots[c] = int(ent["slot"])
+            # 限价保护价 = 现价 × (1+2%)；按限价算股数 → 成交成本(含费)严格 <= 20% 槽预算
+            plan_prices = {c: px * (1.0 + PRICE_PROTECT_PCT) for c, px in (prices or {}).items()}
+            plan = plan_slot_orders(
+                buys,
+                total_capital=total_cap,
+                available_cash=float(avail),
+                held_codes=list(held_after_sell.keys()),
+                prices=plan_prices,
+                max_slots=MAX_SLOTS,
+                slot_pct=SLOT_PCT,
+                used_slots=used_slots,
+            )
+            planned_codes = {o["code"] for o in plan}
+            for s in buys:
+                c = str(s.get("code", ""))
+                if c not in planned_codes:
+                    result["skipped"].append(c)
+            for o in plan:
+                ok, raw, err = _place_order(
+                    context, o["code"], "BUY", int(o["qty"]), now,
+                    reason="slot=%d rank_board=%s ret1=%s" % (
+                        o["slot"], (next((x.get("board_rank") for x in buys
+                                          if str(x.get("code")) == o["code"]), "")),
+                        (next((x.get("ret1") for x in buys
+                                if str(x.get("code")) == o["code"]), ""))),
+                    limit_price=o["price"])
+                if not ok:
+                    result["skipped"].append(o["code"])
+                    continue
+                result["bought"].append(o)
+                _subscribe_codes([o["code"]])
+                ledger.setdefault("entries", []).append({
+                    "date": today, "code": o["code"], "slot": o["slot"],
+                    "qty": o["qty"], "price": o["price"], "amount": o["amount"],
+                    "fee": o["fee"], "total_cost": o["total_cost"],
+                    "total_capital": round(total_cap, 2),
+                    "budget_cap_20pct": round(total_cap * SLOT_PCT, 2),
+                    "pct_of_total": o["pct_of_total"],
+                    "strategy_id": STRATEGY_ID,
+                })
+            _write_json(sdir / "slot_ledger.json", ledger)
+
+    pending["consumed_on"] = today
+    pending["executed_at"] = str(now)
+    result["execution"] = {
+        "sold": result["sold"],
+        "bought": [{"code": o["code"], "slot": o["slot"], "qty": o["qty"],
+                    "amount": o["amount"], "pct_of_total": o["pct_of_total"]} for o in result["bought"]],
+        "skipped": result["skipped"],
+        "total_capital": round(compute_total_capital(cash, held_after_sell, prices), 2) if buys else None,
+    }
+    pending["execution"] = result["execution"]
+    _write_json(pfp, pending)
+    _append_event({"event": "open_executed", "date": today, "result": result["execution"]})
+    _log("[srot] open executed: sold=%s bought=%s skipped=%s" % (
+        result["sold"], [(o["code"], o["slot"], o["qty"]) for o in result["bought"]],
+        result["skipped"]))
+    return result
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 收盘扫描 / 排队
+# ══════════════════════════════════════════════════════════════════════
+def run_daily_scan(context, now):
+    """收盘后扫描（只在本地缓存 as_of==today 时有效），写 pending.json。"""
+    today = str(now)[:10]
+    sdir = _state_dir()
+    try:
+        res = run_scan(today, daily_dir=DAILY_DIR_DEFAULT, watchlist_path=WATCHLIST_DEFAULT)
+    except Exception as e:
+        _append_event({"event": "scan_error", "date": today, "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _log("[srot] scan error: %s" % e)
+        return {"ok": False, "reason": "scan_error"}
+    used = str(res.get("as_of") or "")
+    if used != today:
+        _append_event({"event": "scan_stale", "date": today, "cache_as_of": used,
+                       "diagnostics": res.get("diagnostics")})
+        _log("[srot] scan stale: cache_as_of=%s != today=%s" % (used, today))
+        return {"ok": False, "reason": "cache_stale", "cache_as_of": used}
+    # 持仓收盘破 MA5 → 次日开盘卖（盘中未卖出的兜底）
+    sell_codes = []
+    try:
+        snap = _account_snapshot(context)
+        if snap.get("ok"):
+            for code, pos in (snap.get("positions") or {}).items():
+                if int(pos.get("qty", 0)) <= 0:
+                    continue
+                try:
+                    rows = (json.loads((Path(DAILY_DIR_DEFAULT) / f"{code}.json").read_text(encoding="utf-8"))
+                            .get("rows") or [])
+                    closes = [(_num(r.get("close"))) for r in rows
+                              if str(r.get("date", ""))[:10] <= today]
+                    closes = [c for c in closes if c is not None]
+                    if len(closes) >= 5 and exit_on_close(closes):
+                        sell_codes.append(code)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    pending = {
+        "generated_on": today,
+        "generated_at": str(now),
+        "consumed_on": None,
+        "buy": res.get("signals") or [],
+        "sell": sell_codes,
+        "top_boards": res.get("top_boards") or [],
+        "diagnostics": res.get("diagnostics") or {},
+        "strategy_version": res.get("version"),
+    }
+    _write_json(sdir / "pending.json", pending)
+    _write_json(sdir / "scan_latest.json", {k: v for k, v in res.items() if k != "config"})
+    _append_event({"event": "scan_ok", "date": today,
+                   "top_boards": [b["board"] for b in pending["top_boards"]],
+                   "signals": [s["code"] for s in pending["buy"]],
+                   "pending_sell": sell_codes,
+                   "diagnostics": pending["diagnostics"]})
+    _log("[srot] scan ok %s: top3=%s signals=%s pending_sell=%s diag=%s" % (
+        today, [b["board"] for b in pending["top_boards"]],
+        [s["code"] for s in pending["buy"]], sell_codes, pending["diagnostics"]))
+    return {"ok": True, "signals": len(pending["buy"]), "pending_sell": sell_codes}
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 盘中：破 MA5 离场
+# ══════════════════════════════════════════════════════════════════════
+def check_intraday_exits(context, bars, now):
+    """持仓 60s bar：现价 < 前4日收盘均值（=破MA5等价阈值）→ 卖出可用数量。"""
+    today = str(now)[:10]
+    t = now.time()
+    if not (EXIT_WINDOW[0] <= t <= EXIT_WINDOW[1]):
+        return []
+    sold_today = getattr(context, "_srot_sold_today", set())
+    pending_sell = getattr(context, "_srot_intraday_pending", set())
+    # 取账户持仓（小账户，5 只以内）
+    snap = _account_snapshot(context)
+    if not snap.get("ok"):
+        return []
+    positions = snap.get("positions") or {}
+    if not positions:
+        return []
+    # 现价：优先本根 bar，缺则 current()
+    bar_px = {}
+    for b in (bars or []):
+        sym = _field(b, "symbol")
+        px = _num(_field(b, "close"))
+        code = _gm_to_code(sym)
+        if code and px and px > 0:
+            bar_px[code] = px
+    missing = [c for c in positions if c not in bar_px]
+    if missing:
+        try:
+            bar_px.update(_get_prices(missing))
+        except Exception:
+            pass
+    acted = []
+    for code, pos in positions.items():
+        if code in sold_today or code in pending_sell:
+            continue
+        avail = int(pos.get("available", 0) or 0)
+        if avail <= 0:
+            continue
+        px = _num(bar_px.get(code))
+        if px is None or px <= 0:
+            continue
+        prev4 = _recent_closes_before(code, today, n=4)
+        if not prev4:
+            continue
+        level = intraday_exit_level(prev4)
+        if level is None:
+            continue
+        if px < level:
+            ok, raw, err = _place_order(
+                context, code, "SELL", avail, now,
+                reason="intraday_break_ma5 px=%.3f<th=%.3f" % (px, level))
+            pending_sell.add(code)
+            if ok:
+                sold_today.add(code)
+                acted.append(code)
+                _append_event({"event": "intraday_exit", "date": today, "time": str(now)[11:19],
+                               "code": code, "price": px, "threshold": round(level, 4),
+                               "qty": avail})
+                _log("[srot] INTRADAY EXIT %s px=%.3f < th=%.3f qty=%s" % (code, px, level, avail))
+            else:
+                pending_sell.discard(code)
+    context._srot_sold_today = sold_today
+    context._srot_intraday_pending = pending_sell
+    return acted
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 运行提示 / 心跳（证明策略在跑）
+# ══════════════════════════════════════════════════════════════════════
+def _phase_label(now) -> str:
+    try:
+        wd = now.weekday()
+        t = now.time()
+    except Exception:
+        return "unknown"
+    if wd >= 5:
+        return "周末/非交易日"
+    if t < dtime(9, 30):
+        return "盘前等待开盘"
+    if dtime(9, 30) <= t <= dtime(9, 45):
+        return "开盘执行窗口(先卖后买)"
+    if dtime(9, 31) <= t <= dtime(11, 30) or dtime(13, 0) <= t <= dtime(14, 57):
+        return "盘中监控(破MA5离场)"
+    if dtime(11, 30) < t < dtime(13, 0):
+        return "午间休市"
+    if dtime(14, 57) < t < dtime(15, 35):
+        return "收盘确认/等待15:35扫描"
+    if dtime(15, 35) <= t <= dtime(17, 5):
+        return "收盘扫描窗口"
+    return "已收盘(等待下一交易日)"
+
+
+def _state_brief() -> dict:
+    sdir = _state_dir()
+    pending = _read_json(sdir / "pending.json") or {}
+    scan = _read_json(sdir / "scan_latest.json") or {}
+    try:
+        live = _read_json(sdir / "live_status.json") or {}
+    except Exception:
+        live = {}
+    return {
+        "pending_buy": len(pending.get("buy") or []),
+        "pending_sell": len(pending.get("sell") or []),
+        "pending_generated_on": pending.get("generated_on"),
+        "pending_consumed_on": pending.get("consumed_on"),
+        "last_scan_as_of": scan.get("as_of"),
+        "last_scan_signals": len(scan.get("signals") or []),
+        "last_scan_top": [b.get("board") for b in (scan.get("top_boards") or [])],
+        "total_capital": live.get("total_capital"),
+        "positions_n": len(live.get("positions") or {}),
+    }
+
+
+def _heartbeat_loop(stop_event, context):
+    while not stop_event.wait(float(HEARTBEAT_SEC)):
+        try:
+            now = datetime.now()
+            b = _state_brief()
+            nxt = "15:35 收盘扫描" if now.weekday() < 5 else "下一交易日"
+            _log("[srot] HB %s 运行中 | 阶段=%s | 待买=%d 待卖=%d | last_scan=%s | 持仓=%s | 资金=%s | 下次动作=%s" % (
+                now.strftime("%H:%M:%S"), _phase_label(now),
+                b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
+                b["positions_n"], b["total_capital"] if b["total_capital"] is not None else "-", nxt))
+        except Exception as e:
+            try:
+                _log("[srot] HB 运行中 (状态读取异常: %s)" % str(e)[:80])
+            except Exception:
+                pass
+
+
+def _start_heartbeat(context):
+    global _HB_STOP, _HB_THREAD
+    with _HB_LOCK:
+        if _HB_STOP is not None:
+            try:
+                _HB_STOP.set()
+            except Exception:
+                pass
+        stop = threading.Event()
+        th = threading.Thread(target=_heartbeat_loop, args=(stop, context),
+                              name="srot-heartbeat", daemon=True)
+        th.start()
+        _HB_STOP, _HB_THREAD = stop, th
+    _log("[srot] 心跳线程已启动（每 %ds 打印一次存活心跳，非交易时段也打印）" % HEARTBEAT_SEC)
+
+
+def _sched_scan(context):
+    """定时任务：收盘后 15:35/16:05/16:35/17:05 尝试扫描；直到缓存更新到当日。"""
+    try:
+        if getattr(context, "_srot_disabled", False):
+            return
+        now = getattr(context, "now", None) or datetime.now()
+        today = str(now)[:10]
+        if getattr(context, "_srot_scan_done_today", None) == today:
+            return
+        _log("[srot] SCHED_SCAN 触发 %s（当日缓存扫描，可能耗时约 25s）" % now.strftime("%H:%M:%S"))
+        r = run_daily_scan(context, now)
+        if r.get("ok"):
+            context._srot_scan_done_today = today
+    except Exception as e:
+        _append_event({"event": "sched_scan_error", "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _log("[srot] SCHED_SCAN 异常: %s" % str(e)[:160])
+
+
+# ══════════════════════════════════════════════════════════════════════
+# GM 回调
+# ══════════════════════════════════════════════════════════════════════
+def init(context):
+    _log("[srot] init %s strategy_id=%s root=%s" % (VERSION, STRATEGY_ID, str(DEFAULT_ROOT)))
+    context._srot_date = None
+    context._srot_executed_today = None
+    context._srot_scan_done_today = None
+    context._srot_scan_tried = set()
+    context._srot_sold_today = set()
+    context._srot_intraday_pending = set()
+    context._srot_disabled = False
+    context._srot_last_status = None
+    context._srot_first_bar_date = None
+    context._srot_last_run_log = None
+    try:
+        mode = getattr(context, "mode", None)
+        if mode == MODE_BACKTEST:
+            context._srot_disabled = True
+            _log("[srot] backtest mode detected -> disabled (offline backtest only)")
+            _append_event({"event": "init_disabled_backtest"})
+            return
+    except Exception:
+        pass
+    try:
+        os.makedirs(_state_dir(), exist_ok=True)
+    except Exception:
+        pass
+    _log("[srot] 配置: Top3板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱) | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场 09:31-14:57 | 收盘扫描 15:35/16:05/16:35/17:05")
+    # 订阅基准指数 60s：即使空仓也有每分钟节拍驱动 on_bar
+    try:
+        subscribe(symbols=[BENCH_SYMBOL], frequency="60s", count=1,
+                  fields="symbol,eob,open,high,low,close,volume,amount")
+        _log("[srot] 已订阅基准 %s 60s bar（交易时段每分钟驱动 on_bar）" % BENCH_SYMBOL)
+    except Exception as e:
+        _log("[srot] 订阅基准失败: %s" % e)
+    try:
+        snap = _account_snapshot(context)
+        if snap.get("ok"):
+            pos = snap.get("positions") or {}
+            if pos:
+                _subscribe_codes(list(pos.keys()))
+            _log("[srot] 账户就绪: 总资金=%s 可用现金=%s 持仓=%d只 %s" % (
+                round(float(snap.get("total_capital") or 0), 2),
+                round(float((snap.get("cash") or {}).get("available") or 0), 2),
+                len(pos), list(pos.keys())))
+            try:
+                _init_now = getattr(context, "now", None) or datetime.now()
+                _write_json(_state_dir() / "live_status.json", {
+                    "ts": str(_init_now), "date": str(_init_now)[:10], "version": VERSION,
+                    "strategy_id": STRATEGY_ID, "phase": _phase_label(_init_now),
+                    "account_ok": True,
+                    "total_capital": round(float(snap.get("total_capital") or 0), 2),
+                    "cash": snap.get("cash"),
+                    "positions": {c: {"qty": p.get("qty"), "available": p.get("available")}
+                                  for c, p in pos.items()},
+                    "scan_done": None, "executed_today": None,
+                })
+            except Exception:
+                pass
+        else:
+            _log("[srot] 账户读取失败(%s) - 开盘执行时会重试；期间不会下单" % snap.get("error"))
+    except Exception as e:
+        _log("[srot] 账户初始化异常: %s" % str(e)[:160])
+    _append_event({"event": "init", "version": VERSION, "strategy_id": STRATEGY_ID})
+    # 注册收盘后定时扫描任务（不依赖 60s bar，收盘后仍会按时触发）
+    try:
+        for hh, mm in SCAN_SLOTS:
+            schedule(schedule_func=_sched_scan, date_rule="1d", time_rule="%02d:%02d:00" % (hh, mm))
+        _log("[srot] 已注册收盘定时扫描: %s" % ", ".join("%02d:%02d" % x for x in SCAN_SLOTS))
+    except Exception as e:
+        _append_event({"event": "schedule_error", "error": str(e)[:160]})
+        _log("[srot] 注册定时扫描失败(on_bar 收盘兜底): %s" % str(e)[:160])
+    # 当前状态摘要
+    try:
+        b = _state_brief()
+        _log("[srot] 当前状态: 待买=%d 待卖=%d | last_scan=%s | 上次扫描Top3=%s" % (
+            b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
+            ",".join(b["last_scan_top"]) or "-"))
+    except Exception:
+        pass
+    # 若在收盘数据就绪后启动，立即补做一次当日扫描（给次日开盘用；失败则等下一交易日）
+    try:
+        _now = getattr(context, "now", None) or datetime.now()
+        if hasattr(_now, "time") and _now.time() >= dtime(15, 35) and _now.weekday() < 5:
+            _log("[srot] 启动时间在收盘后，立即补扫当日数据 ...")
+            r = run_daily_scan(context, _now)
+            if r.get("ok"):
+                context._srot_scan_done_today = str(_now)[:10]
+    except Exception as e:
+        _log("[srot] init scan skipped: %s" % e)
+    _start_heartbeat(context)
+    _log("[srot] 启动完成: 策略运行中（阶段=%s；交易时段每分钟打印 RUN，非交易时段每%ds打印 HB）" % (
+        _phase_label(datetime.now()), HEARTBEAT_SEC))
+
+
+def on_bar(context, bars):
+    if getattr(context, "_srot_disabled", False):
+        return
+    try:
+        now = getattr(context, "now", None) or datetime.now()
+        today = str(now)[:10]
+        t = now.time()
+        if getattr(context, "_srot_date", None) != today:
+            context._srot_date = today
+            context._srot_executed_today = None
+            context._srot_scan_done_today = None
+            context._srot_scan_tried = set()
+            context._srot_sold_today = set()
+            context._srot_intraday_pending = set()
+            context._srot_first_bar_date = None
+            _append_event({"event": "date_reset", "date": today})
+        if getattr(context, "_srot_first_bar_date", None) != today and bars:
+            context._srot_first_bar_date = today
+            syms = [_field(b, "symbol") for b in bars][:3]
+            _log("[srot] FIRST_BAR %s 收到 bar=%d 条 (%s...) 阶段=%s" % (
+                now.strftime("%H:%M:%S"), len(bars), ",".join(str(x) for x in syms),
+                _phase_label(now)))
+        if t < dtime(9, 30):
+            return
+        # 1) 开盘执行 pending（09:30~09:45，每日一次）
+        if BUY_WINDOW[0] <= t <= BUY_WINDOW[1] and context._srot_executed_today != today:
+            context._srot_executed_today = today
+            try:
+                execute_open_orders(context, now)
+            except Exception as e:
+                _append_event({"event": "open_exec_error", "date": today, "error": str(e)[:200]})
+                _log("[srot] open exec error: %s" % e)
+        # 2) 盘中破 MA5 离场
+        if EXIT_WINDOW[0] <= t <= EXIT_WINDOW[1]:
+            try:
+                check_intraday_exits(context, bars, now)
+            except Exception as e:
+                _append_event({"event": "intraday_exit_error", "date": today, "error": str(e)[:200]})
+        # 3) 收盘后扫描（多时点重试，直到缓存更新到 today）
+        if context._srot_scan_done_today != today and t >= dtime(15, 5):
+            for hh, mm in SCAN_SLOTS:
+                slot = "%02d:%02d" % (hh, mm)
+                if t < dtime(hh, mm) or slot in context._srot_scan_tried:
+                    continue
+                context._srot_scan_tried.add(slot)
+                try:
+                    r = run_daily_scan(context, now)
+                    if r.get("ok"):
+                        context._srot_scan_done_today = today
+                    break
+                except Exception as e:
+                    _append_event({"event": "scan_slot_error", "date": today, "slot": slot,
+                                   "error": str(e)[:200]})
+        # 4) 状态心跳（最多 60s 一次）+ 运行日志（证明策略在跑）
+        try:
+            last = getattr(context, "_srot_last_status", None)
+            if last is None or (now - last).total_seconds() >= 60:
+                context._srot_last_status = now
+                snap = _account_snapshot(context)
+                status = {
+                    "ts": str(now), "date": today, "version": VERSION,
+                    "strategy_id": STRATEGY_ID,
+                    "phase": _phase_label(now),
+                    "account_ok": snap.get("ok"),
+                    "total_capital": round(snap.get("total_capital", 0.0), 2) if snap.get("ok") else None,
+                    "cash": snap.get("cash") if snap.get("ok") else None,
+                    "positions": {c: {"qty": p.get("qty"), "available": p.get("available")}
+                                  for c, p in (snap.get("positions") or {}).items()},
+                    "scan_done": context._srot_scan_done_today,
+                    "executed_today": context._srot_executed_today,
+                }
+                _write_json(_state_dir() / "live_status.json", status)
+                pb = _state_brief()
+                _log("[srot] RUN %s 运行中 | 阶段=%s | 总资金=%s 可用=%s 持仓=%d/%d %s | scan_today=%s exec_today=%s | 待买=%d 待卖=%d" % (
+                    now.strftime("%H:%M:%S"), status["phase"],
+                    status["total_capital"] if status["total_capital"] is not None else "-",
+                    round(float((status["cash"] or {}).get("available") or 0), 2) if status["cash"] else "-",
+                    len(status["positions"]), MAX_SLOTS, list(status["positions"].keys()),
+                    status["scan_done"] or "-", status["executed_today"] or "-",
+                    pb["pending_buy"], pb["pending_sell"]))
+        except Exception:
+            pass
+    except Exception as e:
+        _log("[srot] on_bar error: %s: %s" % (type(e).__name__, str(e)[:160]))
+
+
+def on_order_status(context, order):
+    try:
+        sym = _field(order, "symbol")
+        code = _gm_to_code(sym)
+        status = _field(order, "status")
+        side = _field(order, "side")
+        vol = _field(order, "volume")
+        price = _field(order, "filled_vwap") or _field(order, "vwap") or 0
+        side_s = "BUY" if side == 1 else ("SELL" if side == 2 else str(side))
+        _append_event({"event": "order_status", "code": code, "symbol": sym,
+                       "side": side_s, "status": status, "volume": vol,
+                       "price": price, "order_id": _field(order, "id") or _field(order, "order_id")})
+        if side_s == "SELL" and status in (3, 4, 5, 8, 12):
+            try:
+                context._srot_intraday_pending.discard(code)
+            except Exception:
+                pass
+        _log("[srot] ORDER_STATUS %s %s status=%s vol=%s px=%s" % (code, side_s, status, vol, price))
+    except Exception as e:
+        _log("[srot] on_order_status error: %s" % e)
+
+
+def on_backtest_finished(context, indicator):
+    _append_event({"event": "backtest_finished", "indicator": indicator})
+    _log("[srot] backtest finished")
+
+
+__all__ = ["init", "on_bar", "on_order_status", "on_backtest_finished",
+           "execute_open_orders", "run_daily_scan", "check_intraday_exits",
+           "parse_positions", "parse_cash", "compute_total_capital",
+           "STRATEGY_ID", "MAX_SLOTS", "SLOT_PCT", "VERSION"]

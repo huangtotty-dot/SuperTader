@@ -1,0 +1,200 @@
+{
+  "task": "REGRESSION-ISOLATION-20261227-1",
+  "note": "Pre-fix attribution evidence captured by .agent_tmp/regression_isolation_probe_20261227.py (single-spec child processes with cache roots redirected to sandbox and writer wrappers recording call stacks; real production tree audited 0 created/deleted/modified). Additional delayed-writer test_gui_ob_nonblocking added after full-regression network-guard attribution (probe records=4).",
+  "generated_by": ".agent_tmp/regression_isolation_probe_20261227.py",
+  "evidence": [
+    {
+      "test_id": "tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network",
+      "writer": "gui._tags_disk_put",
+      "production_paths": [
+        "t_io/cache/stock_tags/<today>.json",
+        "t_io/cache/stock_tags/<previous>.json"
+      ],
+      "call_chain": [
+        "tests/phase3/test_pb_position_structure.py:573 test_offline_does_not_fall_back_to_network",
+        "gui.py:15301 _stock_tags_one(offline=True)",
+        "gui.py:4683 _tags_disk_put",
+        "gui.py:4703-4717 write today json + unlink other-day json"
+      ],
+      "trigger": "cold today cache miss on offline=True single-symbol tag path; _TAGS_DISK last_flush=0 or dirty>=25 or >=10s",
+      "sandbox_observed": {
+        "created": [
+          "2026-12-27.json"
+        ],
+        "deleted": [
+          "2026-12-26.json"
+        ]
+      },
+      "prod_diff": {
+        "created": 0,
+        "deleted": 0,
+        "modified": 0,
+        "read_errors": 0,
+        "external_concurrent": []
+      }
+    },
+    {
+      "test_id": "tests.phase3.test_gui_ob_30min.TestObM30.test_01_cold_is_fast_and_pending (also 01b/02/03 call _load_ob_analysis_impl)",
+      "writer": "gui._tags_disk_put",
+      "production_paths": [
+        "t_io/cache/stock_tags/<today>.json",
+        "t_io/cache/stock_tags/<previous>.json"
+      ],
+      "call_chain": [
+        "_load_ob_analysis_impl",
+        "gui.py _pool_rows_compute",
+        "gui.py:19423 load_stock_tags_batch(codes, offline=True, date=date)",
+        "background 'tags' thread gui.py:15727 _stock_tags_one(offline=True)",
+        "gui.py:15301 _tags_disk_put"
+      ],
+      "trigger": "background ob-scan/tags cold tag computation for holding code 000001; outlives test method if not awaited",
+      "sandbox_observed": {
+        "created": [
+          "2026-12-27.json"
+        ],
+        "deleted": [
+          "2026-12-26.json"
+        ]
+      },
+      "prod_diff": {
+        "created": 0,
+        "deleted": 0,
+        "modified": 0,
+        "read_errors": 0,
+        "external_concurrent": [
+          "t_io/state/quote_bus.json"
+        ]
+      }
+    },
+    {
+      "test_id": "tests.phase3.test_gui_ob_30min.TestObM30.test_01_cold_is_fast_and_pending (also 01b/02/03 call _load_ob_analysis_impl)",
+      "writer": "analysis.trend30.adapter._snap_flush (via _snap_add)",
+      "production_paths": [
+        "t_io/cache/trend30_slot/<today_slot>.json",
+        "t_io/cache/trend30_slot/<old_slot>.json"
+      ],
+      "call_chain": [
+        "background 'tags' thread gui.py:15727 _stock_tags_one",
+        "gui.py:15340 _stock_tags_compute",
+        "gui.py:15409 _stock_tags_from_df",
+        "gui.py:15254 _trend30_trend",
+        "analysis/trend30/adapter.py:346 get_trend30",
+        "adapter.py:95 _snap_add",
+        "adapter.py:101 _snap_flush (write current slot + keep latest 2 slots)"
+      ],
+      "trigger": "same background tag computation default t30=None calls get_trend30; slot file cold miss",
+      "sandbox_observed": {
+        "created": [
+          "2026-12-27_1530.json"
+        ],
+        "deleted": [
+          "2026-12-25_1500.json"
+        ]
+      },
+      "prod_diff": {
+        "created": 0,
+        "deleted": 0,
+        "modified": 0,
+        "read_errors": 0,
+        "external_concurrent": [
+          "t_io/state/quote_bus.json"
+        ]
+      }
+    },
+    {
+      "test_id": "tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数",
+      "writer": "analysis.trend30.adapter._snap_add (test already patched it to no-op in baseline)",
+      "production_paths": [
+        "t_io/cache/trend30_slot/<current_slot>.json"
+      ],
+      "call_chain": [
+        "test_tag_batch_speed.py get_trend30('990001')",
+        "adapter.py:346 _snap_add (patched no-op in original test; now _SNAP_DIR redirected to sandbox and state saved/restored)"
+      ],
+      "trigger": "cold slot snapshot write; test-owned synthetic code 990001",
+      "sandbox_observed": {
+        "created": [
+          "2026-12-27_1530.json"
+        ],
+        "deleted": []
+      },
+      "prod_diff": {
+        "created": 0,
+        "deleted": 0,
+        "modified": 0,
+        "read_errors": 0,
+        "external_concurrent": []
+      }
+    },
+    {
+      "test_id": "tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_最后一日星轨名次按平均分连续",
+      "writer": "gui.Api.load_sector_box background 'sector-box' thread -> _SECTOR_BOX_FP.write_text/os.replace",
+      "production_paths": [
+        "t_io/cache/sector_box.json"
+      ],
+      "call_chain": [
+        "gui.py:16645 load_sector_constellation",
+        "gui.py:16754 load_sector_box",
+        "gui.py:6960 background _bg -> _compute_sector_box",
+        "gui.py:6961-6964 tmp.write_text + tmp.replace(_SECTOR_BOX_FP)"
+      ],
+      "trigger": "cold/mismatched today date in _SECTOR_BOX_FP or memory -> SWR starts background compute and writes today file (overwrites existing file => modified in production)",
+      "sandbox_observed": {
+        "created": [
+          "sector_box_case/sector_box.json"
+        ],
+        "deleted": []
+      },
+      "prod_diff": {
+        "created": 0,
+        "deleted": 0,
+        "modified": 0,
+        "read_errors": 0,
+        "external_concurrent": []
+      }
+    },
+    {
+      "test_id": "tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞 (also 02/03 call _load_ob_analysis_impl)",
+      "writer": "gui._tags_disk_put and analysis.trend30.adapter._snap_flush (background ob-analysis/ob-scan/tags threads)",
+      "production_paths": [
+        "t_io/cache/stock_tags/<today>.json",
+        "t_io/cache/stock_tags/<previous>.json",
+        "t_io/cache/trend30_slot/<today_slot>.json",
+        "t_io/cache/trend30_slot/<old_slot>.json"
+      ],
+      "call_chain": [
+        "gui.Api.load_ob_analysis / _load_ob_analysis_impl",
+        "gui.py _pool_rows_compute",
+        "gui.py:19423 load_stock_tags_batch(codes, offline=True, date=date)",
+        "background 'tags' thread gui.py:15727 _tags_one_yield",
+        "gui.py:15293 _stock_tags_one",
+        "gui.py:15301 _tags_disk_put (today write + non-today unlink)",
+        "gui.py:15340 _stock_tags_compute -> gui.py:15409 _stock_tags_from_df -> gui.py:15254 _trend30_trend -> adapter.py:346 get_trend30 -> adapter.py:95 _snap_add -> adapter.py:101 _snap_flush (current slot write + keep latest 2)"
+      ],
+      "trigger": "OBS cold start kicks background work and old tearDown did not wait for threads; threads outlive the test and write date-keyed production caches / make network calls during later tests (later surfaced as test_gui_tags_nonblocking network guard failure in full regression)",
+      "sandbox_observed": {
+        "created": [
+          "2026-12-27.json",
+          "2026-12-27_1530.json"
+        ],
+        "deleted": [
+          "2026-12-26.json",
+          "2026-12-25_1500.json"
+        ]
+      },
+      "prod_diff": {
+        "created": 0,
+        "deleted": 0,
+        "modified": 0,
+        "read_errors": 0,
+        "external_concurrent": []
+      },
+      "diagnostic": "probe: records=4; writer _snap_flush created 2026-12-27_1530.json deleted 2026-12-25_1500.json; writer _tags_disk_put created 2026-12-27.json deleted 2026-12-26.json; stack frames gui.py:15727/15293/15340/15409/15254/15301"
+    }
+  ],
+  "non_writers_checked": [
+    "tests.phase3.test_gui_tags_nonblocking (patches _stock_tags_one / adapter; 0 writer calls)",
+    "tests.phase3.test_market_beacon (patches _tags_disk_put/_snap_add and waits background tasks; 0 writer calls)",
+    "tests.phase3.test_trend30_permission, test_scan_stage_timing, test_pb_m30_verdict, test_ma_convergence_tag (0 writer calls)"
+  ]
+}

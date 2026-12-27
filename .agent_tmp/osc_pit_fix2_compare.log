@@ -1,0 +1,9 @@
+{
+  "run_a": "run_20261226_fix02_a",
+  "run_b": "run_20261226_fix02_b",
+  "core_digest_a": "7499085141e6d272b9e31baf3af20bbaaefe6bc62239c07e7c1c6b600a645ede",
+  "core_digest_b": "7499085141e6d272b9e31baf3af20bbaaefe6bc62239c07e7c1c6b600a645ede",
+  "identical": true,
+  "differing_components": [],
+  "checked_at": "2026-12-26 23:30:12"
+}

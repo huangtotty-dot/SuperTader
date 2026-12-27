@@ -1,0 +1,136 @@
+test_build_scan_column_is_ma20_row_color_is_ma5 (tests.phase3.test_gui_build_scan_ma5_flag.TestBuildScanMa5Flag.test_build_scan_column_is_ma20_row_color_is_ma5)
+ÁĞ = 20 ÈÕÏß¹Û²ì£»ĞĞµ×É« = 5 ÈÕÏß£¨Á½Õß¿ÌÒâ·Ö¿ª£©¡£ ... ok
+test_build_scan_header_is_20day (tests.phase3.test_gui_build_scan_ma5_flag.TestBuildScanMa5Flag.test_build_scan_header_is_20day) ... ok
+test_renderer_exists_with_green_red (tests.phase3.test_gui_build_scan_ma5_flag.TestBuildScanMa5Flag.test_renderer_exists_with_green_red) ... ok
+test_row_background_is_ma5_based (tests.phase3.test_gui_build_scan_ma5_flag.TestBuildScanMa5Flag.test_row_background_is_ma5_based) ... ok
+test_hunter_columns_removed (tests.phase3.test_gui_build_scan_ma5_flag.TestHunterRemovedColumns.test_hunter_columns_removed) ... ok
+test_hunter_row_bg_still_ma5 (tests.phase3.test_gui_build_scan_ma5_flag.TestHunterRemovedColumns.test_hunter_row_bg_still_ma5) ... ok
+test_ÆäËü±íÈÔ±£ÁôÕâĞ©ÁĞ (tests.phase3.test_gui_build_scan_ma5_flag.TestHunterRemovedColumns.test_ÆäËü±íÈÔ±£ÁôÕâĞ©ÁĞ) ... ok
+test_modal_has_css_transition (tests.phase3.test_gui_chart_ma5_style.TestChartAutoResize.test_modal_has_css_transition) ... ok
+test_resize_observer_attached_and_detached (tests.phase3.test_gui_chart_ma5_style.TestChartAutoResize.test_resize_observer_attached_and_detached) ... ok
+test_default_daily_is_one_year (tests.phase3.test_gui_chart_ma5_style.TestChartDailyFullRange.test_default_daily_is_one_year) ... ok
+test_summary_shows_bar_count (tests.phase3.test_gui_chart_ma5_style.TestChartDailyFullRange.test_summary_shows_bar_count) ... ok
+test_intraday_daily_ma13_reference_line (tests.phase3.test_gui_chart_ma5_style.TestChartMA5Style.test_intraday_daily_ma13_reference_line)
+2026-11-20 owner£ºÈÕÏß¾ùÏß¸Äì³²¨ÄÇÆõ ¡ª¡ª ×ÏĞéÏß = ÈÕÏßMA13£¨Ô­ MA10£©¡£ ... ok
+test_intraday_daily_ma5_reference_line (tests.phase3.test_gui_chart_ma5_style.TestChartMA5Style.test_intraday_daily_ma5_reference_line)
+·ÖÖÓÍ¼¶îÍâ»­¡¸ÈÕÏßMA5¡¹À¶ĞéÏß£¬±ÜÃâ°Ñ 5 ¸ù 10min µÄ MA5 Îóµ± 5 ÈÕÏß¡£ ... ok
+test_legend_color_matches_line (tests.phase3.test_gui_chart_ma5_style.TestChartMA5Style.test_legend_color_matches_line) ... ok
+test_ma5_special_marker_is_gone (tests.phase3.test_gui_chart_ma5_style.TestChartMA5Style.test_ma5_special_marker_is_gone) ... ok
+test_ma5_still_rendered_as_normal_ma (tests.phase3.test_gui_chart_ma5_style.TestChartMA5Style.test_ma5_still_rendered_as_normal_ma) ... ok
+test_period_vars_declared_before_use (tests.phase3.test_gui_chart_ma5_style.TestChartMA5Style.test_period_vars_declared_before_use)
+·À TDZ£º`_isIntradayPeriod` ±ØĞëÏÈÓÚÈÕÏß¾ùÏß¿éÉùÃ÷ ... ok
+test_graphic_tag_uses_convert_to_pixel (tests.phase3.test_gui_chart_ma5_style.TestNowPriceTagOutsideGrid.test_graphic_tag_uses_convert_to_pixel) ... ok
+test_grid_reserves_right_margin (tests.phase3.test_gui_chart_ma5_style.TestNowPriceTagOutsideGrid.test_grid_reserves_right_margin) ... ok
+test_markline_label_is_off (tests.phase3.test_gui_chart_ma5_style.TestNowPriceTagOutsideGrid.test_markline_label_is_off) ... ok
+test_tag_repositioned_after_zoom_and_resize (tests.phase3.test_gui_chart_ma5_style.TestNowPriceTagOutsideGrid.test_tag_repositioned_after_zoom_and_resize) ... ok
+test_both_orders_yield_same_shape (tests.phase3.test_gui_freeze_parser.TestHeaderParsing.test_both_orders_yield_same_shape) ... ok
+test_historical_order_date_first (tests.phase3.test_gui_freeze_parser.TestHeaderParsing.test_historical_order_date_first) ... ok
+test_regressed_order_heartbeat_first_still_parsed (tests.phase3.test_gui_freeze_parser.TestHeaderParsing.test_regressed_order_heartbeat_first_still_parsed)
+2026-10-14 ÏÂÎç±»ÎÒ¸Ä»µµÄĞÎ×´ ¡ª¡ª **±ØĞë¼ÌĞøÄÜ½âÎö**£¨ÄÇÅúÈÕÖ¾ÒÑ¾­ÂäÅÌÁË£©¡£ ... ok
+test_sentinel_dump_is_not_a_freeze (tests.phase3.test_gui_freeze_parser.TestHeaderParsing.test_sentinel_dump_is_not_a_freeze)
+ÉÚ±ø dump ²»ÊÇ¿¨ËÀÊÂ¼ş£¬¿´°å±ØĞëºöÂÔËü£¨·ñÔò"°´ĞèÂäÕ»"»á°Ñ¶ÎÊıË¢¸ß£©¡£ ... ok
+test_watchdog_writes_date_before_parenthesis (tests.phase3.test_gui_freeze_parser.TestWriterHeaderShape.test_watchdog_writes_date_before_parenthesis) ... ok
+test_01_cold_is_fast_and_pending (tests.phase3.test_gui_ob_30min.TestObM30.test_01_cold_is_fast_and_pending) ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_01b_warm_computes_verdict (tests.phase3.test_gui_ob_30min.TestObM30.test_01b_warm_computes_verdict) ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_02_30min_absent_falls_back_daily (tests.phase3.test_gui_ob_30min.TestObM30.test_02_30min_absent_falls_back_daily) ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_03_trend_agrees_with_tags (tests.phase3.test_gui_ob_30min.TestObM30.test_03_trend_agrees_with_tags) ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_04_ÎçĞİµÈÊ±¶ÎÔÊĞí³öÍø (tests.phase3.test_gui_ob_30min.TestObM30.test_04_ÎçĞİµÈÊ±¶ÎÔÊĞí³öÍø) ... ok
+test_05_´ÅÅÌ¿ìÕÕ²»Ğí¸Çµô¸üĞÂµÄ (tests.phase3.test_gui_ob_30min.TestObM30.test_05_´ÅÅÌ¿ìÕÕ²»Ğí¸Çµô¸üĞÂµÄ) ... ok
+test_06_ÀäÆô¶¯ÓÅÏÈÔÚÏß (tests.phase3.test_gui_ob_30min.TestObM30.test_06_ÀäÆô¶¯ÓÅÏÈÔÚÏß) ... ok
+test_01_»ù×¼º¯Êı´æÔÚÇÒ°´10µã30·Ö½ç (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_01_»ù×¼º¯Êı´æÔÚÇÒ°´10µã30·Ö½ç) ... ok
+test_02_¾É±ê¼Ç¸ÄÓÃÔ¤ÆÚ»ù×¼ (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_02_¾É±ê¼Ç¸ÄÓÃÔ¤ÆÚ»ù×¼) ... ok
+test_01_ÀäÆô¶¯Á¢¼´·µ»Ø²»×èÈû (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_ÀäÆô¶¯Á¢¼´·µ»Ø²»×èÈû) ... ok
+test_02_»º´æ¾ÍĞ÷ºó³ö½á¹û (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_»º´æ¾ÍĞ÷ºó³ö½á¹û) ... ok
+test_03_Çå²Ö²»¼ÆÈëpending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_Çå²Ö²»¼ÆÈëpending) ... ok
+test_ÒÑ´æÔÚÊ±²»ÄÜĞ¹Â©¾ä±ú (tests.phase3.test_gui_single_instance.TestGuiSingleInstance.test_ÒÑ´æÔÚÊ±²»ÄÜĞ¹Â©¾ä±ú)
+Í¬ÃûÒÑ´æÔÚ \u21d2 ·µ»Ø None£¬**ÇÒÒª¹Øµô CreateMutexW ·µ»ØµÄÄÇ¸ö¾ä±ú**¡£ ... ok
+test_close_gui_noop_when_already_exited (tests.phase3.test_gui_subprocess.TestClose.test_close_gui_noop_when_already_exited) ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_close_gui_noop_when_none (tests.phase3.test_gui_subprocess.TestClose.test_close_gui_noop_when_none) ... ok
+test_close_gui_terminates_running (tests.phase3.test_gui_subprocess.TestClose.test_close_gui_terminates_running) ... 13:44:55 [INFO] \U0001f5a5 GUI ¿´°å: ÒÑËæ¶¢ÅÌ½áÊø¹Ø±Õ
+ok
+test_no_gui_flag_short_circuits (tests.phase3.test_gui_subprocess.TestLaunchGui.test_no_gui_flag_short_circuits) ... 13:44:55 [INFO] \U0001f5a5 GUI ¿´°å: ÒÑÍ¨¹ı --no-gui ½ûÓÃ
+ok
+test_popen_command_and_not_devnull (tests.phase3.test_gui_subprocess.TestLaunchGui.test_popen_command_and_not_devnull) ... 13:44:55 [INFO] \U0001f5a5 GUI ¿´°å: ÒÑÆô¶¯ (pid=12345)£¬¶¢ÅÌ½áÊø½«×Ô¶¯¹Ø±Õ£»ÈçĞè½ûÓÃ¼Ó --no-gui£»×Ó½ø³ÌÈÕÖ¾ t_io/logs/gui_subprocess.log
+ok
+test_popen_failure_is_silent (tests.phase3.test_gui_subprocess.TestLaunchGui.test_popen_failure_is_silent) ... 13:44:55 [WARNING] \U0001f5a5 GUI ¿´°åÆô¶¯Ê§°Ü£¨²»Ó°Ïì¶¢ÅÌ£©: boom
+ok
+test_01_ÀäÆô¶¯Á¢¼´·µ»Ø¿ÕÇÒ²»ÆğÍ¬²½¼ÆËã (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_01_ÀäÆô¶¯Á¢¼´·µ»Ø¿ÕÇÒ²»ÆğÍ¬²½¼ÆËã) ... [trend30] å¤ç”¨ç£ç›˜å¿«ç…§ 3 åªï¼ˆslot=2026-12-27 15:30ï¼‰
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\json\decoder.py:353: ResourceWarning: unclosed file <_io.FileIO name='C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp34i39zpq\\t_io\\logs\\gui_subprocess.log' mode='ab' closefd=True>
+  obj, end = self.scan_once(s, idx)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\json\decoder.py:353: ResourceWarning: unclosed file <_io.TextIOWrapper name='C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpt8q8l08p\\t_io\\logs\\gui_subprocess.log' mode='a' encoding='utf-8'>
+  obj, end = self.scan_once(s, idx)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_02_ÀäÆô¶¯ÆğÁËºóÌ¨Ïß³Ì (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_02_ÀäÆô¶¯ÆğÁËºóÌ¨Ïß³Ì) ... ok
+test_03_ºóÌ¨ËãÍêÌî³ä»º´æ²¢¸´Î» (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_03_ºóÌ¨ËãÍêÌî³ä»º´æ²¢¸´Î») ... ok
+test_04_¹ıÆÚ»º´æÏÈ·µ»Ø¾ÉÖµ²»×èÈû (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_04_¹ıÆÚ»º´æÏÈ·µ»Ø¾ÉÖµ²»×èÈû) ... ok
+test_05_Í¬ÅúÖØ¸´ÇëÇóµ¥·É (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_05_Í¬ÅúÖØ¸´ÇëÇóµ¥·É) ... ok
+test_06_ºóÌ¨Òì³£ºórunning¸´Î» (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_06_ºóÌ¨Òì³£ºórunning¸´Î») ... ok
+test_07_ÂıÔ¤È¡ÂıQuoteBus²»×èÈûÊ×ÅÄÇÒÄ¬ÈÏinclude_streak (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_07_ÂıÔ¤È¡ÂıQuoteBus²»×èÈûÊ×ÅÄÇÒÄ¬ÈÏinclude_streak) ... ok
+test_08_ÀëÏß±£Ö¤²»´¥Íø²»³õÊ¼»¯ÕæÊµÌá¹©·½ (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_08_ÀëÏß±£Ö¤²»´¥Íø²»³õÊ¼»¯ÕæÊµÌá¹©·½) ... ok
+test_Ö¸ÎÆÈ¡²»µ½Ê±²»Ó°Ïì¿ÉÓÃĞÔ (tests.phase3.test_gui_tags_nonblocking.TestTagsInvalidateOnDailyCacheChange.test_Ö¸ÎÆÈ¡²»µ½Ê±²»Ó°Ïì¿ÉÓÃĞÔ) ... ok
+test_Ö¸ÎÆ±äÁËkey¾Í±ä (tests.phase3.test_gui_tags_nonblocking.TestTagsInvalidateOnDailyCacheChange.test_Ö¸ÎÆ±äÁËkey¾Í±ä) ... ok
+test_»º´æ¸üĞÂºó²»ÔÙÃüÖĞ¾É±êÇ© (tests.phase3.test_gui_tags_nonblocking.TestTagsInvalidateOnDailyCacheChange.test_»º´æ¸üĞÂºó²»ÔÙÃüÖĞ¾É±êÇ©) ... ok
+
+----------------------------------------------------------------------
+Ran 56 tests in 14.484s
+
+OK
+sys:1: ResourceWarning: unclosed <ssl.SSLSocket fd=2268, family=23, type=1, proto=0, laddr=('2409:8924:48a4:b81:48ad:a139:edfc:d9dd', 60118, 0, 0), raddr=('2409:8c54:1040:9::105', 443, 0, 0)>
+sys:1: ResourceWarning: unclosed <ssl.SSLSocket fd=1656, family=2, type=1, proto=0, laddr=('172.20.10.3', 60146), raddr=('36.155.187.179', 443)>
+sys:1: ResourceWarning: unclosed <ssl.SSLSocket fd=2452, family=2, type=1, proto=0, laddr=('172.20.10.3', 60145), raddr=('36.155.187.179', 443)>

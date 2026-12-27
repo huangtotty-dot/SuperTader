@@ -108,9 +108,29 @@ class TestLoadMarketBeacon(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        import tempfile
         cls.api = gui.Api()
         cls._threads_before = {t.ident for t in threading.enumerate()}
         cls._isolation = contextlib.ExitStack()
+        # 2026-12-27 回归环境隔离：本类声称零网络，但后台 tags 线程会经
+        # `_stock_tags_from_df → _trend30_trend → get_trend30` 走真实 30min 取数；
+        # 网络慢时 tags 线程超过 120s，旧 teardown 在 finally 里恢复 mock 后线程仍写出
+        # 生产 stock_tags / trend30_slot。现同时（a）把 30min 取数换成确定性离线桩，
+        # （b）把标签/快照根目录重定向到临时沙箱，（c）异常路径不恢复 mock 直到线程收尾。
+        cls._iso_tmp = tempfile.TemporaryDirectory(prefix="test_market_beacon_iso_")
+        iso = Path(cls._iso_tmp.name)
+        cls._isolation.enter_context(mock.patch.object(
+            gui, "_TAGS_DISK_DIR", iso / "stock_tags"))
+        cls._isolation.enter_context(mock.patch.object(
+            gui, "_TAGS_DISK",
+            {"date": None, "mtime": None, "map": {}, "dirty": 0, "last_flush": 0.0}))
+        cls._isolation.enter_context(mock.patch(
+            "analysis.trend30.adapter._SNAP_DIR", str(iso / "trend30_slot")))
+        cls._isolation.enter_context(mock.patch(
+            "analysis.trend30.adapter.get_trend30",
+            return_value={"source": "offline_stub", "trend": None, "state": None}))
+        cls._isolation.enter_context(mock.patch(
+            "analysis.trend30.adapter.prefetch_30min", return_value=0))
         # 真跑骨架、重列与标签 SWR，但派生文件和独立预热任务不属于本测试契约。
         # 所有写者必须在后台任务退出后才恢复，否则会在后续模块里延迟写生产树。
         for target in (
@@ -142,6 +162,7 @@ class TestLoadMarketBeacon(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        timeout_error = None
         try:
             deadline = _time.monotonic() + 120.0
             prefixes = ("beacon-", "tags", "pb-m30", "pb-struct")
@@ -167,14 +188,21 @@ class TestLoadMarketBeacon(unittest.TestCase):
                 for thread in alive:
                     thread.join(timeout=0.05)
                 if _time.monotonic() >= deadline:
-                    raise AssertionError(
+                    timeout_error = AssertionError(
                         "风向标后台任务未在 120s 内退出："
                         f"threads={[t.name for t in alive]}, "
                         f"beacon={beacon_busy}, package={package_busy}, tags={tags_busy}, "
                         f"m30={m30_busy}, struct={struct_busy}")
+                    break
                 _time.sleep(0.05)
         finally:
-            cls._isolation.close()
+            # 只有后台任务全部收尾才恢复 mock/沙箱根目录；超时情况下保持隔离有效，
+            # 宁可报告错误也不把后台线程的延迟写放回生产树。
+            if timeout_error is None:
+                cls._isolation.close()
+                cls._iso_tmp.cleanup()
+        if timeout_error is not None:
+            raise timeout_error
 
     @classmethod
     def _poll(cls, done, timeout, top_n=None):

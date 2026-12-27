@@ -536,7 +536,39 @@ class TestOfflineTagPath(unittest.TestCase):
         # 跨测试污染：别的用例可能已把 ("600000", False, "") 写进逐只标签缓存 ⇒ 本用例的
         # `_stock_tags_one` 直接命中缓存、跳过"补当日 forming bar"，断言随执行顺序飘
         #（既有缺陷，2026-10-29 修：只在本类里清，不动全局语义）。
+        # 2026-12-27 回归环境隔离：offline 路径会经 `gui._tags_disk_put()` 写当日标签缓存并
+        # 清理非当日文件（冷缓存时创建今日、删除昨日）。测试期间把 `_TAGS_DISK_DIR` 重定向到
+        # 独立临时目录，并保存/恢复 `_TAGS_DISK` 与 `_TAGS_ONE_CACHE`，事后等所有后台线程结束。
+        import tempfile
+        from pathlib import Path
+        env_root = os.environ.get("REGRESSION_ISOLATION_SANDBOX")
+        if env_root:
+            self._tags_tmp = None
+            self._tags_sandbox = Path(env_root) / "stock_tags"
+        else:
+            self._tags_tmp = tempfile.TemporaryDirectory(prefix="test_pb_tags_disk_")
+            self._tags_sandbox = Path(self._tags_tmp.name) / "stock_tags"
+        self._saved_tags_dir = gui._TAGS_DISK_DIR
+        self._saved_tags_disk = dict(gui._TAGS_DISK)
+        self._saved_tags_one = dict(gui._TAGS_ONE_CACHE)
+        gui._TAGS_DISK_DIR = self._tags_sandbox
+        gui._TAGS_DISK_DIR.mkdir(parents=True, exist_ok=True)
+        with gui._TAGS_DISK_LOCK:
+            gui._TAGS_DISK.clear()
+            gui._TAGS_DISK.update({"date": None, "mtime": None, "map": {},
+                                   "dirty": 0, "last_flush": 0.0})
         gui._TAGS_ONE_CACHE.clear()
+        self.addCleanup(self._restore_tags_disk)
+
+    def _restore_tags_disk(self):
+        gui._TAGS_DISK_DIR = self._saved_tags_dir
+        with gui._TAGS_DISK_LOCK:
+            gui._TAGS_DISK.clear()
+            gui._TAGS_DISK.update(self._saved_tags_disk)
+        gui._TAGS_ONE_CACHE.clear()
+        gui._TAGS_ONE_CACHE.update(self._saved_tags_one)
+        if self._tags_tmp is not None:
+            self._tags_tmp.cleanup()
 
     def _api_with_cache(self, rows):
         api = gui.Api()
@@ -575,6 +607,9 @@ class TestOfflineTagPath(unittest.TestCase):
             _pb.fetch_daily_kline, api._live_quote_forming = orig_fetch, orig_live
         self.assertEqual(calls, [], f"offline 路径不得出网：{calls}")
         self.assertIn("tags", r)
+        # 冷缓存写盘（真实 _tags_disk_put 语义）只落在临时沙箱目录
+        self.assertTrue(any(gui._TAGS_DISK_DIR.glob("*.json")),
+                        "offline 标签应写入沙箱标签缓存目录")
 
     def test_online_still_appends_forming_bar(self):
         """offline=False（建仓表/体检）仍走实时快照补当日 bar —— 行为不变。"""

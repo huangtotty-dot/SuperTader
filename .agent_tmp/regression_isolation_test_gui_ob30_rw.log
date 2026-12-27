@@ -1,0 +1,14 @@
+test_01_cold_is_fast_and_pending (tests.phase3.test_gui_ob_30min.TestObM30.test_01_cold_is_fast_and_pending) ... ok
+test_01b_warm_computes_verdict (tests.phase3.test_gui_ob_30min.TestObM30.test_01b_warm_computes_verdict) ... ok
+test_02_30min_absent_falls_back_daily (tests.phase3.test_gui_ob_30min.TestObM30.test_02_30min_absent_falls_back_daily) ... ok
+test_03_trend_agrees_with_tags (tests.phase3.test_gui_ob_30min.TestObM30.test_03_trend_agrees_with_tags) ... ok
+test_04_午休等时段允许出网 (tests.phase3.test_gui_ob_30min.TestObM30.test_04_午休等时段允许出网) ... ok
+test_05_磁盘快照不许盖掉更新的 (tests.phase3.test_gui_ob_30min.TestObM30.test_05_磁盘快照不许盖掉更新的) ... ok
+test_06_冷启动优先在线 (tests.phase3.test_gui_ob_30min.TestObM30.test_06_冷启动优先在线) ... ok
+test_01_基准函数存在且按10点30分界 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_01_基准函数存在且按10点30分界) ... ok
+test_02_旧标记改用预期基准 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_02_旧标记改用预期基准) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 5.758s
+
+OK

@@ -1,0 +1,13 @@
+test_不写生产缓存与账本 (tests.phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_不写生产缓存与账本)
+F7 隔离证明：运行新旧两条路，t_io/cache（个股日线/分钟线）、弱转强账本、 ... ok
+test_腾讯空则回退tushare (tests.phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_腾讯空则回退tushare)
+北交所等腾讯无数据时，必须回退 tushare，不能直接空。 ... ok
+test_逐元素等价 (tests.phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_逐元素等价)
+冷缓存（磁盘空）下，两条路返回完全一致（含 text / data_asof / stale）。 ... ok
+test_预取只取两次且参数一致 (tests.phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_预取只取两次且参数一致) ... ok
+test_预取后不再出网 (tests.phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_预取后不再出网) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 5.628s
+
+OK

@@ -59,22 +59,48 @@ class TestIncrementalDelivery(unittest.TestCase):
 
 class TestPrefetch30min(unittest.TestCase):
     def setUp(self):
+        import tempfile
+        from pathlib import Path
         from analysis.trend30 import adapter as ad
         self.ad = ad
-        self._raw = dict(ad._RAW)
-        self._cache = dict(ad._CACHE)
+        # 2026-12-27 回归环境隔离：`get_trend30` 会经 `_snap_add/_snap_flush` 写当前 30min
+        # slot 快照并淘汰旧 slot。测试期间把 `_SNAP_DIR` 重定向到独立临时目录，并保存/
+        # 恢复全部涉及状态（_RAW/_CACHE/_SNAP_PENDING/_SNAP_LOADED/_SNAP_AT）。
+        self._iso_env = os.environ.get("REGRESSION_ISOLATION_SANDBOX")
+        if self._iso_env:
+            self._iso_tmp = None
+            snap_dir = Path(self._iso_env) / "trend30_slot"
+        else:
+            self._iso_tmp = tempfile.TemporaryDirectory(prefix="test_tag_batch_snap_")
+            snap_dir = Path(self._iso_tmp.name) / "trend30_slot"
+        self._saved = {
+            "snap_dir": ad._SNAP_DIR,
+            "raw": dict(ad._RAW),
+            "cache": dict(ad._CACHE),
+            "pending": {k: dict(v) for k, v in ad._SNAP_PENDING.items()},
+            "loaded": ad._SNAP_LOADED,
+            "at": ad._SNAP_AT,
+        }
+        ad._SNAP_DIR = str(snap_dir)
+        Path(ad._SNAP_DIR).mkdir(parents=True, exist_ok=True)
         ad._RAW.clear()
         ad._CACHE.clear()
-        # 保留真实预取和状态机计算，仅隔离派生快照的生产目录落盘。
-        snap_patch = mock.patch.object(ad, "_snap_add", return_value=None)
-        snap_patch.start()
-        self.addCleanup(snap_patch.stop)
+        ad._SNAP_PENDING.clear()
+        ad._SNAP_LOADED = None
+        ad._SNAP_AT = 0.0
+        self.addCleanup(self._restore_adapter_state)
 
-    def tearDown(self):
-        self.ad._RAW.clear()
-        self.ad._RAW.update(self._raw)
-        self.ad._CACHE.clear()
-        self.ad._CACHE.update(self._cache)
+    def _restore_adapter_state(self):
+        ad = self.ad
+        ad._SNAP_DIR = self._saved["snap_dir"]
+        ad._RAW.clear(); ad._RAW.update(self._saved["raw"])
+        ad._CACHE.clear(); ad._CACHE.update(self._saved["cache"])
+        ad._SNAP_PENDING.clear()
+        ad._SNAP_PENDING.update(self._saved["pending"])
+        ad._SNAP_LOADED = self._saved["loaded"]
+        ad._SNAP_AT = self._saved["at"]
+        if self._iso_tmp is not None:
+            self._iso_tmp.cleanup()
 
     def test_预取后_get_trend30_不再取数(self):
         # 用测试专属假代码（990xxx）：全套件运行时 gui 后台线程可能并发调用
@@ -92,6 +118,10 @@ class TestPrefetch30min(unittest.TestCase):
             r = self.ad.get_trend30("990001")
             self.assertEqual(len(calls), n1, f"预取命中后不能再出网取数: {calls}")
             self.assertEqual(r.get("source"), "30min")
+            # 真实快照落盘只在沙箱目录（当前 slot 文件生成）
+            import pathlib
+            slots = list(pathlib.Path(self.ad._SNAP_DIR).glob("*.json"))
+            self.assertTrue(slots, "get_trend30 应在沙箱生成当前 slot 快照")
 
     def test_同一时段重复预取会跳过(self):
         calls = []

@@ -1,0 +1,586 @@
+# -*- coding: utf-8 -*-
+"""板块轮动 × 首次站上5日线 · 弱转强选股策略（2026-12-26 实现）。
+
+口径来自 8.5 年扩展样本（2018-06~2026-12，申万一级）+ 3.3 年概念板块交叉验证：
+  doc/research/2026-12-26_板块轮动策略_扩展样本与相对强势选股.md
+
+策略流程（T 日收盘计算，T+1 开盘买；收盘跌破 MA5 → 次日开盘卖）：
+  1. 板块打分（概念主板块 / 自定义板块映射均可）：
+       s_breakout2 = 0.35*rank(b_ret1) + 0.25*(rank(b_pct5)-rank(b_pct20))
+                   + 0.20*(1-rank(b_ret20)) + 0.20*rank(b_reclaim_frac)
+     取 Top3（成分数 >=20，剔除风格指数板块）。
+  2. 触发（Top3 板块内）：
+       - 今日收盘 > MA5 且 昨日收盘 < 昨日 MA5（首次回站）
+       - launch：截至昨日连续在 MA5 下方 >=5 日，且距60日最高收盘回撤 <= -15%
+       - 当日涨幅 ret1 >= 5%，所属板块当日涨幅 b_ret1 >= 2%
+  3. 精选（「相对强势」的正确买法 = 当日绝对强 + 历史相对弱 + 不当龙头）：
+       - ret1 >= 8%
+       - 板块内当日涨幅排名非第 1（rank_ret1 > 1）
+       - 板块内 60 日涨幅排名后 40%（pct_ret60 >= 0.6）
+       - 板块内 20 日涨幅排名后 50%（pct_ret20 >= 0.5）
+       - 回避板块内成交额前 20%（pct_amt > 0.2）—— 中军是负贡献
+  4. 离场：收盘跌破 MA5（等价于 价格 < 前 4 日收盘均值），次日开盘卖；
+     盘中版本：价格跌破 前 4 日收盘均值 即触发（阈值 = 前 4 日收盘均值）。
+
+注意：本模块只产出信号/离场判定（离线、只读、无网络、不下单）；不修改任何生产交易链。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import json
+import math
+
+import numpy as np
+import pandas as pd
+
+BASE = Path(__file__).resolve().parents[1]
+DAILY_DIR_DEFAULT = BASE / "t_io" / "cache" / "daily_kline"
+WATCHLIST_DEFAULT = BASE / "stock_hunter" / "watchlist_concept.json"
+VERSION = "sector-rotation-ma5-v1.1"
+ALLOWED_CODE_PREFIXES = ("00", "30", "60", "68")   # 仅 A 股（剔北交所/ B 股）
+MIN_HISTORY_BARS = 250                             # 与扩展样本面板口径一致（剔除次新/历史不足）
+
+# 与 gui._concept_board() / core.concept_tags 同口径（概念主板块）
+MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
+NON_BOARD_LABELS = {"北交所", "央企"}
+EXCLUDE_BOARDS = ("同花顺中特估100", "同花顺漂亮100")
+
+
+@dataclass(frozen=True)
+class StrategyConfig:
+    board_min_members: int = 20
+    exclude_boards: tuple[str, ...] = EXCLUDE_BOARDS
+    top_n_boards: int = 3
+    launch_below_days: int = 5
+    launch_dd60_pct: float = -15.0
+    trigger_ret1_pct: float = 5.0
+    trigger_board_ret1_pct: float = 2.0
+    strong_ret1_pct: float = 8.0
+    require_non_leader: bool = True
+    weak_ret60_pct: float = 0.6
+    weak_ret20_pct: float = 0.5
+    avoid_large_amount: bool = True
+    large_amount_pct: float = 0.2        # 成交额前 20%（desc rank pct <= 0.2）回避
+    max_slots: int = 5                   # 资金分成 5 个槽
+    slot_pct: float = 0.20               # 每槽资金 <= 总资金的 20%
+    lot_size: int = 100                  # A 股 1 手=100 股
+    fee_buy: float = 0.0000954           # 单边买入费用（core.cost_model.FEE_BUY_STOCK）
+
+
+DEFAULT_CONFIG = StrategyConfig()
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 基础计算
+# ══════════════════════════════════════════════════════════════════════
+def _rolling_mean(arr: np.ndarray, window: int) -> np.ndarray:
+    out = np.full(len(arr), np.nan, dtype=float)
+    if len(arr) < window:
+        return out
+    cs = np.cumsum(np.insert(np.asarray(arr, dtype=float), 0, 0.0))
+    out[window - 1:] = (cs[window:] - cs[:-window]) / float(window)
+    return out
+
+
+def _num(x: Any, default=None):
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return v if math.isfinite(v) else default
+
+
+def stock_features(closes, volume=None, amount=None) -> dict[str, Any] | None:
+    """由收盘价序列（末根=当日）计算个股特征（百分比口径）。不足 20 根返回 None。
+
+    返回字段：close, ma5, ma10, ma20, ma60, prev_close, prev_ma5, reclaim,
+    below_streak_prev, dd60, ret1, ret5, ret20, ret60, amount, has_ret60。
+    """
+    c = np.asarray([float(x) for x in closes if _num(x) is not None], dtype=float)
+    n = len(c)
+    if n < 20 or c[-1] <= 0:
+        return None
+    ma5 = _rolling_mean(c, 5)
+    ma10 = _rolling_mean(c, 10)
+    ma20 = _rolling_mean(c, 20)
+    ma60 = _rolling_mean(c, 60) if n >= 60 else np.full(n, np.nan)
+    close_t = float(c[-1])
+    prev_close = float(c[-2])
+    prev_ma5 = float(ma5[-2]) if n >= 6 and np.isfinite(ma5[-2]) else np.nan
+    ma5_t = float(ma5[-1]) if np.isfinite(ma5[-1]) else np.nan
+    reclaim = bool(np.isfinite(ma5_t) and np.isfinite(prev_ma5)
+                   and close_t > ma5_t and prev_close < prev_ma5)
+    # 截至昨日的连续在 MA5 下方天数（严格 close < MA5）
+    streak = 0
+    i = n - 2
+    while i >= 0 and np.isfinite(ma5[i]) and c[i] < ma5[i]:
+        streak += 1
+        i -= 1
+    hi60 = float(np.max(c[-min(60, n):]))
+    dd60 = (close_t / hi60 - 1.0) * 100.0 if hi60 > 0 else np.nan
+
+    def _ret(k: int):
+        return (close_t / float(c[-1 - k]) - 1.0) * 100.0 if n > k and c[-1 - k] > 0 else np.nan
+
+    amt = _num(amount)
+    if amt is None or amt <= 0:
+        v = _num(volume)
+        amt = close_t * v if v is not None and v > 0 else np.nan
+    return {
+        "close": close_t,
+        "ma5": ma5_t,
+        "ma10": float(ma10[-1]) if np.isfinite(ma10[-1]) else np.nan,
+        "ma20": float(ma20[-1]) if np.isfinite(ma20[-1]) else np.nan,
+        "ma60": float(ma60[-1]) if np.isfinite(ma60[-1]) else np.nan,
+        "prev_close": prev_close,
+        "prev_ma5": prev_ma5,
+        "reclaim": reclaim,
+        "above_ma5": bool(np.isfinite(ma5_t) and close_t > ma5_t),
+        "above_ma20": bool(np.isfinite(ma20[-1]) and close_t > float(ma20[-1])),
+        "below_streak_prev": int(streak),
+        "dd60": float(dd60),
+        "ret1": _ret(1), "ret5": _ret(5), "ret20": _ret(20), "ret60": _ret(60),
+        "amount": amt,
+        "has_ret60": n >= 61,
+    }
+
+
+def _rank_desc_pct(series: pd.Series) -> pd.Series:
+    """降序排名占比：值越大 → pct 越小（1/n=最强/最大额；1=最弱/最小额）。"""
+    return series.rank(ascending=False, pct=True, method="average")
+
+
+def _rank_desc_min(series: pd.Series) -> pd.Series:
+    """降序名次（1=最大；并列同名次，method=min）。"""
+    return series.rank(ascending=False, pct=False, method="min")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 板块层
+# ══════════════════════════════════════════════════════════════════════
+def build_board_features(features: dict[str, dict], board_map: dict[str, str]) -> pd.DataFrame:
+    """由个股特征汇总板块日频特征（T 日截面）。"""
+    rows = []
+    by_board: dict[str, list[dict]] = {}
+    for code, b in board_map.items():
+        if b and code in features:
+            by_board.setdefault(b, []).append(features[code])
+    for b, fs in by_board.items():
+        n = len(fs)
+        if n == 0:
+            continue
+        ret1s = [f["ret1"] for f in fs if _num(f.get("ret1")) is not None]
+        ret20s = [f["ret20"] for f in fs if _num(f.get("ret20")) is not None]
+        rows.append({
+            "board": b,
+            "n": n,
+            "b_ret1": float(np.mean(ret1s)) if ret1s else np.nan,
+            "b_ret20": float(np.mean(ret20s)) if ret20s else np.nan,
+            "b_pct5": sum(1 for f in fs if f.get("above_ma5")) / n * 100.0,
+            "b_pct20": sum(1 for f in fs if f.get("above_ma20")) / n * 100.0,
+            "b_reclaim_frac": sum(1 for f in fs if f.get("reclaim")) / n * 100.0,
+        })
+    return pd.DataFrame(rows)
+
+
+def score_boards(board_df: pd.DataFrame, cfg: StrategyConfig = DEFAULT_CONFIG) -> pd.DataFrame:
+    """计算板块 s_breakout2 并对合格板块排序（返回按 s_breakout2 降序）。"""
+    if board_df is None or board_df.empty:
+        return pd.DataFrame(columns=["board", "n", "s_breakout2", "board_rank"])
+    df = board_df.copy()
+    df = df[(df["n"] >= cfg.board_min_members) & (~df["board"].isin(cfg.exclude_boards))].copy()
+    if df.empty:
+        return df.assign(s_breakout2=pd.Series(dtype=float), board_rank=pd.Series(dtype=float))
+    r_ret1 = df["b_ret1"].rank(pct=True)
+    r_pct5 = df["b_pct5"].rank(pct=True)
+    r_pct20 = df["b_pct20"].rank(pct=True)
+    r_ret20 = df["b_ret20"].rank(pct=True)
+    r_rec = df["b_reclaim_frac"].rank(pct=True)
+    df["s_breakout2"] = (0.35 * r_ret1 + 0.25 * (r_pct5 - r_pct20)
+                         + 0.20 * (1.0 - r_ret20) + 0.20 * r_rec)
+    df = df.sort_values(["s_breakout2", "board"], ascending=[False, True]).reset_index(drop=True)
+    df["board_rank"] = np.arange(1, len(df) + 1)
+    return df
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 信号生成（纯函数）
+# ══════════════════════════════════════════════════════════════════════
+def generate_signals(
+    features: dict[str, dict],
+    board_map: dict[str, str],
+    *,
+    names: dict[str, str] | None = None,
+    cfg: StrategyConfig = DEFAULT_CONFIG,
+) -> dict[str, Any]:
+    """给定 T 日收盘后的个股特征 + 板块映射，产出 Top3 板块与最终买入信号。
+
+    features: {code: stock_features(...)}；board_map: {code: 板块名}。
+    返回 {top_boards: [...], signals: [...], diagnostics: {...}}。
+    """
+    names = names or {}
+    board_df = build_board_features(features, board_map)
+    scored = score_boards(board_df, cfg)
+    top_boards = scored[scored["board_rank"] <= cfg.top_n_boards] if not scored.empty else scored
+    top_names = list(top_boards["board"]) if not top_boards.empty else []
+    top_rank = {r["board"]: (int(r["board_rank"]), float(r["s_breakout2"]))
+                for _, r in top_boards.iterrows()}
+    board_stats = {r["board"]: r for _, r in board_df.iterrows()} if not board_df.empty else {}
+
+    # 板块内横截面排名（所有成分股，T 日有 bar）
+    rank_ret1: dict[str, float] = {}
+    pct_ret20: dict[str, float] = {}
+    pct_ret60: dict[str, float] = {}
+    pct_amt: dict[str, float] = {}
+    by_board: dict[str, list[str]] = {}
+    for code, b in board_map.items():
+        if b and code in features:
+            by_board.setdefault(b, []).append(code)
+    for b, codes in by_board.items():
+        r1 = pd.Series({c: features[c].get("ret1") for c in codes}, dtype=float)
+        rank_ret1.update({c: float(v) for c, v in _rank_desc_min(r1).items()})
+        for field, dst in (("ret20", pct_ret20), ("ret60", pct_ret60), ("amount", pct_amt)):
+            s = pd.Series({c: features[c].get(field) for c in codes}, dtype=float)
+            dst.update({c: float(v) for c, v in _rank_desc_pct(s).items()})
+
+    diag = {"n_features": len(features), "n_boards_eligible": int(len(scored)),
+            "n_top_boards": len(top_names), "n_reclaim": 0, "n_launch": 0,
+            "n_trigger": 0, "n_strong": 0, "n_final": 0}
+    signals: list[dict[str, Any]] = []
+    for code, f in features.items():
+        b = board_map.get(code, "")
+        if not b or b not in top_rank:
+            continue
+        if not f.get("reclaim"):
+            continue
+        diag["n_reclaim"] += 1
+        bs = board_stats.get(b)
+        if bs is None:
+            continue
+        below = int(f.get("below_streak_prev") or 0)
+        dd60 = f.get("dd60")
+        launch = (below >= cfg.launch_below_days and dd60 is not None
+                  and math.isfinite(float(dd60)) and float(dd60) <= cfg.launch_dd60_pct)
+        if not launch:
+            continue
+        diag["n_launch"] += 1
+        ret1 = _num(f.get("ret1"))
+        b_ret1 = _num(bs.get("b_ret1"))
+        if ret1 is None or b_ret1 is None:
+            continue
+        if ret1 < cfg.trigger_ret1_pct or b_ret1 < cfg.trigger_board_ret1_pct:
+            continue
+        diag["n_trigger"] += 1
+        # 精选条件
+        if ret1 < cfg.strong_ret1_pct:
+            continue
+        rk = rank_ret1.get(code)
+        if cfg.require_non_leader and (rk is None or not np.isfinite(rk) or rk <= 1):
+            continue
+        p60 = pct_ret60.get(code)
+        p20 = pct_ret20.get(code)
+        if p60 is None or p20 is None or not np.isfinite(p60) or not np.isfinite(p20):
+            continue
+        if p60 < cfg.weak_ret60_pct or p20 < cfg.weak_ret20_pct:
+            continue
+        pa = pct_amt.get(code)
+        if cfg.avoid_large_amount and pa is not None and np.isfinite(pa) and pa <= cfg.large_amount_pct:
+            continue
+        diag["n_strong"] += 1
+        br, score = top_rank[b]
+        signals.append({
+            "code": code,
+            "name": names.get(code, ""),
+            "board": b,
+            "board_rank": br,
+            "board_score": round(score, 4),
+            "close": round(float(f["close"]), 3),
+            "ret1": round(float(ret1), 2),
+            "ret5": round(float(f["ret5"]), 2) if _num(f.get("ret5")) is not None else None,
+            "ret20": round(float(f["ret20"]), 2) if _num(f.get("ret20")) is not None else None,
+            "ret60": round(float(f["ret60"]), 2) if _num(f.get("ret60")) is not None else None,
+            "below_streak_prev": below,
+            "dd60": round(float(dd60), 2),
+            "board_ret1": round(float(b_ret1), 2),
+            "rank_ret1_in_board": int(rk),
+            "pct_ret60_in_board": round(float(p60), 3),
+            "pct_ret20_in_board": round(float(p20), 3),
+            "pct_amt_in_board": round(float(pa), 3) if pa is not None and np.isfinite(pa) else None,
+        })
+    diag["n_final"] = len(signals)
+    signals.sort(key=lambda s: (s["board_rank"], -s["ret1"], s["code"]))
+    board_rows = []
+    for _, r in top_boards.iterrows():
+        board_rows.append({
+            "board": r["board"], "rank": int(r["board_rank"]),
+            "s_breakout2": round(float(r["s_breakout2"]), 4), "n": int(r["n"]),
+            "b_ret1": round(float(r["b_ret1"]), 2), "b_ret20": round(float(r["b_ret20"]), 2),
+            "b_pct5": round(float(r["b_pct5"]), 2), "b_pct20": round(float(r["b_pct20"]), 2),
+            "b_reclaim_frac": round(float(r["b_reclaim_frac"]), 2),
+        })
+    return {"top_boards": board_rows, "signals": signals, "diagnostics": diag}
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 资金槽位（5 个槽 × 每槽 <= 总资金 20%）
+# ══════════════════════════════════════════════════════════════════════
+def plan_slot_orders(
+    candidates: list[dict],
+    *,
+    total_capital: float,
+    available_cash: float,
+    held_codes,
+    prices: dict[str, float],
+    max_slots: int = 5,
+    slot_pct: float = 0.20,
+    lot_size: int = 100,
+    fee_buy: float = 0.0000954,
+    used_slots: dict[str, int] | None = None,
+) -> list[dict]:
+    """按「5 槽 × 每槽 ≤ 总资金 20%」把候选信号转成可下单的数量。
+
+    规则：
+      · 最多 max_slots 个并发持仓槽；已有持仓（held_codes）占用槽位，不重复买；
+      · 每个新槽预算 = min(总资金 × slot_pct, 剩余可用现金)（含买入费用后
+        qty×price×(1+fee_buy) ≤ 预算）；
+      · 股数按 lot_size 向下取整；买不起 1 手跳过；候选按传入顺序优先。
+    返回：[{code, slot, qty, price, amount, fee, total_cost, budget_cap, pct_of_total}]
+    """
+    held = {str(c).split("_")[0] for c in (held_codes or [])}
+    used = {}
+    if used_slots:
+        for c, sl in used_slots.items():
+            c = str(c).split("_")[0]
+            if c in held and 1 <= int(sl) <= int(max_slots):
+                used[c] = int(sl)
+    occupied_slots = set(used.values())
+    # 账本里没记录的已有持仓：占用剩余槽位（按编号升序补）
+    need = max(0, len(held) - len(used))
+    for sl in range(1, int(max_slots) + 1):
+        if need <= 0:
+            break
+        if sl not in occupied_slots:
+            occupied_slots.add(sl)
+            need -= 1
+    free_slots = [i for i in range(1, int(max_slots) + 1) if i not in occupied_slots]
+    cap = max(0.0, float(total_capital) * float(slot_pct))
+    cash_left = max(0.0, float(available_cash))
+    picked = set(held)
+    out: list[dict] = []
+    if cap <= 0 or not free_slots:
+        return out
+    for cand in candidates or []:
+        if not free_slots:
+            break
+        code = str(cand.get("code", "")).split("_")[0]
+        if not code or code in picked:
+            continue
+        px = _num((prices or {}).get(code))
+        if px is None:
+            px = _num(cand.get("price"))
+        if px is None or px <= 0:
+            continue
+        budget = min(cap, cash_left)
+        if budget <= 0:
+            break
+        qty = int(budget // (px * (1.0 + float(fee_buy)) * float(lot_size))) * int(lot_size)
+        if qty <= 0:
+            continue
+        amount = qty * px
+        fee = amount * float(fee_buy)
+        total_cost = amount + fee
+        if total_cost > cap + 1e-6 or total_cost > cash_left + 1e-6:
+            continue
+        slot = free_slots.pop(0)
+        cash_left -= total_cost
+        picked.add(code)
+        out.append({
+            "code": code,
+            "slot": slot,
+            "qty": qty,
+            "price": round(px, 4),
+            "amount": round(amount, 2),
+            "fee": round(fee, 2),
+            "total_cost": round(total_cost, 2),
+            "budget_cap": round(cap, 2),
+            "pct_of_total": round(total_cost / float(total_capital) * 100.0, 2) if total_capital > 0 else None,
+        })
+    return out
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 离场
+# ══════════════════════════════════════════════════════════════════════
+def exit_on_close(closes) -> bool:
+    """收盘是否跌破 MA5（含当日）：close[-1] < mean(close[-5:])。不足 5 根返回 False。"""
+    c = [float(x) for x in closes if _num(x) is not None]
+    if len(c) < 5:
+        return False
+    return c[-1] < sum(c[-5:]) / 5.0
+
+
+def intraday_exit_level(prev_closes) -> float | None:
+    """盘中破 MA5 的执行阈值 = 前 4 个交易日收盘均值。
+
+    恒等式：close_t < MA5_t  <=>  close_t < mean(close_{t-4..t-1})。
+    因此只要盘中价格低于该阈值即可触发「破5日线」卖出。
+    """
+    c = [float(x) for x in prev_closes if _num(x) is not None]
+    if len(c) < 4:
+        return None
+    return sum(c[-4:]) / 4.0
+
+
+def should_exit_intraday(price: float, prev_closes) -> bool:
+    lvl = intraday_exit_level(prev_closes)
+    return bool(lvl is not None and _num(price) is not None and float(price) < lvl)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 本地数据读取（只读 daily_kline JSON + watchlist_concept.json）
+# ══════════════════════════════════════════════════════════════════════
+def primary_board_of(info: dict) -> str:
+    """概念主板块（与 gui._concept_board() / core.concept_tags 同口径）。"""
+    cats = []
+    for i in range(1, 10):
+        v = str(info.get(f"category{i}", "") or "").strip()
+        if v:
+            cats.append(MERGES.get(v, v))
+    if not cats:
+        v0 = str(info.get("category", "") or "")
+        cats = [MERGES.get(x.strip(), x.strip()) for x in v0.split("|") if x.strip()]
+    cats = [c for c in cats if c and c not in NON_BOARD_LABELS]
+    return cats[0] if cats else ""
+
+
+def load_watchlist(path: str | Path = WATCHLIST_DEFAULT):
+    """返回 (board_map, names)。读不到返回 ({}, {})。"""
+    try:
+        wl = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}, {}
+    board_map, names = {}, {}
+    if not isinstance(wl, dict):
+        return board_map, names
+    for code, info in wl.items():
+        code = str(code).zfill(6)
+        if not (len(code) == 6 and code.isdigit() and isinstance(info, dict)):
+            continue
+        b = primary_board_of(info)
+        if b:
+            board_map[code] = b
+        nm = str(info.get("name", "") or "").strip()
+        if nm:
+            names[code] = nm
+    return board_map, names
+
+
+def _amount_of_row(row: dict, code: str, close: float) -> float | None:
+    amt = _num(row.get("amount"))
+    if amt is not None and amt > 0:
+        return amt
+    v = _num(row.get("volume"))
+    if v is None or v <= 0:
+        return None
+    scale = 1.0 if str(code).startswith(("688", "689")) else 100.0  # 生产缓存：主板/创业板=手，科创板=股
+    return close * v * scale
+
+
+def load_features_asof(
+    as_of: str | None = None,
+    *,
+    daily_dir: str | Path = DAILY_DIR_DEFAULT,
+    watchlist_path: str | Path = WATCHLIST_DEFAULT,
+    min_history_bars: int = MIN_HISTORY_BARS,
+):
+    """从本地日线缓存读取截至 as_of 的个股特征。
+
+    只纳入 watchlist 有主板块、且日线缓存最后一行日期 == as_of 的股票（停牌/陈旧缓存不参与）。
+    as_of=None 时取 watchlist 成分股日线缓存里的最新日期。
+    返回 (features, board_map, names, as_of)。
+    """
+    board_map, names = load_watchlist(watchlist_path)
+    d = Path(daily_dir)
+    if not board_map or not d.is_dir():
+        return {}, board_map, names, as_of
+    wanted = set(board_map)
+    raw: dict[str, tuple[list[str], list[float], list[float | None]]] = {}
+    last_dates: list[str] = []
+    for fp in sorted(d.glob("*.json")):
+        code = fp.stem
+        if code not in wanted or not (len(code) == 6 and code.isdigit()):
+            continue
+        if not code.startswith(ALLOWED_CODE_PREFIXES):
+            continue  # 剔除北交所/B股
+        try:
+            rows = (json.loads(fp.read_text(encoding="utf-8")).get("rows") or [])
+        except Exception:
+            continue
+        dates, closes, amounts = [], [], []
+        for r in rows:
+            dt = str(r.get("date", ""))[:10]
+            if not dt or (as_of and dt > str(as_of)[:10]):
+                continue
+            c = _num(r.get("close"))
+            if c is None:
+                continue
+            dates.append(dt)
+            closes.append(c)
+            amounts.append(_amount_of_row(r, code, c))
+        if len(dates) < int(min_history_bars):
+            continue  # 历史不足（次新/长期停牌）
+        if not as_of:
+            last_dates.append(dates[-1])
+        raw[code] = (dates, closes, amounts)
+    if not as_of:
+        if not last_dates:
+            return {}, board_map, names, None
+        as_of = max(last_dates)
+    else:
+        as_of = str(as_of)[:10]
+    features: dict[str, dict] = {}
+    for code, (dates, closes, amounts) in raw.items():
+        if dates[-1] != as_of:
+            continue  # 停牌/缓存未更新
+        f = stock_features(closes, amount=amounts[-1])
+        if f is not None:
+            f["date"] = as_of
+            features[code] = f
+    return features, board_map, names, as_of
+
+
+def run_scan(
+    as_of: str | None = None,
+    *,
+    daily_dir: str | Path = DAILY_DIR_DEFAULT,
+    watchlist_path: str | Path = WATCHLIST_DEFAULT,
+    cfg: StrategyConfig = DEFAULT_CONFIG,
+    min_history_bars: int = MIN_HISTORY_BARS,
+) -> dict[str, Any]:
+    """执行一次收盘后扫描，返回可落盘的信号结果。"""
+    features, board_map, names, used_asof = load_features_asof(
+        as_of, daily_dir=daily_dir, watchlist_path=watchlist_path,
+        min_history_bars=min_history_bars)
+    res = generate_signals(features, board_map, names=names, cfg=cfg)
+    return {
+        "version": VERSION,
+        "as_of": used_asof,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "entry": "t+1 开盘价买入（次日开盘一字/涨停买不进则放弃）",
+        "exit_rule": "收盘跌破 MA5 → 次日开盘卖；盘中可按 前4日收盘均值 阈值触发",
+        "config": cfg.__dict__,
+        **res,
+    }
+
+
+__all__ = [
+    "StrategyConfig", "DEFAULT_CONFIG", "VERSION",
+    "stock_features", "build_board_features", "score_boards", "generate_signals",
+    "exit_on_close", "intraday_exit_level", "should_exit_intraday", "plan_slot_orders",
+    "primary_board_of", "load_watchlist", "load_features_asof", "run_scan",
+    "ALLOWED_CODE_PREFIXES", "MIN_HISTORY_BARS",
+]

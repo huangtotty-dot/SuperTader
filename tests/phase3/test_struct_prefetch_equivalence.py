@@ -83,7 +83,10 @@ def _daily(code: str) -> pd.DataFrame:
     n = 260
     rng = np.random.default_rng(7)
     px = 10 + np.cumsum(rng.normal(0, 0.05, n))
-    dates = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n)
+    # FIX2/F7.1：日期轴必须确定性生成，不得依赖运行日/周末/Timestamp.today()
+    # （pandas 3.0.2 下 end=周六+periods=n 只回 n-1 个工作日 ⇒ ValueError 不等长，引发次生 provider 兜底）
+    dates = pd.bdate_range(start=pd.Timestamp("2025-12-25"), periods=n)
+    assert len(dates) == len(px) == n, (len(dates), len(px), n)
     return pd.DataFrame({"date": dates.strftime("%Y-%m-%d"),
                          "open": px, "high": px + 0.1, "low": px - 0.1,
                          "close": px, "volume": 1000.0})
@@ -111,6 +114,10 @@ def _cmp(a, b, path="$"):
     return [] if a == b else [f"{path}: {a!r} vs {b!r}"]
 
 
+def code_or_args(a, kw):
+    return list(a)[:2]
+
+
 class TestPrefetchEquivalence(unittest.TestCase):
     def setUp(self):
         self._orig_cc = psf._cc
@@ -118,14 +125,45 @@ class TestPrefetchEquivalence(unittest.TestCase):
         psf._cc = self._store
         psf._net_cooldown_reset()
         import core.chart_cache as cc
+        import core.market_data as _md
         self._orig_daily = cc.load_daily_display
-        cc.load_daily_display = lambda code, **kw: _daily(code)
+        self._orig_write_daily = cc.write_daily_history
+        self._orig_save_minute = cc.save_minute_history
+        self._orig_get_provider = _md.get_provider
+        self.provider_calls = []
+        self.real_cache_writes = []
+
+        def _fake_daily(code, **kw):
+            return _daily(code)
+
+        def _no_provider(*a, **kw):
+            # 隔离铁律（FIX1/F7）：夹具声称不碰网络/不写生产缓存，
+            # 必须同时堵死 load_structure 的 provider 兜底；一旦走到这里立刻显式失败。
+            self.provider_calls.append(code_or_args(a, kw))
+            raise AssertionError("test must not call real provider: %r %r" % (a, kw))
+
+        def _no_write(*a, **kw):
+            self.real_cache_writes.append((a, kw))
+            raise AssertionError("test must not write production cache: %r %r" % (a, kw))
+
+        cc.load_daily_display = _fake_daily
+        cc.write_daily_history = _no_write
+        cc.save_minute_history = _no_write
+        _md.get_provider = _no_provider
 
     def tearDown(self):
         psf._cc = self._orig_cc
         import core.chart_cache as cc
+        import core.market_data as _md
         cc.load_daily_display = self._orig_daily
+        cc.write_daily_history = self._orig_write_daily
+        cc.save_minute_history = self._orig_save_minute
+        _md.get_provider = self._orig_get_provider
         psf._net_cooldown_reset()
+        self.assertEqual(self.provider_calls, [],
+                         "测试触发真实 provider 兜底（隔离失败）")
+        self.assertEqual(self.real_cache_writes, [],
+                         "测试触发真实 chart_cache 写盘（隔离失败）")
 
     def _new_path(self, code):
         """模拟改后的 `_kick_pb_struct_warm._one`：取数（分钟线+日线）在信号量外，
@@ -137,6 +175,74 @@ class TestPrefetchEquivalence(unittest.TestCase):
         if isinstance(st, dict) and isinstance(st.get("data_asof"), dict) and src:
             st["data_asof"].update({f"src_{k}": v for k, v in src.items()})
         return st
+
+    def test_不写生产缓存与账本(self):
+        """F7 隔离证明：运行新旧两条路，t_io/cache（个股日线/分钟线）、弱转强账本、
+        生产 ledger 的元数据前后必须完全一致；外部并发文件另列不混同。"""
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        root = os.path.abspath(root)
+        ledger = os.path.join(root, "t_io", "state", "trade_history_ledger.json")
+        targets = [
+            os.path.join(root, "t_io", "cache", "daily_kline"),
+            os.path.join(root, "t_io", "cache", "tushare_mins"),
+            os.path.join(root, "t_io", "state", "weak_strong_book"),
+        ]
+
+        def snap():
+            out = {}
+            for base in targets:
+                if not os.path.isdir(base):
+                    continue
+                for name in os.listdir(base):
+                    fp = os.path.join(base, name)
+                    if not os.path.isfile(fp):
+                        continue
+                    # 外部 GUI/main 运行时索引缓存单列，不算测试自身的敏感生产缓存
+                    if base.endswith("daily_kline") and name.startswith("index_"):
+                        continue
+                    try:
+                        st = os.stat(fp)
+                        out[fp] = (st.st_size, st.st_mtime_ns)
+                    except OSError:
+                        pass
+            if os.path.isfile(ledger):
+                st = os.stat(ledger)
+                out[ledger] = (st.st_size, st.st_mtime_ns)
+            # 外部并发（其余 t_io/cache、t_io/state 运行文件）单独记录
+            extra = {}
+            for base in (os.path.join(root, "t_io", "cache"),
+                         os.path.join(root, "t_io", "state")):
+                if not os.path.isdir(base):
+                    continue
+                for name in os.listdir(base):
+                    fp = os.path.join(base, name)
+                    if os.path.isfile(fp) and fp not in out:
+                        try:
+                            st = os.stat(fp)
+                            extra[fp] = (st.st_size, st.st_mtime_ns)
+                        except OSError:
+                            pass
+            return out, extra
+
+        before, before_extra = snap()
+        for code in ("600362", "000001"):
+            psf._net_cooldown_reset()
+            self._store.data.clear()
+            psf.load_structure(code)
+            psf._net_cooldown_reset()
+            self._store.data.clear()
+            self._new_path(code)
+        after, after_extra = snap()
+        changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+        external_changed = sorted(
+            k for k in set(before_extra) | set(after_extra)
+            if before_extra.get(k) != after_extra.get(k))
+        self.assertEqual(changed, [],
+                         "测试写入了生产缓存/账本: %s (external_concurrent=%s)"
+                         % (changed[:10], external_changed[:10]))
+        self.assertEqual(self.provider_calls, [])
+        self.assertEqual(self.real_cache_writes, [])
 
     def test_逐元素等价(self):
         """冷缓存（磁盘空）下，两条路返回完全一致（含 text / data_asof / stale）。"""

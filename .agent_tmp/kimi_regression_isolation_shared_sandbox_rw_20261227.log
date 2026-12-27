@@ -1,0 +1,23 @@
+test_同一时段重复预取会跳过 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_同一时段重复预取会跳过) ... ok
+Exception ignored in: <finalize object at 0x22b9f53fa00; dead>
+Traceback (most recent call last):
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-bundle\runtime\python\cpython-3.12\Lib\weakref.py", line 590, in __call__
+    return info.func(*info.args, **(info.kwargs or {}))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-bundle\runtime\python\cpython-3.12\Lib\tempfile.py", line 1019, in _cleanup
+    _warnings.warn(warn_message, ResourceWarning)
+ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\test_tag_batch_snap_d9cyp298'>
+test_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok
+Exception ignored in: <finalize object at 0x22b9f53fa20; dead>
+Traceback (most recent call last):
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-bundle\runtime\python\cpython-3.12\Lib\weakref.py", line 590, in __call__
+    return info.func(*info.args, **(info.kwargs or {}))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-bundle\runtime\python\cpython-3.12\Lib\tempfile.py", line 1019, in _cleanup
+    _warnings.warn(warn_message, ResourceWarning)
+ResourceWarning: Implicitly cleaning up <TemporaryDirectory 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\test_tag_batch_snap_cq9y74h_'>
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.434s
+
+OK

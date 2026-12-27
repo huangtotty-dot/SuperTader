@@ -1,0 +1,1047 @@
+【--fast】静态守卫层（合并前快速闸）
+  ▶ phase3: 95 条
+    … 已跑 25 条
+    … 已跑 50 条
+    … 已跑 75 条
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制(HTTP)，5秒后第1次重投: 429 Client Error: Too Many Requests
+13:05:37 [INFO] ok
+13:05:37 [WARNING] ⚠️  test失败: {'code': 19024, 'msg': 'Key Words Not Found'}
+13:05:37 [WARNING] ⚠️  test第1次发送失败，2秒后重试: x
+13:05:37 [WARNING] ⚠️  test第2次发送失败，4秒后重试: x
+13:05:37 [INFO] ok
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [INFO] ok
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+13:05:37 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+[feishu] 触发飞书频率限制，5s 后第1次重投: HTTPError: HTTP Error 429: Too Many Requests
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '频率'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpnbiumpfl\blocker\dl.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '频率'}
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpimt89jvx\logs\feishu_deadletter.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投成功（2026-11-23 10:00:02 t2）
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] webhook 未配置（GM_FEISHU_WEBHOOK 或 runtime/feishu_webhook.txt）
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpscqs_fua\feishu_deadletter.jsonl: TimeoutError: timed out
+[feishu] 第1次发送失败，2s 后重试: RemoteDisconnected: Remote end closed connection without response
+
+====================================================================
+回归汇总
+====================================================================
+  总条数        : 95
+  失败/错误     : 0 个唯一 id（0 个失败事件，subTest 同 id 会合并）——基线内 0，基线外新增 0
+  耗时          : 6.9s
+  备注          : --fast 守卫层
+  ── 分层统计 ─────────────────────────────────────────────
+  守卫层(秒级)     : 失败 0（其中基线外 0）
+  集成层(需数据文件): 失败 0（其中基线外 0）
+====================================================================
+
+✅ 守卫层全绿
+【全量回归】discover tests/（215+ 模块各自导入 gui.py 链，几分钟属正常）
+  ▶ phase3: 3325 条
+    … 已跑 25 条
+    … 已跑 50 条
+    … 已跑 75 条
+    … 已跑 100 条
+    … 已跑 125 条
+13:06:00 [INFO] 箱体快速播报：过滤非日线多头 1 只 ['600000']
+13:06:00 [INFO] 📦 箱体快速播报已推送 1 只: ['600000']
+13:06:00 [INFO] 📦 箱体快速播报已推送 1 只: ['600000']
+    … 已跑 150 条
+    … 已跑 175 条
+codec.to_gm 剥离多账户后缀: 430047_A → 430047
+[WARN] breakout: GM 本批无数据 ⇒ 后续批全部改用本地缓存（不再逐批空等 25s）
+    … 已跑 200 条
+[WARN] breakout: GM 本批无数据 ⇒ 后续批全部改用本地缓存（不再逐批空等 25s）
+    … 已跑 225 条
+    … 已跑 250 条
+    … 已跑 275 条
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+    … 已跑 300 条
+    … 已跑 325 条
+    … 已跑 350 条
+    … 已跑 375 条
+    … 已跑 400 条
+    … 已跑 425 条
+13:06:21 [WARNING] ⚠️  概念TOP3计算失败（降级为NA，不影响落盘）: RuntimeError: boom
+13:06:21 [WARNING] ⚠️  概念TOP3计算失败（降级为NA，不影响落盘）: RuntimeError: boom
+13:06:21 [INFO] 💾 热度落盘: C:\Users\Lenovo\AppData\Local\Temp\tmpmkxbboii\sentiment.jsonl + C:\Users\Lenovo\AppData\Local\Temp\tmpmkxbboii\sentiment.csv
+13:06:21 [INFO] 📊 概念打分池: 1 行 / 1 只标的（列=概念板块），获取 2026-11-16 行情...
+13:06:21 [INFO] 📊 概念打分池: 2 行 / 2 只标的（列=韭研概念），获取 2026-11-16 行情...
+13:06:21 [INFO] 📊 概念打分池: 1 行 / 1 只标的（列=概念板块），获取 2026-11-16 行情...
+13:06:21 [WARNING] ⚠️  watchlist 里没有任何概念标签列（韭研概念/概念板块/concept 全空）⇒ 概念热度记 NA，跳过行情获取
+13:06:21 [INFO] 📊 概念打分池: 1 行 / 1 只标的（列=概念板块），获取 2026-11-16 行情...
+    … 已跑 450 条
+    … 已跑 475 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpie9ajl6c\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD 并行审计失败（官方状态不变）：audit down
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp06t7g881\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpmxk3ud0f\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+    … 已跑 500 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp1fapuasm\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+    … 已跑 525 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp9xmu2vfw\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp9xmu2vfw\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmppjxn1epe\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp8r1gh3zo\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp8r1gh3zo\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp8r1gh3zo\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmprykjeoyc\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmprykjeoyc\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpczfod7rk\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp11rwq_9s\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpxmsjgpd8\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD 并行审计失败（官方状态不变）：parallel_input_hash_must_be_sha256
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpjwii_0gn\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpjwii_0gn\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpuf_srpaj\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpuf_srpaj\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp008f9x4b\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpht3zyh2y\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp3i7dof10\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+    … 已跑 550 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpbrkgv14k\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp8osn8334\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpb4xahtvi\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpj_yml9wf\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpedr0whty\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+13:06:32 [INFO] EOD 研究数据链完成：{'status': 'succeeded', 'data_status': 'ready', 'as_of': '2026-12-04', 'finished_at': '2026-12-04T16:55:00'}
+13:06:32 [WARNING] ⏳ 今日行修复尚未成功，复盘等待且不读未确认缓存: 2026-11-13
+13:06:32 [INFO] 📊 收盘复盘已自动触发: equity_daily+daily_review+forward_tracker → C:\Users\Lenovo\AppData\Local\Temp\tmpjxkf8alz\t_io\logs\daily_review_2026-11-13.log (pid=12345)
+    … 已跑 575 条
+13:06:32 [INFO] 📝 收益汇总已写入日志: C:\Users\Lenovo\AppData\Local\Temp\tmp70n2mmww\t_io\logs\daily_pnl.jsonl
+13:06:32 [INFO] 📝 pre_close 已更新为当日收盘价（2 票，审计留痕）
+13:06:32 [INFO] 📝 收益汇总已写入日志: C:\Users\Lenovo\AppData\Local\Temp\tmpzd09kkje\t_io\logs\daily_pnl.jsonl
+13:06:32 [INFO] 📝 pre_close 已更新为当日收盘价（1 票，审计留痕）
+13:06:32 [INFO] 📝 收益汇总已写入日志: C:\Users\Lenovo\AppData\Local\Temp\tmpw5eds5ky\t_io\logs\daily_pnl.jsonl
+13:06:32 [INFO] 📝 pre_close 已更新为当日收盘价（1 票，审计留痕）
+13:06:32 [INFO] 今日行修复完成，复盘/预下载输入闸已放行：{'date': '2026-11-13'}；breadth={'status': 'failed', 'error': 'offline'}
+13:06:32 [INFO] 今日行修复完成，复盘/预下载输入闸已放行：{'date': '2026-11-13', 'total': 0, 'fetch_err': 0}；breadth={'status': 'queued'}
+13:06:32 [WARNING] 今日行修复存在未解决错误，600s 后重试：{'total': 2, 'fetch_err': 1}
+    … 已跑 600 条
+    … 已跑 625 条
+    … 已跑 650 条
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制(HTTP)，5秒后第1次重投: 429 Client Error: Too Many Requests
+13:06:40 [INFO] ok
+13:06:40 [WARNING] ⚠️  test失败: {'code': 19024, 'msg': 'Key Words Not Found'}
+13:06:40 [WARNING] ⚠️  test第1次发送失败，2秒后重试: x
+13:06:40 [WARNING] ⚠️  test第2次发送失败，4秒后重试: x
+13:06:40 [INFO] ok
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [INFO] ok
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+13:06:40 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+    … 已跑 675 条
+    … 已跑 700 条
+    … 已跑 725 条
+    … 已跑 750 条
+    … 已跑 775 条
+[watcher] 行业表读取失败（沿用旧缓存）: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp5y6rhihe\\t_io\\rotation\\industry_map.csv'
+[feishu] 死信重投成功（2026-12-04 10:00:01 成交1）
+[feishu] 死信重投成功（2026-12-04 10:00:02 成交2）
+[feishu] 死信重投成功（2026-12-04 10:00:01 成交1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: still offline
+[feishu] 死信重投成功（2026-12-04 10:00:01 成交1）
+[watcher] 飞书 19006 瞬时服务错误，2s 后第1次重试
+[watcher] 飞书 19006 瞬时服务错误，4s 后第2次重试
+[watcher] ❌ 19006 重试耗尽，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_s88sjfjg\deadletter.jsonl: 飞书返回异常: {'code': 19006, 'data': {}, 'msg': 'internal error'}
+[feishu] 死信重投成功（2026-12-26 13:06:40 🔵 成交 — 605198）
+[feishu] 飞书 19006 瞬时服务错误，2s 后第1次重试
+[feishu] 飞书 19006 瞬时服务错误，4s 后第2次重试
+[feishu] ❌ 19006 重试耗尽，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_onatk1il\deadletter.jsonl: 飞书返回异常: {'code': 19006, 'data': {}, 'msg': 'internal error'}
+[feishu] message_id 已在死信队列，等待补投: fill-19006-stuck
+[feishu] 飞书 19006 瞬时服务错误，2s 后第1次重试
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: offline timeout
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: offline timeout
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_tt13kfoe\deadletter.jsonl: TimeoutError: offline timeout
+[feishu] 第1次发送失败，2s 后重试: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+[feishu] 第2次发送失败，4s 后重试: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_49e7s186\deadletter.jsonl: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+[watcher] 监听 C:\Users\Lenovo\AppData\Local\Temp\watcher_auto_entry_6v7mv_91\missing.jsonl
+[watcher] 飞书: 不可用(stdout)
+[feishu] 触发飞书频率限制，5s 后第1次重投: HTTPError: HTTP Error 429: Too Many Requests
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '频率'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpprhy__du\blocker\dl.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '频率'}
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmp_wbs3jsm\logs\feishu_deadletter.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投成功（2026-11-23 10:00:02 t2）
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] webhook 未配置（GM_FEISHU_WEBHOOK 或 runtime/feishu_webhook.txt）
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpp8j4kehy\feishu_deadletter.jsonl: TimeoutError: timed out
+[feishu] 第1次发送失败，2s 后重试: RemoteDisconnected: Remote end closed connection without response
+[OWN] ⚠️ override 读取失败（按无 override 处理）: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[ORDER] SHSE.600000 cancelled status=5
+[FB] 终态回填 600000 BUY 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601084926816'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601084926816'>
+[ORDER] SHSE.600000 expired status=12
+[FB] 终态回填 600000 BUY 500 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601090355264'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601090355264'>
+[ORDER] SHSE.600000 cancelled status=5
+[FB] 终态回填 600000 BUY 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601060300032'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601060300032'>
+[ORDER] 重复终态已跳过 600000 status=5 order_id=OID-DUP
+[ORDER] SHSE.600001 rejected status=4 mock reject
+[FB] 终态回填 600001 SELL 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601085582560'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601085582560'>
+[ORDER] 终态价费修正仅回填 OSC 600001 status=4 order_id=OID-S-CORRECT
+[FB] 终态回填 600001 SELL 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601085582560'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601085582560'>
+[ORDER] 重复终态已跳过 600001 status=4 order_id=OID-S-CORRECT
+[ORDER] SHSE.600001 cancelled status=5
+[FB] 终态回填 600001 SELL 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601175869936'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='2601175869936'>
+[FB] OSC SELL 部分成交累计=400@100.0 → sell_reduced mock
+[FB] OSC SELL 部分成交累计=400@100.0 → sell_reduced mock
+[FB] OSC SELL 部分成交累计=400@100.0 → sell_reduced mock
+[FB] ⛔ OSC SELL status=2 字段非法 missing_cumulative_filled: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 0, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 1001, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_vwap: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': nan, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_vwap: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': inf, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': 'bad', 'price': 99.0, 'ord_rej_reason_detail': ''}codec.to_gm 剥离多账户后缀: 600481_A → 600481
+    … 已跑 800 条
+    … 已跑 825 条
+
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': nan, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': inf, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': -0.01, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 0, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 1001, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 invalid_filled_vwap: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': nan, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': -0.01, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] 600001 SELL 累计1000@100.0 → sell_reduced mock
+[WARN] evaluate_js(t) 超时 0.5s —— 渲染进程疑似僵死（连续 1 次）
+    … 已跑 850 条
+[trend30] 复用磁盘快照 560 只（slot=2026-12-26 15:30）
+13:07:15 [INFO] 🖥 GUI 看板: 已随盯盘结束关闭
+13:07:15 [INFO] 🖥 GUI 看板: 已通过 --no-gui 禁用
+13:07:15 [INFO] 🖥 GUI 看板: 已启动 (pid=12345)，盯盘结束将自动关闭；如需禁用加 --no-gui；子进程日志 t_io/logs/gui_subprocess.log
+13:07:15 [WARNING] 🖥 GUI 看板启动失败（不影响盯盘）: boom
+    … 已跑 875 条
+    … 已跑 900 条
+    … 已跑 925 条
+    … 已跑 950 条
+    … 已跑 975 条
+    … 已跑 1000 条
+    … 已跑 1025 条
+    … 已跑 1050 条
+    … 已跑 1075 条
+⚠️ 异常监控池站上5日线推送异常（不写去重，下轮重试）: TypeError: TestHunterMa5Push.test_少传参数会炸出来而不是静默.<locals>.<lambda>() got an unexpected keyword argument 'success_log'
+⚠️ 异常监控池站上5日线推送返回失败（不写去重，下轮重试）
+    … 已跑 1100 条
+⚠️ 猎手轮询异常推送返回失败（不写去重，下轮重试）
+⚠️ 猎手轮询异常推送抛异常（不写去重，下轮重试）: RuntimeError: webhook 炸了
+    … 已跑 1125 条
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 行情覆盖率仅 43%（阈值 50%）
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 行情覆盖率仅 43%
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 行情覆盖率仅 43%
+⚠️ 选股猎手轮询发现 1 项异常: ['low_coverage']
+   · [low_coverage] 覆盖低
+    … 已跑 1150 条
+[hunter_worker] 启动: date=2026-11-20 pid=17396 parent=0
+[hunter_worker] 结束: rc=1 available=False error=猎手子进程未捕获异常: RuntimeError: 管线炸
+[hunter_worker] 启动: date=2026-11-20 pid=17396 parent=0
+[hunter_worker] 结束: rc=0 available=True error=
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmp918jtc84\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmp918jtc84\monitor_status.json
+    … 已跑 1175 条
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmplzbxrx6k\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmplzbxrx6k\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmphgiw6__c\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmphgiw6__c\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmp4_zzelh8\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmp4_zzelh8\monitor_status.json
+[roll60] -> C:\Users\Lenovo\AppData\Local\Temp\tmpcmqemq94\roll60_ic.csv
+[status] -> C:\Users\Lenovo\AppData\Local\Temp\tmpcmqemq94\monitor_status.json
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+GM 指数日线缺目标日/占位/成交额不完整(sh000300,2026-11-18) → 尝试腾讯/东财
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+    … 已跑 1200 条
+    … 已跑 1225 条
+    … 已跑 1250 条
+13:07:42 [WARNING] [index_regime] QuoteBus 宽度覆盖不足: 0/2
+13:07:42 [WARNING] [index_regime] QuoteBus 宽度覆盖不足: 2/2
+13:07:42 [INFO] [index_regime] spot_em 1次均失败(ConnectionError)，尝试 QuoteBus 全市场快照
+13:07:42 [WARNING] [index_regime] spot_em 与 QuoteBus 宽度均不可用，最后错误: ConnectionError
+13:07:42 [INFO] [index_regime] spot_em 2次均失败(ConnectionError)，尝试 QuoteBus 全市场快照
+13:07:42 [INFO] [index_regime] QuoteBus 宽度兜底成功: 覆盖5410/5410
+13:07:42 [WARNING] [index_regime] QuoteBus 宽度覆盖不足: 2/2
+13:07:42 [WARNING] [index_regime] QuoteBus 宽度兜底失败: RuntimeError
+13:07:42 [INFO] [index_regime] spot_em 2次均失败(ConnectionError)，尝试 QuoteBus 全市场快照
+13:07:42 [INFO] [index_regime] QuoteBus 宽度兜底成功: 覆盖5100/5400
+    … 已跑 1275 条
+    … 已跑 1300 条
+    … 已跑 1325 条
+    … 已跑 1350 条
+    … 已跑 1375 条
+    … 已跑 1400 条
+    … 已跑 1425 条
+    … 已跑 1450 条
+    … 已跑 1475 条
+补当日 bar 的腾讯快照失败(000001): 腾讯快照挂了（保持原 df，不影响 GM 判定）
+    … 已跑 1500 条
+补当日 bar 的腾讯快照失败(000001): read timed out（保持原 df，不影响 GM 判定）
+    … 已跑 1525 条
+    … 已跑 1550 条
+    … 已跑 1575 条
+    … 已跑 1600 条
+    … 已跑 1625 条
+    … 已跑 1650 条
+    … 已跑 1675 条
+    … 已跑 1700 条
+    … 已跑 1725 条
+    … 已跑 1750 条
+    … 已跑 1775 条
+    … 已跑 1800 条
+    … 已跑 1825 条
+    … 已跑 1850 条
+[WS] BUY 600002 gap=0.0800 10000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=100000.0 
+[WS] BUY 600003 gap=0.0700 10000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=100000.0 
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmp7z3p3h82\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmp7z3p3h82\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpg8bkbpmj\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpg8bkbpmj\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] BUY 600002 gap=0.0800 10000股@参考10.000/实际限价10.00 → filled 实际=100000.0 预留=0.0 
+[FB] BUY 终态 600001 1000股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+1（shift_from=['600001']）⇒ buys_placed=1
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 0 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 0
+[OSC] 10:00 首个未过关: 非超跌 3
+[OSC] 10:00 最接近(gap 降序 3/3 只):
+        600001 600001   测试         gap+15.00%  差:非超跌 最低/昨收+1.00%  昨收10.00 低10.10 收11.50
+        600002 600002   测试         gap+15.00%  差:非超跌 最低/昨收+1.00%  昨收10.00 低10.10 收11.50
+        000001 000001   测试         gap+15.00%  差:非超跌 最低/昨收+1.00%  昨收10.00 低10.10 收11.50
+[WS] 2026-12-02 无超跌跳空确认候选（fail-closed，当日不下单） pool_n=3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-02 候选=3 现金=1000000 预算=400000 picks=[('000001', 0.15), ('600001', 0.15), ('600002', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600002 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-02 候选=3 现金=1000000 预算=400000 picks=[('600001', 0.15), ('600002', 0.15), ('600003', 0.15)]
+[WS] BUY 600001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600002 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600003 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 ⛔ 真实可用现金恢复未确认，零 BUY: {'cash_target': 105456.53, 'cash_target_confirmed': False, 'cash_available': None, 'cash_read_ok': False, 'cash_source': None, 'cash_poll_attempts': 1, 'cash_read_errors': ['attempt=1:ValueError:cash_snapshot_unavailable:mock account unavailable'], 'cash_wait_reason': 'cash_read_failed', 'cash_floor': 105456.53, 'cash_floor_applied': False}
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=3 现金=105457 预算=7000 picks=[('600001', 0.0526), ('600002', 0.0526), ('600003', 0.0526)]
+[WS] BUY 600001 gap=0.0526 500股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=5000.0 
+[WS] BUY 600002 gap=0.0526 100股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=1000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=100000 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=55457 预算=55457 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-12-03 候选=1 现金=105457 预算=100000 picks=[('600001', 0.0526)]
+[WS] BUY 600001 gap=0.0526 5000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=50000.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=-）⇒ buys_placed=0
+[watchdog] decide ⇒ run (卖侧产物缺失且在补跑窗 [14:52,14:58) 内)
+[watchdog] 干跑重放 2026-10-15 卖侧（账本副本 C:\Users\Lenovo\AppData\Local\Temp\osc_watchdog_dry_aee40ojn，prices={}）
+[WS] 2026-10-15 卖侧检查 账本=0只 现价=0 决策=[]
+[watchdog] summary: {"sells_planned": 0, "sells_placed": 0, "sells_filled": 0, "rejected_count": 0, "cancelled_count": 0, "order_expired_count": 0, "error_count": 0, "terminal_counts": {"rejected": 0, "cancelled": 0, "expired": 0, "error": 0}, "stop_count": 0, "expired_count": 0, "horizon_expired_count": 0, "pop_count": 0, "open_before": 0, "open_after": 0, "open_after_decision": 0, "open_after_scope": "stage_sells_union_book_open", "open_confirmed": 0, "open_confirmed_at": "2026-12-26 13:09:48", "open_confirmed_scope": "stage_sells_union_book_open", "book_open_current_total": 0, "notional_placed": 0}
+[watchdog] decide ⇒ run (卖侧产物缺失且在补跑窗 [14:52,14:58) 内)
+[watchdog] 干跑重放 2026-10-15 卖侧（账本副本 C:\Users\Lenovo\AppData\Local\Temp\osc_watchdog_dry_1222ps7u，prices={'605198': 62.0, '688003': 65.6, '301373': 108.0}）    … 已跑 1875 条
+    … 已跑 1900 条
+    … 已跑 1925 条
+    … 已跑 1950 条
+    … 已跑 1975 条
+    … 已跑 2000 条
+    … 已跑 2025 条
+
+[WS] 2026-10-15 卖侧检查 账本=5只 现价=3 决策=[('001255', 'no_price'), ('600328', 'no_price'), ('600518', 'no_price'), ('603159', 'no_price'), ('603650', 'no_price')]
+[watchdog] summary: {"sells_planned": 5, "sells_placed": 0, "sells_filled": 0, "rejected_count": 0, "cancelled_count": 0, "order_expired_count": 0, "error_count": 0, "terminal_counts": {"rejected": 0, "cancelled": 0, "expired": 0, "error": 0}, "stop_count": 0, "expired_count": 0, "horizon_expired_count": 0, "pop_count": 0, "open_before": 5, "open_after": 5, "open_after_decision": 5, "open_after_scope": "stage_sells_union_book_open", "open_confirmed": 5, "open_confirmed_at": "2026-12-26 13:09:48", "open_confirmed_scope": "stage_sells_union_book_open", "book_open_current_total": 5, "notional_placed": 0}
+  001255 days_held=1 → no_price (no_price)
+  600328 days_held=3 → no_price (no_price)
+  600518 days_held=4 → no_price (no_price)
+  603159 days_held=1 → no_price (no_price)
+  603650 days_held=1 → no_price (no_price)
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-10-26 候选=3 现金=1000000 预算=400000 picks=[('600001', 0.15), ('600002', 0.15), ('600003', 0.15)]
+[WS] BUY 600001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600002 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600003 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-10-26 候选=3 现金=1000000 预算=400000 picks=[('600001', 0.15), ('600002', 0.15), ('600003', 0.15)]
+[WS] BUY 600001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600002 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] BUY 600003 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+usage: run_regression.py [-h] [--root ROOT] --codes CODES [CODES ...] --dates
+                         DATES [DATES ...] [--window-start WINDOW_START]
+                         [--window-end WINDOW_END] [--out-root OUT_ROOT]
+                         [--run-id RUN_ID] [--dry-run]
+run_regression.py: error: unrecognized arguments: --minute-dir C:\Users\Lenovo\AppData\Local\Temp\tmpbpjzgqos\research_minutes
+    … 已跑 2050 条
+    … 已跑 2075 条
+    … 已跑 2100 条
+    … 已跑 2125 条
+    … 已跑 2150 条
+    … 已跑 2175 条
+    … 已跑 2200 条
+    … 已跑 2225 条
+    … 已跑 2250 条
+    … 已跑 2275 条
+    … 已跑 2300 条
+    … 已跑 2325 条
+    … 已跑 2350 条
+    … 已跑 2375 条
+    … 已跑 2400 条
+    … 已跑 2425 条
+    … 已跑 2450 条
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmp73x7__ae\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] BUY 600002 gap=0.0800 10000股@参考10.000/实际限价10.00 → cancelled 实际=0.0 预留=0.0 
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmp61tctrs3\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] BUY 600002 gap=0.0800 10000股@参考10.000/实际限价10.00 → cancelled 实际=0.0 预留=0.0 
+[WS] ⚠️ 补单轮留痕：C:\Users\Lenovo\AppData\Local\Temp\tmpe_cdtv50\fills_2026-10-15.json 不存在（首轮 fills 缺失）⇒ 跳过合并
+[WS] BUY 600002 gap=0.0400 10000股@参考10.000/实际限价10.00 → submitted 实际=0.0 预留=100000.0 
+[FB] BUY 终态 600001 100股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+1（shift_from=['600001']）⇒ buys_placed=1
+[OSC] ℹ️ 600001 无在途买单（已成交/已终态）⇒ 不按撤成处理
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=-）⇒ buys_placed=1
+[OSC] ⛔ 在途/成交上界不可证明 ⇒ 本轮禁止新 BUY: [{'kind': 'fill_above_execution_limit', 'code': '600001', 'order_id': 'o1', 'filled_price': 10.5, 'execution_limit_price': 10.0}]
+[FB] BUY 600001 100股@10.5000 入账修正：qty 100→100，entry_price 10.0000→10.5000
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=-）⇒ buys_placed=1
+[FB] BUY 终态 600001 100股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+{
+  "frozen_input_id": "fi-3b546e0ea58849f2",
+  "content_digest": "3b546e0ea58849f2edda9ca29314f1f525dad3e35fa424ba0f608f9051224567",
+  "workspace_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp_wvv086g\\repo\\t_io\\validation\\osc_pit_rebuild1\\frozen_inputs\\fi-3b546e0ea58849f2",
+  "file_count": 2,
+  "total_bytes": 26,
+  "mismatch_count": 0,
+  "elapsed_sec": null
+}
+{
+  "frozen_input_id": "fi-3b546e0ea58849f2",
+  "content_digest": "3b546e0ea58849f2edda9ca29314f1f525dad3e35fa424ba0f608f9051224567",
+  "workspace_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp_wvv086g\\repo\\t_io\\validation\\osc_pit_rebuild1\\frozen_inputs\\fi-3b546e0ea58849f2",
+  "already_present": true,
+  "file_count": 2,
+  "total_bytes": 26
+}
+[OSC] ⚠️ industry_map.csv 缺失/读坏 ⇒ 宇宙退化为猎手池（旧行为），全市场扩展未生效
+    … 已跑 2475 条
+    … 已跑 2500 条
+    … 已跑 2525 条
+    … 已跑 2550 条
+    … 已跑 2575 条
+13:12:09 [INFO] 🔺 建仓信号扫描·刚站上5日线: 600001 600001
+13:12:09 [INFO] 🏗️ 建仓信号扫描完成: 1 只触发 signal, 1 只未满足
+    … 已跑 2600 条
+13:12:09 [INFO] 🏗️ 盘中建仓信号触发: 600481 A 得分=95
+    … 已跑 2625 条
+    … 已跑 2650 条
+    … 已跑 2675 条
+[QuoteBus] 腾讯取数失败（stale 兜底）: RuntimeError: boom
+[QuoteBus] 腾讯取数失败（stale 兜底）: RuntimeError: boom
+[QuoteBus] 腾讯取数失败（stale 兜底）: RuntimeError: boom
+[QuoteBus] 腾讯取数失败（stale 兜底）: RuntimeError: boom
+    … 已跑 2700 条
+    … 已跑 2725 条
+    … 已跑 2750 条
+[INIT] 605299 舒华体育 持仓对账: 900股 可用200 成本9.96
+[fill] ⚠️ 605299 本地持仓基线未知/数量矛盾，pos_after=null，不按0累加
+[FB] 605299 BUY 累计700@10.03 → <MagicMock name='mock.apply_fill().get()' id='2599792276016'> <MagicMock name='mock.apply_fill().get()' id='2599792276016'>
+[fill] ⚠️ 605299 本地持仓基线未知/数量矛盾，pos_after=null，不按0累加
+[FB] 605299 BUY 累计700@10.03 → <MagicMock name='mock.apply_fill().get()' id='2599792276016'> <MagicMock name='mock.apply_fill().get()' id='2599792276016'>
+[FB] 605299 BUY 累计700@10.03 → <MagicMock name='mock.apply_fill().get()' id='2601092028592'> <MagicMock name='mock.apply_fill().get()' id='2601092028592'>
+[FB] 605299 BUY 累计700@10.03 → <MagicMock name='mock.apply_fill().get()' id='2601095018400'> <MagicMock name='mock.apply_fill().get()' id='2601095018400'>
+[FB] 605299 SELL 累计700@10.03 → <MagicMock name='mock.apply_fill().get()' id='2601057524080'> <MagicMock name='mock.apply_fill().get()' id='2601057524080'>
+[fill] ⚠️ 605299 本地持仓基线未知/数量矛盾，pos_after=null，不按0累加
+[FB] 605299 BUY 累计700@10.03 → <MagicMock name='mock.apply_fill().get()' id='2601056533488'> <MagicMock name='mock.apply_fill().get()' id='2601056533488'>
+[INIT] 605299 舒华体育 持仓对账: 200股 可用150 成本9.72
+[INIT] 全账户持仓恢复成功: 1 只（含池外）
+[INIT] ⚠️ 全账户持仓查询失败，进入逐票 degraded 回退（池外基线未知）: mock positions failure
+[INIT] ⚠️ 全账户持仓查询失败，进入逐票 degraded 回退（池外基线未知）: positions() returned None; empty baseline is unknown
+[INIT] 全账户持仓恢复成功: 0 只（含池外）
+[t] 父进程已退出，子进程随之退出
+    … 已跑 2775 条
+[review_worker] 启动: date=2026-11-20 pid=17396 parent=0
+[review_worker] 结束: rc=0 error=
+[review_worker] 启动: date=2026-11-20 pid=17396 parent=0
+[review_worker] 结束: rc=0 error=
+[review_worker] 启动: date=2026-11-20 pid=17396 parent=0
+[review_worker] 结束: rc=1 error=复盘子进程未捕获异常: RuntimeError: LLM 挂死
+[review_worker] 启动: date=2026-11-20 pid=17396 parent=0
+[review_worker] 结束: rc=0 error=
+[review_worker] 启动: date=2026-11-20 pid=17396 parent=12345
+[review_worker] 结束: rc=0 error=
+[13:12:23] [all] fetch 第 1 轮结束，仍剩 1 只，继续下一轮
+[13:12:23] [all] fetch 第 2 轮结束，仍剩 1 只，继续下一轮
+[13:12:23] [all] 互斥闭锁：{'ok': False, 'reason': 'auto_runner_running', 'pid': 17396}
+[13:12:23] [backup] 基准日=2026-11-27，已备份 3 项 -> C:\Users\Lenovo\AppData\Local\Temp\tmpn2tsomo1\results\baseline_2026-11-27 等；实际末端 scores=2026-11-27 nav=2026-11-27
+[13:12:23] [backup] FAIL-FAST: baseline备份实际末端与选定基准日不一致: baseline=2026-11-27, scores_max=2026-10-09, nav_max=2026-10-09, dir=C:\Users\Lenovo\AppData\Local\Temp\tmpiqyke8fn\results\baseline_2026-11-27
+[13:12:23] [backup] 检测到分片已推进至 2026-11-27、derived 仍停在 2026-10-09；从已验证基准 2026-10-09 续跑，不丢增量行
+[13:12:23] [backup] 基准日=2026-10-09，已备份 2 项 -> C:\Users\Lenovo\AppData\Local\Temp\tmprn71_yqy\results\baseline_2026-10-09 等；实际末端 scores=2026-10-09 nav=2026-10-09
+    … 已跑 2800 条
+[13:12:24] [all] 互斥闭锁：{'ok': False, 'reason': 'update_lock_busy'}
+    … 已跑 2825 条
+    … 已跑 2850 条
+    … 已跑 2875 条
+    … 已跑 2900 条
+    … 已跑 2925 条
+    … 已跑 2950 条
+    … 已跑 2975 条
+    … 已跑 3000 条
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[WS] BUY 600002 gap=0.0300 400股@参考10.000/实际限价10.00 → filled 实际=4000.0 预留=0.0 offline
+[WS] 补单第2轮留痕：fills 合并 buys+1（shift_from=['600001']）⇒ buys_placed=1
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[OSC] ⛔ 撤单后真实可用现金未恢复 ⇒ 本轮零新 BUY: {'baseline': 960.294434, 'expected': 3960.0, 'required': 4920.294434, 'orders': [{'code': '600001', 'order_id': 'order-1', 'qty_remaining': 400, 'execution_limit_price': 9.9, 'expected': 3960.0}], 'poll_attempts': 1, 'polls': [{'attempt': 1, 'time': '2026-12-26 13:12:35', 'available': 960.294434, 'snapshot_at': '2026-12-10 10:11:00', 'source': 'offline_fixture', 'required': 4920.294434, 'confirmed': False, 'error': ''}], 'confirmed': False, 'available': 960.294434, 'source': 'offline_fixture', 'read_errors': [], 'error': 'available=960.294434 required=4920.294434'}
+[FB] BUY 终态 600001 400股：留痕→cancelled；账本已无该票（reconcile 已夹紧）⇒ 账本 no-op
+[WS] 补单第1轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+[WS] 补单第2轮留痕：fills 合并 buys+0（shift_from=['600001']）⇒ buys_placed=0
+    … 已跑 3025 条
+    … 已跑 3050 条
+    … 已跑 3075 条
+13:12:40 [WARNING] ⚠️ total_equity 计算失败（本轮单股上限检查跳过）: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpvu9cf_l3\\t_io\\state\\portfolio_confi
+    … 已跑 3100 条
+    … 已跑 3125 条
+    … 已跑 3150 条
+    … 已跑 3175 条
+    … 已跑 3200 条
+    … 已跑 3225 条
+    … 已跑 3250 条
+[index_regime] detect 异常: frozen error
+    … 已跑 3275 条
+    … 已跑 3300 条
+    … 已跑 3325 条
+    [ERROR] phase3.test_688_volume_unit
+    [ERROR] phase3.test_abnormal_pool
+    [ERROR] phase3.test_chart_gap_window
+    [ERROR] phase3.test_chart_open_no_minute_storm
+    [ERROR] phase3.test_company_profile_cache
+    [ERROR] phase3.test_daily_partial_bar_guard
+    [ERROR] phase3.test_daily_today_patch
+    [ERROR] phase3.test_gm_pool_race
+    [ERROR] phase3.test_hunter_bulk_fastpath
+    [ERROR] phase3.test_ma5_pullback
+    [ERROR] phase3.test_market_turnover_fallback
+    [ERROR] phase3.test_multi_watch
+    [ERROR] phase3.test_pb_score_trend_and_badge
+    [ERROR] phase3.test_pool_live_alert
+    [ERROR] phase3.test_sector_contrib
+    [ERROR] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_不写生产缓存与账本
+    [ERROR] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_逐元素等价
+    [ERROR] phase3.test_tags_ttl
+    [ERROR] phase3.test_tdx_local_readers
+    [ERROR] phase3.test_thread_watch
+    [ERROR] phase3.test_today_forming_bar_tx_first
+    [ERROR] phase3.test_trade_history_ui_render.TestTradeHistoryUiRender.test_五张图全部渲染
+    [ERROR] phase3.test_volume_amount_panel
+    [FAIL] phase3.test_sector_ma_weekly_macd.TestFlags.test_最后一天与状态同口径
+    [FAIL] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_不写生产缓存与账本
+    [FAIL] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_逐元素等价
+    [FAIL] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_预取后不再出网
+    [FAIL] phase3.test_w45_regime_board_gate.TestRealCacheFormingReplay.test_1105_1106_regime_score_version_effective_date_and_temp_artifact
+    [FAIL] phase3.test_w45_regime_board_gate.TestRealCacheFormingReplay.test_1105_1106_regime_score_version_effective_date_and_temp_artifact
+    [FAIL] phase3.test_w45_regime_board_gate.TestRealCacheFormingReplay.test_1105_1106_regime_score_version_effective_date_and_temp_artifact
+    [FAIL] phase3.test_w45_regime_board_gate.TestRealCacheFormingReplay.test_1105_1106_regime_score_version_effective_date_and_temp_artifact
+    [FAIL] phase3.test_weekly_macd_scan.TestBeaconWm.test_按代码取状态且带记忆
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-03 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 5 | 超跌(昨收<MA20) 5 | ①全程不破昨收 5 | ②站上昨收 5 | ③站上VWAP 5 | 三全过 5
+[WS] 2026-11-06 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 3 | 超跌(昨收<MA20) 3 | ①全程不破昨收 3 | ②站上昨收 3 | ③站上VWAP 3 | 三全过 3
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 5 | 超跌(昨收<MA20) 5 | ①全程不破昨收 5 | ②站上昨收 5 | ③站上VWAP 5 | 三全过 5
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[OSC] 10:00 判定漏斗: 池 5 | 超跌(昨收<MA20) 5 | ①全程不破昨收 5 | ②站上昨收 5 | ③站上VWAP 5 | 三全过 5
+[WS] 2026-11-05 候选=1 现金=1000000 预算=200000 picks=[('000001', 0.15)]
+[WS] BUY 000001 gap=0.1500 8600股@参考11.500/实际限价11.50 → submitted 实际=0.0 预留=98900.0 
+[WS] 账本合并 600001: 加仓 100→200股（entry_date 保持 2026-12-17，加权入场价 10.5）
+[watcher] 监听 C:\Users\Lenovo\AppData\Local\Temp\watcher_loop_wxg08w3w\missing_20261204.jsonl
+[watcher] 飞书: 不可用(stdout)
+  ▶ stage0_2: 60 条
+    … 已跑 25 条
+    … 已跑 50 条
+[WARN] 建仓信号推送(半导体)：应用API失败，fallback到Webhook: 网络抖动
+[WARN] 建仓信号推送(半导体)失败
+[建仓推送] 2 只 / 1 个板块 → 成功1 失败0
+[建仓推送] 各板块候选集均未变化，跳过（1 个板块）
+[建仓推送] 3 只 / 1 个板块 → 成功1 失败0
+[建仓推送] 1 只 / 1 个板块 → 成功1 失败0
+[建仓推送] 1 只 / 1 个板块 → 成功1 失败0
+[建仓推送] 1 只 / 1 个板块 → 成功1 失败0
+[建仓推送] 无符合建仓条件的股票，跳过
+[建仓推送] 2 只 / 2 个板块 → 成功2 失败0
+[建仓推送] 2 只 / 1 个板块 → 成功1 失败0
+  [OK] watchlist_concept.json 加载完成: 3 只标的
+     含概念板块标签: 3 只（进入打分池）
+PASS 负缓存生效：第 1 次 net=2 provider=1，第 2 次零网络调用
+PASS 跨交易日自动失效
+  ▶ smoke: 0 条
+
+====================================================================
+回归汇总
+====================================================================
+  总条数        : 3385
+  失败/错误     : 27 个唯一 id（32 个失败事件，subTest 同 id 会合并）——基线内 24，基线外新增 3
+  耗时          : 429.9s
+  ── 分层统计 ─────────────────────────────────────────────
+  守卫层(秒级)     : 失败 1（其中基线外 0）
+  集成层(需数据文件): 失败 26（其中基线外 3）
+  ── 基线内失败（既存问题，逐条原因见脚本顶部 BASELINE） ──
+    [基线] phase3.test_688_volume_unit —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_abnormal_pool —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_chart_gap_window —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_chart_open_no_minute_storm —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_company_profile_cache —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_daily_partial_bar_guard —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_daily_today_patch —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_gm_pool_race —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_hunter_bulk_fastpath —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_ma5_pullback —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_market_turnover_fallback —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_multi_watch —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_pb_score_trend_and_badge —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_pool_live_alert —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_sector_contrib —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_sector_ma_weekly_macd.TestFlags.test_最后一天与状态同口径 —— D: 603028 最后一天红柱判定钉在历史快照，周线随交易日滚动 → False != True
+    [基线] phase3.test_tags_ttl —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_tdx_local_readers —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_thread_watch —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_today_forming_bar_tx_first —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_trade_history_ui_render.TestTradeHistoryUiRender.test_五张图全部渲染 —— B: subprocess 调 node 渲染 UI harness，node 不在子进程 PATH → WinError 2
+    [基线] phase3.test_volume_amount_panel —— A: pytest 风格文件，托管 Python 无 pytest，import 即炸 → loader error
+    [基线] phase3.test_w45_regime_board_gate.TestRealCacheFormingReplay.test_1105_1106_regime_score_version_effective_date_and_temp_artifact —— C: 钉死 input_version 历史 sha256，真实 regime 缓存已演进 → 哈希漂移（4 个 subTest 同 id）
+    [基线] phase3.test_weekly_macd_scan.TestBeaconWm.test_按代码取状态且带记忆 —— D: st['red'] 钉在历史快照，周线数据滚动后翻红状态漂移 → False is not true
+  ── ❌ 基线外新失败（必须处理，退出码 1） ──
+    [新增] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_不写生产缓存与账本
+    [新增] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_逐元素等价
+    [新增] phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_预取后不再出网
+  ── 基线已过时（本次未再失败，可考虑 --update-baseline 清理） ──
+    [已绿] phase3.test_gm_param_drift
+    [已绿] phase3.test_hunter_category_guides.TestCategoryGuideFrontend.test_renderer_escapes_all_backend_copy
+====================================================================
+
+基线外新失败的 traceback：
+
+----- phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_不写生产缓存与账本 -----
+Traceback (most recent call last):
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 232, in test_不写生产缓存与账本
+    self._new_path(code)
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 169, in _new_path
+    dly = cc.load_daily_display(code)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 134, in _fake_daily
+    return _daily(code)
+           ^^^^^^^^^^^^
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 87, in _daily
+    return pd.DataFrame({"date": dates.strftime("%Y-%m-%d"),
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\frame.py", line 769, in __init__
+    mgr = dict_to_mgr(data, index, columns, dtype=dtype, copy=copy)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\internals\construction.py", line 460, in dict_to_mgr
+    return arrays_to_mgr(arrays, columns, index, dtype=dtype, consolidate=copy)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\internals\construction.py", line 113, in arrays_to_mgr
+    index = _extract_index(arrays)
+            ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\internals\construction.py", line 643, in _extract_index
+    raise ValueError("All arrays must be of the same length")
+ValueError: All arrays must be of the same length
+
+
+----- phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_逐元素等价 -----
+Traceback (most recent call last):
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 254, in test_逐元素等价
+    new = self._new_path(code)                  # 新路：先预取、再纯磁盘算
+          ^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 169, in _new_path
+    dly = cc.load_daily_display(code)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 134, in _fake_daily
+    return _daily(code)
+           ^^^^^^^^^^^^
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 87, in _daily
+    return pd.DataFrame({"date": dates.strftime("%Y-%m-%d"),
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\frame.py", line 769, in __init__
+    mgr = dict_to_mgr(data, index, columns, dtype=dtype, copy=copy)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\internals\construction.py", line 460, in dict_to_mgr
+    return arrays_to_mgr(arrays, columns, index, dtype=dtype, consolidate=copy)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\internals\construction.py", line 113, in arrays_to_mgr
+    index = _extract_index(arrays)
+            ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Lenovo\AppData\Roaming\kimi-desktop\daimon-share\daimon\runtime\python\.venv\Lib\site-packages\pandas\core\internals\construction.py", line 643, in _extract_index
+    raise ValueError("All arrays must be of the same length")
+ValueError: All arrays must be of the same length
+
+
+----- phase3.test_struct_prefetch_equivalence.TestPrefetchEquivalence.test_预取后不再出网 -----
+Traceback (most recent call last):
+  File "E:\superTrader\tests\phase3\test_struct_prefetch_equivalence.py", line 160, in tearDown
+    self.assertEqual(self.provider_calls, [],
+AssertionError: Lists differ: [[]] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+[]
+
+- [[]]
++ [] : 测试触发真实 provider 兜底（隔离失败）
+

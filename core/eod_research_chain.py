@@ -35,6 +35,7 @@ _EOD_STATIC_INPUTS = (
     "t_io/tdx/tdx_daily.parquet",
     "stock_hunter/watchlist_concept.json",
     "t_io/state/weak_strong_book/positions.json",
+    "t_io/rotation/industry_map.csv",
 )
 _EOD_DAY_INPUTS = (
     "t_io/state/weak_strong_book/decision_{day}.json",
@@ -52,6 +53,7 @@ _EOD_CODE_FILES = (
     "core/osc_accel_shadow.py",
     "core/osc_fundamental_shadow.py",
     "core/osc_sentiment_entry_shadow.py",
+    "core/osc_ice_defense_shadow.py",
     "core/osc_cash_buffer_shadow.py",
     "core/osc_exit_shadow.py",
     "scripts/osc_decision_regime.py",
@@ -73,6 +75,7 @@ def eod_dag():
         DagNode("osc_accel_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("osc_fundamental_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("osc_sentiment_entry_shadow", ("composite",), critical=False, group="shadow"),
+        DagNode("osc_ice_defense_shadow", ("composite",), critical=False, group="shadow"),
         DagNode("osc_cash_buffer_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("osc_exit_eod_audit", ("composite",), critical=False, group="shadow"),
         DagNode("osc_decision_regime_eod", ("breadth",), critical=False, group="shadow"),
@@ -109,6 +112,7 @@ def _eod_input_paths(day: str, root: Path, extra_paths=()) -> list[Path]:
             "t_io/cache/tushare_mins/**/*",
             "t_io/cache/fundamental/eastmoney_yjbb/raw_*.json",
             "t_io/cache/fundamental/eastmoney_yjbb/yjbb_*.csv",
+            "t_io/cache/fundamental/eastmoney_dividend/raw_*.json",
             "t_io/state/weak_strong_book/preplace_probe_*.json"):
         paths.update(fp for fp in root.glob(pattern) if fp.is_file())
     for fp in extra_paths:
@@ -265,6 +269,12 @@ def _osc_sentiment_entry_shadow(as_of: str, root: Path):
     """OSC 综合情绪冰点双臂及机会成本（2026-12-24 起）。只读旁路。"""
     from core import osc_sentiment_entry_shadow as shadow
     return shadow.record_and_settle(as_of, root=root)
+
+
+def _osc_ice_defense_shadow(as_of: str, root: Path):
+    """极冰点硬核防御持股前向影子（2026-12-28 起）。只读旁路。"""
+    from core import osc_ice_defense_shadow as shadow
+    return shadow.record_day(as_of, root=root)
 
 
 def _osc_cash_buffer_shadow(as_of: str, root: Path):
@@ -730,6 +740,7 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       osc_exit_eod_runner=None, osc_regime_eod_runner=None,
                       osc_fundamental_shadow_runner=None,
                       osc_sentiment_entry_shadow_runner=None,
+                      osc_ice_defense_shadow_runner=None,
                       osc_cash_buffer_shadow_runner=None,
                       trigger=None, force=False) -> dict:
     """按显式 DAG 执行；任何异常都形成可审计报告，不把旧产物冒称为本轮成功。
@@ -883,6 +894,8 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
             osc_fundamental_shadow_runner or _osc_fundamental_shadow)(day, root),
         "osc_sentiment_entry_shadow": lambda: (
             osc_sentiment_entry_shadow_runner or _osc_sentiment_entry_shadow)(day, root),
+        "osc_ice_defense_shadow": lambda: (
+            osc_ice_defense_shadow_runner or _osc_ice_defense_shadow)(day, root),
         "osc_cash_buffer_shadow": lambda: (
             osc_cash_buffer_shadow_runner or _osc_cash_buffer_shadow)(day, root),
         "osc_exit_eod_audit": lambda: (osc_exit_eod_runner or _osc_exit_eod)(day, root),

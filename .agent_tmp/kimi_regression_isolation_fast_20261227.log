@@ -1,0 +1,62 @@
+【--fast】静态守卫层（合并前快速闸）
+  ▶ phase3: 95 条
+    … 已跑 25 条
+    … 已跑 50 条
+    … 已跑 75 条
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制(HTTP)，5秒后第1次重投: 429 Client Error: Too Many Requests
+14:37:51 [INFO] ok
+14:37:51 [WARNING] ⚠️  test失败: {'code': 19024, 'msg': 'Key Words Not Found'}
+14:37:51 [WARNING] ⚠️  test第1次发送失败，2秒后重试: x
+14:37:51 [WARNING] ⚠️  test第2次发送失败，4秒后重试: x
+14:37:51 [INFO] ok
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [INFO] ok
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+14:37:51 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+[feishu] 触发飞书频率限制，5s 后第1次重投: HTTPError: HTTP Error 429: Too Many Requests
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '频率'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpeatdbiac\blocker\dl.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '频率'}
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpc0lhqzao\logs\feishu_deadletter.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投成功（2026-11-23 10:00:02 t2）
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] webhook 未配置（GM_FEISHU_WEBHOOK 或 runtime/feishu_webhook.txt）
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpedcf5m85\feishu_deadletter.jsonl: TimeoutError: timed out
+[feishu] 第1次发送失败，2s 后重试: RemoteDisconnected: Remote end closed connection without response
+
+====================================================================
+回归汇总
+====================================================================
+  总条数        : 95
+  失败/错误     : 0 个唯一 id（0 个失败事件，subTest 同 id 会合并）——基线内 0，基线外新增 0
+  耗时          : 6.6s
+  备注          : --fast 守卫层
+  ── 分层统计 ─────────────────────────────────────────────
+  守卫层(秒级)     : 失败 0（其中基线外 0）
+  集成层(需数据文件): 失败 0（其中基线外 0）
+====================================================================
+
+✅ 守卫层全绿

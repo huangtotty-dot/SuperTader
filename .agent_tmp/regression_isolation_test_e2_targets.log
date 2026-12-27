@@ -1,0 +1,22 @@
+test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_online_still_appends_forming_bar (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_online_still_appends_forming_bar)
+offline=False（建仓表/体检）仍走实时快照补当日 bar —— 行为不变。 ... C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\core\dtypes\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.
+See https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)
+  return np.find_common_type(types, [])
+ok
+test_已算好的逐只结果会先给出去 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_已算好的逐只结果会先给出去) ... ok
+test_空入参 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_空入参) ... ok
+test_同一时段重复预取会跳过 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_同一时段重复预取会跳过) ... ok
+test_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok
+test_标签批先并发预取30min (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_标签批先并发预取30min) ... ok
+test_结构层预热让路给标签批 (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_结构层预热让路给标签批) ... ok
+test_与daily_summary平均分排序一致 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_与daily_summary平均分排序一致) ... ok
+test_最后一日星轨名次按平均分连续 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_最后一日星轨名次按平均分连续) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 2.557s
+
+OK

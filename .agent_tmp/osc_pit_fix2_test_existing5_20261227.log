@@ -1,0 +1,107 @@
+test_legacy_round_trip_is_isolated (tests.phase3.test_cost_model.TestFeeConstants.test_legacy_round_trip_is_isolated)
+legacy Íù·µ 0.136% ÈÔ±£Áô£¬µ«Ö»×÷»Ø¹é¶ÔÕÕ£¬²»²ÎÓëÄ¬ÈÏÂ·¾¶¡£ ... ok
+test_round_trip_matches_documented_rates (tests.phase3.test_cost_model.TestFeeConstants.test_round_trip_matches_documented_rates)
+µ±Ç°¿Ú¾¶£º¹ÉÆ±Íù·µ 0.06908%£¬ETF Íù·µ 0.01908%£¨doc ÀïµÄÕæ·ÑÂÊ£©¡£ ... ok
+test_fees_default_is_current_stock (tests.phase3.test_cost_model.TestFees.test_fees_default_is_current_stock)
+Ä¬ÈÏ²»´« venue Ê±±ØĞë×ßµ±Ç°Õæ·ÑÂÊ£¬¾ø²»ÄÜ»ØÍË legacy¡£ ... ok
+test_fees_etf (tests.phase3.test_cost_model.TestFees.test_fees_etf) ... ok
+test_fees_legacy (tests.phase3.test_cost_model.TestFees.test_fees_legacy) ... ok
+test_fees_stock (tests.phase3.test_cost_model.TestFees.test_fees_stock) ... ok
+test_fees_unknown_venue_falls_back_stock (tests.phase3.test_cost_model.TestFees.test_fees_unknown_venue_falls_back_stock) ... ok
+test_explicit_fees_override (tests.phase3.test_cost_model.TestLegPnl.test_explicit_fees_override)
+ÏÔÊ½´« fee_s/fee_b Ê±²»ÔÙ²é»·¾³£¬´¿°´¸ø¶¨·ÑËã¡£ ... ok
+test_long_breakeven_is_zero (tests.phase3.test_cost_model.TestLegPnl.test_long_breakeven_is_zero)
+ÕıT£ºÂòÂôÍ¬¼Û£¬¿Û³ıË«±ß·ÑºóÎª¸º£¨²»ÊÇ 0£¬Ò²²»ÊÇ·­±¶£©¡£ ... ok
+test_long_profit_math (tests.phase3.test_cost_model.TestLegPnl.test_long_profit_math)
+ÕıT£º10 Âò 10.5 Âô£¬¾» = (Âô¡Á(1\u2212·ÑÂô) \u2212 Âò¡Á(1+·ÑÂò))/Âò¡£ ... ok
+test_round_trip_helper (tests.phase3.test_cost_model.TestLegPnl.test_round_trip_helper) ... ok
+test_short_math (tests.phase3.test_cost_model.TestLegPnl.test_short_math)
+·´T£ºÂô 10 Âò»Ø 9.8£¬¾» = (Âô¡Á(1\u2212·ÑÂô) \u2212 Âò»Ø¡Á(1+·ÑÂò))/Âô¡£ ... ok
+test_default_venue_is_stock (tests.phase3.test_cost_model.TestVenue.test_default_venue_is_stock) ... ok
+test_env_override_etf (tests.phase3.test_cost_model.TestVenue.test_env_override_etf) ... ok
+test_env_override_legacy (tests.phase3.test_cost_model.TestVenue.test_env_override_legacy) ... ok
+test_invalid_env_falls_back_stock (tests.phase3.test_cost_model.TestVenue.test_invalid_env_falls_back_stock) ... ok
+test_failures_are_complete (tests.phase3.test_osc_decision_record.TestFailuresCompleteness.test_failures_are_complete) ... ok
+test_failures_purely_additive (tests.phase3.test_osc_decision_record.TestFailuresCompleteness.test_failures_purely_additive)
+¼Ó failures Ç°ºó£¬ÅĞ¶¨½á¹û±ØĞëÖğÎ»Ò»ÖÂ£¨ÕâÀïÖ±½Ó¶¤ËÀÆÚÍûÖµ£©¡£ ... ok
+test_nan_is_sanitized (tests.phase3.test_osc_decision_record.TestFailuresCompleteness.test_nan_is_sanitized)
+NaN ²»ĞíÔ­ÑùÂäµ½ JSON Àï£¨json.dump »á°Ñ NaN Ğ´³É·Ç·¨×ÖÃæÁ¿£©¡£ ... ok
+test_range_control_reaches_market_and_places_orders (tests.phase3.test_osc_decision_record.TestIndexRegimeBuyGate.test_range_control_reaches_market_and_places_orders) ... ok
+test_uni_down_default_gate_removed_buys_proceed (tests.phase3.test_osc_decision_record.TestIndexRegimeBuyGate.test_uni_down_default_gate_removed_buys_proceed)
+ºòÑ¡\u32b8Ä¬ÈÏĞĞÎª£ºuni_down ²»ÔÙÁã BUY¡ª¡ªÕÕ³£¶ÁĞĞÇéÏÂµ¥£¬Éó¼ÆÖ»Áô osc_regime_note¡£ ... ok
+test_uni_down_valid_candidates_zero_orders_and_zero_market_calls (tests.phase3.test_osc_decision_record.TestIndexRegimeBuyGate.test_uni_down_valid_candidates_zero_orders_and_zero_market_calls) ... ok
+test_no_picks_branch (tests.phase3.test_osc_decision_record.TestRunBuyExecWiresIt.test_no_picks_branch) ... ok
+test_normal_branch (tests.phase3.test_osc_decision_record.TestRunBuyExecWiresIt.test_normal_branch) ... ok
+test_write_failure_never_raises (tests.phase3.test_osc_decision_record.TestWriteDecision.test_write_failure_never_raises)
+ÁôºÛĞ´Ê§°Ü¾ø²»ÄÜÈÃµ±ÈÕ²»ÏÂµ¥ \u21d2 ´«Ò»¸ö²»¿ÉĞ´Â·¾¶£¬±ØĞë·µ»Ø None ¶ø²»Å×¡£ ... ok
+test_writes_no_picks_path (tests.phase3.test_osc_decision_record.TestWriteDecision.test_writes_no_picks_path) ... ok
+test_writes_normal_path_with_spares (tests.phase3.test_osc_decision_record.TestWriteDecision.test_writes_normal_path_with_spares) ... ok
+test_write_failure_never_raises (tests.phase3.test_osc_decision_record.TestWritePrescreen.test_write_failure_never_raises) ... ok
+test_writes_candidates (tests.phase3.test_osc_decision_record.TestWritePrescreen.test_writes_candidates) ... ok
+test_no_candidates_writes_fills_and_report_without_market_or_orders (tests.phase3.test_osc_decision_record.TestZeroCandidateBuyRecord.test_no_candidates_writes_fills_and_report_without_market_or_orders) ... ok
+test_empty_book_no_crash (tests.phase3.test_osc_days_held_calendar.TestAdvanceDaysHeld.test_empty_book_no_crash) ... ok
+test_entry_today_untouched (tests.phase3.test_osc_days_held_calendar.TestAdvanceDaysHeld.test_entry_today_untouched) ... ok
+test_inflated_counter_also_corrected (tests.phase3.test_osc_days_held_calendar.TestAdvanceDaysHeld.test_inflated_counter_also_corrected)
+¼ÆÊıÆ÷Ğé¸ß£¨ÖØ¸´ÍÆ½ø/×´Ì¬´íÂÒ£©\u21d2 Í¬ÑùÒÔÈÕÀúÎª×¼¾ÀÕı»ØÀ´¡£ ... ok
+test_lagging_counter_corrected_with_trace (tests.phase3.test_osc_days_held_calendar.TestAdvanceDaysHeld.test_lagging_counter_corrected_with_trace)
+ºìÏß¸´ÏÖ£º¼ÆÊıÆ÷ 4 ÖÍºó ¡ú ÈÕÀú¾ÀÕıÎª 5 ²¢ÁôºÛ days_held_calendar_fixed¡£ ... ok
+test_matching_counter_no_trace (tests.phase3.test_osc_days_held_calendar.TestAdvanceDaysHeld.test_matching_counter_no_trace) ... ok
+test_no_calendar_degrades_to_legacy_counter (tests.phase3.test_osc_days_held_calendar.TestAdvanceDaysHeld.test_no_calendar_degrades_to_legacy_counter)
+ÈÕÀú²»¿ÉÓÃ \u21d2 ¾É +1 ĞĞÎª£¬ÇÒÍ¬ÈÕÃİµÈ£¨last_check_date ·ÀÖØ£©¡£ ... ok
+test_688652_expires_on_11_12_not_11_13 (tests.phase3.test_osc_days_held_calendar.TestCalendarToSellPlanEndToEnd.test_688652_expires_on_11_12_not_11_13) ... ok
+test_not_expired_before_5th_day (tests.phase3.test_osc_days_held_calendar.TestCalendarToSellPlanEndToEnd.test_not_expired_before_5th_day) ... ok
+test_gm_primitives_exposes_adjust_prev (tests.phase3.test_osc_days_held_calendar.TestCalendarWiringGuard.test_gm_primitives_exposes_adjust_prev)
+ÈÕÀúÈ¡ÊıÒÀÀµµÄ³£Á¿±ØĞëÔÚ _GmPrimitives ÀàÌåÀï£¨gm_main Ô´Âë¶ÏÑÔ£©¡£ ... Exception ignored in: <_io.FileIO name='E:\\superTrader\\execution\\auto\\gm_main.py' mode='rb' closefd=True>
+Traceback (most recent call last):
+  File "E:\superTrader\tests\phase3\test_osc_days_held_calendar.py", line 140, in test_gm_primitives_exposes_adjust_prev
+    encoding="utf-8").read()
+                      ^^^^^^
+ResourceWarning: unclosed file <_io.TextIOWrapper name='E:\\superTrader\\execution\\auto\\gm_main.py' mode='r' encoding='utf-8'>
+ok
+test_hooks_calendar_fetch_uses_exposed_constant (tests.phase3.test_osc_days_held_calendar.TestCalendarWiringGuard.test_hooks_calendar_fetch_uses_exposed_constant) ... Exception ignored in: <_io.FileIO name='E:\\superTrader\\execution\\auto\\oversold_gap_confirm\\hooks.py' mode='rb' closefd=True>
+Traceback (most recent call last):
+  File "E:\superTrader\tests\phase3\test_osc_days_held_calendar.py", line 132, in test_hooks_calendar_fetch_uses_exposed_constant
+    encoding="utf-8").read()
+                      ^^^^^^
+ResourceWarning: unclosed file <_io.TextIOWrapper name='E:\\superTrader\\execution\\auto\\oversold_gap_confirm\\hooks.py' mode='r' encoding='utf-8'>
+ok
+test_688652_redline_scenario_is_5 (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_688652_redline_scenario_is_5)
+11-05 Èë³¡ ¡ú 11-12 Ç¡ÎªµÚ 5 ¸ö³ÖÓĞ½»Ò×ÈÕ£¨¿çÖÜÄ©²»¼Æ£©¡£ ... ok
+test_empty_calendar_returns_none (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_empty_calendar_returns_none) ... ok
+test_empty_entry_returns_zero_when_calendar_present (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_empty_entry_returns_zero_when_calendar_present) ... ok
+test_entry_in_future_is_zero (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_entry_in_future_is_zero) ... ok
+test_entry_today_is_zero (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_entry_today_is_zero) ... ok
+test_today_auto_added_when_calendar_stale (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_today_auto_added_when_calendar_stale)
+ÈÕÀúÃ»¸²¸Çµ½µ±ÈÕ£¨À­È¡ÖÍºó£©\u21d2 º¯Êı×Ô¶¯°Ñµ±ÈÕËã×÷½»Ò×ÈÕ¡£ ... ok
+test_weekend_not_counted (tests.phase3.test_osc_days_held_calendar.TestDaysHeldByCalendar.test_weekend_not_counted)
+ÖÜÄ©Á½Ìì£¨11-07/08£©²»ÔÚ½»Ò×ÈÕÁĞ±íÀï \u21d2 ²»µÃ¼ÆÈë¡£ ... ok
+test_defaults (tests.phase3.test_osc_pack_v2.TestB40Default.test_defaults) ... ok
+test_gm_explicit_budget_cannot_override_b40_back_to_200k (tests.phase3.test_osc_pack_v2.TestB40Default.test_gm_explicit_budget_cannot_override_b40_back_to_200k) ... ok
+test_decision_json_has_open_gap_and_capped_details (tests.phase3.test_osc_pack_v2.TestG8DecisionTrail.test_decision_json_has_open_gap_and_capped_details) ... ok
+test_cap_off_keeps_big_gap (tests.phase3.test_osc_pack_v2.TestGapCap.test_cap_off_keeps_big_gap) ... ok
+test_cap_on_excludes_and_shifts (tests.phase3.test_osc_pack_v2.TestGapCap.test_cap_on_excludes_and_shifts) ... ok
+test_open_missing_falls_back_to_close_gap (tests.phase3.test_osc_pack_v2.TestGapCap.test_open_missing_falls_back_to_close_gap) ... ok
+test_afternoon_weak_fast_stop_and_expiry (tests.phase3.test_osc_pack_v2.TestTcomboExitLayering.test_afternoon_weak_fast_stop_and_expiry) ... ok
+test_layered_exit_params (tests.phase3.test_osc_pack_v2.TestTcomboExitLayering.test_layered_exit_params) ... ok
+test_morning_pop_target_by_temp (tests.phase3.test_osc_pack_v2.TestTcomboExitLayering.test_morning_pop_target_by_temp) ... ok
+test_count_dominates_board_name (tests.phase3.test_osc_prescreen_tiebreak.TestTieBreakDeterminism.test_count_dominates_board_name)
+¼ÒÊıÊÇÖ÷¼ü£ºÃû×Ö×î¿¿ºóµÄ°å¿é¼ÒÊıµÚÒ» \u21d2 ÈÔÅÅµÚ 1£¨ÅÅĞò¼üÖ÷¼üÎ´±ä£©¡£ ... ok
+test_same_input_reproducible (tests.phase3.test_osc_prescreen_tiebreak.TestTieBreakDeterminism.test_same_input_reproducible)
+Í¬Ò»ÊäÈëÅÜÁ½±é \u21d2 ½á¹ûÍêÈ«Ò»ÖÂ¡£ ... ok
+test_tie_broken_by_board_name_not_insertion_order (tests.phase3.test_osc_prescreen_tiebreak.TestTieBreakDeterminism.test_tie_broken_by_board_name_not_insertion_order)
+ÈıÖÖĞĞĞò£¨Õı/Äæ/½»´í£©\u21d2 ºòÑ¡¼¯ÖğÂëÒ»ÖÂ£¬ÇÒ = °å¿éÃûÉıĞòÆÆ³öµÄ Alpha/Beta/Delta¡£ ... ok
+
+----------------------------------------------------------------------
+Ran 59 tests in 0.423s
+
+OK
+[OSC] 10:00 åˆ¤å®šæ¼æ–—: æ±  3 | è¶…è·Œ(æ˜¨æ”¶<MA20) 3 | â‘ å…¨ç¨‹ä¸ç ´æ˜¨æ”¶ 3 | â‘¡ç«™ä¸Šæ˜¨æ”¶ 3 | â‘¢ç«™ä¸ŠVWAP 3 | ä¸‰å…¨è¿‡ 3
+[WS] 2026-10-26 å€™é€‰=3 ç°é‡‘=1000000 é¢„ç®—=400000 picks=[('600001', 0.15), ('600002', 0.15), ('600003', 0.15)]
+[WS] BUY 600001 gap=0.1500 8600è‚¡@å‚è€ƒ11.500/å®é™…é™ä»·11.50 â†’ submitted å®é™…=0.0 é¢„ç•™=98900.0 
+[WS] BUY 600002 gap=0.1500 8600è‚¡@å‚è€ƒ11.500/å®é™…é™ä»·11.50 â†’ submitted å®é™…=0.0 é¢„ç•™=98900.0 
+[WS] BUY 600003 gap=0.1500 8600è‚¡@å‚è€ƒ11.500/å®é™…é™ä»·11.50 â†’ submitted å®é™…=0.0 é¢„ç•™=98900.0 
+[OSC] 10:00 åˆ¤å®šæ¼æ–—: æ±  3 | è¶…è·Œ(æ˜¨æ”¶<MA20) 3 | â‘ å…¨ç¨‹ä¸ç ´æ˜¨æ”¶ 3 | â‘¡ç«™ä¸Šæ˜¨æ”¶ 3 | â‘¢ç«™ä¸ŠVWAP 3 | ä¸‰å…¨è¿‡ 3
+[WS] 2026-10-26 å€™é€‰=3 ç°é‡‘=1000000 é¢„ç®—=400000 picks=[('600001', 0.15), ('600002', 0.15), ('600003', 0.15)]
+[WS] BUY 600001 gap=0.1500 8600è‚¡@å‚è€ƒ11.500/å®é™…é™ä»·11.50 â†’ submitted å®é™…=0.0 é¢„ç•™=98900.0 
+[WS] BUY 600002 gap=0.1500 8600è‚¡@å‚è€ƒ11.500/å®é™…é™ä»·11.50 â†’ submitted å®é™…=0.0 é¢„ç•™=98900.0 
+[WS] BUY 600003 gap=0.1500 8600è‚¡@å‚è€ƒ11.500/å®é™…é™ä»·11.50 â†’ submitted å®é™…=0.0 é¢„ç•™=98900.0 

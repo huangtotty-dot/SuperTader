@@ -73,6 +73,9 @@ def _fake_chart(n=400, close=10.0):
 
 class TestObM30(unittest.TestCase):
     def setUp(self):
+        import tempfile
+        import threading
+        self._threads_before = {t.ident for t in threading.enumerate()}
         self.api = gui.Api()
         self._orig_load_json = gui._load_json
         self._orig_min_disk = gui._fetch_min_bars_disk
@@ -80,10 +83,64 @@ class TestObM30(unittest.TestCase):
         self._orig_mins_cache = dict(gui._MIN_BARS_CACHE)
         self._saved_m30 = dict(gui._M30_SNAP_CACHE)
         self._saved_chart = dict(getattr(self.api, "_stock_chart_cache", {}))
+        # 2026-12-27 回归环境隔离：`_load_ob_analysis_impl` 会起 `ob-scan`/`tags` 后台线程，
+        # 经 `_pool_rows_compute → load_stock_tags_batch → _stock_tags_one(offline=True)` 写
+        # 当日 `stock_tags` 并删除非当日文件；`_stock_tags_from_df → _trend30_trend → get_trend30`
+        # 写 `trend30_slot` 快照并淘汰旧 slot。测试期间重定向两根目录到独立临时沙箱，保存/
+        # 恢复全部相关全局状态；tearDown 先等后台线程退出再恢复 mock/全局状态。
+        self._iso_tmp = None
+        env_root = os.environ.get("REGRESSION_ISOLATION_SANDBOX")
+        if env_root:
+            iso = Path(env_root)
+        else:
+            self._iso_tmp = tempfile.TemporaryDirectory(prefix="test_gui_ob30_iso_")
+            iso = Path(self._iso_tmp.name)
+        self._saved_tags_dir = gui._TAGS_DISK_DIR
+        self._saved_tags_disk = dict(gui._TAGS_DISK)
+        self._saved_tags_one = dict(gui._TAGS_ONE_CACHE)
+        self._saved_tags_cache = dict(gui._TAGS_CACHE)
+        self._saved_tags_running = set(gui._TAGS_RUNNING)
+        self._saved_snap_dir = _adapter._SNAP_DIR
+        self._saved_snap = {
+            "raw": dict(_adapter._RAW),
+            "cache": dict(_adapter._CACHE),
+            "pending": {k: dict(v) for k, v in _adapter._SNAP_PENDING.items()},
+            "loaded": _adapter._SNAP_LOADED,
+            "at": _adapter._SNAP_AT,
+        }
+        gui._TAGS_DISK_DIR = iso / "stock_tags"
+        gui._TAGS_DISK_DIR.mkdir(parents=True, exist_ok=True)
+        with gui._TAGS_DISK_LOCK:
+            gui._TAGS_DISK.clear()
+            gui._TAGS_DISK.update({"date": None, "mtime": None, "map": {},
+                                   "dirty": 0, "last_flush": 0.0})
+        gui._TAGS_ONE_CACHE.clear()
+        gui._TAGS_CACHE.clear()
+        gui._TAGS_RUNNING.clear()
+        _adapter._SNAP_DIR = str(iso / "trend30_slot")
+        Path(_adapter._SNAP_DIR).mkdir(parents=True, exist_ok=True)
+        _adapter._RAW.clear()
+        _adapter._CACHE.clear()
+        _adapter._SNAP_PENDING.clear()
+        _adapter._SNAP_LOADED = None
+        _adapter._SNAP_AT = 0.0
 
         gui._load_json = lambda p, d=None: (
             {"000001_A": {"name": "甲", "qty": 100}} if str(p) == str(gui.HOLDINGS_MANUAL)
             else (d if d is not None else {}))
+        # 后台 tags 批算会调 quote_bus.get_quotes([...], 60) 补 PE/PB；测试期桩为空 dict，
+        # 避免 QuoteBus 后台刷新/原子替换写生产 t_io/state/quote_bus.json + 出网。
+        self._qb_patch = mock.patch(
+            "core.market_data.quote_bus.get_quotes", return_value={})
+        self._qb_patch.start()
+        # 本用例不验辅助预热（结构/均线回站/冷图表）；它们在后台会出网并留下未关闭
+        # SSL 套接字/延迟后台任务，统一桩为 no-op 保持测试全离线。
+        self._kick_patches = []
+        for _name in ("_kick_pb_struct_warm", "_kick_ma_reclaim_warm",
+                      "_kick_cold_chart_warm"):
+            _p = mock.patch.object(gui.Api, _name, return_value=None)
+            _p.start()
+            self._kick_patches.append(_p)
 
         def _boom(*a, **k):           # 网络层：一旦被调用即失败（证明 OB 热路径零网络）
             raise AssertionError("OB 热路径不应调用网络 _fetch_30min")
@@ -94,13 +151,54 @@ class TestObM30(unittest.TestCase):
         self._today = datetime.now().strftime("%Y-%m-%d")
         self.api._stock_chart_cache = {f"{self._today}_{_CODE}": (datetime.now(), _fake_chart())}
 
+    def _wait_bg_threads(self):
+        import threading
+        import time
+        # 必须等本用例新起的**所有**线程（含 load_stock_tags_batch 里未命名的
+        # `threading.Thread(target=_bg)`），否则恢复 mock/沙箱根目录后它仍可写生产缓存/出网。
+        deadline = time.time() + 60.0
+        alive = []
+        while time.time() < deadline:
+            alive = [t for t in threading.enumerate()
+                     if t.is_alive() and t is not threading.main_thread()
+                     and t.ident not in self._threads_before]
+            if not alive:
+                return
+            for t in alive:
+                t.join(timeout=0.2)
+        raise AssertionError("OB 测试后台线程未在 60s 内退出: %s"
+                             % [t.name for t in alive])
+
     def tearDown(self):
+        # 先等本用例起的后台线程（ob-analysis/ob-scan/tags/...）收尾，再恢复 mock 与沙箱目录，
+        # 避免恢复后延迟写生产缓存。
+        self._wait_bg_threads()
+        self._qb_patch.stop()
+        for _p in self._kick_patches:
+            _p.stop()
         gui._load_json = self._orig_load_json
         gui._fetch_min_bars_disk = self._orig_min_disk
         _adapter._fetch_30min = self._orig_fetch30
         gui._MIN_BARS_CACHE.clear(); gui._MIN_BARS_CACHE.update(self._orig_mins_cache)
         gui._M30_SNAP_CACHE.clear(); gui._M30_SNAP_CACHE.update(self._saved_m30)
         self.api._stock_chart_cache = self._saved_chart
+        gui._TAGS_DISK_DIR = self._saved_tags_dir
+        with gui._TAGS_DISK_LOCK:
+            gui._TAGS_DISK.clear()
+            gui._TAGS_DISK.update(self._saved_tags_disk)
+        gui._TAGS_ONE_CACHE.clear(); gui._TAGS_ONE_CACHE.update(self._saved_tags_one)
+        gui._TAGS_CACHE.clear(); gui._TAGS_CACHE.update(self._saved_tags_cache)
+        with gui._TAGS_LOCK:
+            gui._TAGS_RUNNING.clear()
+            gui._TAGS_RUNNING.update(self._saved_tags_running)
+        _adapter._SNAP_DIR = self._saved_snap_dir
+        _adapter._RAW.clear(); _adapter._RAW.update(self._saved_snap["raw"])
+        _adapter._CACHE.clear(); _adapter._CACHE.update(self._saved_snap["cache"])
+        _adapter._SNAP_PENDING.clear(); _adapter._SNAP_PENDING.update(self._saved_snap["pending"])
+        _adapter._SNAP_LOADED = self._saved_snap["loaded"]
+        _adapter._SNAP_AT = self._saved_snap["at"]
+        if self._iso_tmp is not None:
+            self._iso_tmp.cleanup()
 
     def _warm(self, df=None):
         """模拟后台磁盘预热：把持仓的 30min 快照填进 `_M30_SNAP_CACHE`（df 缺省=上行帧）。"""

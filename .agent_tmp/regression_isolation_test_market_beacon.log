@@ -1,0 +1,22 @@
+test_nonempty_boards_exist (tests.phase3.test_market_beacon.TestBoardMapSingleSource.test_nonempty_boards_exist) ... ok
+test_same_boards (tests.phase3.test_market_beacon.TestBoardMapSingleSource.test_same_boards) ... ok
+test_same_codes (tests.phase3.test_market_beacon.TestBoardMapSingleSource.test_same_codes) ... ok
+test_all_sectors_not_topn (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_all_sectors_not_topn)
+owner 2026-10-13：**显示所有板块**（不再只取前 N）。 ... ok
+test_available_and_has_sectors (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_available_and_has_sectors) ... ok
+test_first_call_is_swr_not_sync (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_first_call_is_swr_not_sync)
+**性能契约**：冷缓存下首帧必须 `pending=True`（连骨架都还没算）。 ... ok
+test_heavy_columns_arrive_after_enrich (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_heavy_columns_arrive_after_enrich)
+重列由后台线程补齐（实测 t+8s 出判定、t+12s 出标签）\u21d2 轮询到落地再验字段齐备。 ... ok
+test_light_columns_present_on_first_skeleton_call (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_light_columns_present_on_first_skeleton_call)
+轻列（缓存读）骨架落地时就该有，否则列会白着。 ... ok
+test_no_scan_only_fields (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_no_scan_only_fields)
+**刻意不含**「池」与「扫描」：本面板不是扫描产物。 ... ok
+test_rows_are_lead_and_mid_only (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_rows_are_lead_and_mid_only)
+**只出 龙头/中军**，不得混入杂毛（owner 口径：代表公司）。 ... ok
+test_top_sectors_all_joinable (tests.phase3.test_market_beacon.TestSectorJoin.test_top_sectors_all_joinable) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 26.937s
+
+OK

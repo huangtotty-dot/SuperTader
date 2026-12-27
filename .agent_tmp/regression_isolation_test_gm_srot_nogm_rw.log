@@ -1,0 +1,11 @@
+test_cleanup_threads_sdk_pool_and_resource_warning (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_cleanup_threads_sdk_pool_and_resource_warning) ... ok
+test_fake_gm_import_and_no_unauthorized_sdk_calls (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_fake_gm_import_and_no_unauthorized_sdk_calls) ... ok
+test_sandbox_state_only_and_production_metadata_unchanged (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_sandbox_state_only_and_production_metadata_unchanged) ... ok
+test_open_orders_5_slots_and_20pct_cap (tests.phase3.test_gm_main_sector_rotation.TestOpenExecution.test_open_orders_5_slots_and_20pct_cap) ... ok
+test_code_symbol_roundtrip (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_code_symbol_roundtrip) ... ok
+test_parse_positions_and_cash (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_parse_positions_and_cash) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.116s
+
+OK

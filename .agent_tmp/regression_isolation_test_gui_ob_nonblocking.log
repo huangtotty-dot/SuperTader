@@ -1,0 +1,8 @@
+test_01_冷启动立即返回不阻塞 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞) ... ok
+test_02_缓存就绪后出结果 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果) ... ok
+test_03_清仓不计入pending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 2.020s
+
+OK

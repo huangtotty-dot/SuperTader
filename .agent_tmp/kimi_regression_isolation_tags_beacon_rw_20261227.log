@@ -1,0 +1,33 @@
+test_01_冷启动立即返回空且不起同步计算 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_01_冷启动立即返回空且不起同步计算) ... ok
+test_02_冷启动起了后台线程 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_02_冷启动起了后台线程) ... ok
+test_03_后台算完填充缓存并复位 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_03_后台算完填充缓存并复位) ... ok
+test_04_过期缓存先返回旧值不阻塞 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_04_过期缓存先返回旧值不阻塞) ... ok
+test_05_同批重复请求单飞 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_05_同批重复请求单飞) ... ok
+test_06_后台异常后running复位 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_06_后台异常后running复位) ... ok
+test_07_慢预取慢QuoteBus不阻塞首拍且默认include_streak (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_07_慢预取慢QuoteBus不阻塞首拍且默认include_streak) ... ok
+test_08_离线保证不触网不初始化真实提供方 (tests.phase3.test_gui_tags_nonblocking.TestTagsColdNonBlocking.test_08_离线保证不触网不初始化真实提供方) ... ok
+test_指纹取不到时不影响可用性 (tests.phase3.test_gui_tags_nonblocking.TestTagsInvalidateOnDailyCacheChange.test_指纹取不到时不影响可用性) ... ok
+test_指纹变了key就变 (tests.phase3.test_gui_tags_nonblocking.TestTagsInvalidateOnDailyCacheChange.test_指纹变了key就变) ... ok
+test_缓存更新后不再命中旧标签 (tests.phase3.test_gui_tags_nonblocking.TestTagsInvalidateOnDailyCacheChange.test_缓存更新后不再命中旧标签) ... ok
+test_nonempty_boards_exist (tests.phase3.test_market_beacon.TestBoardMapSingleSource.test_nonempty_boards_exist) ... ok
+test_same_boards (tests.phase3.test_market_beacon.TestBoardMapSingleSource.test_same_boards) ... ok
+test_same_codes (tests.phase3.test_market_beacon.TestBoardMapSingleSource.test_same_codes) ... ok
+test_all_sectors_not_topn (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_all_sectors_not_topn)
+owner 2026-10-13：**显示所有板块**（不再只取前 N）。 ... ok
+test_available_and_has_sectors (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_available_and_has_sectors) ... ok
+test_first_call_is_swr_not_sync (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_first_call_is_swr_not_sync)
+**性能契约**：冷缓存下首帧必须 `pending=True`（连骨架都还没算）。 ... ok
+test_heavy_columns_arrive_after_enrich (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_heavy_columns_arrive_after_enrich)
+重列由后台线程补齐（实测 t+8s 出判定、t+12s 出标签）⇒ 轮询到落地再验字段齐备。 ... ok
+test_light_columns_present_on_first_skeleton_call (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_light_columns_present_on_first_skeleton_call)
+轻列（缓存读）骨架落地时就该有，否则列会白着。 ... ok
+test_no_scan_only_fields (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_no_scan_only_fields)
+**刻意不含**「池」与「扫描」：本面板不是扫描产物。 ... ok
+test_rows_are_lead_and_mid_only (tests.phase3.test_market_beacon.TestLoadMarketBeacon.test_rows_are_lead_and_mid_only)
+**只出 龙头/中军**，不得混入杂毛（owner 口径：代表公司）。 ... ok
+test_top_sectors_all_joinable (tests.phase3.test_market_beacon.TestSectorJoin.test_top_sectors_all_joinable) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 40.619s
+
+OK

@@ -1,0 +1,24 @@
+{
+  "run_id": "run_20261226_fix02_a",
+  "out_dir": "E:\\superTrader\\t_io\\validation\\osc_pit_rebuild1\\run_20261226_fix02_a",
+  "final_status": "RESEARCH_REBUILD_READY_FOR_OWNER_REVIEW",
+  "funnel": {
+    "selected": 380,
+    "resolved": 242,
+    "open_censored": 1,
+    "missing_data": 15,
+    "no_fill": 122,
+    "non_resolved_reasons": {
+      "no_fill:no_fill_limit_up_locked": 122,
+      "missing_data:price_adjustment_mismatch": 1,
+      "missing_data:missing_10am_bar": 6,
+      "missing_data:snapshot_pick_entry_bar_missing": 8,
+      "open_censored:no_future_calendar": 1
+    },
+    "note": "unresolved/missing returns are NULL, never 0; never dropped from selection."
+  },
+  "core_digest": "7499085141e6d272b9e31baf3af20bbaaefe6bc62239c07e7c1c6b600a645ede",
+  "preregistration_sha256": "3ef4a8525e0cc585d833edbc0447922dca67bbf3d2e1cd52527f1dadc67ef0d6",
+  "protected_files_unchanged": true,
+  "load_seconds": 76.0
+}

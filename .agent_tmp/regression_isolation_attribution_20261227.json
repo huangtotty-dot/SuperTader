@@ -1,0 +1,305 @@
+{
+  "results": [
+    {
+      "spec": "tests.phase3.test_gui_ob_nonblocking",
+      "returncode": 0,
+      "resolved": {
+        "specs": [
+          "tests.phase3.test_gui_ob_nonblocking"
+        ],
+        "outcomes": {
+          "tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞": {
+            "status": "pass",
+            "detail": ""
+          },
+          "tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果": {
+            "status": "pass",
+            "detail": ""
+          },
+          "tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending": {
+            "status": "pass",
+            "detail": ""
+          }
+        },
+        "tests_run": 3,
+        "records": [
+          {
+            "writer": "analysis.trend30.adapter._snap_flush",
+            "test_id": null,
+            "slots_pending": [],
+            "stack": [
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                1045,
+                "_bootstrap_inner"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                982,
+                "run"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                83,
+                "_worker"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                58,
+                "run"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15727,
+                "_tags_one_yield"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15293,
+                "_stock_tags_one"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15340,
+                "_stock_tags_compute"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15409,
+                "_stock_tags_from_df"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15254,
+                "_trend30_trend"
+              ],
+              [
+                "E:\\superTrader\\analysis\\trend30\\adapter.py",
+                346,
+                "get_trend30"
+              ],
+              [
+                "E:\\superTrader\\analysis\\trend30\\adapter.py",
+                97,
+                "_snap_add"
+              ],
+              [
+                "E:\\superTrader\\.agent_tmp\\regression_isolation_probe_20261227.py",
+                97,
+                "snap_flush_wrap"
+              ]
+            ],
+            "sandbox_created": [],
+            "sandbox_deleted": []
+          },
+          {
+            "writer": "analysis.trend30.adapter._snap_flush",
+            "test_id": null,
+            "slots_pending": [
+              "2026-12-27 15:30"
+            ],
+            "stack": [
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                1045,
+                "_bootstrap_inner"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                982,
+                "run"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                83,
+                "_worker"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                58,
+                "run"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15727,
+                "_tags_one_yield"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15293,
+                "_stock_tags_one"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15340,
+                "_stock_tags_compute"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15409,
+                "_stock_tags_from_df"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15254,
+                "_trend30_trend"
+              ],
+              [
+                "E:\\superTrader\\analysis\\trend30\\adapter.py",
+                346,
+                "get_trend30"
+              ],
+              [
+                "E:\\superTrader\\analysis\\trend30\\adapter.py",
+                97,
+                "_snap_add"
+              ],
+              [
+                "E:\\superTrader\\.agent_tmp\\regression_isolation_probe_20261227.py",
+                97,
+                "snap_flush_wrap"
+              ]
+            ],
+            "sandbox_created": [
+              "2026-12-27_1530.json"
+            ],
+            "sandbox_deleted": [
+              "2026-12-25_1500.json"
+            ]
+          },
+          {
+            "writer": "gui._tags_disk_put",
+            "test_id": null,
+            "day": "2026-12-27",
+            "key": "('600000', True, '2026-12-27', (1798182831750423500, 91914))",
+            "stack": [
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                1002,
+                "_bootstrap"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                1045,
+                "_bootstrap_inner"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                982,
+                "run"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                83,
+                "_worker"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                58,
+                "run"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15727,
+                "_tags_one_yield"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15301,
+                "_stock_tags_one"
+              ],
+              [
+                "E:\\superTrader\\.agent_tmp\\regression_isolation_probe_20261227.py",
+                77,
+                "tags_put_wrap"
+              ]
+            ],
+            "sandbox_created": [],
+            "sandbox_deleted": []
+          },
+          {
+            "writer": "gui._tags_disk_put",
+            "test_id": null,
+            "day": "2026-12-27",
+            "key": "('000001', True, '2026-12-27', (1798208873111279100, 93074))",
+            "stack": [
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                1002,
+                "_bootstrap"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                1045,
+                "_bootstrap_inner"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\threading.py",
+                982,
+                "run"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                83,
+                "_worker"
+              ],
+              [
+                "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\concurrent\\futures\\thread.py",
+                58,
+                "run"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15727,
+                "_tags_one_yield"
+              ],
+              [
+                "E:\\superTrader\\gui.py",
+                15301,
+                "_stock_tags_one"
+              ],
+              [
+                "E:\\superTrader\\.agent_tmp\\regression_isolation_probe_20261227.py",
+                77,
+                "tags_put_wrap"
+              ]
+            ],
+            "sandbox_created": [
+              "2026-12-27.json"
+            ],
+            "sandbox_deleted": [
+              "2026-12-26.json"
+            ]
+          }
+        ],
+        "sandbox": {
+          "root": "E:\\superTrader\\.agent_tmp\\probe_cache_goffer5a",
+          "stock_tags": [
+            "2026-12-27.json"
+          ],
+          "trend30_slot": [
+            "2026-12-25_1530.json",
+            "2026-12-27_1530.json"
+          ],
+          "sector_box_exists": false,
+          "sector_box_date": null
+        },
+        "orig_roots": {
+          "stock_tags": "E:\\superTrader\\t_io\\cache\\stock_tags",
+          "trend30_slot": "E:\\superTrader\\t_io\\cache\\trend30_slot",
+          "sector_box": "E:\\superTrader\\t_io\\cache\\sector_box.json"
+        },
+        "threads_alive_after": [],
+        "sector_box_run_flag": false
+      },
+      "prod_diff": {
+        "created": [],
+        "deleted": [],
+        "modified": [],
+        "read_errors": [],
+        "external_concurrent": []
+      },
+      "stderr_tail": ""
+    }
+  ]
+}

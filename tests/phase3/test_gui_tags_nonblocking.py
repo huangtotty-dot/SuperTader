@@ -22,6 +22,7 @@ import ssl
 import sys
 import threading
 import time
+import traceback
 import types
 import unittest
 import warnings
@@ -171,7 +172,10 @@ class TestTagsColdNonBlocking(unittest.TestCase):
                 if cur is not threading.main_thread() and cur in self._base_threads:
                     return orig_connect(sock, addr, *a, **kw)
                 with self._lock:
-                    self.network_attempts.append((type(sock).__name__, repr(addr)))
+                    self.network_attempts.append((
+                        type(sock).__name__, repr(addr), cur.name,
+                        [(f.filename, f.lineno, f.name)
+                         for f in traceback.extract_stack()[-8:]]))
                 raise AssertionError(f"测试禁止真实网络连接：{addr}")
             return _block_connect
 
@@ -214,7 +218,7 @@ class TestTagsColdNonBlocking(unittest.TestCase):
         try:
             self._wait_bg()
             self.assertEqual(self.network_attempts, [],
-                             f"测试运行出现真实网络连接：{self.network_attempts}")
+                             f"测试运行出现真实网络连接：{self.network_attempts}")  # noqa: E501
             self.assertEqual(self.provider_inits, [],
                              "测试运行初始化了真实行情提供方")
             if self._tp_absent:
