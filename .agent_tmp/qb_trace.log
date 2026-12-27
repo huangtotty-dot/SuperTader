@@ -1,0 +1,412 @@
+2026-12-27 18:40:34 pid=25324 E:\superTrader\t_io\state\quote_bus.json.tmp.25324 -> E:\superTrader\t_io\state\quote_bus.json
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1002, in _bootstrap
+    self._bootstrap_inner()
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+    self.run()
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+    self._target(*self._args, **self._kwargs)
+  File "E:\superTrader\gui.py", line 15828, in _bg
+    _cache_store(_compute())
+  File "E:\superTrader\gui.py", line 15772, in _compute
+    _qs = _qb.get_quotes([str(c) for c in codes], 60.0) or {}
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmpevp_is12\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmpevp_is12\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 194, in test_oldest_ts_evicted_over_capacity
+    qb.get_quotes(["700001"], max_age_sec=8.0)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmpv2yz4uav\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmpv2yz4uav\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 179, in test_5_corrupt_file_discarded_and_rebuilt
+    got = qb.get_quotes(["600001"], max_age_sec=8.0)   # 不许抛
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmp56d5sv6r\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmp56d5sv6r\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 140, in test_3_second_process_hits_without_fetch
+    got_a = qb.get_quotes(["600001"], max_age_sec=8.0)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmpf0t_dy6d\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmpf0t_dy6d\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 244, in test_failed_fetch_without_cache_is_explicit_source_unavailable
+    batch = qb.get_quotes_with_quality(["600099"])
+  File "E:\superTrader\core\market_data\quote_bus.py", line 442, in get_quotes_with_quality
+    out, want, observed, attempted, meta = _get_quotes_impl(codes, max_age_sec)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmpg_05kcwv\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmpg_05kcwv\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 226, in test_stale_fallback_is_displayable_but_not_production_eligible
+    batch = qb.get_quotes_with_quality(["600001", "600002"], max_age_sec=8.0)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 442, in get_quotes_with_quality
+    out, want, observed, attempted, meta = _get_quotes_impl(codes, max_age_sec)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmppw4er7p3\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmppw4er7p3\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 256, in test_unrequested_provider_partition_invalidates_decision_batch
+    batch = qb.get_quotes_with_quality(["600001"])
+  File "E:\superTrader\core\market_data\quote_bus.py", line 442, in get_quotes_with_quality
+    out, want, observed, attempted, meta = _get_quotes_impl(codes, max_age_sec)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmp4eptzg45\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmp4eptzg45\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 292, in test_permission_error_retried_until_success
+    qb._save_store({"600001": {"ts": 1.0, "q": _q(1.0)}})
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 288, in _flaky
+    return real_replace(src, dst)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmpmynbt8dc\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmpmynbt8dc\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 157, in test_4_fetch_failure_returns_stale_without_raising
+    got = qb.get_quotes(["600001"], max_age_sec=8.0)   # 不许抛
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmplyq_tf3t\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmplyq_tf3t\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 164, in test_4b_fetch_failure_and_nothing_cached_returns_missing
+    got = qb.get_quotes(["600099"], max_age_sec=8.0)   # 不许抛
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmpgq85m6gh\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmpgq85m6gh\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 112, in test_2_stale_fetch_once_and_writeback
+    got = qb.get_quotes(["600001"], max_age_sec=8.0)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:40:41 pid=25324 C:\Users\Lenovo\AppData\Local\Temp\tmptxrgu6gc\quote_bus.json.tmp.25324 -> C:\Users\Lenovo\AppData\Local\Temp\tmptxrgu6gc\quote_bus.json
+  File "e:\superTrader\scripts\run_regression.py", line 327, in <module>
+    raise SystemExit(main())
+  File "e:\superTrader\scripts\run_regression.py", line 303, in main
+    total, failed, tracebacks, elapsed = run(suites)
+  File "e:\superTrader\scripts\run_regression.py", line 170, in run
+    suite.run(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 84, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\suite.py", line 122, in run
+    test(result)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 678, in __call__
+    return self.run(*args, **kwds)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 623, in run
+    self._callTestMethod(testMethod)
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\unittest\case.py", line 579, in _callTestMethod
+    if method() is not None:
+  File "E:\superTrader\tests\phase3\test_quote_bus.py", line 128, in test_partial_miss_fetches_only_missing
+    got = qb.get_quotes(["600001", "600002"], max_age_sec=8.0)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+
+2026-12-27 18:41:19 pid=25324 E:\superTrader\t_io\state\quote_bus.json.tmp.25324 -> E:\superTrader\t_io\state\quote_bus.json
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1002, in _bootstrap
+    self._bootstrap_inner()
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 1045, in _bootstrap_inner
+    self.run()
+  File "C:\Users\Lenovo\AppData\Local\Programs\Python\Python311\Lib\threading.py", line 982, in run
+    self._target(*self._args, **self._kwargs)
+  File "E:\superTrader\gui.py", line 15828, in _bg
+    _cache_store(_compute())
+  File "E:\superTrader\gui.py", line 15772, in _compute
+    _qs = _qb.get_quotes([str(c) for c in codes], 60.0) or {}
+  File "E:\superTrader\core\market_data\quote_bus.py", line 428, in get_quotes
+    return _get_quotes_impl(codes, max_age_sec)[0]
+  File "E:\superTrader\core\market_data\quote_bus.py", line 389, in _get_quotes_impl
+    _save_store(store2)
+  File "E:\superTrader\core\market_data\quote_bus.py", line 147, in _save_store
+    os.replace(tmp, _BUS_FP)
+  File "E:\superTrader\.agent_tmp\qb_trace\sitecustomize.py", line 10, in _trace_replace
+    f.write("".join(traceback.format_stack()[-18:]) + "\n")
+

@@ -31,6 +31,12 @@ import pandas as pd  # noqa: E402
 
 JS = (Path(_ROOT) / "web" / "app.js").read_text(encoding="utf-8")
 _TH = re.compile(r"<th(?=[\s>])")
+# 持仓体检表「占总资金」表头唯一锚点（带 <th class="num" title=...>；板块轮动 9 列资金槽表
+# 的同名列没有这个 title 且位于其前，单用 ">占总资金" 会误命中新表）。
+_OB_TOTAL_CAP_ANCHOR = (
+    '<th class="num" title="持仓市值（数量×现价）/ 总资金'
+    '（现有总资金=持仓市值+可用现金）">占总资金'
+)
 
 
 def _hdr_span(anchor: str):
@@ -55,7 +61,7 @@ class TestRemovedColumns(unittest.TestCase):
         self.assertNotIn('esc(r.scan_type', JS, "扫描单元格必须一起删")
 
     def test_体检表删四个超买指标(self):
-        seg = _hdr_span(">占总资金")
+        seg = _hdr_span(_OB_TOTAL_CAP_ANCHOR)
         for k in ("RSI", "KDJ-J", "CCI", "BOLL"):
             self.assertNotIn(f">{k}</th>", seg, f"{k} 列已删")
         self.assertNotIn("ob_.kdj", JS, "KDJ 单元格必须一起删")
@@ -82,7 +88,7 @@ class TestUp30Column(unittest.TestCase):
         m = re.search(r'colspan="(\d+)" class="empty">无扫描结果', seg)
         self.assertIsNone(m, "colspan 在 tbody 里、不在 thead；这里只做占位断言")
         # 体检（当前 21 列：新增市值/日线阶段/20日线/占总资金/均线突破/上轮/破5日等）
-        self.assertEqual(_cols(">占总资金", chg5=True), 21)
+        self.assertEqual(_cols(_OB_TOTAL_CAP_ANCHOR, chg5=True), 21)
         self.assertIn('colspan="21" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 21")
         # 猎手（当前 18 列，子分组行 colspan 同步）
         self.assertEqual(_cols('<tbody class="h-sector-group"'), 18)
@@ -127,11 +133,11 @@ class TestChg5Column(unittest.TestCase):
         self.assertIn('"chg5"', JS) if False else None
         seg = _hdr_span('colspan="23" class="empty">无扫描结果')
         self.assertIn("${CHG5_TH}", seg)
-        seg2 = _hdr_span(">占总资金")
+        seg2 = _hdr_span(_OB_TOTAL_CAP_ANCHOR)
         self.assertIn("${CHG5_TH}", seg2)
 
     def test_体检表列与建仓表对齐(self):
-        seg = _hdr_span(">占总资金")
+        seg = _hdr_span(_OB_TOTAL_CAP_ANCHOR)
         # 与建仓表对齐的公共列（当前版本体检表不含得分/通过两列）
         for k in ("池", "突破", "时机条件", "${UP30_TH}", "${CHG5_TH}"):
             self.assertIn(k, seg, f"体检表缺少建仓表列：{k}")

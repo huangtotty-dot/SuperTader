@@ -1,0 +1,15 @@
+test_已算好的逐只结果会先给出去 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_已算好的逐只结果会先给出去) ... ok
+test_空入参 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_空入参) ... ok
+test_同一时段重复预取会跳过 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_同一时段重复预取会跳过) ... ok
+test_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok
+test_标签批先并发预取30min (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_标签批先并发预取30min) ... ok
+test_结构层预热让路给标签批 (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_结构层预热让路给标签批) ... ok
+test_01_冷启动立即返回不阻塞 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞) ... ok
+test_02_缓存就绪后出结果 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果) ... [trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）
+ok
+test_03_清仓不计入pending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 2.519s
+
+OK

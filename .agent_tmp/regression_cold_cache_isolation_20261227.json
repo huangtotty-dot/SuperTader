@@ -1,30 +1,30 @@
 {
   "task": "REGRESSION-ISOLATION-20261227-1",
   "script": "E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py",
-  "started_at": "2026-12-27T14:46:52",
-  "ended_at": "2026-12-27T14:47:42",
+  "started_at": "2026-12-27T16:13:32",
+  "ended_at": "2026-12-27T16:14:38",
   "environment": {
-    "python": "3.11.9",
-    "executable": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe",
-    "pandas": "1.5.3",
-    "numpy": "1.26.4",
+    "python": "3.12.16",
+    "executable": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe",
+    "pandas": "3.0.2",
+    "numpy": "2.4.4",
     "platform": "Windows-10-10.0.19043-SP0",
-    "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe scripts/experiment/regression_cold_cache_isolation_20261227.py"
+    "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe scripts/experiment/regression_cold_cache_isolation_20261227.py"
   },
-  "sandbox_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_cx884yna",
+  "sandbox_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_eco0bbzw",
   "cold_round": {
     "round": "cold",
-    "sandbox_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_cx884yna",
+    "sandbox_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_eco0bbzw",
     "commands": [
       {
         "name": "stock_tags",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_pb_position_structure.TestOfflineTagPath -v",
-        "pid": 24240,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_pb_position_structure.TestOfflineTagPath -v",
+        "pid": 21472,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.45,
+        "elapsed_sec": 2.24,
         "stdout_tail": "",
-        "stderr_tail": "test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\ntest_online_still_appends_forming_bar (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_online_still_appends_forming_bar)\noffline=False（建仓表/体检）仍走实时快照补当日 bar —— 行为不变。 ... C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\n\n----------------------------------------------------------------------\nRan 2 tests in 0.281s\n\nOK\n",
+        "stderr_tail": "test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... ok\ntest_online_still_appends_forming_bar (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_online_still_appends_forming_bar)\noffline=False（建仓表/体检）仍走实时快照补当日 bar —— 行为不变。 ... ok\n\n----------------------------------------------------------------------\nRan 2 tests in 0.560s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -37,13 +37,13 @@
       },
       {
         "name": "trend30_slot",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_tag_batch_speed -v",
-        "pid": 27592,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_tag_batch_speed -v",
+        "pid": 25700,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.63,
+        "elapsed_sec": 2.08,
         "stdout_tail": "",
-        "stderr_tail": "test_已算好的逐只结果会先给出去 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_已算好的逐只结果会先给出去) ... ok\ntest_空入参 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_空入参) ... ok\ntest_同一时段重复预取会跳过 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_同一时段重复预取会跳过) ... ok\ntest_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok\ntest_标签批先并发预取30min (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_标签批先并发预取30min) ... ok\ntest_结构层预热让路给标签批 (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_结构层预热让路给标签批) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 0.293s\n\nOK\n",
+        "stderr_tail": "test_已算好的逐只结果会先给出去 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_已算好的逐只结果会先给出去) ... ok\ntest_空入参 (tests.phase3.test_tag_batch_speed.TestIncrementalDelivery.test_空入参) ... ok\ntest_同一时段重复预取会跳过 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_同一时段重复预取会跳过) ... ok\ntest_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok\ntest_标签批先并发预取30min (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_标签批先并发预取30min) ... ok\ntest_结构层预热让路给标签批 (tests.phase3.test_tag_batch_speed.TestStructWarmDefers.test_结构层预热让路给标签批) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 0.432s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -56,11 +56,11 @@
       },
       {
         "name": "sector_box",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_sector_rank_consistency -v",
-        "pid": 23628,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_sector_rank_consistency -v",
+        "pid": 22948,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 2.55,
+        "elapsed_sec": 2.75,
         "stdout_tail": "",
         "stderr_tail": "test_与daily_summary平均分排序一致 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_与daily_summary平均分排序一致) ... ok\ntest_最后一日星轨名次按平均分连续 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_最后一日星轨名次按平均分连续) ... ok\n\n----------------------------------------------------------------------\nRan 2 tests in 2.182s\n\nOK\n",
         "has_resource_warning": false,
@@ -75,13 +75,13 @@
       },
       {
         "name": "gui_ob_30min",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_gui_ob_30min -v",
-        "pid": 25020,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_gui_ob_30min -v",
+        "pid": 8824,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 3.51,
+        "elapsed_sec": 4.45,
         "stdout_tail": "[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n",
-        "stderr_tail": "y:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nC:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\ntest_04_午休等时段允许出网 (tests.phase3.test_gui_ob_30min.TestObM30.test_04_午休等时段允许出网) ... ok\ntest_05_磁盘快照不许盖掉更新的 (tests.phase3.test_gui_ob_30min.TestObM30.test_05_磁盘快照不许盖掉更新的) ... ok\ntest_06_冷启动优先在线 (tests.phase3.test_gui_ob_30min.TestObM30.test_06_冷启动优先在线) ... ok\ntest_01_基准函数存在且按10点30分界 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_01_基准函数存在且按10点30分界) ... ok\ntest_02_旧标记改用预期基准 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_02_旧标记改用预期基准) ... ok\n\n----------------------------------------------------------------------\nRan 9 tests in 2.185s\n\nOK\n",
+        "stderr_tail": "test_01_cold_is_fast_and_pending (tests.phase3.test_gui_ob_30min.TestObM30.test_01_cold_is_fast_and_pending) ... ok\ntest_01b_warm_computes_verdict (tests.phase3.test_gui_ob_30min.TestObM30.test_01b_warm_computes_verdict) ... ok\ntest_02_30min_absent_falls_back_daily (tests.phase3.test_gui_ob_30min.TestObM30.test_02_30min_absent_falls_back_daily) ... ok\ntest_03_trend_agrees_with_tags (tests.phase3.test_gui_ob_30min.TestObM30.test_03_trend_agrees_with_tags) ... ok\ntest_04_午休等时段允许出网 (tests.phase3.test_gui_ob_30min.TestObM30.test_04_午休等时段允许出网) ... ok\ntest_05_磁盘快照不许盖掉更新的 (tests.phase3.test_gui_ob_30min.TestObM30.test_05_磁盘快照不许盖掉更新的) ... ok\ntest_06_冷启动优先在线 (tests.phase3.test_gui_ob_30min.TestObM30.test_06_冷启动优先在线) ... ok\ntest_01_基准函数存在且按10点30分界 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_01_基准函数存在且按10点30分界) ... ok\ntest_02_旧标记改用预期基准 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_02_旧标记改用预期基准) ... ok\n\n----------------------------------------------------------------------\nRan 9 tests in 2.495s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -94,13 +94,13 @@
       },
       {
         "name": "gui_ob_nonblocking",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_gui_ob_nonblocking -v",
-        "pid": 26512,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_gui_ob_nonblocking -v",
+        "pid": 26800,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 3.53,
+        "elapsed_sec": 4.28,
         "stdout_tail": "[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n",
-        "stderr_tail": "test_01_冷启动立即返回不阻塞 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞) ... ok\ntest_02_缓存就绪后出结果 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果) ... C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nC:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\ntest_03_清仓不计入pending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 2.027s\n\nOK\n",
+        "stderr_tail": "test_01_冷启动立即返回不阻塞 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞) ... ok\ntest_02_缓存就绪后出结果 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果) ... ok\ntest_03_清仓不计入pending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 2.230s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -113,13 +113,13 @@
       },
       {
         "name": "gm_sector_rotation",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -W error::ResourceWarning -m unittest tests.phase3.test_gm_main_sector_rotation -v",
-        "pid": 11564,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -W error::ResourceWarning -m unittest tests.phase3.test_gm_main_sector_rotation -v",
+        "pid": 10080,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.26,
+        "elapsed_sec": 2.18,
         "stdout_tail": "",
-        "stderr_tail": "test_cleanup_threads_sdk_pool_and_resource_warning (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_cleanup_threads_sdk_pool_and_resource_warning) ... ok\ntest_fake_gm_import_and_no_unauthorized_sdk_calls (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_fake_gm_import_and_no_unauthorized_sdk_calls) ... ok\ntest_sandbox_state_only_and_production_metadata_unchanged (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_sandbox_state_only_and_production_metadata_unchanged) ... ok\ntest_open_orders_5_slots_and_20pct_cap (tests.phase3.test_gm_main_sector_rotation.TestOpenExecution.test_open_orders_5_slots_and_20pct_cap) ... ok\ntest_code_symbol_roundtrip (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_code_symbol_roundtrip) ... ok\ntest_parse_positions_and_cash (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_parse_positions_and_cash) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 1.139s\n\nOK\n",
+        "stderr_tail": "test_cleanup_threads_sdk_pool_and_resource_warning (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_cleanup_threads_sdk_pool_and_resource_warning) ... ok\ntest_fake_gm_import_and_no_unauthorized_sdk_calls (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_fake_gm_import_and_no_unauthorized_sdk_calls) ... ok\ntest_sandbox_state_only_and_production_metadata_unchanged (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_sandbox_state_only_and_production_metadata_unchanged) ... ok\ntest_open_orders_5_slots_and_20pct_cap (tests.phase3.test_gm_main_sector_rotation.TestOpenExecution.test_open_orders_5_slots_and_20pct_cap) ... ok\ntest_code_symbol_roundtrip (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_code_symbol_roundtrip) ... ok\ntest_parse_positions_and_cash (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_parse_positions_and_cash) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 1.898s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -132,12 +132,12 @@
       },
       {
         "name": "bg_exception",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py --child-bg-exception",
-        "pid": 1008,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py --child-bg-exception",
+        "pid": 1176,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 0.14,
-        "stdout_tail": "RESULT {\"ok\": true, \"detail\": {\"sector_box_threads_alive\": [], \"compute_calls\": 1, \"running_flag_after\": false, \"sandbox_file_exists\": false, \"restored\": true}, \"sandbox\": \"C:\\\\Users\\\\Lenovo\\\\AppData\\\\Local\\\\Temp\\\\reg_cold_cache_sandbox_cx884yna\\\\bg_exception\"}\n",
+        "elapsed_sec": 0.21,
+        "stdout_tail": "RESULT {\"ok\": true, \"detail\": {\"sector_box_threads_alive\": [], \"compute_calls\": 1, \"running_flag_after\": false, \"sandbox_file_exists\": false, \"restored\": true}, \"sandbox\": \"C:\\\\Users\\\\Lenovo\\\\AppData\\\\Local\\\\Temp\\\\reg_cold_cache_sandbox_eco0bbzw\\\\bg_exception\"}\n",
         "stderr_tail": "",
         "has_resource_warning": false,
         "resource_warnings": [],
@@ -150,7 +150,7 @@
             "sandbox_file_exists": false,
             "restored": true
           },
-          "sandbox": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_cx884yna\\bg_exception"
+          "sandbox": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_eco0bbzw\\bg_exception"
         },
         "prod_diff": {
           "created": [],
@@ -163,11 +163,11 @@
     ],
     "gm_driver_direct": {
       "name": "gm_driver_direct",
-      "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -W error::ResourceWarning tests/phase3/gm_main_sector_rotation_driver.py",
-      "pid": 25984,
+      "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -W error::ResourceWarning tests/phase3/gm_main_sector_rotation_driver.py",
+      "pid": 25252,
       "returncode": 0,
       "timed_out": false,
-      "elapsed_sec": 1.16,
+      "elapsed_sec": 1.66,
       "stdout_tail": "budget_cap_20pct\": 200000.0, \"pct_of_total\": 19.99, \"strategy_id\": \"842bcd59-013d-11f2-a35e-98fa9b8df5e7\"}], \"events_lines\": 6}, \"sandbox_cleaned\": true, \"sandbox_exists_after\": false, \"sdk_pool_shutdown\": true, \"sdk_pool_shutdown_error\": \"\", \"threads_alive_after\": [], \"sdk_pool_threads_alive_after\": [], \"stdout_tail\": \"[srot] ORDER SELL 600001 qty=1000 (pending_sell) raw=[{'id': 'oid-1', 'status': 3, 'volume': 1000, 'filled_volume': 1000}]\\n[srot] ORDER BUY 600102 qty=19600 (slot=2 rank_board=1 ret1=9.2) raw=[{'id': 'oid-2', 'status': 3, 'volume': 19600, 'filled_volume': 19600}]\\n[srot] ORDER BUY 600103 qty=19600 (slot=3 rank_board=1 ret1=9.3) raw=[{'id': 'oid-3', 'status': 3, 'volume': 19600, 'filled_volume': 19600}]\\n[srot] ORDER BUY 600104 qty=19600 (slot=4 rank_board=1 ret1=9.4) raw=[{'id': 'oid-4', 'status': 3, 'volume': 19600, 'filled_volume': 19600}]\\n[srot] ORDER BUY 600105 qty=19600 (slot=5 rank_board=1 ret1=9.5) raw=[{'id': 'oid-5', 'status': 3, 'volume': 19600, 'filled_volume': 19600}]\\n[srot] open executed: sold=['600001'] bought=[('600102', 2, 19600), ('600103', 3, 19600), ('600104', 4, 19600), ('600105', 5, 19600)] skipped=['600101', '600106']\\n\", \"exception\": null}\n",
       "stderr_tail": "",
       "has_resource_warning": false,
@@ -197,7 +197,7 @@
         "unauthorized_calls": [],
         "unauthorized_count": 0,
         "sandbox": {
-          "root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\gm_srot_smoke_x625jxus",
+          "root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\gm_srot_smoke_0vc9l8u2",
           "files": [
             {
               "rel": "t_io/state/sector_rotation_ma5/events.jsonl",
@@ -327,22 +327,22 @@
     "sandbox_trees": {
       "stock_tags": {
         "2026-12-27.json": {
-          "size": 1258,
-          "mtime_ns": 1798354030842306800,
-          "sha256": "3e23b8b050d594b91f0ad8b14e3a81f310e65f43a6cb70d81a74af3c2e36eeaf"
+          "size": 1260,
+          "mtime_ns": 1798359235677429600,
+          "sha256": "b3941ace92c3eb424328707c76b9b4029d96684dc58ee1f2c9d45fdc49b5a74f"
         }
       },
       "trend30_slot": {
         "2026-12-27_1530.json": {
           "size": 215,
-          "mtime_ns": 1798354017479942900,
+          "mtime_ns": 1798359220157842400,
           "sha256": "52db54769aa4680f21eb38c84dbdab63a3d72a8e13701959f02f89c469566b9e"
         }
       },
       "sector_box_case": {
         "sector_box.json": {
           "size": 191,
-          "mtime_ns": 1798354021110484500,
+          "mtime_ns": 1798359223845224200,
           "sha256": "9f0546320f4ea0dbb2a92d57608c973e071a06d09f2da383a8f965a2ef36376d"
         }
       },
@@ -358,17 +358,17 @@
   },
   "hot_round": {
     "round": "hot",
-    "sandbox_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_cx884yna",
+    "sandbox_root": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_eco0bbzw",
     "commands": [
       {
         "name": "stock_tags",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_pb_position_structure.TestOfflineTagPath -v",
-        "pid": 12184,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_pb_position_structure.TestOfflineTagPath -v",
+        "pid": 24204,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.6,
+        "elapsed_sec": 2.15,
         "stdout_tail": "",
-        "stderr_tail": "test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... ok\ntest_online_still_appends_forming_bar (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_online_still_appends_forming_bar)\noffline=False（建仓表/体检）仍走实时快照补当日 bar —— 行为不变。 ... C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\n\n----------------------------------------------------------------------\nRan 2 tests in 0.221s\n\nOK\n",
+        "stderr_tail": "test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... ok\ntest_online_still_appends_forming_bar (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_online_still_appends_forming_bar)\noffline=False（建仓表/体检）仍走实时快照补当日 bar —— 行为不变。 ... ok\n\n----------------------------------------------------------------------\nRan 2 tests in 0.336s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -381,12 +381,12 @@
       },
       {
         "name": "trend30_slot_hot_hit",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py --child-trend30-hot",
-        "pid": 26456,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py --child-trend30-hot",
+        "pid": 17060,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.17,
-        "stdout_tail": "[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\nRESULT {\"ok\": true, \"result\": {\"source\": \"30min\", \"trend\": \"flat\", \"state\": \"RANGE\", \"bar_time\": \"2026-09-05 13:00:00\", \"n_bars\": 200}, \"fetch_calls\": [], \"before_equal_after\": true, \"sandbox_files\": [\"2026-12-27_1530.json\"], \"sandbox\": \"C:\\\\Users\\\\Lenovo\\\\AppData\\\\Local\\\\Temp\\\\reg_cold_cache_sandbox_cx884yna\\\\trend30_slot\"}\n",
+        "elapsed_sec": 2.06,
+        "stdout_tail": "[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\nRESULT {\"ok\": true, \"result\": {\"source\": \"30min\", \"trend\": \"flat\", \"state\": \"RANGE\", \"bar_time\": \"2026-09-05 13:00:00\", \"n_bars\": 200}, \"fetch_calls\": [], \"before_equal_after\": true, \"sandbox_files\": [\"2026-12-27_1530.json\"], \"sandbox\": \"C:\\\\Users\\\\Lenovo\\\\AppData\\\\Local\\\\Temp\\\\reg_cold_cache_sandbox_eco0bbzw\\\\trend30_slot\"}\n",
         "stderr_tail": "",
         "has_resource_warning": false,
         "resource_warnings": [],
@@ -404,7 +404,7 @@
           "sandbox_files": [
             "2026-12-27_1530.json"
           ],
-          "sandbox": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_cx884yna\\trend30_slot"
+          "sandbox": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_eco0bbzw\\trend30_slot"
         },
         "prod_diff": {
           "created": [],
@@ -416,13 +416,13 @@
       },
       {
         "name": "sector_box",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_sector_rank_consistency -v",
-        "pid": 5216,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_sector_rank_consistency -v",
+        "pid": 16312,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 2.0,
+        "elapsed_sec": 2.68,
         "stdout_tail": "",
-        "stderr_tail": "test_与daily_summary平均分排序一致 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_与daily_summary平均分排序一致) ... ok\ntest_最后一日星轨名次按平均分连续 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_最后一日星轨名次按平均分连续) ... ok\n\n----------------------------------------------------------------------\nRan 2 tests in 1.768s\n\nOK\n",
+        "stderr_tail": "test_与daily_summary平均分排序一致 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_与daily_summary平均分排序一致) ... ok\ntest_最后一日星轨名次按平均分连续 (tests.phase3.test_sector_rank_consistency.TestSectorRankConsistency.test_最后一日星轨名次按平均分连续) ... ok\n\n----------------------------------------------------------------------\nRan 2 tests in 2.345s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -435,13 +435,13 @@
       },
       {
         "name": "gui_ob_30min",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_gui_ob_30min -v",
-        "pid": 26272,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_gui_ob_30min -v",
+        "pid": 27300,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 2.69,
+        "elapsed_sec": 3.55,
         "stdout_tail": "[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n",
-        "stderr_tail": "y:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nC:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\ntest_04_午休等时段允许出网 (tests.phase3.test_gui_ob_30min.TestObM30.test_04_午休等时段允许出网) ... ok\ntest_05_磁盘快照不许盖掉更新的 (tests.phase3.test_gui_ob_30min.TestObM30.test_05_磁盘快照不许盖掉更新的) ... ok\ntest_06_冷启动优先在线 (tests.phase3.test_gui_ob_30min.TestObM30.test_06_冷启动优先在线) ... ok\ntest_01_基准函数存在且按10点30分界 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_01_基准函数存在且按10点30分界) ... ok\ntest_02_旧标记改用预期基准 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_02_旧标记改用预期基准) ... ok\n\n----------------------------------------------------------------------\nRan 9 tests in 1.183s\n\nOK\n",
+        "stderr_tail": "test_01_cold_is_fast_and_pending (tests.phase3.test_gui_ob_30min.TestObM30.test_01_cold_is_fast_and_pending) ... ok\ntest_01b_warm_computes_verdict (tests.phase3.test_gui_ob_30min.TestObM30.test_01b_warm_computes_verdict) ... ok\ntest_02_30min_absent_falls_back_daily (tests.phase3.test_gui_ob_30min.TestObM30.test_02_30min_absent_falls_back_daily) ... ok\ntest_03_trend_agrees_with_tags (tests.phase3.test_gui_ob_30min.TestObM30.test_03_trend_agrees_with_tags) ... ok\ntest_04_午休等时段允许出网 (tests.phase3.test_gui_ob_30min.TestObM30.test_04_午休等时段允许出网) ... ok\ntest_05_磁盘快照不许盖掉更新的 (tests.phase3.test_gui_ob_30min.TestObM30.test_05_磁盘快照不许盖掉更新的) ... ok\ntest_06_冷启动优先在线 (tests.phase3.test_gui_ob_30min.TestObM30.test_06_冷启动优先在线) ... ok\ntest_01_基准函数存在且按10点30分界 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_01_基准函数存在且按10点30分界) ... ok\ntest_02_旧标记改用预期基准 (tests.phase3.test_gui_ob_30min.TestObStaleMarker.test_02_旧标记改用预期基准) ... ok\n\n----------------------------------------------------------------------\nRan 9 tests in 1.431s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -454,13 +454,13 @@
       },
       {
         "name": "gui_ob_nonblocking",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_gui_ob_nonblocking -v",
-        "pid": 13292,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_gui_ob_nonblocking -v",
+        "pid": 23468,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.82,
+        "elapsed_sec": 3.03,
         "stdout_tail": "[trend30] 复用磁盘快照 1 只（slot=2026-12-27 15:30）\n",
-        "stderr_tail": "test_01_冷启动立即返回不阻塞 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞) ... ok\ntest_02_缓存就绪后出结果 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果) ... C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\ntest_03_清仓不计入pending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.720s\n\nOK\n",
+        "stderr_tail": "test_01_冷启动立即返回不阻塞 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_01_冷启动立即返回不阻塞) ... ok\ntest_02_缓存就绪后出结果 (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_02_缓存就绪后出结果) ... ok\ntest_03_清仓不计入pending (tests.phase3.test_gui_ob_nonblocking.TestObNonBlocking.test_03_清仓不计入pending) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 1.228s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -473,13 +473,13 @@
       },
       {
         "name": "gm_sector_rotation",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -W error::ResourceWarning -m unittest tests.phase3.test_gm_main_sector_rotation -v",
-        "pid": 23932,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -W error::ResourceWarning -m unittest tests.phase3.test_gm_main_sector_rotation -v",
+        "pid": 5064,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.19,
+        "elapsed_sec": 1.79,
         "stdout_tail": "",
-        "stderr_tail": "test_cleanup_threads_sdk_pool_and_resource_warning (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_cleanup_threads_sdk_pool_and_resource_warning) ... ok\ntest_fake_gm_import_and_no_unauthorized_sdk_calls (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_fake_gm_import_and_no_unauthorized_sdk_calls) ... ok\ntest_sandbox_state_only_and_production_metadata_unchanged (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_sandbox_state_only_and_production_metadata_unchanged) ... ok\ntest_open_orders_5_slots_and_20pct_cap (tests.phase3.test_gm_main_sector_rotation.TestOpenExecution.test_open_orders_5_slots_and_20pct_cap) ... ok\ntest_code_symbol_roundtrip (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_code_symbol_roundtrip) ... ok\ntest_parse_positions_and_cash (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_parse_positions_and_cash) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 1.064s\n\nOK\n",
+        "stderr_tail": "test_cleanup_threads_sdk_pool_and_resource_warning (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_cleanup_threads_sdk_pool_and_resource_warning) ... ok\ntest_fake_gm_import_and_no_unauthorized_sdk_calls (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_fake_gm_import_and_no_unauthorized_sdk_calls) ... ok\ntest_sandbox_state_only_and_production_metadata_unchanged (tests.phase3.test_gm_main_sector_rotation.TestDriverIsolation.test_sandbox_state_only_and_production_metadata_unchanged) ... ok\ntest_open_orders_5_slots_and_20pct_cap (tests.phase3.test_gm_main_sector_rotation.TestOpenExecution.test_open_orders_5_slots_and_20pct_cap) ... ok\ntest_code_symbol_roundtrip (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_code_symbol_roundtrip) ... ok\ntest_parse_positions_and_cash (tests.phase3.test_gm_main_sector_rotation.TestParsing.test_parse_positions_and_cash) ... ok\n\n----------------------------------------------------------------------\nRan 6 tests in 1.596s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": [],
         "prod_diff": {
@@ -492,12 +492,12 @@
       },
       {
         "name": "bg_exception",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py --child-bg-exception",
-        "pid": 11936,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe E:\\superTrader\\scripts\\experiment\\regression_cold_cache_isolation_20261227.py --child-bg-exception",
+        "pid": 10736,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 0.13,
-        "stdout_tail": "RESULT {\"ok\": true, \"detail\": {\"sector_box_threads_alive\": [], \"compute_calls\": 1, \"running_flag_after\": false, \"sandbox_file_exists\": false, \"restored\": true}, \"sandbox\": \"C:\\\\Users\\\\Lenovo\\\\AppData\\\\Local\\\\Temp\\\\reg_cold_cache_sandbox_cx884yna\\\\bg_exception\"}\n",
+        "elapsed_sec": 0.2,
+        "stdout_tail": "RESULT {\"ok\": true, \"detail\": {\"sector_box_threads_alive\": [], \"compute_calls\": 1, \"running_flag_after\": false, \"sandbox_file_exists\": false, \"restored\": true}, \"sandbox\": \"C:\\\\Users\\\\Lenovo\\\\AppData\\\\Local\\\\Temp\\\\reg_cold_cache_sandbox_eco0bbzw\\\\bg_exception\"}\n",
         "stderr_tail": "",
         "has_resource_warning": false,
         "resource_warnings": [],
@@ -510,7 +510,7 @@
             "sandbox_file_exists": false,
             "restored": true
           },
-          "sandbox": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_cx884yna\\bg_exception"
+          "sandbox": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\reg_cold_cache_sandbox_eco0bbzw\\bg_exception"
         },
         "prod_diff": {
           "created": [],
@@ -525,22 +525,22 @@
     "sandbox_trees": {
       "stock_tags": {
         "2026-12-27.json": {
-          "size": 1258,
-          "mtime_ns": 1798354030842306800,
-          "sha256": "3e23b8b050d594b91f0ad8b14e3a81f310e65f43a6cb70d81a74af3c2e36eeaf"
+          "size": 1260,
+          "mtime_ns": 1798359235677429600,
+          "sha256": "b3941ace92c3eb424328707c76b9b4029d96684dc58ee1f2c9d45fdc49b5a74f"
         }
       },
       "trend30_slot": {
         "2026-12-27_1530.json": {
           "size": 215,
-          "mtime_ns": 1798354017479942900,
+          "mtime_ns": 1798359220157842400,
           "sha256": "52db54769aa4680f21eb38c84dbdab63a3d72a8e13701959f02f89c469566b9e"
         }
       },
       "sector_box_case": {
         "sector_box.json": {
           "size": 191,
-          "mtime_ns": 1798354021110484500,
+          "mtime_ns": 1798359223845224200,
           "sha256": "9f0546320f4ea0dbb2a92d57608c973e071a06d09f2da383a8f965a2ef36376d"
         }
       },
@@ -588,13 +588,13 @@
     "stock_tags_cleanup": {
       "command": {
         "name": "stock_tags_cleanup",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network -v",
-        "pid": 23592,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network -v",
+        "pid": 16740,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.5,
+        "elapsed_sec": 2.05,
         "stdout_tail": "",
-        "stderr_tail": "test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\Lib\\site-packages\\pandas\\core\\dtypes\\cast.py:1641: DeprecationWarning: np.find_common_type is deprecated.  Please use `np.result_type` or `np.promote_types`.\nSee https://numpy.org/devdocs/release/1.25.0-notes.html and the docs for more information.  (Deprecated NumPy 1.25)\n  return np.find_common_type(types, [])\nok\n\n----------------------------------------------------------------------\nRan 1 test in 0.212s\n\nOK\n",
+        "stderr_tail": "test_offline_does_not_fall_back_to_network (tests.phase3.test_pb_position_structure.TestOfflineTagPath.test_offline_does_not_fall_back_to_network) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.364s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": []
       },
@@ -619,13 +619,13 @@
     "trend30_slot_retention": {
       "command": {
         "name": "trend30_slot_retention",
-        "command": "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -m unittest tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数 -v",
-        "pid": 27520,
+        "command": "C:\\Users\\Lenovo\\AppData\\Roaming\\kimi-desktop\\daimon-share\\daimon\\runtime\\python\\.venv\\Scripts\\python.exe -m unittest tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数 -v",
+        "pid": 26616,
         "returncode": 0,
         "timed_out": false,
-        "elapsed_sec": 1.4,
+        "elapsed_sec": 2.14,
         "stdout_tail": "",
-        "stderr_tail": "test_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.219s\n\nOK\n",
+        "stderr_tail": "test_预取后_get_trend30_不再取数 (tests.phase3.test_tag_batch_speed.TestPrefetch30min.test_预取后_get_trend30_不再取数) ... ok\n\n----------------------------------------------------------------------\nRan 1 test in 0.351s\n\nOK\n",
         "has_resource_warning": false,
         "resource_warnings": []
       },

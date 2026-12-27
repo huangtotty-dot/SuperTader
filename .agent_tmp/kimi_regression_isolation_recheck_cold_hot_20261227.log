@@ -1,0 +1,52 @@
+{
+  "all_ok": true,
+  "cold_prod_diff": {
+    "created": 0,
+    "deleted": 0,
+    "modified": 0,
+    "read_errors": 0,
+    "external_concurrent": 0
+  },
+  "hot_prod_diff": {
+    "created": 0,
+    "deleted": 0,
+    "modified": 0,
+    "read_errors": 0,
+    "external_concurrent": 0
+  },
+  "cold_checks": {
+    "all_commands_rc0": true,
+    "no_resource_warnings": true,
+    "stock_tags_today_created": true,
+    "trend30_slot_current_created": true,
+    "sector_box_created": true,
+    "sector_box_date_today": true,
+    "bg_exception_ok": true,
+    "gm_driver_direct_ok": true
+  },
+  "hot_checks": {
+    "all_commands_rc0": true,
+    "no_resource_warnings": true,
+    "unchanged": {
+      "stock_tags": true,
+      "trend30_slot": true,
+      "sector_box_case": true,
+      "bg_exception": true
+    },
+    "no_new_files": {
+      "stock_tags": true,
+      "trend30_slot": true,
+      "sector_box_case": true
+    },
+    "trend30_hot_hit_ok": true,
+    "bg_exception_hot_ok": true,
+    "gm_hot_ok": true,
+    "gui_ob_hot_ok": true,
+    "gui_ob_nonblocking_hot_ok": true
+  },
+  "extras": {
+    "stock_tags_cleanup": true,
+    "trend30_slot_retention": true
+  },
+  "result_json": "E:\\superTrader\\.agent_tmp\\regression_cold_cache_isolation_20261227.json"
+}

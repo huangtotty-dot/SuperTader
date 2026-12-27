@@ -1,0 +1,220 @@
+test_pushAlert_入流 (tests.phase3.test_alert_stream.TestAlertStreamWiring.test_pushAlert_入流) ... ok
+test_价格穿越_入流 (tests.phase3.test_alert_stream.TestAlertStreamWiring.test_价格穿越_入流) ... ok
+test_函数存在 (tests.phase3.test_alert_stream.TestAlertStreamWiring.test_函数存在) ... ok
+test_按钮接_toggleAlertStream (tests.phase3.test_alert_stream.TestAlertStreamWiring.test_按钮接_toggleAlertStream) ... ok
+test_版本串一致 (tests.phase3.test_alert_stream.TestAlertStreamWiring.test_版本串一致) ... ok
+test_买入决策为_buy (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_买入决策为_buy) ... ok
+test_价格上破 (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_价格上破) ... ok
+test_价格下破 (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_价格下破) ... ok
+test_加仓信号 (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_加仓信号) ... ok
+test_卖出信号 (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_卖出信号) ... ok
+test_坏输入为_null (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_坏输入为_null) ... ok
+test_建仓信号 (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_建仓信号) ... ok
+test_恐慌卖为_sell (tests.phase3.test_alert_stream.TestNormalizeAlertEvent.test_恐慌卖为_sell) ... ok
+test_null_事件为_null (tests.phase3.test_alert_stream.TestWebhookPayload.test_null_事件为_null) ... ok
+test_统一_json (tests.phase3.test_alert_stream.TestWebhookPayload.test_统一_json) ... ok
+test_null_与空_dates_返回_null (tests.phase3.test_bar_replay.TestReplaySlice.test_null_与空_dates_返回_null) ... ok
+test_不改原_period (tests.phase3.test_bar_replay.TestReplaySlice.test_不改原_period) ... ok
+test_中间游标截到含游标根 (tests.phase3.test_bar_replay.TestReplaySlice.test_中间游标截到含游标根) ... ok
+test_嵌套数组一起截 (tests.phase3.test_bar_replay.TestReplaySlice.test_嵌套数组一起截) ... ok
+test_标量字段保留 (tests.phase3.test_bar_replay.TestReplaySlice.test_标量字段保留) ... ok
+test_游标_0_至少留_1_根 (tests.phase3.test_bar_replay.TestReplaySlice.test_游标_0_至少留_1_根) ... ok
+test_越界夹紧 (tests.phase3.test_bar_replay.TestReplaySlice.test_越界夹紧) ... ok
+test_按钮接_toggleReplay (tests.phase3.test_bar_replay.TestReplayWiring.test_按钮接_toggleReplay) ... ok
+test_换周期与关窗退出回放 (tests.phase3.test_bar_replay.TestReplayWiring.test_换周期与关窗退出回放) ... ok
+test_控制函数存在 (tests.phase3.test_bar_replay.TestReplayWiring.test_控制函数存在) ... ok
+test_渲染里接切片 (tests.phase3.test_bar_replay.TestReplayWiring.test_渲染里接切片) ... ok
+test_版本串一致 (tests.phase3.test_bar_replay.TestReplayWiring.test_版本串一致) ... ok
+test_十字星 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_十字星) ... ok
+test_孕线 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_孕线) ... ok
+test_射击之星 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_射击之星) ... ok
+test_空与单根不炸 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_空与单根不炸) ... ok
+test_锤子 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_锤子) ... ok
+test_阳吞没 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_阳吞没) ... ok
+test_阴吞没 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_阴吞没) ... ok
+test_首根不被标 (tests.phase3.test_candle_patterns.TestPatternBehavior.test_首根不被标) ... ok
+test_开关存在且接_chartToggleChanged (tests.phase3.test_candle_patterns.TestPatternWiring.test_开关存在且接_chartToggleChanged) ... ok
+test_版本串一致 (tests.phase3.test_candle_patterns.TestPatternWiring.test_版本串一致) ... ok
+test_空标记给空数组以清旧标记 (tests.phase3.test_candle_patterns.TestPatternWiring.test_空标记给空数组以清旧标记) ... ok
+test_调用点存在 (tests.phase3.test_candle_patterns.TestPatternWiring.test_调用点存在) ... ok
+test_auto_pnl_ttl_relaxed (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_auto_pnl_ttl_relaxed)
+auto_pnl/auto_cost 全量重算 3~5s ⇒ TTL 从 30s 提到 120s。 ... ok
+test_chart_has_explicit_zoom_buttons (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_chart_has_explicit_zoom_buttons)
+2026-10-20 owner：无法缩放 ⇒ 增加 ＋/－/⟲ 按钮 + 显式 inside 缩放选项。 ... ok
+test_chart_modal_pauses_background_pollers (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_chart_modal_pauses_background_pollers)
+K 线弹窗打开时暂停 auto/ob/beacon/live 重面板，避免 3~5s 响应堵住 UI 线程。 ... ok
+test_chart_zoom_diagnostic_log (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_chart_zoom_diagnostic_log)
+前端缩放/重绘事件写 chart_zoom.log，供定位"1 分钟后失效"。 ... ok
+test_daily_view_strips_minute_series (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_daily_view_strips_minute_series)
+日/周/月视图不把三档分钟序列传给前端（payload 体积 ≈ -2/3）。 ... ok
+test_divergence_schema_short_circuit (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_divergence_schema_short_circuit) ... ok
+test_frontend_cache_busted_and_boot_marked (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_frontend_cache_busted_and_boot_marked)
+WebView2 可能缓存旧 app.js（改了跟没改一样）⇒ 带版本号 + 启动标记落日志。 ... ok
+test_frontend_reports_render_and_total (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_frontend_reports_render_and_total) ... ok
+test_full_render_first_time_applies_zoom (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_full_render_first_time_applies_zoom)
+实时/20s 重绘不写 dataZoom；首次建实例仍要应用默认窗口。 ... ok
+test_live_daily_series_uses_long_payload (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_live_daily_series_uses_long_payload)
+chart_zoom.log 实证：实时尾 n=40 把 801 根整段替换 ⇒ 先缩成 40 根、再谈缩放。 ... ok
+test_live_render_does_not_touch_datazoom (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_live_render_does_not_touch_datazoom)
+实时尾只换数据、不写 dataZoom（否则滑杆被 setOption 弹回）。 ... ok
+test_live_render_pauses_while_zooming (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_live_render_pauses_while_zooming)
+切到 10 分钟线（1s 重绘）后缩放失效的根因：实时重绘把滑杆弹回。 ... ok
+test_memory_cache_short_daily_is_invalidated (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_memory_cache_short_daily_is_invalidated)
+内存缓存里的 40 根日线必须让位给更长 payload（否则一直只显示 40 根）。 ... ok
+test_min5_min10_live_poll_is_one_second (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_min5_min10_live_poll_is_one_second)
+5/10 分轮询 **1s**（2026-10-21 由 0.5s 回调）。 ... ok
+test_minute_fetch_is_per_period (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_minute_fetch_is_per_period)
+分钟 Tab 只抓当前周期，不再为一个 Tab 抓三档。 ... ok
+test_minute_fetches_are_parallel (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_minute_fetches_are_parallel) ... ok
+test_minute_view_keeps_only_current_period (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_minute_view_keeps_only_current_period)
+分钟视图只带当前 Tab 的分时序列（payload ≈ -46%）。 ... ok
+test_programmatic_datazoom_echo_is_ignored (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_programmatic_datazoom_echo_is_ignored)
+setOption 补发的 dataZoom 事件不能被当成用户缩放（否则 stockChartZoom 被覆盖）。 ... ok
+test_short_daily_cache_cannot_shrink_payload (tests.phase3.test_chart_open_perf.TestChartOpenPerf.test_short_daily_cache_cannot_shrink_payload)
+短日线缓存（扫描写 30~40 根）不得让长 payload 被判过期/被覆盖。 ... ok
+test_字段缺失给_null (tests.phase3.test_data_window.TestBuildDataWindow.test_字段缺失给_null) ... ok
+test_最后一根全字段 (tests.phase3.test_data_window.TestBuildDataWindow.test_最后一根全字段) ... ok
+test_涨跌相对前一根 (tests.phase3.test_data_window.TestBuildDataWindow.test_涨跌相对前一根) ... ok
+test_空与坏输入 (tests.phase3.test_data_window.TestBuildDataWindow.test_空与坏输入) ... ok
+test_第0根无前收_涨跌为_null (tests.phase3.test_data_window.TestBuildDataWindow.test_第0根无前收_涨跌为_null) ... ok
+test_越界夹紧 (tests.phase3.test_data_window.TestBuildDataWindow.test_越界夹紧) ... ok
+test_函数存在 (tests.phase3.test_data_window.TestDataWindowWiring.test_函数存在) ... ok
+test_十字光标接_updateAxisPointer (tests.phase3.test_data_window.TestDataWindowWiring.test_十字光标接_updateAxisPointer) ... ok
+test_按钮接_toggleDataWindow (tests.phase3.test_data_window.TestDataWindowWiring.test_按钮接_toggleDataWindow) ... ok
+test_渲染后刷新面板 (tests.phase3.test_data_window.TestDataWindowWiring.test_渲染后刷新面板) ... ok
+test_版本串一致 (tests.phase3.test_data_window.TestDataWindowWiring.test_版本串一致) ... ok
+test_MACD与RSI配色 (tests.phase3.test_kline_palette.TestKlinePalette.test_MACD与RSI配色) ... ok
+test_两处蜡烛都用同花顺配色 (tests.phase3.test_kline_palette.TestKlinePalette.test_两处蜡烛都用同花顺配色) ... ok
+test_图表底色同花顺深灰 (tests.phase3.test_kline_palette.TestKlinePalette.test_图表底色同花顺深灰) ... ok
+test_均线调色板 (tests.phase3.test_kline_palette.TestKlinePalette.test_均线调色板) ... ok
+test_旧蜡烛体色已清除 (tests.phase3.test_kline_palette.TestKlinePalette.test_旧蜡烛体色已清除) ... ok
+test_版本串一致 (tests.phase3.test_kline_palette.TestKlinePalette.test_版本串一致) ... ok
+test_蜡烛加粗 (tests.phase3.test_kline_palette.TestKlinePalette.test_蜡烛加粗) ... ok
+test_量柱跟蜡烛一致 (tests.phase3.test_kline_palette.TestKlinePalette.test_量柱跟蜡烛一致) ... ok
+test_前端展示残差列与版本串 (tests.phase3.test_linkage_ranking_20261206.TestLinkageRanking.test_前端展示残差列与版本串) ... ok
+test_合成分写死且两项都在 (tests.phase3.test_linkage_ranking_20261206.TestLinkageRanking.test_合成分写死且两项都在) ... ok
+test_秩变换向量化且方向正确 (tests.phase3.test_linkage_ranking_20261206.TestLinkageRanking.test_秩变换向量化且方向正确)
+秩=argsort(argsort(x))；写成 _r[argsort(argsort)]=arange 会静默乱序。 ... ok
+test_端到端冒烟_链内票排前 (tests.phase3.test_linkage_ranking_20261206.TestLinkageRanking.test_端到端冒烟_链内票排前) ... ok
+test_上限截断3条 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_上限截断3条) ... ok
+test_前10进出 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_前10进出) ... ok
+test_前3易主 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_前3易主) ... ok
+test_均分小漂移不算变化 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_均分小漂移不算变化) ... ok
+test_均分漂移过阈值 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_均分漂移过阈值) ... ok
+test_无变化为null (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_无变化为null) ... ok
+test_首次加载为null (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_首次加载为null) ... ok
+test_龙头从无到有 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_龙头从无到有) ... ok
+test_龙头易主 (tests.phase3.test_market_beacon_change.TestBeaconChangeSummary.test_龙头易主) ... ok
+test_上一轮板块序状态存在 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_上一轮板块序状态存在) ... ok
+test_切日不报 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_切日不报) ... ok
+test_变化toast接线 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_变化toast接线) ... ok
+test_头部刷新时间戳 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_头部刷新时间戳) ... ok
+test_头部变化摘要 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_头部变化摘要) ... ok
+test_版本串一致 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_版本串一致) ... ok
+test_纯函数存在 (tests.phase3.test_market_beacon_change.TestMarketBeaconChangeWiring.test_纯函数存在) ... ok
+test_x轴值为空为_null (tests.phase3.test_mw_crosshair.TestMwCrosshairTarget.test_x轴值为空为_null) ... ok
+test_取_x_轴_value (tests.phase3.test_mw_crosshair.TestMwCrosshairTarget.test_取_x_轴_value) ... ok
+test_坏输入为_null (tests.phase3.test_mw_crosshair.TestMwCrosshairTarget.test_坏输入为_null) ... ok
+test_多个轴只认_x (tests.phase3.test_mw_crosshair.TestMwCrosshairTarget.test_多个轴只认_x) ... ok
+test_数值轴返回数值 (tests.phase3.test_mw_crosshair.TestMwCrosshairTarget.test_数值轴返回数值) ... ok
+test_dispatch_推给其它格 (tests.phase3.test_mw_crosshair.TestMwCrosshairWiring.test_dispatch_推给其它格) ... ok
+test_两处_init_都挂_crosshair (tests.phase3.test_mw_crosshair.TestMwCrosshairWiring.test_两处_init_都挂_crosshair) ... ok
+test_函数存在 (tests.phase3.test_mw_crosshair.TestMwCrosshairWiring.test_函数存在) ... ok
+test_幂等绑定标记 (tests.phase3.test_mw_crosshair.TestMwCrosshairWiring.test_幂等绑定标记) ... ok
+test_开关接_tgMwXhair (tests.phase3.test_mw_crosshair.TestMwCrosshairWiring.test_开关接_tgMwXhair) ... ok
+test_版本串一致 (tests.phase3.test_mw_crosshair.TestMwCrosshairWiring.test_版本串一致) ... ok
+test_只给上边 (tests.phase3.test_obj_template_magnet.TestApplyBoxTemplate.test_只给上边) ... ok
+test_坏输入为_null (tests.phase3.test_obj_template_magnet.TestApplyBoxTemplate.test_坏输入为_null) ... ok
+test_百分比模板 (tests.phase3.test_obj_template_magnet.TestApplyBoxTemplate.test_百分比模板) ... ok
+test_绝对价模板 (tests.phase3.test_obj_template_magnet.TestApplyBoxTemplate.test_绝对价模板) ... ok
+test_坏输入原样返回 (tests.phase3.test_obj_template_magnet.TestMagnetSnap.test_坏输入原样返回) ... ok
+test_容差内吸到最近OHLC (tests.phase3.test_obj_template_magnet.TestMagnetSnap.test_容差内吸到最近OHLC) ... ok
+test_正好命中不漂 (tests.phase3.test_obj_template_magnet.TestMagnetSnap.test_正好命中不漂) ... ok
+test_缺省容差用默认0_2 (tests.phase3.test_obj_template_magnet.TestMagnetSnap.test_缺省容差用默认0_2) ... ok
+test_超容差不吸 (tests.phase3.test_obj_template_magnet.TestMagnetSnap.test_超容差不吸) ... ok
+test_函数存在 (tests.phase3.test_obj_template_magnet.TestTemplateMagnetWiring.test_函数存在) ... ok
+test_拖框接入磁吸 (tests.phase3.test_obj_template_magnet.TestTemplateMagnetWiring.test_拖框接入磁吸) ... ok
+test_模板下拉接_onBoxTemplateSel (tests.phase3.test_obj_template_magnet.TestTemplateMagnetWiring.test_模板下拉接_onBoxTemplateSel) ... ok
+test_版本串一致 (tests.phase3.test_obj_template_magnet.TestTemplateMagnetWiring.test_版本串一致) ... ok
+test_磁吸开关接_onMagnetToggle (tests.phase3.test_obj_template_magnet.TestTemplateMagnetWiring.test_磁吸开关接_onMagnetToggle) ... ok
+test_上破下破都触发时两边都计数 (tests.phase3.test_obj_tree_panel.TestBuildBoxTree.test_上破下破都触发时两边都计数) ... ok
+test_只收_box_跳过坏价与非_box (tests.phase3.test_obj_tree_panel.TestBuildBoxTree.test_只收_box_跳过坏价与非_box) ... ok
+test_字段与触发口径 (tests.phase3.test_obj_tree_panel.TestBuildBoxTree.test_字段与触发口径) ... ok
+test_空与坏输入 (tests.phase3.test_obj_tree_panel.TestBuildBoxTree.test_空与坏输入) ... ok
+test_缺_id_用_auto_下标 (tests.phase3.test_obj_tree_panel.TestBuildBoxTree.test_缺_id_用_auto_下标) ... ok
+test_工具栏按钮接_toggleObjTree (tests.phase3.test_obj_tree_panel.TestObjTreeWiring.test_工具栏按钮接_toggleObjTree) ... ok
+test_换票清隐藏态 (tests.phase3.test_obj_tree_panel.TestObjTreeWiring.test_换票清隐藏态) ... ok
+test_版本串一致 (tests.phase3.test_obj_tree_panel.TestObjTreeWiring.test_版本串一致) ... ok
+test_隐藏态接入画框渲染 (tests.phase3.test_obj_tree_panel.TestObjTreeWiring.test_隐藏态接入画框渲染) ... ok
+test_面板函数存在 (tests.phase3.test_obj_tree_panel.TestObjTreeWiring.test_面板函数存在) ... ok
+test_date_截前10位 (tests.phase3.test_screener_presets.TestBuildScreenerPreset.test_date_截前10位) ... ok
+test_name_trim (tests.phase3.test_screener_presets.TestBuildScreenerPreset.test_name_trim) ... ok
+test_name必填 (tests.phase3.test_screener_presets.TestBuildScreenerPreset.test_name必填) ... ok
+test_pool_只收三态 (tests.phase3.test_screener_presets.TestBuildScreenerPreset.test_pool_只收三态) ... ok
+test_全字段 (tests.phase3.test_screener_presets.TestBuildScreenerPreset.test_全字段) ... ok
+test_空可选字段剔除 (tests.phase3.test_screener_presets.TestBuildScreenerPreset.test_空可选字段剔除) ... ok
+test_null_preset_只截断 (tests.phase3.test_screener_presets.TestMergeScreenerPresets.test_null_preset_只截断) ... ok
+test_上限截断 (tests.phase3.test_screener_presets.TestMergeScreenerPresets.test_上限截断) ... ok
+test_同名覆盖 (tests.phase3.test_screener_presets.TestMergeScreenerPresets.test_同名覆盖) ... ok
+test_按savedAt新到旧 (tests.phase3.test_screener_presets.TestMergeScreenerPresets.test_按savedAt新到旧) ... ok
+test_追加到空 (tests.phase3.test_screener_presets.TestMergeScreenerPresets.test_追加到空) ... ok
+test_非数组按空处理 (tests.phase3.test_screener_presets.TestMergeScreenerPresets.test_非数组按空处理) ... ok
+test_函数存在 (tests.phase3.test_screener_presets.TestScreenerPresetWiring.test_函数存在) ... ok
+test_启动回填下拉 (tests.phase3.test_screener_presets.TestScreenerPresetWiring.test_启动回填下拉) ... ok
+test_应用走_setPoolFilter (tests.phase3.test_screener_presets.TestScreenerPresetWiring.test_应用走_setPoolFilter) ... ok
+test_按钮接函数 (tests.phase3.test_screener_presets.TestScreenerPresetWiring.test_按钮接函数) ... ok
+test_控件齐全 (tests.phase3.test_screener_presets.TestScreenerPresetWiring.test_控件齐全) ... ok
+test_版本串一致 (tests.phase3.test_screener_presets.TestScreenerPresetWiring.test_版本串一致) ... ok
+test_函数存在 (tests.phase3.test_sidebar_summary_collapse.TestSidebarSummaryWiring.test_函数存在) ... ok
+test_启动时按存储态初始化 (tests.phase3.test_sidebar_summary_collapse.TestSidebarSummaryWiring.test_启动时按存储态初始化) ... ok
+test_折叠箭头存在 (tests.phase3.test_sidebar_summary_collapse.TestSidebarSummaryWiring.test_折叠箭头存在) ... ok
+test_标题接_toggleSidebarSummary (tests.phase3.test_sidebar_summary_collapse.TestSidebarSummaryWiring.test_标题接_toggleSidebarSummary) ... ok
+test_汇总行默认隐藏 (tests.phase3.test_sidebar_summary_collapse.TestSidebarSummaryWiring.test_汇总行默认隐藏) ... ok
+test_版本串一致 (tests.phase3.test_sidebar_summary_collapse.TestSidebarSummaryWiring.test_版本串一致) ... ok
+test_存过0为展开 (tests.phase3.test_sidebar_summary_collapse.TestSumDefaultCollapsed.test_存过0为展开) ... ok
+test_存过1为收起 (tests.phase3.test_sidebar_summary_collapse.TestSumDefaultCollapsed.test_存过1为收起) ... ok
+test_没存过默认收起 (tests.phase3.test_sidebar_summary_collapse.TestSumDefaultCollapsed.test_没存过默认收起) ... ok
+test_前端版本串与缓存已接 (tests.phase3.test_stock_boards_20261206.TestStockBoards.test_前端版本串与缓存已接) ... ok
+test_多槽位股票按槽位分组 (tests.phase3.test_stock_boards_20261206.TestStockBoards.test_多槽位股票按槽位分组) ... ok
+test_指数前缀不串号 (tests.phase3.test_stock_boards_20261206.TestStockBoards.test_指数前缀不串号)
+sh000001 ≠ 000001（平安银行）——去字母后查表会串到银行板块。 ... ok
+test_概念表外不抛 (tests.phase3.test_stock_boards_20261206.TestStockBoards.test_概念表外不抛) ... ok
+test_股票返回全部槽位 (tests.phase3.test_stock_boards_20261206.TestStockBoards.test_股票返回全部槽位) ... ok
+test_调用线程零网络_只是本地读 (tests.phase3.test_stock_boards_20261206.TestStockBoards.test_调用线程零网络_只是本地读)
+铁律②：方法体里不许出现出网调用。 ... ok
+test_前端列与手动盘对齐 (tests.phase3.test_auto_stock_pnl.TestAutoStockPnl.test_前端列与手动盘对齐) ... ok
+test_合计等于各周期之和 (tests.phase3.test_auto_stock_pnl.TestAutoStockPnl.test_合计等于各周期之和) ... ok
+test_账单面板挂在自动盘页 (tests.phase3.test_auto_stock_pnl.TestAutoStockPnl.test_账单面板挂在自动盘页)
+2026-10-24 owner：「我还是没有看到自动盘的每股盈亏」——**面板根本不在自动盘页**： ... ok
+test_逐股历史可展开且不被裁掉 (tests.phase3.test_auto_stock_pnl.TestAutoStockPnl.test_逐股历史可展开且不被裁掉)
+2026-10-24 owner：「自动盘我没有看到每支股票的历史盈利状态」—— ... ok
+test_逐股字段齐全 (tests.phase3.test_auto_stock_pnl.TestAutoStockPnl.test_逐股字段齐全) ... ok
+test_chg5数值 (tests.phase3.test_table_columns_20261030.TestChg5Column.test_chg5数值)
+现价 / 5 个交易日前收盘 − 1（与 up30/bias5 同一 df 口径）。 ... ok
+test_两张表都有表头与单元格 (tests.phase3.test_table_columns_20261030.TestChg5Column.test_两张表都有表头与单元格) ... ok
+test_体检表列与建仓表对齐 (tests.phase3.test_table_columns_20261030.TestChg5Column.test_体检表列与建仓表对齐) ... ok
+test_后端有chg5口径 (tests.phase3.test_table_columns_20261030.TestChg5Column.test_后端有chg5口径) ... ok
+test_体检表删四个超买指标 (tests.phase3.test_table_columns_20261030.TestRemovedColumns.test_体检表删四个超买指标) ... ok
+test_建仓表删判定与扫描 (tests.phase3.test_table_columns_20261030.TestRemovedColumns.test_建仓表删判定与扫描) ... ok
+test_风向标删依据列 (tests.phase3.test_table_columns_20261030.TestRemovedColumns.test_风向标删依据列) ... ok
+test_不足31根给None (tests.phase3.test_table_columns_20261030.TestUp30Backend.test_不足31根给None) ... ok
+test_不足36根时prev给None (tests.phase3.test_table_columns_20261030.TestUp30Backend.test_不足36根时prev给None) ... ok
+test_前一窗口是同口径整体前移5根 (tests.phase3.test_table_columns_20261030.TestUp30Backend.test_前一窗口是同口径整体前移5根)
+升降比较必须有基准：`up30_prev` = 窗口整体前移 5 根的同一口径。 ... ok
+test_口径与手算一致 (tests.phase3.test_table_columns_20261030.TestUp30Backend.test_口径与手算一致) ... ok
+test_后端三条下发路径都带up30 (tests.phase3.test_table_columns_20261030.TestUp30Backend.test_后端三条下发路径都带up30) ... ok
+test_tooltip带研究判词 (tests.phase3.test_table_columns_20261030.TestUp30Color.test_tooltip带研究判词) ... ok
+test_判不了方向不给绿 (tests.phase3.test_table_columns_20261030.TestUp30Color.test_判不了方向不给绿)
+数据不足 ≠ 不满足：缺 up30_prev 时必须灰，不能涂绿（会把空缺读成结论）。 ... ok
+test_红档是45到55且上升 (tests.phase3.test_table_columns_20261030.TestUp30Color.test_红档是45到55且上升) ... ok
+test_五张表都有 (tests.phase3.test_table_columns_20261030.TestUp30Column.test_五张表都有) ... ok
+test_升降箭头走前一窗口 (tests.phase3.test_table_columns_20261030.TestUp30Column.test_升降箭头走前一窗口)
+owner 2026-10-30：「要根据前几天的比例显示出正在上升还是下降」。 ... ok
+test_是描述列不是买卖信号 (tests.phase3.test_table_columns_20261030.TestUp30Column.test_是描述列不是买卖信号) ... ok
+test_每张表列数与colspan一致 (tests.phase3.test_table_columns_20261030.TestUp30Column.test_每张表列数与colspan一致)
+表头列数必须等于 colspan（差一列整行就串位，肉眼很难发现）。 ... ok
+
+----------------------------------------------------------------------
+Ran 189 tests in 32.448s
+
+OK

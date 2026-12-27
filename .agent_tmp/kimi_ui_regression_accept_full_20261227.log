@@ -1,0 +1,447 @@
+【全量回归】discover tests/（215+ 模块各自导入 gui.py 链，几分钟属正常）
+  ▶ phase3: 3365 条
+    … 已跑 25 条
+    … 已跑 50 条
+    … 已跑 75 条
+    … 已跑 100 条
+    … 已跑 125 条
+18:51:57 [INFO] 箱体快速播报：过滤非日线多头 1 只 ['600000']
+18:51:57 [INFO] 📦 箱体快速播报已推送 1 只: ['600000']
+18:51:57 [INFO] 📦 箱体快速播报已推送 1 只: ['600000']
+    … 已跑 150 条
+    … 已跑 175 条
+codec.to_gm 剥离多账户后缀: 430047_A → 430047
+[WARN] breakout: GM 本批无数据 ⇒ 后续批全部改用本地缓存（不再逐批空等 25s）
+    … 已跑 200 条
+[WARN] breakout: GM 本批无数据 ⇒ 后续批全部改用本地缓存（不再逐批空等 25s）
+    … 已跑 225 条
+    … 已跑 250 条
+    … 已跑 275 条
+gm provider 初始化失败(gm SDK/解释器不可用): No module named 'gm' → 本次运行全部走腾讯兜底
+    … 已跑 300 条
+    … 已跑 325 条
+    … 已跑 350 条
+    … 已跑 375 条
+    … 已跑 400 条
+    … 已跑 425 条
+18:52:13 [WARNING] ⚠️  概念TOP3计算失败（降级为NA，不影响落盘）: RuntimeError: boom
+18:52:13 [WARNING] ⚠️  概念TOP3计算失败（降级为NA，不影响落盘）: RuntimeError: boom
+18:52:13 [INFO] 💾 热度落盘: C:\Users\Lenovo\AppData\Local\Temp\tmp1oru57kz\sentiment.jsonl + C:\Users\Lenovo\AppData\Local\Temp\tmp1oru57kz\sentiment.csv
+18:52:13 [INFO] 📊 概念打分池: 1 行 / 1 只标的（列=概念板块），获取 2026-11-16 行情...
+18:52:13 [INFO] 📊 概念打分池: 2 行 / 2 只标的（列=韭研概念），获取 2026-11-16 行情...
+18:52:13 [INFO] 📊 概念打分池: 1 行 / 1 只标的（列=概念板块），获取 2026-11-16 行情...
+18:52:13 [WARNING] ⚠️  watchlist 里没有任何概念标签列（韭研概念/概念板块/concept 全空）⇒ 概念热度记 NA，跳过行情获取
+18:52:13 [INFO] 📊 概念打分池: 1 行 / 1 只标的（列=概念板块），获取 2026-11-16 行情...
+    … 已跑 450 条
+    … 已跑 475 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpu6bb_g14\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD 并行审计失败（官方状态不变）：audit down
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpmw0ucl3y\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpxsvyzeev\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+    … 已跑 500 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp6iy1enpo\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+    … 已跑 525 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpyzaha8co\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpyzaha8co\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp2ogymsiq\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmptgh4hugd\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmptgh4hugd\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmptgh4hugd\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpyxcvlbep\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpyxcvlbep\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmprw9qg982\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpe890hhs_\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpzv_s34vl\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD 并行审计失败（官方状态不变）：parallel_input_hash_must_be_sha256
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp9ku97cvo\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp9ku97cvo\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp4_455m0r\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp4_455m0r\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp6duc8_5r\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpg4sfxg_b\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpfxl83i2v\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+    … 已跑 550 条
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp8mvck9u1\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpc2sv6p37\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpnsd2cc0b\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmpg1amnv0z\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+EOD regime detect failed full traceback:
+Traceback (most recent call last):
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 109, in run_eod
+    detector = detect_fn or _local_gm_detect(root)
+                            ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\superTrader\scripts\osc_decision_regime.py", line 36, in _local_gm_detect
+    with open(cache, encoding="utf-8") as handle:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmptewnv6wy\\t_io\\cache\\daily_kline\\index_sh000001.json'
+
+18:52:22 [INFO] EOD 研究数据链完成：{'status': 'succeeded', 'data_status': 'ready', 'as_of': '2026-12-04', 'finished_at': '2026-12-04T16:55:00'}
+18:52:22 [WARNING] ⏳ 今日行修复尚未成功，复盘等待且不读未确认缓存: 2026-11-13
+18:52:22 [INFO] 📊 收盘复盘已自动触发: equity_daily+daily_review+forward_tracker → C:\Users\Lenovo\AppData\Local\Temp\tmplzpk2eqz\t_io\logs\daily_review_2026-11-13.log (pid=12345)
+    … 已跑 575 条
+18:52:22 [INFO] 📝 收益汇总已写入日志: C:\Users\Lenovo\AppData\Local\Temp\tmpobshinhr\t_io\logs\daily_pnl.jsonl
+18:52:22 [INFO] 📝 pre_close 已更新为当日收盘价（2 票，审计留痕）
+18:52:22 [INFO] 📝 收益汇总已写入日志: C:\Users\Lenovo\AppData\Local\Temp\tmpc4sre_j1\t_io\logs\daily_pnl.jsonl
+18:52:22 [INFO] 📝 pre_close 已更新为当日收盘价（1 票，审计留痕）
+18:52:22 [INFO] 📝 收益汇总已写入日志: C:\Users\Lenovo\AppData\Local\Temp\tmpxmi1kjrm\t_io\logs\daily_pnl.jsonl
+18:52:22 [INFO] 📝 pre_close 已更新为当日收盘价（1 票，审计留痕）
+18:52:22 [INFO] 今日行修复完成，复盘/预下载输入闸已放行：{'date': '2026-11-13'}；breadth={'status': 'failed', 'error': 'offline'}
+18:52:22 [INFO] 今日行修复完成，复盘/预下载输入闸已放行：{'date': '2026-11-13', 'total': 0, 'fetch_err': 0}；breadth={'status': 'queued'}
+18:52:22 [WARNING] 今日行修复存在未解决错误，600s 后重试：{'total': 2, 'fetch_err': 1}
+    … 已跑 600 条
+    … 已跑 625 条
+    … 已跑 650 条
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制(HTTP)，5秒后第1次重投: 429 Client Error: Too Many Requests
+18:52:29 [INFO] ok
+18:52:29 [WARNING] ⚠️  test失败: {'code': 19024, 'msg': 'Key Words Not Found'}
+18:52:29 [WARNING] ⚠️  test第1次发送失败，2秒后重试: x
+18:52:29 [WARNING] ⚠️  test第2次发送失败，4秒后重试: x
+18:52:29 [INFO] ok
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [INFO] ok
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，5秒后第1次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，15秒后第2次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [WARNING] ⚠️  test触发飞书频率限制，30秒后第3次重投: {'code': 11232, 'msg': '频率限制'}
+18:52:29 [ERROR] ❌ test限频重试3次仍失败，已落死信（resend_deadletters 可重投）: {'code': 11232, 'msg': '频率限制'}
+    … 已跑 675 条
+    … 已跑 700 条
+    … 已跑 725 条
+    … 已跑 750 条
+    … 已跑 775 条
+[watcher] 行业表读取失败（沿用旧缓存）: FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\Lenovo\\AppData\\Local\\Temp\\tmp9ca19ens\\t_io\\rotation\\industry_map.csv'
+[feishu] 死信重投成功（2026-12-04 10:00:01 成交1）
+[feishu] 死信重投成功（2026-12-04 10:00:02 成交2）
+[feishu] 死信重投成功（2026-12-04 10:00:01 成交1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: still offline
+[feishu] 死信重投成功（2026-12-04 10:00:01 成交1）
+[watcher] 飞书 19006 瞬时服务错误，2s 后第1次重试
+[watcher] 飞书 19006 瞬时服务错误，4s 后第2次重试
+[watcher] ❌ 19006 重试耗尽，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_vp_qrvg8\deadletter.jsonl: 飞书返回异常: {'code': 19006, 'data': {}, 'msg': 'internal error'}
+[feishu] 死信重投成功（2026-12-27 18:52:28 🔵 成交 — 605198）
+[feishu] 飞书 19006 瞬时服务错误，2s 后第1次重试
+[feishu] 飞书 19006 瞬时服务错误，4s 后第2次重试
+[feishu] ❌ 19006 重试耗尽，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_m0i2hev4\deadletter.jsonl: 飞书返回异常: {'code': 19006, 'data': {}, 'msg': 'internal error'}
+[feishu] message_id 已在死信队列，等待补投: fill-19006-stuck
+[feishu] 飞书 19006 瞬时服务错误，2s 后第1次重试
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: offline timeout
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: offline timeout
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_9nc_0hst\deadletter.jsonl: TimeoutError: offline timeout
+[feishu] 第1次发送失败，2s 后重试: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+[feishu] 第2次发送失败，4s 后重试: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\push_19006_xtzqdyw_\deadletter.jsonl: JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+[watcher] 监听 C:\Users\Lenovo\AppData\Local\Temp\watcher_auto_entry_7o4onp0n\missing.jsonl
+[watcher] 飞书: 不可用(stdout)
+[feishu] 触发飞书频率限制，5s 后第1次重投: HTTPError: HTTP Error 429: Too Many Requests
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '频率'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '频率'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmpg4qjy3pk\blocker\dl.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '频率'}
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': 'send messages too frequent'}
+[feishu] 触发飞书频率限制，5s 后第1次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，15s 后第2次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 触发飞书频率限制，30s 后第3次重投: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] ❌ 限频重试3次仍失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmp8xd7fdzn\logs\feishu_deadletter.jsonl（resend_deadletters 可重投）: 飞书限频: {'code': 11232, 'msg': '触发频率限制'}
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投成功（2026-11-23 10:00:02 t2）
+[feishu] 死信重投成功（2026-11-23 10:00:01 t1）
+[feishu] 死信重投失败（第1次），保留待下次: TimeoutError: t
+[feishu] webhook 未配置（GM_FEISHU_WEBHOOK 或 runtime/feishu_webhook.txt）
+[feishu] 飞书返回异常: {'code': 19024, 'msg': 'Key Words Not Found'}
+[feishu] 第1次发送失败，2s 后重试: TimeoutError: timed out
+[feishu] 第2次发送失败，4s 后重试: TimeoutError: timed out
+[feishu] 3次尝试均失败，已落死信 C:\Users\Lenovo\AppData\Local\Temp\tmptntfivq3\feishu_deadletter.jsonl: TimeoutError: timed out
+[feishu] 第1次发送失败，2s 后重试: RemoteDisconnected: Remote end closed connection without response
+[OWN] ⚠️ override 读取失败（按无 override 处理）: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[ORDER] SHSE.600000 cancelled status=5
+[FB] 终态回填 600000 BUY 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520489498816'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520489498816'>
+[ORDER] SHSE.600000 expired status=12
+[FB] 终态回填 600000 BUY 500 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520456520800'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520456520800'>
+[ORDER] SHSE.600000 cancelled status=5
+[FB] 终态回填 600000 BUY 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520456737104'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520456737104'>
+[ORDER] 重复终态已跳过 600000 status=5 order_id=OID-DUP
+[ORDER] SHSE.600001 rejected status=4 mock reject
+[FB] 终态回填 600001 SELL 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520534554768'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520534554768'>
+[ORDER] 终态价费修正仅回填 OSC 600001 status=4 order_id=OID-S-CORRECT
+[FB] 终态回填 600001 SELL 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520534554768'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520534554768'>
+[ORDER] 重复终态已跳过 600001 status=4 order_id=OID-S-CORRECT
+[ORDER] SHSE.600001 cancelled status=5
+[FB] 终态回填 600001 SELL 1000 → <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520535174464'> <MagicMock name='_osc_fillbackfill.apply_reject().get()' id='1520535174464'>
+[FB] OSC SELL 部分成交累计=400@100.0 → sell_reduced mock
+[FB] OSC SELL 部分成交累计=400@100.0 → sell_reduced mock
+[FB] OSC SELL 部分成交累计=400@100.0 → sell_reduced mock
+[FB] ⛔ OSC SELL status=2 字段非法 missing_cumulative_filled: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 0, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 1001, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_vwap: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': nan, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_vwap: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': inf, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': 'bad', 'price': 99.0, 'ord_rej_reason_detail': ''}    … 已跑 800 条
+codec.to_gm 剥离多账户后缀: 600481_A → 600481
+    … 已跑 825 条
+
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': nan, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': inf, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=2 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 2, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': -0.01, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 0, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 cumulative_filled_out_of_bounds: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 1001, 'filled_vwap': 100.0, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 invalid_filled_vwap: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': nan, 'filled_commission': 4.0, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] ⛔ OSC SELL status=3 字段非法 invalid_filled_commission: {'symbol': 'SHSE.600001', 'status': 3, 'volume': 1000, 'side': 2, 'id': 'OID-S-PARTIAL', 'filled_volume': 400, 'filled_vwap': 100.0, 'filled_commission': -0.01, 'price': 99.0, 'ord_rej_reason_detail': ''}
+[FB] 600001 SELL 累计1000@100.0 → sell_reduced mock
+[WARN] evaluate_js(t) 超时 0.5s —— 渲染进程疑似僵死（连续 1 次）
+    … 已跑 850 条
+    … 已跑 875 条
+18:53:07 [INFO] 🖥 GUI 看板: 已随盯盘结束关闭
+18:53:07 [INFO] 🖥 GUI 看板: 已通过 --no-gui 禁用
+18:53:07 [INFO] 🖥 GUI 看板: 已启动 (pid=12345)，盯盘结束将自动关闭；如需禁用加 --no-gui；子进程日志 t_io/logs/gui_subprocess.log
+18:53:07 [WARNING] 🖥 GUI 看板启动失败（不影响盯盘）: boom
+    … 已跑 900 条
+    … 已跑 925 条
+    … 已跑 950 条
+    … 已跑 975 条
+    … 已跑 1000 条
+    … 已跑 1025 条
