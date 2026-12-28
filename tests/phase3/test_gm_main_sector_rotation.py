@@ -115,6 +115,42 @@ class TestOpenExecution(_DriverCase):
         self._assert_driver_case("TestOpenExecution.test_open_orders_5_slots_and_20pct_cap")
 
 
+class TestScheduling(_DriverCase):
+    def test_init_registers_all_four_schedule_slots(self):
+        self._assert_driver_case("TestScheduling.test_init_registers_all_four_schedule_slots")
+
+    def test_init_partial_schedule_failure_records_registered_and_failed(self):
+        self._assert_driver_case("TestScheduling.test_init_partial_schedule_failure_records_registered_and_failed")
+
+
+class TestSchedScanCallbacks(_DriverCase):
+    def test_sched_scan_enters_calls_once_and_finishes(self):
+        self._assert_driver_case("TestSchedScanCallbacks.test_sched_scan_enters_calls_once_and_finishes")
+
+    def test_sched_scan_disabled_skip(self):
+        self._assert_driver_case("TestSchedScanCallbacks.test_sched_scan_disabled_skip")
+
+    def test_sched_scan_already_done_skip(self):
+        self._assert_driver_case("TestSchedScanCallbacks.test_sched_scan_already_done_skip")
+
+    def test_sched_scan_exception_records_error_type(self):
+        self._assert_driver_case("TestSchedScanCallbacks.test_sched_scan_exception_records_error_type")
+
+
+class TestRunDailyScanResults(_DriverCase):
+    def test_scan_ok_writes_pending_and_scan_latest_with_diagnostics(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_ok_writes_pending_and_scan_latest_with_diagnostics")
+
+    def test_scan_business_failure_no_pending(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_business_failure_no_pending")
+
+    def test_scan_stale_no_pending_and_diagnostics(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_stale_no_pending_and_diagnostics")
+
+    def test_on_bar_fallback_stale_dedupes_same_slot(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_on_bar_fallback_stale_dedupes_same_slot")
+
+
 class TestDriverIsolation(_DriverCase):
     def test_fake_gm_import_and_no_unauthorized_sdk_calls(self):
         res = self._result()
@@ -129,7 +165,7 @@ class TestDriverIsolation(_DriverCase):
                          "出现未授权真实 GM 调用: %r" % res.get("unauthorized_calls"))
         self.assertEqual(res.get("unauthorized_calls"), [])
         # 原业务断言真实执行（3 条原用例 + 全部通过）
-        self.assertEqual(res.get("tests_run"), 3)
+        self.assertEqual(res.get("tests_run"), 13)
         self.assertTrue(res.get("all_passed"), res.get("outcomes"))
         self.assertNotIn("execution.auto.gm_main_sector_rotation", sys.modules,
                          "父测试进程不得 import 策略模块（应只在子进程内）")

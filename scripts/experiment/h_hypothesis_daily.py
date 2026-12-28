@@ -77,6 +77,16 @@ def cache_bar(code, date, base=None):
     return next((r for r in cache_bars(code, day, base) if r["date"] == day), None)
 
 
+def mas(code, as_of, base=None):
+    """H4 压力位均线：仅用 as_of 及以前、且非 forming 的缓存收盘价（历史口径）。"""
+    rows = cache_bars(code, as_of, base)
+    if not rows:
+        return {}, None, None
+    closes = [r["close"] for r in rows]
+    return ({n: round(sum(closes[-n:]) / n, 2) for n in (5, 21, 34, 55)
+             if len(closes) >= n}, closes[-1], rows[-1]["date"])
+
+
 def sent_series(as_of, base=None):
     """60 日滚动分位→5 日均→加权；先截断历史，再计算，避免未来数据渗入。"""
     root = Path(base or BASE)

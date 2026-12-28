@@ -166,8 +166,12 @@ def _append_event(rec, root=None):
         rec.setdefault("ts", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         with open(p, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-    except Exception:
-        pass
+    except Exception as e:
+        # 事件写失败不得触发订单或改变扫描业务结果；只用非递归日志留痕
+        try:
+            _log("[srot] event_append_error: %s: %s" % (type(e).__name__, str(e)[:120]))
+        except Exception:
+            pass
 
 
 def _code_to_gm(code: str) -> str:
@@ -584,13 +588,16 @@ def run_daily_scan(context, now):
     try:
         res = run_scan(today, daily_dir=DAILY_DIR_DEFAULT, watchlist_path=WATCHLIST_DEFAULT)
     except Exception as e:
-        _append_event({"event": "scan_error", "date": today, "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _append_event({"event": "scan_error", "date": today, "reason": "scan_error",
+                       "cache_as_of": None, "diagnostics": None,
+                       "error_type": type(e).__name__,
+                       "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
         _log("[srot] scan error: %s" % e)
         return {"ok": False, "reason": "scan_error"}
     used = str(res.get("as_of") or "")
     if used != today:
-        _append_event({"event": "scan_stale", "date": today, "cache_as_of": used,
-                       "diagnostics": res.get("diagnostics")})
+        _append_event({"event": "scan_stale", "date": today, "reason": "cache_stale",
+                       "cache_as_of": used, "diagnostics": res.get("diagnostics")})
         _log("[srot] scan stale: cache_as_of=%s != today=%s" % (used, today))
         return {"ok": False, "reason": "cache_stale", "cache_as_of": used}
     # 持仓卖出队列：
@@ -654,7 +661,8 @@ def run_daily_scan(context, now):
     }
     _write_json(sdir / "pending.json", pending)
     _write_json(sdir / "scan_latest.json", {k: v for k, v in res.items() if k != "config"})
-    _append_event({"event": "scan_ok", "date": today,
+    _append_event({"event": "scan_ok", "date": today, "reason": "ok",
+                   "cache_as_of": used,
                    "top_boards": [b["board"] for b in pending["top_boards"]],
                    "signals": [s["code"] for s in pending["buy"]],
                    "pending_sell": sell_codes,
@@ -788,30 +796,34 @@ def _state_brief() -> dict:
 
 
 def _heartbeat_loop(stop_event, context):
-    while not stop_event.wait(float(HEARTBEAT_SEC)):
-        try:
-            now = datetime.now()
-            b = _state_brief()
-            nxt = "15:35 收盘扫描" if now.weekday() < 5 else "下一交易日"
+    try:
+        while not stop_event.wait(float(HEARTBEAT_SEC)):
             try:
-                _write_json(_state_dir() / "heartbeat.json", {
-                    "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
-                    "phase": _phase_label(now), "version": VERSION,
-                    "strategy_id": STRATEGY_ID, "running": True,
-                    "pending_buy": b["pending_buy"], "pending_sell": b["pending_sell"],
-                    "last_scan_as_of": b["last_scan_as_of"],
-                })
-            except Exception:
-                pass
-            _log("[srot] HB %s 运行中 | 阶段=%s | 待买=%d 待卖=%d | last_scan=%s | 持仓=%s | 资金=%s | 下次动作=%s" % (
-                now.strftime("%H:%M:%S"), _phase_label(now),
-                b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
-                b["positions_n"], b["total_capital"] if b["total_capital"] is not None else "-", nxt))
-        except Exception as e:
-            try:
-                _log("[srot] HB 运行中 (状态读取异常: %s)" % str(e)[:80])
-            except Exception:
-                pass
+                now = datetime.now()
+                b = _state_brief()
+                nxt = "15:35 收盘扫描" if now.weekday() < 5 else "下一交易日"
+                try:
+                    _write_json(_state_dir() / "heartbeat.json", {
+                        "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+                        "phase": _phase_label(now), "version": VERSION,
+                        "strategy_id": STRATEGY_ID, "running": True,
+                        "pending_buy": b["pending_buy"], "pending_sell": b["pending_sell"],
+                        "last_scan_as_of": b["last_scan_as_of"],
+                    })
+                except Exception:
+                    pass
+                _log("[srot] HB %s 运行中 | 阶段=%s | 待买=%d 待卖=%d | last_scan=%s | 持仓=%s | 资金=%s | 下次动作=%s" % (
+                    now.strftime("%H:%M:%S"), _phase_label(now),
+                    b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
+                    b["positions_n"], b["total_capital"] if b["total_capital"] is not None else "-", nxt))
+            except Exception as e:
+                try:
+                    _log("[srot] HB 运行中 (状态读取异常: %s)" % str(e)[:80])
+                except Exception:
+                    pass
+    finally:
+        if stop_event.is_set():
+            _append_event({"event": "heartbeat_exit", "reason": "stop_event"})
 
 
 def _start_heartbeat(context):
@@ -832,19 +844,38 @@ def _start_heartbeat(context):
 
 def _sched_scan(context):
     """定时任务：收盘后 15:35/16:05/16:35/17:05 尝试扫描；直到缓存更新到当日。"""
+    t0 = _time.monotonic()
+    ctx_now = getattr(context, "now", None)
+    local_now = datetime.now()
+    now = ctx_now or local_now
+    today = str(now)[:10]
+    slot = now.strftime("%H:%M")
+    _append_event({"event": "sched_scan_enter", "local_now": local_now.strftime("%Y-%m-%d %H:%M:%S"),
+                   "context_now": str(ctx_now) if ctx_now is not None else None,
+                   "today": today, "slot": slot})
     try:
         if getattr(context, "_srot_disabled", False):
+            _append_event({"event": "sched_scan_skip", "reason": "disabled", "today": today, "slot": slot})
             return
-        now = getattr(context, "now", None) or datetime.now()
-        today = str(now)[:10]
         if getattr(context, "_srot_scan_done_today", None) == today:
+            _append_event({"event": "sched_scan_skip", "reason": "already_done", "today": today, "slot": slot})
             return
         _log("[srot] SCHED_SCAN 触发 %s（当日缓存扫描，可能耗时约 25s）" % now.strftime("%H:%M:%S"))
         r = run_daily_scan(context, now)
-        if r.get("ok"):
+        ok = bool(r.get("ok"))
+        if ok:
             context._srot_scan_done_today = today
+        _append_event({"event": "sched_scan_finish", "ok": ok,
+                       "reason": r.get("reason") or ("ok" if ok else "unknown"),
+                       "cache_as_of": r.get("cache_as_of") or (today if ok else None),
+                       "signals": r.get("signals"), "pending_sell": r.get("pending_sell"),
+                       "today": today, "slot": slot,
+                       "elapsed_ms": int(round((_time.monotonic() - t0) * 1000))})
     except Exception as e:
-        _append_event({"event": "sched_scan_error", "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _append_event({"event": "sched_scan_error", "today": today, "slot": slot,
+                       "error_type": type(e).__name__,
+                       "error": "%s:%s" % (type(e).__name__, str(e)[:160]),
+                       "elapsed_ms": int(round((_time.monotonic() - t0) * 1000))})
         _log("[srot] SCHED_SCAN 异常: %s" % str(e)[:160])
 
 
@@ -914,13 +945,27 @@ def init(context):
         _log("[srot] 账户初始化异常: %s" % str(e)[:160])
     _append_event({"event": "init", "version": VERSION, "strategy_id": STRATEGY_ID})
     # 注册收盘后定时扫描任务（不依赖 60s bar，收盘后仍会按时触发）
-    try:
-        for hh, mm in SCAN_SLOTS:
-            schedule(schedule_func=_sched_scan, date_rule="1d", time_rule="%02d:%02d:00" % (hh, mm))
-        _log("[srot] 已注册收盘定时扫描: %s" % ", ".join("%02d:%02d" % x for x in SCAN_SLOTS))
-    except Exception as e:
-        _append_event({"event": "schedule_error", "error": str(e)[:160]})
-        _log("[srot] 注册定时扫描失败(on_bar 收盘兜底): %s" % str(e)[:160])
+    registered_slots = []
+    failed_slots = []
+    for hh, mm in SCAN_SLOTS:
+        slot = "%02d:%02d" % (hh, mm)
+        time_rule = "%02d:%02d:00" % (hh, mm)
+        try:
+            schedule(schedule_func=_sched_scan, date_rule="1d", time_rule=time_rule)
+            registered_slots.append(slot)
+            _append_event({"event": "schedule_registered", "strategy_id": STRATEGY_ID,
+                           "slot": slot, "time_rule": time_rule})
+        except Exception as e:
+            failed_slots.append(slot)
+            _append_event({"event": "schedule_error", "strategy_id": STRATEGY_ID,
+                           "slot": slot, "time_rule": time_rule,
+                           "error_type": type(e).__name__,
+                           "error": str(e)[:160]})
+    if registered_slots:
+        _log("[srot] 已注册收盘定时扫描: %s" % ", ".join(registered_slots))
+    if failed_slots:
+        _log("[srot] 注册定时扫描失败(on_bar 收盘兜底): failed=%s registered=%s" % (
+            ", ".join(failed_slots), ", ".join(registered_slots)))
     # 当前状态摘要
     try:
         b = _state_brief()

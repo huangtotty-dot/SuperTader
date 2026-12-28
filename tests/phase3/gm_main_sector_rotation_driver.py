@@ -183,6 +183,233 @@ class TestOpenExecution(unittest.TestCase):
         self.assertEqual(res2.get("skipped"), "already_consumed")
 
 
+class _FakeCtx:
+    def __init__(self, now, disabled=False):
+        self.now = now
+        self.mode = M.MODE_LIVE
+        self._srot_disabled = disabled
+        self._srot_scan_done_today = None
+        self._srot_scan_tried = set()
+        self._srot_executed_today = None
+        self._srot_date = None
+        self._srot_first_bar_date = None
+        self._srot_last_status = None
+        self._srot_sold_today = set()
+        self._srot_intraday_pending = set()
+        self.account = lambda: None
+
+
+def _read_events(root):
+    fp = Path(root) / M.STATE_REL / "events.jsonl"
+    if not fp.exists():
+        return []
+    out = []
+    for line in fp.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            out.append(json.loads(line))
+    return out
+
+
+class TestScheduling(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(TMP) / ("sched_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_init_registers_all_four_schedule_slots(self):
+        calls = []
+        ctx = _FakeCtx(datetime(2026, 12, 28, 9, 30))
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_start_heartbeat"), \
+             mock.patch.object(M, "schedule", side_effect=lambda **kw: calls.append(kw)):
+            M.init(ctx)
+        self.assertEqual([c.get("time_rule") for c in calls],
+                         ["15:35:00", "16:05:00", "16:35:00", "17:05:00"])
+        evs = _read_events(self.root)
+        regs = [e for e in evs if e.get("event") == "schedule_registered"]
+        self.assertEqual([e.get("slot") for e in regs], ["15:35", "16:05", "16:35", "17:05"])
+        self.assertEqual([e.get("event") for e in evs].count("schedule_error"), 0)
+        self.assertTrue(all(e.get("strategy_id") == M.STRATEGY_ID for e in regs))
+
+    def test_init_partial_schedule_failure_records_registered_and_failed(self):
+        calls = []
+        state = {"n": 0}
+        ctx = _FakeCtx(datetime(2026, 12, 28, 9, 30))
+
+        def fake_schedule(**kw):
+            state["n"] += 1
+            if state["n"] == 2:
+                raise RuntimeError("slot register boom")
+            calls.append(kw)
+
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_start_heartbeat"), \
+             mock.patch.object(M, "schedule", side_effect=fake_schedule):
+            M.init(ctx)
+        self.assertEqual(len(calls), 3, "中间失败后仍应继续注册其余槽位")
+        evs = _read_events(self.root)
+        regs = [e for e in evs if e.get("event") == "schedule_registered"]
+        errs = [e for e in evs if e.get("event") == "schedule_error"]
+        self.assertEqual([e.get("slot") for e in regs], ["15:35", "16:35", "17:05"])
+        self.assertEqual(len(errs), 1)
+        self.assertEqual(errs[0].get("slot"), "16:05")
+        self.assertEqual(errs[0].get("time_rule"), "16:05:00")
+        self.assertEqual(errs[0].get("error_type"), "RuntimeError")
+        self.assertIn("slot register boom", errs[0].get("error", ""))
+
+
+class TestSchedScanCallbacks(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(TMP) / ("sched_scan_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_sched_scan_enters_calls_once_and_finishes(self):
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 35))
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "run_daily_scan", return_value={"ok": True, "signals": 2,
+                                                                   "pending_sell": ["600001"]}) as scan:
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 1)
+        self.assertEqual(ctx._srot_scan_done_today, "2026-12-28")
+        evs = _read_events(self.root)
+        enter = [e for e in evs if e.get("event") == "sched_scan_enter"]
+        finish = [e for e in evs if e.get("event") == "sched_scan_finish"]
+        self.assertEqual(len(enter), 1)
+        self.assertEqual(enter[0].get("slot"), "15:35")
+        self.assertEqual(enter[0].get("today"), "2026-12-28")
+        self.assertEqual(len(finish), 1)
+        self.assertTrue(finish[0].get("ok"))
+        self.assertEqual(finish[0].get("reason"), "ok")
+        self.assertEqual(finish[0].get("cache_as_of"), "2026-12-28")
+        self.assertIn("elapsed_ms", finish[0])
+
+    def test_sched_scan_disabled_skip(self):
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 35), disabled=True)
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "run_daily_scan") as scan:
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 0)
+        evs = _read_events(self.root)
+        skip = [e for e in evs if e.get("event") == "sched_scan_skip"]
+        self.assertEqual(len(skip), 1)
+        self.assertEqual(skip[0].get("reason"), "disabled")
+        self.assertFalse([e for e in evs if e.get("event") == "sched_scan_finish"])
+
+    def test_sched_scan_already_done_skip(self):
+        ctx = _FakeCtx(datetime(2026, 12, 28, 16, 5))
+        ctx._srot_scan_done_today = "2026-12-28"
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "run_daily_scan") as scan:
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 0)
+        evs = _read_events(self.root)
+        skip = [e for e in evs if e.get("event") == "sched_scan_skip"]
+        self.assertEqual(len(skip), 1)
+        self.assertEqual(skip[0].get("reason"), "already_done")
+        self.assertEqual(skip[0].get("slot"), "16:05")
+
+    def test_sched_scan_exception_records_error_type(self):
+        ctx = _FakeCtx(datetime(2026, 12, 28, 16, 35))
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "run_daily_scan", side_effect=RuntimeError("boom scan")):
+            M._sched_scan(ctx)
+        evs = _read_events(self.root)
+        err = [e for e in evs if e.get("event") == "sched_scan_error"]
+        self.assertEqual(len(err), 1)
+        self.assertEqual(err[0].get("error_type"), "RuntimeError")
+        self.assertIn("boom scan", err[0].get("error", ""))
+        self.assertEqual(err[0].get("slot"), "16:35")
+        self.assertIsNone(ctx._srot_scan_done_today)
+
+
+class TestRunDailyScanResults(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(TMP) / ("scan_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.ctx = _FakeCtx(datetime(2026, 12, 28, 15, 35))
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_scan_ok_writes_pending_and_scan_latest_with_diagnostics(self):
+        res = {"as_of": "2026-12-28", "signals": [{"code": "600001"}],
+               "top_boards": [{"board": "医药"}], "diagnostics": {"n_final": 1},
+               "sentiment": {"comp": 50.0, "zone": "stable"}, "version": "test-v"}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", return_value=res):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertTrue(out.get("ok"))
+        sdir = self.root / M.STATE_REL
+        self.assertTrue((sdir / "pending.json").exists())
+        self.assertTrue((sdir / "scan_latest.json").exists())
+        latest = json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8"))
+        self.assertEqual(latest.get("as_of"), "2026-12-28")
+        evs = _read_events(self.root)
+        ok = [e for e in evs if e.get("event") == "scan_ok"]
+        self.assertEqual(len(ok), 1)
+        self.assertEqual(ok[0].get("reason"), "ok")
+        self.assertEqual(ok[0].get("cache_as_of"), "2026-12-28")
+        self.assertEqual(ok[0].get("diagnostics"), {"n_final": 1})
+
+    def test_scan_business_failure_no_pending(self):
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", side_effect=RuntimeError("bad scan")):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("reason"), "scan_error")
+        sdir = self.root / M.STATE_REL
+        self.assertFalse((sdir / "pending.json").exists())
+        self.assertFalse((sdir / "scan_latest.json").exists())
+        evs = _read_events(self.root)
+        err = [e for e in evs if e.get("event") == "scan_error"]
+        self.assertEqual(len(err), 1)
+        self.assertEqual(err[0].get("reason"), "scan_error")
+        self.assertEqual(err[0].get("error_type"), "RuntimeError")
+
+    def test_scan_stale_no_pending_and_diagnostics(self):
+        stale = {"as_of": "2026-12-25", "signals": [{"code": "600001"}],
+                 "diagnostics": {"n_features": 100, "n_final": 0}}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", return_value=stale):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("reason"), "cache_stale")
+        self.assertEqual(out.get("cache_as_of"), "2026-12-25")
+        sdir = self.root / M.STATE_REL
+        self.assertFalse((sdir / "pending.json").exists())
+        self.assertFalse((sdir / "scan_latest.json").exists())
+        evs = _read_events(self.root)
+        st = [e for e in evs if e.get("event") == "scan_stale"]
+        self.assertEqual(len(st), 1)
+        self.assertEqual(st[0].get("reason"), "cache_stale")
+        self.assertEqual(st[0].get("cache_as_of"), "2026-12-25")
+        self.assertEqual(st[0].get("diagnostics"), {"n_features": 100, "n_final": 0})
+
+    def test_on_bar_fallback_stale_dedupes_same_slot(self):
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_daily_scan", return_value={"ok": False,
+                                                                   "reason": "cache_stale"}) as scan:
+            M.on_bar(self.ctx, [])
+            M.on_bar(self.ctx, [])
+        self.assertEqual(scan.call_count, 1, "同一槽位兜底不得重复扫描")
+
+
 class _Result(unittest.TestResult):
     def __init__(self):
         super().__init__()
@@ -225,7 +452,8 @@ def main():
     base_threads = {t.ident for t in threading.enumerate()}
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
-    for cls in (TestParsing, TestOpenExecution):
+    for cls in (TestParsing, TestOpenExecution, TestScheduling,
+                TestSchedScanCallbacks, TestRunDailyScanResults):
         suite.addTests(loader.loadTestsFromTestCase(cls))
     result = _Result()
     buf = io.StringIO()

@@ -12,6 +12,37 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
+def _configure_console_stream(stream):
+    """只对控制台显示流做 UTF-8 重配置；不可重配置时尝试包一层 UTF-8 缓冲。
+
+    文件/JSON 业务 I/O 仍显式使用 utf-8，与本函数无关。返回 None 表示无流可配。
+    """
+    if stream is None:
+        return None
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+        return stream
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:
+        buf = getattr(stream, "buffer", None)
+        if buf is not None:
+            import io
+            return io.TextIOWrapper(buf, encoding="utf-8", errors="replace",
+                                    line_buffering=True)
+    except Exception:
+        pass
+    return stream
+
+
+for _console_name in ("stdout", "stderr"):
+    _console_stream = getattr(sys, _console_name, None)
+    if _console_stream is not None:
+        try:
+            setattr(sys, _console_name, _configure_console_stream(_console_stream))
+        except Exception:
+            pass
+
 BASE = Path(__file__).resolve().parents[3]  # t_io/validation/daily_review/ 上三级=仓库根
 # 仅作名称字典，绝不是股票池；W48 起禁止在缺数据时回退演示股票。
 NAMES_FALLBACK = {"000988": "华工科技", "588170": "科创半导体ETF华夏", "600176": "中国巨石",
