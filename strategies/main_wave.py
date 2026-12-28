@@ -336,12 +336,10 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
                     **{k: (round(v, 2) if v is not None else None) for k, v in fwd.items()},
                 }
                 stocks_by_date[td].append(rec)
-    # 排序：买点触发优先 → 粘合更紧 → 距触发更近 → 代码
+    # 排序：按触发时间从新到旧（days_since_trig 越小越新；同一天按代码），
+    # 不再按买点/粘合度把历史日期打散。
     for td in targets:
-        stocks_by_date[td].sort(key=lambda r: (
-            0 if r["buy_signal"] else (1 if r["root_signal"] else 2),
-            r["pre_spread_min5_pct"] if r["pre_spread_min5_pct"] is not None else 999.0,
-            r["days_since_trig"], r["code"]))
+        stocks_by_date[td].sort(key=lambda r: (int(r["days_since_trig"]), r["code"]))
     return {"as_of": as_of, "universe_n": universe, "stocks_by_date": stocks_by_date,
             "triggers_by_date": trig_by_date}
 
