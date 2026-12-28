@@ -1,0 +1,257 @@
+{
+  "schema": "main-wave-timing-v0.6-backtrader-2025",
+  "date": "2026-12-28",
+  "engine": "backtrader",
+  "backtrader_version": "1.9.78.123",
+  "period": [
+    "2025-01-02",
+    "2025-12-31"
+  ],
+  "requested_period": [
+    "2025-01-01",
+    "2025-12-31"
+  ],
+  "data_end_note": "完整年度数据 2025-01-02~2025-12-31（159531 ETF 日线完整）",
+  "proxy": {
+    "code": "159531",
+    "name": "中证2000ETF 159531",
+    "source": "Tencent fqkline day (cached etf_159531_daily_2025.csv)"
+  },
+  "initial_cash": 1000000.0,
+  "fee_side": 0.0013454,
+  "round_trip_cost": 0.0026908,
+  "slippage": 0.0,
+  "signal": {
+    "definition": "S1 breadth >= trailing 250d q80; ret5_confirm triggers; cooldown 20",
+    "s1_days_2025": 67,
+    "signal_dates_2025": [
+      "2025-01-14",
+      "2025-01-15",
+      "2025-01-16",
+      "2025-01-17",
+      "2025-01-20",
+      "2025-01-21",
+      "2025-01-24",
+      "2025-01-27",
+      "2025-02-05",
+      "2025-02-06",
+      "2025-02-07",
+      "2025-02-10",
+      "2025-03-14",
+      "2025-03-17",
+      "2025-03-18",
+      "2025-03-25",
+      "2025-04-08",
+      "2025-04-09",
+      "2025-04-10",
+      "2025-04-11",
+      "2025-04-14",
+      "2025-06-24",
+      "2025-06-25",
+      "2025-06-30",
+      "2025-07-01",
+      "2025-07-02",
+      "2025-07-03",
+      "2025-07-07",
+      "2025-07-08",
+      "2025-07-10",
+      "2025-07-11",
+      "2025-07-14",
+      "2025-07-22",
+      "2025-08-19",
+      "2025-08-20",
+      "2025-08-25",
+      "2025-08-26",
+      "2025-10-09",
+      "2025-10-10",
+      "2025-10-13",
+      "2025-10-14",
+      "2025-10-15",
+      "2025-10-16",
+      "2025-10-20",
+      "2025-10-21",
+      "2025-10-22",
+      "2025-10-23",
+      "2025-10-24",
+      "2025-10-27",
+      "2025-10-28",
+      "2025-10-29",
+      "2025-10-31",
+      "2025-11-03",
+      "2025-11-05",
+      "2025-11-10",
+      "2025-11-11",
+      "2025-11-25",
+      "2025-12-01",
+      "2025-12-05",
+      "2025-12-08",
+      "2025-12-19",
+      "2025-12-22",
+      "2025-12-24",
+      "2025-12-25",
+      "2025-12-26",
+      "2025-12-29",
+      "2025-12-31"
+    ],
+    "v05_overlap_qa": {
+      "overlap_days": 2078,
+      "breadth_equal": 2078,
+      "s1_equal": 2078
+    },
+    "start_flat_at": "2025-01-02"
+  },
+  "strategy": {
+    "total_return_pct": 25.9457,
+    "cagr_pct": 27.0264,
+    "max_drawdown_pct": -19.3479,
+    "sharpe": 1.2783,
+    "n_days": 243,
+    "final_equity": 1259456.98
+  },
+  "benchmark_buy_hold_159531": {
+    "total_return_pct": 39.1711,
+    "cagr_pct": 40.8853,
+    "max_drawdown_pct": -19.3483,
+    "sharpe": 1.539,
+    "n_days": 243,
+    "final_equity": 1391710.89
+  },
+  "excess_total_pct": -13.2254,
+  "trades": {
+    "n": 9,
+    "closed": 8,
+    "open": 1,
+    "win_rate_closed_pct": 75.0,
+    "avg_net_closed_pct": 2.8256,
+    "avg_gross_closed_pct": 3.1027,
+    "median_net_closed_pct": 3.6135,
+    "sum_net_pnl_closed": 228606.86,
+    "open_mark_to_market_net_pnl": 29155.72,
+    "sum_net_pnl_incl_open_mtm": 257762.58
+  },
+  "exposure_pct_days": 69.55,
+  "anomalies": [],
+  "rejects": [],
+  "monthly_returns": [
+    {
+      "month": "2025-01",
+      "last_date": "2025-01-27",
+      "strategy_return_pct": -0.0343,
+      "benchmark_return_pct": -0.3339,
+      "excess_pp": 0.2996,
+      "strategy_equity_end": 999657.09,
+      "benchmark_equity_end": 996661.29
+    },
+    {
+      "month": "2025-02",
+      "last_date": "2025-02-28",
+      "strategy_return_pct": 9.4616,
+      "benchmark_return_pct": 9.3088,
+      "excess_pp": 0.1528,
+      "strategy_equity_end": 1094240.59,
+      "benchmark_equity_end": 1089438.09
+    },
+    {
+      "month": "2025-03",
+      "last_date": "2025-03-31",
+      "strategy_return_pct": -7.033,
+      "benchmark_return_pct": -1.282,
+      "excess_pp": -5.751,
+      "strategy_equity_end": 1017282.48,
+      "benchmark_equity_end": 1075471.69
+    },
+    {
+      "month": "2025-04",
+      "last_date": "2025-04-30",
+      "strategy_return_pct": -2.7684,
+      "benchmark_return_pct": -2.4117,
+      "excess_pp": -0.3566,
+      "strategy_equity_end": 989120.39,
+      "benchmark_equity_end": 1049534.09
+    },
+    {
+      "month": "2025-05",
+      "last_date": "2025-05-30",
+      "strategy_return_pct": 3.4727,
+      "benchmark_return_pct": 4.0872,
+      "excess_pp": -0.6146,
+      "strategy_equity_end": 1023469.2,
+      "benchmark_equity_end": 1092430.89
+    },
+    {
+      "month": "2025-06",
+      "last_date": "2025-06-30",
+      "strategy_return_pct": 2.4036,
+      "benchmark_return_pct": 6.8489,
+      "excess_pp": -4.4453,
+      "strategy_equity_end": 1048069.51,
+      "benchmark_equity_end": 1167250.89
+    },
+    {
+      "month": "2025-07",
+      "last_date": "2025-07-31",
+      "strategy_return_pct": 4.2487,
+      "benchmark_return_pct": 4.6152,
+      "excess_pp": -0.3664,
+      "strategy_equity_end": 1092599.28,
+      "benchmark_equity_end": 1221121.29
+    },
+    {
+      "month": "2025-08",
+      "last_date": "2025-08-29",
+      "strategy_return_pct": 9.9141,
+      "benchmark_return_pct": 9.6401,
+      "excess_pp": 0.274,
+      "strategy_equity_end": 1200920.26,
+      "benchmark_equity_end": 1338838.09
+    },
+    {
+      "month": "2025-09",
+      "last_date": "2025-09-30",
+      "strategy_return_pct": 2.0233,
+      "benchmark_return_pct": 0.0745,
+      "excess_pp": 1.9488,
+      "strategy_equity_end": 1225218.96,
+      "benchmark_equity_end": 1339835.69
+    },
+    {
+      "month": "2025-10",
+      "last_date": "2025-10-31",
+      "strategy_return_pct": -0.2084,
+      "benchmark_return_pct": 0.2978,
+      "excess_pp": -0.5062,
+      "strategy_equity_end": 1222665.34,
+      "benchmark_equity_end": 1343826.09
+    },
+    {
+      "month": "2025-11",
+      "last_date": "2025-11-28",
+      "strategy_return_pct": -1.1477,
+      "benchmark_return_pct": -0.4454,
+      "excess_pp": -0.7023,
+      "strategy_equity_end": 1208633.09,
+      "benchmark_equity_end": 1337840.49
+    },
+    {
+      "month": "2025-12",
+      "last_date": "2025-12-31",
+      "strategy_return_pct": 4.2051,
+      "benchmark_return_pct": 4.0267,
+      "excess_pp": 0.1784,
+      "strategy_equity_end": 1259456.98,
+      "benchmark_equity_end": 1391710.89
+    }
+  ],
+  "production_change_authorized": false,
+  "hashes": {
+    "script": "eca1487c21ee6fc2d570fe7d5833154c1bfbb03faada1db401b96c5d0ff3d9ec",
+    "ext_panel_cache": "0f6245b126330708f6fe3c385572f99ec5aefa7cadcfa3e8cfdb4a7ca83bed3f",
+    "etf_csv": "caa0d294f1022a68182648cf786d3364a5e249167922ef7da83bead90b79383f"
+  },
+  "notes": [
+    "market-level timing strategy on a tradable ETF proxy; not stock selection",
+    "2025-01-02 flat start; prior carried positions are NOT inherited",
+    "open positions at 2025-12-31 are marked to market (estimated sell fee), not 20-session exits",
+    "cost symmetric 0.13454% per side = 0.26908% round trip matching V0.5; no extra slippage"
+  ]
+}

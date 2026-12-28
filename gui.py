@@ -258,6 +258,8 @@ HIER_L2 = {
            "冷却介质与材料"},
     "机器人": {"核心零部件-传动", "电机电控与感知", "本体与整机",
             "智能装备与机床", "结构件与材料"},
+    # 2026-12-28：工业母机从机器人一级板块拆出（机床整机/数控系统/刀具磨具）
+    "工业母机": {"智能装备与机床"},
     "化工": {"能源化工", "精细化工", "高分子材料", "涂料与电子化学品"},
     "煤炭": {"煤炭"},
     "电力": {"发电运营", "风电设备", "电网设备", "电力电子与电源", "发电设备与工程"},
@@ -1927,6 +1929,12 @@ _AUTO_COST_TTL = 120.0     # 2026-10-20：同 _AUTO_PNL_TTL（全量 fill 重算
 # 纯磁盘组装 ~毫秒级、零网络；TTL=15s > auto 10s 轮询（铁律①已登记 _TTL_REGISTRY）。
 _SROT_AUTO_CACHE = {"ts": 0.0, "data": None}
 _SROT_AUTO_TTL = 15.0
+# 2026-12-28：自动盘·主升浪策略页（只读 t_io/state/main_wave 小 JSON）。
+# TTL=15s > auto 10s 轮询；followup 为点击触发、前端缓存 60s，TTL=30s <= 0.8*60s。
+_MW_AUTO_CACHE = {"ts": 0.0, "data": None}
+_MW_AUTO_TTL = 15.0
+_MW_FOLLOWUP_CACHE = {"ts": 0.0, "date": None, "data": None}
+_MW_FOLLOWUP_TTL = 30.0
 
 # 2026-12-20：自动盘「市场风格轮动器」——按周更新（每周取最后交易日打分）。
 # 后台单飞加载指数日线 + 板块广度 + 涨跌停宽度，算出最近 40 周的风格快照；
@@ -17719,6 +17727,47 @@ class Api:
             data = {"schema": "sector-rotation-auto-ui.v1", "available": False,
                     "error": "%s: %s" % (type(_e).__name__, str(_e)[:160])}
         c.update({"ts": _t.time(), "data": _clean(data)})
+        return c["data"]
+
+    def load_main_wave_auto(self):
+        """自动盘·主升浪策略页：只读 t_io/state/main_wave 小 JSON，毫秒级返回。
+
+        数据源：heartbeat/live_status/pending/slot_ledger/scan_latest/events + followup 索引。
+        js_api 线程零网络、零重算；TTL=15s > auto 10s 轮询（已登记 `_TTL_REGISTRY`）。
+        """
+        import time as _t
+        c = _MW_AUTO_CACHE
+        if c.get("data") is not None and (_t.time() - float(c.get("ts") or 0.0)) < _MW_AUTO_TTL:
+            return c["data"]
+        try:
+            from core import main_wave_ui as _mwui
+            data = _mwui.build_view()
+        except Exception as _e:
+            data = {"schema": "main-wave-auto-ui.v1", "available": False,
+                    "error": "%s: %s" % (type(_e).__name__, str(_e)[:160])}
+        c.update({"ts": _t.time(), "data": _clean(data)})
+        return c["data"]
+
+    def load_main_wave_followup(self, date=None):
+        """主升浪「每日后续股」：按日期读 t_io/state/main_wave/followup/{date}.json。
+
+        用户选择日期触发（不轮询）；前端缓存 MAIN_WAVE_FOLLOWUP_CACHE_MS=60000ms，
+        后端 TTL=30s <= 0.8*60s（拍内去重）。js_api 线程零网络、只读本地 JSON。
+        """
+        import time as _t
+        d = str(date or "")[:10]
+        c = _MW_FOLLOWUP_CACHE
+        now = _t.time()
+        if (c.get("data") is not None and c.get("date") == d
+                and (now - float(c.get("ts") or 0.0)) < _MW_FOLLOWUP_TTL):
+            return c["data"]
+        try:
+            from core import main_wave_ui as _mwui
+            data = _mwui.load_followup(date=d or None)
+        except Exception as _e:
+            data = {"schema": "main-wave-followup.v1", "available": False,
+                    "error": "%s: %s" % (type(_e).__name__, str(_e)[:160])}
+        c.update({"ts": now, "date": d, "data": _clean(data)})
         return c["data"]
 
     def load_market_style_rotator(self, force=False, week=None):

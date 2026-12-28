@@ -1,0 +1,470 @@
+# -*- coding: utf-8 -*-
+"""主升浪趋势策略 · 候选池 / 每日后续股 / 信号扫描（纯离线只读核心）。
+
+口径（承接 V0.8 放量突破→缩量回踩→站上MA5/10 研究，加 V0.10 环境闸门）：
+  1. 触发入池（T0 收盘）：历史>=120 日且 20 日均额>=2000 万；
+     3 日涨幅>=20%，3 日均量>=前20日均量*2，3 日内单日涨幅>=9.5%，收盘>MA60；
+     同一股票 20 交易日冷却；
+  2. 备选池有效期 90 交易日（T0+3 ~ T0+90）；
+  3. 买点（T 日收盘，T+1 开盘买）：
+     收盘>MA5 且 >MA10 且 >MA60，MA5 较昨日抬升，vma5/vma20<=1.0；
+     质量过滤：触发前 5 日 MA 粘合 pre_spread_min5<=6%，回撤 peak -8%~-25%；
+  4. 环境闸门：comp>=45 才允许新开仓（comp 来自 composite_temp.json）；comp<45 不买；
+  5. 离场（T 日收盘确认，T+1 开盘卖）：收盘跌破 MA10；或 comp<45 清仓。
+  6. 每日后续股：当前有效备选池全部股票（即使未触发买点/comp<45），供 UI 选日期复盘；
+     历史日期的后续表现（fwd5/10/20）只用于复盘展示，不进入信号。
+
+本模块只读本地日线缓存 / watchlist / comp；不写状态、不下单、不联网。
+"""
+from __future__ import annotations
+
+import json
+import math
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+BASE = Path(__file__).resolve().parents[1]
+DAILY_DIR_DEFAULT = BASE / "t_io" / "cache" / "daily_kline"
+WATCHLIST_DEFAULT = BASE / "stock_hunter" / "watchlist_concept.json"
+COMPOSITE_TEMP_DEFAULT = BASE / "t_io" / "index_regime" / "composite_temp.json"
+VERSION = "main-wave-ma5-v0.1"
+
+ALLOWED_PREFIXES = ("00", "30", "60", "68")
+MIN_HISTORY = 120
+MIN_AMOUNT20 = 20_000_000.0
+POOL_LEN = 90
+TRIG_LOOKBACK = 20
+POOL_START_LAG = 3
+COST = 0.0000954 + 0.0005954 + 2 * 0.001
+
+TRIG_RET3_MIN = 0.20
+TRIG_VR3_MIN = 2.0
+TRIG_MAXRET_MIN = 0.095
+PRE_SPREAD_MAX_PCT = 6.0
+DD_MIN_PCT = -25.0
+DD_MAX_PCT = -8.0
+COMP_ENTRY_MIN = 45.0
+MAX_SLOTS = 5
+SLOT_PCT = 0.20
+
+MERGES = {"创新药": "医药", "中药": "医药", "有机硅": "化工", "煤化工": "化工", "冰雪经济": "大消费"}
+NON_BOARD_LABELS = {"北交所", "央企"}
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def primary_board_of(info: dict) -> str:
+    cats = []
+    for i in range(1, 10):
+        v = str(info.get(f"category{i}", "") or "").strip()
+        if v:
+            cats.append(MERGES.get(v, v))
+    if not cats:
+        v0 = str(info.get("category", "") or "")
+        cats = [MERGES.get(x.strip(), x.strip()) for x in v0.split("|") if x.strip()]
+    cats = [c for c in cats if c and c not in NON_BOARD_LABELS]
+    return cats[0] if cats else ""
+
+
+def load_watchlist(path: str | Path = WATCHLIST_DEFAULT):
+    try:
+        wl = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}, {}
+    names, boards = {}, {}
+    if not isinstance(wl, dict):
+        return boards, names
+    for code, info in wl.items():
+        c = str(code).zfill(6)
+        if not (len(c) == 6 and c.isdigit() and isinstance(info, dict)):
+            continue
+        nm = str(info.get("name", "") or "").strip()
+        if nm:
+            names[c] = nm
+        b = primary_board_of(info)
+        if b:
+            boards[c] = b
+    return boards, names
+
+
+def load_comp(path: str | Path = COMPOSITE_TEMP_DEFAULT) -> dict[str, float]:
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for d, rec in raw.items():
+        if isinstance(rec, dict):
+            v = _num(rec.get("comp"))
+            if v is not None:
+                out[str(d)[:10]] = float(v)
+    return out
+
+
+def _rolling_mean(arr: np.ndarray, w: int) -> np.ndarray:
+    out = np.full(len(arr), np.nan, dtype=np.float64)
+    if len(arr) < w:
+        return out
+    cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(arr, nan=0.0))])
+    cnt = np.concatenate([[0], np.cumsum(np.isfinite(arr).astype(np.int64))])
+    s = cs[w:] - cs[:-w]
+    c = cnt[w:] - cnt[:-w]
+    out[w - 1:] = np.where(c == w, s / w, np.nan)
+    return out
+
+
+def _shift(arr: np.ndarray, n: int) -> np.ndarray:
+    out = np.full(len(arr), np.nan, dtype=np.float64)
+    if n > 0 and len(arr) > n:
+        out[n:] = arr[:-n]
+    elif n == 0:
+        out[:] = arr
+    return out
+
+
+def _amount_of_row(row: dict, code: str, close: float):
+    amt = _num(row.get("amount"))
+    if amt is not None and amt > 0:
+        return amt
+    v = _num(row.get("volume"))
+    if v is None or v <= 0:
+        return None
+    scale = 1.0 if str(code).startswith(("688", "689")) else 100.0
+    return close * v * scale
+
+
+def load_stock_rows(code: str, as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT):
+    """读取单只股票截至 as_of 的日线序列（只读 JSON）。"""
+    fp = Path(daily_dir) / f"{str(code).zfill(6)}.json"
+    try:
+        raw = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    rows = raw.get("rows") or []
+    forming = {str(x)[:10] for x in (raw.get("forming") or []) if x}
+    dates, opens, highs, lows, closes, vols, amounts = [], [], [], [], [], [], []
+    for r in rows:
+        dt = str(r.get("date", ""))[:10]
+        if not dt or dt > str(as_of)[:10]:
+            continue
+        if dt in forming:
+            # 盘中形成根（forming）不得当收盘用；等缓存盘后更新清除 forming 再扫描
+            continue
+        c = _num(r.get("close"))
+        if c is None or c <= 0:
+            continue
+        o = _num(r.get("open"))
+        h = _num(r.get("high"))
+        l = _num(r.get("low"))
+        v = _num(r.get("volume")) or 0.0
+        # 统一成股数：主板/创业板缓存=手，科创板=股
+        v_shares = v if str(code).startswith(("688", "689")) else v * 100.0
+        a = _amount_of_row(r, code, c) or 0.0
+        dates.append(dt); opens.append(o if o is not None else c)
+        highs.append(h if h is not None else c); lows.append(l if l is not None else c)
+        closes.append(c); vols.append(v_shares); amounts.append(a)
+    if len(dates) < MIN_HISTORY:
+        return None
+    if dates[-1] != str(as_of)[:10]:
+        return None
+    return {
+        "dates": dates, "open": np.array(opens, dtype=np.float64),
+        "high": np.array(highs, dtype=np.float64), "low": np.array(lows, dtype=np.float64),
+        "close": np.array(closes, dtype=np.float64), "volume": np.array(vols, dtype=np.float64),
+        "amount": np.array(amounts, dtype=np.float64),
+    }
+
+
+def _stock_arrays(closes, volumes, amounts):
+    """计算单只股票的全序列均线/量能/触发条件。"""
+    n = len(closes)
+    ma5 = _rolling_mean(closes, 5); ma10 = _rolling_mean(closes, 10)
+    ma20 = _rolling_mean(closes, 20); ma60 = _rolling_mean(closes, 60)
+    vma5 = _rolling_mean(volumes, 5); vma20 = _rolling_mean(volumes, 20); vma3 = _rolling_mean(volumes, 3)
+    a20 = _rolling_mean(amounts, 20)
+    return ma5, ma10, ma20, ma60, vma5, vma20, vma3, a20
+
+
+def _triggers_for_stock(closes, volumes, amounts, dates):
+    n = len(closes)
+    if n < MIN_HISTORY:
+        return [], None
+    ma5, ma10, ma20, ma60, vma5, vma20, vma3, a20 = _stock_arrays(closes, volumes, amounts)
+    ret1 = np.full(n, np.nan)
+    ret1[1:] = closes[1:] / closes[:-1] - 1.0
+    ret3 = np.full(n, np.nan)
+    ret3[3:] = closes[3:] / closes[:-3] - 1.0
+    vma20_prev3 = _shift(vma20, 3)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        vr3 = np.where(vma20_prev3 > 0, vma3 / vma20_prev3, np.nan)
+    ret1_s1 = _shift(ret1, 1); ret1_s2 = _shift(ret1, 2)
+    maxret3 = np.fmax(np.fmax(ret1, ret1_s1), ret1_s2)
+    elig = ((np.arange(n) + 1) >= MIN_HISTORY) & (a20 >= MIN_AMOUNT20)
+    trig_mask = (elig & np.isfinite(ret3) & (ret3 >= TRIG_RET3_MIN)
+                 & np.isfinite(vr3) & (vr3 >= TRIG_VR3_MIN)
+                 & np.isfinite(maxret3) & (maxret3 >= TRIG_MAXRET_MIN)
+                 & np.isfinite(ma60) & (closes > ma60))
+    ts = np.nonzero(trig_mask)[0]
+    kept = []
+    last = -10**9
+    for t in ts:
+        if t - last >= TRIG_LOOKBACK:
+            kept.append(int(t)); last = int(t)
+    return kept, {
+        "ma5": ma5, "ma10": ma10, "ma20": ma20, "ma60": ma60,
+        "vma5": vma5, "vma20": vma20, "vma3": vma3, "a20": a20,
+        "ret1": ret1, "ret3": ret3, "vr3": vr3, "maxret3": maxret3,
+    }
+
+
+def _spread_at(closes, ma5, ma10, ma20, ma60, idx):
+    vals = [ma5[idx], ma10[idx], ma20[idx], ma60[idx]]
+    if not all(np.isfinite(v) for v in vals) or closes[idx] <= 0:
+        return None
+    return (max(vals) - min(vals)) / closes[idx] * 100.0
+
+
+def build_followup(as_of: str, target_dates: list[str] | None = None,
+                   daily_dir: str | Path = DAILY_DIR_DEFAULT,
+                   watchlist_path: str | Path = WATCHLIST_DEFAULT) -> dict[str, Any]:
+    """构建截至 as_of 的每日后续股（可一次生成多个 target_dates 的历史快照）。
+
+    返回 {"date": as_of, "universe_n":..., "stocks_by_date": {date: [record,...]}}。
+    """
+    as_of = str(as_of)[:10]
+    targets = sorted(set(str(d)[:10] for d in (target_dates or [as_of])))
+    max_date = max(targets)
+    if max_date > as_of:
+        raise ValueError("target_dates 不能晚于 as_of")
+    boards, names = load_watchlist(watchlist_path)
+    d = Path(daily_dir)
+    stocks_by_date: dict[str, list] = {t: [] for t in targets}
+    universe = 0
+    trig_by_date: dict[str, int] = {t: 0 for t in targets}
+    for fp in sorted(d.glob("*.json")):
+        code = fp.stem
+        if not (len(code) == 6 and code.isdigit() and code.startswith(ALLOWED_PREFIXES)):
+            continue
+        data = load_stock_rows(code, as_of, daily_dir)
+        if data is None:
+            continue
+        dates = data["dates"]; closes = data["close"]; vols = data["volume"]; amounts = data["amount"]
+        if closes[-1] <= 0:
+            continue
+        idx_map = {dt: i for i, dt in enumerate(dates)}
+        n = len(closes)
+        kept, arr = _triggers_for_stock(closes, vols, amounts, dates)
+        if arr is None:
+            continue
+        universe += 1
+        for td in targets:
+            if td in idx_map:
+                T = idx_map[td]
+                if T in kept:
+                    trig_by_date[td] += 1
+                # 活跃池：T0 <= T-lag 且 T-T0 <= POOL_LEN；多触发取最近一次
+                active = [t0 for t0 in kept if POOL_START_LAG <= T - t0 <= POOL_LEN]
+                if not active:
+                    continue
+                T0 = active[-1]
+                ma5, ma10, ma20, ma60 = arr["ma5"], arr["ma10"], arr["ma20"], arr["ma60"]
+                vma5, vma20 = arr["vma5"], arr["vma20"]
+                c = float(closes[T])
+                if not (np.isfinite(ma5[T]) and np.isfinite(ma10[T]) and np.isfinite(ma20[T]) and np.isfinite(ma60[T])):
+                    continue
+                peak = float(np.max(closes[T0:T0 + 3])) if T0 + 3 <= n else float(np.max(closes[T0:min(T0 + 3, n)]))
+                dd = (c / peak - 1.0) * 100.0 if peak > 0 else None
+                # 触发前 5 日 MA 粘合最小值
+                sp = []
+                for ii in range(max(0, T0 - 5), T0):
+                    s = _spread_at(closes, ma5, ma10, ma20, ma60, ii)
+                    if s is not None:
+                        sp.append(s)
+                pre_spread_min5 = min(sp) if sp else None
+                v520 = float(vma5[T] / vma20[T]) if (np.isfinite(vma5[T]) and vma20[T] > 0) else None
+                ma5_prev = float(ma5[T - 1]) if T >= 1 and np.isfinite(ma5[T - 1]) else None
+                root = bool(c > ma5[T] and c > ma10[T] and c > ma60[T]
+                            and ma5_prev is not None and ma5[T] >= ma5_prev
+                            and v520 is not None and v520 <= 1.0)
+                qual = bool(pre_spread_min5 is not None and pre_spread_min5 <= PRE_SPREAD_MAX_PCT
+                            and dd is not None and DD_MIN_PCT <= dd <= DD_MAX_PCT)
+                buy_signal = bool(root and qual)
+                ret1 = arr["ret1"][T]
+                v1_20 = float(vols[T] / vma20[T]) if (np.isfinite(vma20[T]) and vma20[T] > 0) else None
+                # 后续表现（仅供历史复盘展示）
+                fwd = {}
+                for h in (5, 10, 20):
+                    fwd[f"fwd{h}_pct"] = (float(closes[T + h] / closes[T] - 1.0) * 100.0
+                                          if T + h < n else None)
+                if c < ma10[T]:
+                    status = "破MA10"
+                elif buy_signal:
+                    status = "买点触发"
+                elif root:
+                    status = "站上MA5/10(待质量)"
+                elif c > ma5[T]:
+                    status = "站上MA5"
+                else:
+                    status = "回踩中"
+                rec = {
+                    "code": code, "name": names.get(code, ""), "board": boards.get(code, ""),
+                    "trigger_date": dates[T0], "days_since_trig": int(T - T0),
+                    "close": round(c, 3),
+                    "ret1_pct": round(float(ret1) * 100.0, 2) if np.isfinite(ret1) else None,
+                    "dd_from_peak_pct": round(dd, 2) if dd is not None else None,
+                    "pre_spread_min5_pct": round(pre_spread_min5, 2) if pre_spread_min5 is not None else None,
+                    "trig_ret3_pct": round(float(arr["ret3"][T0]) * 100.0, 2) if np.isfinite(arr["ret3"][T0]) else None,
+                    "trig_vr3": round(float(arr["vr3"][T0]), 2) if np.isfinite(arr["vr3"][T0]) else None,
+                    "trig_maxret_pct": round(float(arr["maxret3"][T0]) * 100.0, 2) if np.isfinite(arr["maxret3"][T0]) else None,
+                    "buy_v520": round(v520, 3) if v520 is not None else None,
+                    "buy_v1_20": round(v1_20, 3) if v1_20 is not None else None,
+                    "ma5": round(float(ma5[T]), 3), "ma10": round(float(ma10[T]), 3),
+                    "ma20": round(float(ma20[T]), 3), "ma60": round(float(ma60[T]), 3),
+                    "root_signal": root, "quality_ok": qual, "buy_signal": buy_signal,
+                    "status": status,
+                    **{k: (round(v, 2) if v is not None else None) for k, v in fwd.items()},
+                }
+                stocks_by_date[td].append(rec)
+    # 排序：买点触发优先 → 粘合更紧 → 距触发更近 → 代码
+    for td in targets:
+        stocks_by_date[td].sort(key=lambda r: (
+            0 if r["buy_signal"] else (1 if r["root_signal"] else 2),
+            r["pre_spread_min5_pct"] if r["pre_spread_min5_pct"] is not None else 999.0,
+            r["days_since_trig"], r["code"]))
+    return {"as_of": as_of, "universe_n": universe, "stocks_by_date": stocks_by_date,
+            "triggers_by_date": trig_by_date}
+
+
+def make_followup_payload(date: str, stocks: list, comp: float | None = None,
+                          universe_n: int = 0, trigger_n_today: int = 0) -> dict:
+    n_sig = sum(1 for s in stocks if s.get("buy_signal"))
+    comp_ok = comp is not None and comp >= COMP_ENTRY_MIN
+    return {
+        "schema": "main-wave-followup.v1",
+        "version": VERSION,
+        "date": str(date)[:10],
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "comp": comp,
+        "comp_ok": bool(comp_ok),
+        "gate": ("comp>=45 允许新开仓" if comp_ok else
+                 ("comp<45 暂停新开仓（仅观察）" if comp is not None else "comp 缺失，暂停新开仓")),
+        "universe_n": int(universe_n),
+        "trigger_n_today": int(trigger_n_today),
+        "pool_stocks": len(stocks),
+        "signal_n": n_sig,
+        "stocks": stocks,
+    }
+
+
+def run_scan(as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
+             watchlist_path: str | Path = WATCHLIST_DEFAULT,
+             comp_path: str | Path = COMPOSITE_TEMP_DEFAULT) -> dict:
+    """收盘后扫描单日：返回 followup payload + signals（供 GM 实盘/模拟盘使用）。"""
+    as_of = str(as_of)[:10]
+    fix = build_followup(as_of, [as_of], daily_dir=daily_dir, watchlist_path=watchlist_path)
+    if int(fix.get("universe_n") or 0) < 3000:
+        # 日线缓存未更新到 as_of / 覆盖严重不足：不得当成“无信号”，由调用方按 stale 重试
+        return {
+            "version": VERSION, "as_of": "", "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "error": "cache_stale_or_universe_too_small",
+            "universe_n": int(fix.get("universe_n") or 0),
+            "comp": None, "comp_ok": False,
+            "gate": "日线缓存未更新/覆盖不足，暂停信号",
+            "entry": "t+1 开盘价买入（T日收盘信号；comp>=45 才允许）",
+            "exit_rule": "收盘跌破 MA10 → 次日开盘卖；comp<45 → 次日开盘清仓",
+            "diagnostics": {"universe_n": int(fix.get("universe_n") or 0), "trigger_n_today": 0,
+                            "pool_n": 0, "root_n": 0, "quality_n": 0, "signal_n": 0},
+            "signals": [],
+            "followup": make_followup_payload(as_of, [], comp=None, universe_n=0, trigger_n_today=0),
+        }
+    comp_map = load_comp(comp_path)
+    comp = comp_map.get(as_of)
+    stocks = fix["stocks_by_date"].get(as_of, [])
+    payload = make_followup_payload(as_of, stocks, comp=comp,
+                                    universe_n=fix["universe_n"],
+                                    trigger_n_today=fix["triggers_by_date"].get(as_of, 0))
+    comp_ok = payload["comp_ok"]
+    signals = []
+    if comp_ok:
+        for s in stocks:
+            if s.get("buy_signal"):
+                signals.append({
+                    **s,
+                    "reason": "放量突破回踩后站上MA5/10+MA粘合+缩量",
+                    "buy_rule": "T+1 开盘限价(现价*1.02)买入",
+                })
+    out = {
+        "version": VERSION, "as_of": as_of,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "comp": comp, "comp_ok": bool(comp_ok),
+        "gate": payload["gate"],
+        "entry": "t+1 开盘价买入（T日收盘信号；comp>=45 才允许）",
+        "exit_rule": "收盘跌破 MA10 → 次日开盘卖；comp<45 → 次日开盘清仓",
+        "diagnostics": {
+            "universe_n": fix["universe_n"], "trigger_n_today": fix["triggers_by_date"].get(as_of, 0),
+            "pool_n": payload["pool_stocks"], "root_n": sum(1 for s in stocks if s.get("root_signal")),
+            "quality_n": sum(1 for s in stocks if s.get("quality_ok")),
+            "signal_n": len(signals),
+        },
+        "signals": signals,
+        "followup": payload,
+    }
+    return out
+
+
+def should_exit_ma10(closes: list[float]) -> bool:
+    """收盘跌破 MA10：最新收盘 < 最近 10 个收盘均值。"""
+    if not closes or len(closes) < 10:
+        return False
+    return float(closes[-1]) < float(sum(closes[-10:]) / 10.0)
+
+
+def latest_complete_date(daily_dir: str | Path = DAILY_DIR_DEFAULT, min_coverage: int = 3000,
+                         sample_n: int = 120) -> str | None:
+    """用抽样文件判断日线缓存里最近一个“广泛可用”的交易日（避免把盘中形成根当收盘）。"""
+    d = Path(daily_dir)
+    counts: dict[str, int] = {}
+    files = sorted(d.glob("*.json"))
+    if not files:
+        return None
+    step = max(1, len(files) // sample_n)
+    for fp in files[::step]:
+        code = fp.stem
+        if not (len(code) == 6 and code.isdigit() and code.startswith(ALLOWED_PREFIXES)):
+            continue
+        try:
+            rows = (json.loads(fp.read_text(encoding="utf-8")).get("rows") or [])
+        except Exception:
+            continue
+        if not rows:
+            continue
+        dt = str(rows[-1].get("date", ""))[:10]
+        if dt:
+            counts[dt] = counts.get(dt, 0) + 1
+    if not counts:
+        return None
+    cand = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    # 若最新日期覆盖率不到半数抽样，退回上一个日期
+    total = sum(counts.values())
+    for dt, n in sorted(counts.items(), reverse=True):
+        if n >= max(20, total * 0.5):
+            return dt
+    return cand[0][0]
+
+
+__all__ = [
+    "VERSION", "MAX_SLOTS", "SLOT_PCT", "COMP_ENTRY_MIN", "POOL_LEN", "TRIG_LOOKBACK",
+    "load_watchlist", "load_comp", "load_stock_rows", "build_followup",
+    "make_followup_payload", "run_scan", "should_exit_ma10", "latest_complete_date",
+]

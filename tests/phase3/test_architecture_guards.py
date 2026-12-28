@@ -141,6 +141,14 @@ _TTL_REGISTRY = [
          ttl_re=r"_SROT_AUTO_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r'_startStaggered\("auto"[\s\S]{0,500}?,\s*(\d+)\s*,\s*\d+\s*\)',
          exempt=None),                       # 15s > 10s：自动盘·板块轮动页只读本地小 JSON，缓存隔拍命中
+    dict(endpoint="load_main_wave_auto", ttl_name="_MW_AUTO_TTL",
+         ttl_re=r"_MW_AUTO_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r'_startStaggered\("auto"[\s\S]{0,500}?,\s*(\d+)\s*,\s*\d+\s*\)',
+         exempt=None),                       # 15s > 10s：自动盘·主升浪页只读本地小 JSON，缓存隔拍命中
+    dict(endpoint="load_main_wave_followup", ttl_name="_MW_FOLLOWUP_TTL",
+         ttl_re=r"_MW_FOLLOWUP_TTL\s*=\s*(\d+(?:\.\d+)?)",
+         poll_re=r"MAIN_WAVE_FOLLOWUP_CACHE_MS\s*=\s*(\d+)",
+         exempt=None),                       # 30s <= 0.8*60s：每日后续股点击读取，前端缓存拍内去重
     dict(endpoint="load_market_style_rotator", ttl_name="_STYLE_ROTATOR_TTL",
          ttl_re=r"_STYLE_ROTATOR_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r'_startStaggered\("styleRotation"[\s\S]{0,300}?,\s*(\d+)\s*,\s*\d+\s*\)',

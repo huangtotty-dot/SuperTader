@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""主升浪策略 UI 数据组装（core.main_wave_ui）与核心纯函数单测（离线临时目录）。"""
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core import main_wave_ui as U  # noqa: E402
+from strategies import main_wave as MW  # noqa: E402
+
+
+class TestMainWaveView(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = self.root = Path(self._tmp.name)
+        sd = root / U.STATE_REL
+        fdir = sd / "followup"
+        fdir.mkdir(parents=True, exist_ok=True)
+        wl = {"600001": {"name": "测试持仓", "category1": "半导体"},
+              "600002": {"name": "测试后续", "category1": "医药"}}
+        fp = root / U.WL_REL
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps(wl, ensure_ascii=False), encoding="utf-8")
+        kd = root / U.DAILY_REL
+        kd.mkdir(parents=True, exist_ok=True)
+        (kd / "600001.json").write_text(json.dumps({"rows": [
+            {"date": "2026-12-24", "close": 10.0}, {"date": "2026-12-25", "close": 11.0},
+        ]}), encoding="utf-8")
+        now = "2026-12-28 10:05:00"
+        (sd / "heartbeat.json").write_text(json.dumps({
+            "ts": now, "phase": "盘中持有/等待收盘确认", "version": MW.VERSION,
+            "strategy_id": "f07270e0-0286-11f2-8941-98fa9b8df5e7", "running": True,
+        }), encoding="utf-8")
+        (sd / "live_status.json").write_text(json.dumps({
+            "ts": now, "phase": "盘中持有/等待收盘确认", "total_capital": 500000.0,
+            "cash": {"available": 400000.0}, "positions": {"600001": {"qty": 1000, "available": 0}},
+        }), encoding="utf-8")
+        (sd / "slot_ledger.json").write_text(json.dumps({"entries": [
+            {"date": "2026-12-25", "code": "600001", "slot": 1, "qty": 1000, "price": 10.0,
+             "total_cost": 10001.0, "pct_of_total": 2.0},
+        ]}), encoding="utf-8")
+        (sd / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-25", "consumed_on": None,
+            "buy": [{"code": "600002", "name": "测试后续", "dd_from_peak_pct": -12.0,
+                     "pre_spread_min5_pct": 4.5}],
+            "sell": ["600003"], "sell_reasons": {"600003": "break_ma10"},
+        }, ensure_ascii=False), encoding="utf-8")
+        (sd / "scan_latest.json").write_text(json.dumps({
+            "as_of": "2026-12-25", "generated_at": "2026-12-25 15:36:00",
+            "comp": 22.2, "comp_ok": False, "gate": "comp<45 暂停新开仓（仅观察）",
+            "signals": [], "diagnostics": {"universe_n": 5000, "trigger_n_today": 2,
+                                           "pool_n": 601, "root_n": 20, "quality_n": 3, "signal_n": 0},
+        }, ensure_ascii=False), encoding="utf-8")
+        (sd / "events.jsonl").write_text(
+            json.dumps({"ts": "2026-12-25 15:36:00", "event": "scan_ok", "signals": []}) + "\n",
+            encoding="utf-8")
+        for d in ("2026-12-24", "2026-12-25"):
+            (fdir / f"{d}.json").write_text(json.dumps({
+                "schema": "main-wave-followup.v1", "date": d, "comp": 22.2, "comp_ok": False,
+                "gate": "comp<45 暂停新开仓（仅观察）", "universe_n": 5000, "trigger_n_today": 2,
+                "pool_stocks": 2, "signal_n": 0,
+                "stocks": [{"code": "600002", "name": "测试后续", "board": "医药",
+                            "trigger_date": "2026-10-20", "days_since_trig": 40, "status": "回踩中",
+                            "buy_signal": False, "root_signal": False, "close": 10.0}],
+            }, ensure_ascii=False), encoding="utf-8")
+        (fdir / "latest.json").write_text((fdir / "2026-12-25.json").read_text(encoding="utf-8"), encoding="utf-8")
+        (fdir / "index.json").write_text(json.dumps({"dates": ["2026-12-24", "2026-12-25"]}), encoding="utf-8")
+        self.now = datetime(2026, 12, 28, 10, 6, 0)
+
+    def test_view_complete(self):
+        d = U.build_view(self.root, now=self.now)
+        self.assertTrue(d["available"])
+        self.assertTrue(d["heartbeat"]["running"])
+        self.assertEqual(d["heartbeat"]["age_sec"], 60)
+        self.assertEqual(d["account"]["slots_used"], 1)
+        self.assertEqual(d["account"]["slots_max"], 5)
+        self.assertAlmostEqual(d["account"]["exposure_pct"], 2.2)  # 11000 / 500000
+        self.assertEqual(d["positions"][0]["name"], "测试持仓")
+        self.assertEqual(d["pending"]["buy_n"], 1)
+        self.assertEqual(d["pending"]["sell"], ["600003"])
+        self.assertEqual(d["scan"]["comp"], 22.2)
+        self.assertFalse(d["scan"]["comp_ok"])
+        self.assertEqual(d["followup_dates"], ["2026-12-24", "2026-12-25"])
+        self.assertEqual(d["followup_latest"]["date"], "2026-12-25")
+
+    def test_followup_by_date(self):
+        d = U.load_followup(self.root, "2026-12-24")
+        self.assertTrue(d["available"])
+        self.assertEqual(d["date"], "2026-12-24")
+        self.assertEqual(d["next_date"], "2026-12-25")
+        self.assertEqual(d["stocks"][0]["code"], "600002")
+        none = U.load_followup(self.root, "2026-01-01")
+        self.assertFalse(none["available"])
+
+    def test_core_helpers(self):
+        self.assertTrue(MW.should_exit_ma10([10.0] * 10 + [9.0]))
+        self.assertFalse(MW.should_exit_ma10([10.0] * 11))
+        p1 = MW.make_followup_payload("2026-12-25", [], comp=22.2)
+        self.assertFalse(p1["comp_ok"])
+        p2 = MW.make_followup_payload("2026-12-25", [], comp=50.0)
+        self.assertTrue(p2["comp_ok"])
+
+    def test_build_followup_detects_pool(self):
+        # 合成 130 日：t=122 放量 3 日大涨入池；t=125 仍在 90 日池内
+        dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2026-06-01", periods=130)]
+        closes = [10.0] * 123
+        for i, r in zip(range(120, 123), (0.10, 0.10, 0.10)):
+            closes[i] = closes[i - 1] * (1 + r)
+        closes += [closes[-1] * 0.99] * 7
+        vols = [1000.0] * 120 + [5000.0] * 3 + [800.0] * 7
+        rows = []
+        for i, d in enumerate(dates):
+            c = closes[i]
+            rows.append({"date": d, "open": c, "high": c * 1.01, "low": c * 0.99,
+                         "close": c, "volume": vols[i], "amount": 50_000_000.0})
+        ddir = self.root / "dk"
+        ddir.mkdir(parents=True, exist_ok=True)
+        (ddir / "600002.json").write_text(json.dumps({"rows": rows}), encoding="utf-8")
+        # 目标日取 t=125（T0=122 后第3日）
+        td = dates[125]
+        res = MW.build_followup(td, [td], daily_dir=ddir, watchlist_path=self.root / U.WL_REL)
+        st = res["stocks_by_date"][td]
+        self.assertEqual(len(st), 1)
+        self.assertEqual(st[0]["code"], "600002")
+        self.assertEqual(st[0]["trigger_date"], dates[121])
+
+
+if __name__ == "__main__":
+    unittest.main()
