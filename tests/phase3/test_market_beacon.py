@@ -7,10 +7,7 @@
 的东西上，任一块漂移都会让面板**静默变错**（不报错、只是显示成别的意思）：
 
 1. **`_concept_board()` 是「主板块」口径的第二份实现。** 真源是策略包的
-   `oversold_gap_confirm.prescreen.sym2board_map()`，但 gui **不该 import 策略包**
-   （`execution/auto/` 是实盘宿主目录、且策略包只存在于某一个部署里）。⇒ 刻意复制一份，
-   由本文件**逐码比对**守卫 —— 这是 2026-10-13 那次「背离判定副本漂移、同一个 bug 发作第二次」
-   的教训：**副本可以存在，但必须有机械闸**。
+   概念主板块口径由 gui 自算；本文件守卫其与 watchlist 概念表一致。
 2. **`daily_summary.json` 的板块名必须能 join 上概念表的主板块名**。join 不上时
    `load_market_beacon` 会「该板块一只成分股都没有」⇒ 面板**静默少几行**，看起来像"今天没热度"。
    实测 20/20 全中，但它是**跨两个子系统的隐含契约**，必须钉住。
@@ -32,39 +29,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-if str(_ROOT / "execution" / "auto") not in sys.path:
-    sys.path.insert(0, str(_ROOT / "execution" / "auto"))
 
 import gui                                              # noqa: E402
-
-
-class TestBoardMapSingleSource(unittest.TestCase):
-    """`_concept_board()` 必须与策略包的 `sym2board_map()` **逐码一致**。
-
-    两者都在「概念主板块」这一个概念上，**改任一侧都要同步另一侧**。
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        from oversold_gap_confirm import prescreen
-        cls.ref = prescreen.sym2board_map()
-        cls.mine = gui._concept_board()
-
-    def test_same_codes(self):
-        self.assertEqual(set(self.ref), set(self.mine),
-                         "两份实现的代码集合不一致（有码漏了或有码多了）")
-
-    def test_same_boards(self):
-        diff = {c: (self.ref.get(c), self.mine.get(c))
-                for c in set(self.ref) | set(self.mine)
-                if self.ref.get(c) != self.mine.get(c)}
-        self.assertFalse(diff, f"主板块口径漂移（前 5 个）：{list(diff.items())[:5]}")
-
-    def test_nonempty_boards_exist(self):
-        n = sum(1 for v in self.mine.values() if v)
-        self.assertGreater(n, 1000, f"有板块归属的码只有 {n} 个 —— 概念表可能没读到")
-        self.assertIn("医药", set(self.mine.values()),
-                      "MERGES 生效时应有「医药」（创新药/中药 合并而来）")
 
 
 class TestSectorJoin(unittest.TestCase):

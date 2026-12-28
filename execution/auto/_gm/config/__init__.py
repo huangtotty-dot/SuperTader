@@ -1,1 +1,0 @@
-from config.params import PARAMS, INDEX_REGIME_PARAMS

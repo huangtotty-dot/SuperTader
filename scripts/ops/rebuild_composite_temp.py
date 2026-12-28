@@ -5,7 +5,7 @@
 原投机温度 MA5 仍是 ``h_hypothesis_daily.py`` 的独立实验臂；本模块不改它，
 也不把两条序列拼接或按结果择优。
 
-主文件维持既有 ``{date: record}`` 格式，避免破坏 OSC/研究消费者；新增同目录
+主文件维持既有 ``{date: record}`` 格式，避免破坏既有消费者；新增同目录
 ``composite_temp.meta.json`` 保存代码 SHA、输入数据 SHA、序列 SHA 和当日 NA 状态。
 缺数行会保留为 None/NA，不再通过丢弃该行让旧值看起来像最新值。
 

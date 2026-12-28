@@ -20,8 +20,7 @@ bridge/heartbeat_*.jsonl 全留存（1.5-2.8MB/交易日）、cache/breakout_*.j
   · t_io/traces/**（实测 181M，复盘偶尔读旧 trace）
   · t_io/minute_snapshots/**（2023~2025 旧年份是一年期回测 harness_backtest 的
     数据基础；近 1 年是做T信号活数据源——原 180d 删除规则会误删，2026-11-23 移除）
-  · t_io/bridge/heartbeat_*.jsonl（gui.py 盈亏曲线的**日期轴**——删一天曲线上少一天，
-    即使 equity_daily 有值也补不回；且是交易事件审计链。原 90d 删除规则 2026-11-23 移除）
+  · t_io/bridge/heartbeat_*.jsonl（旧自动盘事件审计链；原 90d 删除规则 2026-11-23 移除）
 
 用法：
   python scripts/retention_patrol.py            # dry-run（默认）

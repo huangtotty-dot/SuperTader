@@ -56,11 +56,6 @@ class TestChartOpenPerf(unittest.TestCase):
         self.assertIn("if (chartModalOpen) return;        // K 线弹窗打开", _JS)
         self.assertIn("if (chartModalOpen) {                    // 弹窗打开", _JS)
 
-    def test_auto_pnl_ttl_relaxed(self):
-        """auto_pnl/auto_cost 全量重算 3~5s ⇒ TTL 从 30s 提到 120s。"""
-        self.assertIn("_AUTO_PNL_TTL = 120.0", _PY)
-        self.assertIn("_AUTO_COST_TTL = 120.0", _PY)
-
     def test_short_daily_cache_cannot_shrink_payload(self):
         """短日线缓存（扫描写 30~40 根）不得让长 payload 被判过期/被覆盖。"""
         self.assertIn("_cache_short", _PY)

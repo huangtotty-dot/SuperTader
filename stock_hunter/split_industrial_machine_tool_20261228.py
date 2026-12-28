@@ -11,7 +11,7 @@
 迁移规则（只动相关槽位）：
   · 删掉 category=机器人 槽（含其中 concept），新增一级板块「工业母机」排在第 1 槽；
   · 其它非机器人二级槽（如低空经济/半导体）保留并顺延；
-  · concept 统一写 `智能装备与机床|智能装备与机床-机床`，legacy category/concept 镜像首槽；
+  · concept 统一写 `机床工具|机床工具-机床`，legacy category/concept 镜像首槽；
   · 写 concept_reason、industrial_machine_tool_tier/reason/tagged_at 留痕；
   · 同步 config/board_overrides.json 中迁出股票的兜底映射；备份 watchlist；
   · 审计写 t_io/validation/unclassified/industrial_machine_tool_split_20261228.json。
@@ -36,7 +36,7 @@ BACKUP_DIR = ROOT / "backup"
 OUT_DIR = ROOT / "t_io" / "validation" / "unclassified"
 SOURCE = "机器人"
 TARGET = "工业母机"
-CONCEPT = "智能装备与机床|智能装备与机床-机床"
+CONCEPT = "机床工具|机床工具-机床"
 MARK = "industrial_machine_tool_20261228"
 
 # code: (name, tier, reason)
@@ -156,7 +156,7 @@ def main():
         new["concept"] = new.get("concept1", "")
         new.setdefault("concept_reason", {})[CONCEPT] = f"{name}：{reason}"
         new.setdefault("concept_desc", {})
-        for k in ("智能装备与机床", "智能装备与机床-机床"):
+        for k in ("机床工具", "机床工具-机床"):
             if descs.get(k):
                 new["concept_desc"].setdefault(k, descs[k])
         new["industrial_machine_tool_tier"] = tier

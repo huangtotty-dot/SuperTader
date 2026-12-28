@@ -25,7 +25,7 @@ OV_FP = ROOT / "config" / "board_overrides.json"
 BACKUP_DIR = ROOT / "backup"
 OUT_DIR = ROOT / "t_io" / "validation" / "unclassified"
 TARGET = "工业母机"
-CONCEPT = "智能装备与机床|智能装备与机床-机床"
+CONCEPT = "机床工具|机床工具-机床"
 MARK = "industrial_machine_tool_phase2_20261228"
 
 # code: (name, source_board, tier, keep_source_as_secondary, reason)
@@ -88,7 +88,7 @@ def main():
         new["concept"] = new.get("concept1", "")
         new.setdefault("concept_reason", {})[CONCEPT] = f"{name}：{reason}"
         new.setdefault("concept_desc", {})
-        for k in ("智能装备与机床", "智能装备与机床-机床"):
+        for k in ("机床工具", "机床工具-机床"):
             if descs.get(k):
                 new["concept_desc"].setdefault(k, descs[k])
         new["industrial_machine_tool_tier"] = tier

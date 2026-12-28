@@ -40,7 +40,7 @@ _PROCESS_TAG = [""]          # 用单元素列表当可变单元，免 global �
 
 
 def set_process_tag(tag: str) -> None:
-    """标记进程身份（如 "gui" / "gm_main" / "hunter_worker"），写进每行快照。"""
+    """标记进程身份（如 "gui" / "hunter_worker"），写进每行快照。"""
     try:
         _PROCESS_TAG[0] = str(tag or "")
     except Exception:

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """概念标签的**展示用**读取（2026-11-02 owner：「飞书突破推送要注明来自概念哪个板块」）。
 
-主板块选法与 `gui._concept_board()` / `oversold_gap_confirm.prescreen.sym2board_map()`
+主板块选法与 `gui._concept_board()` 同口径
 **逐码一致**（同一个 MERGES、同样剔除「北交所/央企」这类机构标签，取 `category{1..9}`
 第一个有值的）。这里是**第三份实现**，不是疏漏：
 

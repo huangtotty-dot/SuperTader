@@ -131,12 +131,6 @@ _TTL_REGISTRY = [
          exempt=None),                       # 300s > 60s：板块总市值快照求和，
                                              # 实算（概念表+3200只快照）在后台单飞；
                                              # 概念表 mtime 变化额外立即失效
-    dict(endpoint="load_auto_pnl", ttl_name="_AUTO_PNL_TTL",
-         ttl_re=r"_AUTO_PNL_TTL\s*=\s*(\d+(?:\.\d+)?)",
-         poll_re=r'_startStaggered\("auto"[\s\S]{0,500}?,\s*(\d+)\s*,\s*\d+\s*\)',
-         exempt=("P1-3 起为到期 SWR：旧值立返 + 后台单飞重算（全量 fill 重算 3~5s "
-                 "不进调用线程）——TTL 到期不阻塞调用方，无相位病，登记豁免。"
-                 "（120s > 10s 本也满足错位关系。）")),
     dict(endpoint="load_sector_rotation_auto", ttl_name="_SROT_AUTO_TTL",
          ttl_re=r"_SROT_AUTO_TTL\s*=\s*(\d+(?:\.\d+)?)",
          poll_re=r'_startStaggered\("auto"[\s\S]{0,500}?,\s*(\d+)\s*,\s*\d+\s*\)',
@@ -325,11 +319,6 @@ _TENCENT_EXEMPT_OUTER = {
         "gui 端点批量取数：板块轮动全市场快照按 SNAPSHOT_BATCH 分块拉取，"
         "属批量快照非 QuoteBus 共享档轮询消费（P1-4 裁决登记豁免）",
         1),
-    ("scripts/equity_daily.py", "df = TencentProvider().daily(code)"): (
-        "registered",
-        "离线批处理（收盘后子进程）：个股日线强制刷新 / _tencent_close 日线回退，"
-        "同文件 2 处同文本行；历史日线非实时行情（P1-4 裁决登记豁免）",
-        2),
     ("scripts/data_source_parity.py", "gm, tx = GmProvider(), TencentProvider()"): (
         "registered",
         "人工工具：GM/腾讯数据源一致性对照脚本，两 provider 并排实例化即其本职，"
@@ -599,13 +588,6 @@ class TestDataControlPlaneGuard(unittest.TestCase):
         legacy = _function_source("core/market_data/quote_bus.py", "get_quotes")
         self.assertIn("_get_quotes_impl", legacy)
         self.assertNotIn("_fetch(", legacy)
-        projection = _function_source("execution/auto/oversold_gap_confirm/hooks.py",
-                                      "_buy_data_quality_projection")
-        self.assertIn("resolve_partitions", projection)
-        self.assertIn("isolation_proofs", projection)
-        apply = _function_source("execution/auto/oversold_gap_confirm/hooks.py",
-                                 "_apply_buy_data_disposition")
-        self.assertIn("partition_protocol_parity_failed", apply)
         resolver = _function_source("core/data_kernel/batch.py", "resolve_partitions")
         self.assertIn("isolation_unproven", resolver)
         self.assertIn("Consumption.BLOCK", resolver)
@@ -693,7 +675,6 @@ class TestDataControlPlaneGuard(unittest.TestCase):
         paths = _function_source("core/eod_research_chain.py", "_eod_input_paths")
         self.assertIn("_EOD_DAY_INPUTS", paths)
         module_src = (_ROOT / "core" / "eod_research_chain.py").read_text(encoding="utf-8")
-        self.assertIn("decision_{day}.json", module_src)
         self.assertIn("t_io/cache/daily_kline/*.json", paths)
 
     def test_eod_uses_declared_dag_and_freezes_natural_shadow_records(self):
@@ -704,14 +685,8 @@ class TestDataControlPlaneGuard(unittest.TestCase):
         graph = _function_source("core/eod_research_chain.py", "eod_dag")
         self.assertIn("validate_dag", graph)
         self.assertIn('DagNode("hypothesis", ("composite",))', graph)
-        self.assertIn('DagNode("osc_decision_regime_eod", ("breadth",)', graph)
-        for rel in ("core/osc_fundamental_shadow.py",
-                    "core/osc_sentiment_entry_shadow.py",
-                    "core/osc_cash_buffer_shadow.py"):
-            record = _function_source(rel, "build_record")
-            self.assertIn("natural_sample_frozen", record)
-            self.assertIn("late_input_observed", record)
-            self.assertIn("observed_input_hash", record)
+        self.assertIn('DagNode("sector_rotation_tp20_shadow", ("breadth",)', graph)
+        self.assertIn('DagNode("sector_rotation_strong_weak40_shadow", ("breadth",)', graph)
 
     def test_eod_current_switch_uses_immutable_version_artifacts(self):
         body = _function_source("core/eod_research_chain.py", "_publish_versioned_report")

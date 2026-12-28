@@ -64,7 +64,7 @@ def get_webhook() -> str:
     url = os.environ.get("GM_FEISHU_WEBHOOK", "").strip()
     if not url:
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "runtime", "feishu_webhook.txt")
+                            "execution", "auto", "_gm", "runtime", "feishu_webhook.txt")
         try:
             with open(path, encoding="utf-8") as f:
                 url = f.read().strip()
@@ -77,9 +77,8 @@ def get_webhook() -> str:
 # ── 死信与限频工具（2026-11-23） ──
 
 def _st_root() -> str:
-    """仓库根目录：feishu.py → gm_bridge → _gm → auto → execution → <root>（与 writer.py 同款 5 级推导）。"""
-    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__))))))
+    """仓库根目录：core/feishu_push.py → core → <root>。"""
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _deadletter_path() -> str:

@@ -27,8 +27,6 @@ H1_ENTRY_DATE = "2026-11-23"
 H1_SETTLE_DATE = "2026-11-24"
 H1_SAMPLE = {"300972": "万辰集团", "600800": "渤海化学",
              "300903": "科翔股份", "603217": "元利科技"}
-H2_CODES = ("600629", "688708", "300534")
-H2_ENTRY_DATES = ("2026-11-11", "2026-11-12", "2026-11-13")
 H4_ENTRY = {"300508": 43.7824, "300354": 28.4233}
 
 # 冻结原投机温度实验臂：本文件的 MA5 与 composite_temp 的 MA3 不拼接、不择优。
@@ -255,58 +253,6 @@ def h1_settlement(as_of, base=None):
     return results
 
 
-def h2_samples(as_of, base=None):
-    root = Path(base or BASE)
-    print("\n=== 2. H2 已结算样本（极热降温段入场 → as-of 截断）===")
-    entries = {}
-    for day in H2_ENTRY_DATES:
-        if day > as_of:
-            continue
-        fp = root / "t_io" / "state" / "weak_strong_book" / f"fills_{day}.json"
-        if not fp.exists():
-            continue
-        try:
-            payload = J(fp)
-        except json.JSONDecodeError:
-            continue
-        items = payload if isinstance(payload, list) else (payload.get("fills") or payload.get("records") or [])
-        for event in items:
-            code = str(event.get("code") or "")
-            price = event.get("price") or event.get("fill_vwap") or event.get("vwap")
-            if code in H2_CODES and str(event.get("side") or "BUY").upper() == "BUY" and price:
-                entries[code] = {"date": day, "price": float(price)}
-    print("  入场记录:", json.dumps(entries, ensure_ascii=False))
-    results = []
-    for code in H2_CODES:
-        entry = entries.get(code)
-        if not entry:
-            print(f"  {code}: 缺入场记录")
-            continue
-        bars = [r for r in cache_bars(code, as_of, base) if r["date"] >= entry["date"]][:7]
-        try:
-            mfe = max(float(r["high"]) for r in bars) / entry["price"] - 1
-            mae = min(float(r["low"]) for r in bars) / entry["price"] - 1
-            last = bars[-1]
-        except (IndexError, TypeError, ValueError, KeyError):
-            print(f"  {code}: 缺 as-of 前完整 K 线")
-            continue
-        ret = last["close"] / entry["price"] - 1
-        results.append({"code": code, "mfe": mfe, "mae": mae, "ret": ret, "last": last["date"]})
-        print(f"  {code}: 入场 {entry['date']}@{entry['price']:.2f} → {len(bars)} 根K线 | "
-              f"MFE {mfe * 100:+.1f}% | MAE {mae * 100:+.1f}% | "
-              f"末日({last['date']}) {ret * 100:+.1f}% | 曾触+3% {'是' if mfe >= 0.03 else '否'}")
-    return results
-
-
-def mas(code, as_of, base=None):
-    rows = cache_bars(code, as_of, base)
-    if not rows:
-        return {}, None, None
-    closes = [r["close"] for r in rows]
-    return ({n: round(sum(closes[-n:]) / n, 2) for n in (5, 21, 34, 55)
-             if len(closes) >= n}, closes[-1], rows[-1]["date"])
-
-
 def run(as_of, base=None):
     """打印既有日报并返回同批结构化结果；原 MA5 公式保持不变。"""
     as_of = str(as_of)[:10]
@@ -333,7 +279,7 @@ def run(as_of, base=None):
     }
 
     h1 = h1_settlement(as_of, root)
-    h2 = h2_samples(as_of, root)
+    h2 = []
 
     print("\n=== 3. H3 上轮主线板块目标日表现 ===")
     try:

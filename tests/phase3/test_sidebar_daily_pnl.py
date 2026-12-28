@@ -25,9 +25,8 @@ PY = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
 
 
 class TestSidebar(unittest.TestCase):
-    def test_两个当日盈亏行都在(self):
+    def test_当日盈亏行在(self):
         self.assertIn('id="sumDayPnl"', HTML)
-        self.assertIn('id="sumAutoDayPnl"', HTML)
 
     def test_手动盘当日盈亏口径(self):
         self.assertIn("x.pre_close", JS)
@@ -51,9 +50,6 @@ class TestSidebar(unittest.TestCase):
         self.assertIn("累计已实现盈亏", JS)
         self.assertIn('<span class="sum-label">已实现</span>', HTML)
 
-    def test_自动盘summary带day_pnl(self):
-        self.assertIn('"day_pnl": (daily[-1].get("day_pnl") if daily else None)', PY)
-        self.assertIn('set("sumAutoDayPnl"', JS)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ _daily_pnl_push_date = ""  # 模块级：14:59推送防重复
 def _maybe_flush_diag_metrics(now: datetime) -> None:
     """15:10 后每日一次：把本进程的诊断计数快照落 `t_io/logs/metrics.jsonl`（2026-11-23 P1-6 首片）。
 
-    只落**本进程**（main 循环）的计数——GUI/gm_main/各子进程要各自接 flush（进程标记区分），
+    只落**本进程**（main 循环）的计数——GUI/各子进程要各自接 flush（进程标记区分），
     铺开节奏见 P1-6 排期；无吞点时 flush 自跳过不写空行。
     """
     global _diag_flush_date
@@ -56,7 +56,7 @@ def _today_repair_succeeded(today: str) -> bool:
 
 
 def _maybe_run_daily_review(now: datetime) -> None:
-    """今日行修复成功后，串行跑 equity_daily → daily_review → forward_tracker。
+    """今日行修复成功后，串行跑 daily_review → forward_tracker。
 
     W48：15:12 只是开始修复的时点，不是数据已确认的凭据；修复 running/failed 时等待，
     子进程成功才占位，失败 10 分钟节流重试。"""
@@ -81,7 +81,7 @@ def _maybe_run_daily_review(now: datetime) -> None:
         log_dir = os.path.join(_ROOT, "t_io", "logs")
         os.makedirs(log_dir, exist_ok=True)
         log_fp = os.path.join(log_dir, f"daily_review_{today}.log")
-        # 子进程内部串行：equity_daily → daily_review → forward_tracker（同一进程不阻塞主循环）
+        # 子进程内部串行：daily_review → forward_tracker（同一进程不阻塞主循环）
         # T-1(2026-09-02): 内嵌 -c 用换行分隔（此前分号后接 for 是语法错误，子进程启动即 SyntaxError）
         _dr_dir = os.path.join(_ROOT, "t_io", "validation", "daily_review")
         # Q-20260914-4': forward_tracker 回填源改真实复盘路径 doc/review/复盘清单.md（owner 拍板 09-14）。
@@ -94,8 +94,8 @@ def _maybe_run_daily_review(now: datetime) -> None:
             f"log = open({log_fp!r}, 'a', encoding='utf-8')\n"
             "date = sys.argv[1]\n"
             "failed = []\n"
-            "for sp in ['equity_daily.py', 'daily_review.py', 'forward_tracker.py']:\n"
-            "    path = os.path.join(base, 'scripts', sp) if sp == 'equity_daily.py' else os.path.join(dr, sp)\n"
+            "for sp in ['daily_review.py', 'forward_tracker.py']:\n"
+            "    path = os.path.join(dr, sp)\n"
             "    cmd = [sys.executable, path, '--date', date]\n"
             "    if sp == 'forward_tracker.py':\n"
             "        cmd += ['--report', os.path.join(base, 'doc', 'review', '复盘清单.md')]\n"
@@ -131,7 +131,7 @@ def _maybe_run_daily_review(now: datetime) -> None:
                     _daily_review_state.update({"date": "", "next_try": _now().timestamp() + 600})
 
         _threading.Thread(target=_watch_daily_review, daemon=True).start()
-        log.info(f"📊 收盘复盘已自动触发: equity_daily+daily_review+forward_tracker → {log_fp} (pid={proc.pid})")
+        log.info(f"📊 收盘复盘已自动触发: daily_review+forward_tracker → {log_fp} (pid={proc.pid})")
     except Exception as e:
         _daily_review_state["next_try"] = _now().timestamp() + 600
         log.warning(f"⚠️ 收盘复盘自动触发失败（10 分钟重试）: {str(e)[:120]}")

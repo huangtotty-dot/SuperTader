@@ -44,7 +44,7 @@ def manual_chain(code, date_str, etp):
 
 
 def _idx_forming(idx_df, gm_symbol="SHSE.000001"):
-    """指数日线补当日 forming bar（与 execution/auto/gm_main._append_index_forming 同语义，2026-08-31）。
+    """指数日线补当日 forming bar（2026-08-31 口径）。
     gm.history_n 盘中不含当日指数 bar；用 gm.current(gm_symbol) 实时快照补当日 OHLC（A-5: 分板口径）。
     否则 auto_chain 用昨日收盘判 regime，与手动链(facade 补 forming)盘中不一致。"""
     from datetime import datetime
@@ -78,7 +78,7 @@ def _idx_forming(idx_df, gm_symbol="SHSE.000001"):
 def auto_chain(code, gm_symbol, date_str, etp):
     """auto 侧判定链（P4-6：走 execution/auto/build_decision_auto 真实代码路径，EOD 口径 df_1min=None）。
 
-    与 execution/auto/gm_main.py BASE 建仓块同款决策适配器（core/build_decision 单一真源）。
+    使用 core/build_decision 单一真源决策适配器。
     A-5: 指数按个股所属板 resolve（与 manual 侧 timing_gate 分板口径一致），不再恒传上证。"""
     from core.board_index import resolve_index as _resolve_index
     from core.board_index import index_gm_symbol as _index_gm_symbol

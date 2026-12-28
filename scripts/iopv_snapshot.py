@@ -158,13 +158,10 @@ def is_auth_error(exc):
     return any(k in msg for k in _AUTH_ERR_KEYS)
 
 
-# ═══════════════ 飞书告警（复用 gm_bridge.feishu，只 import 不改；失败只记日志） ═══════════════
-_GM_BRIDGE_DIR = os.path.join(ROOT, 'execution', 'auto', '_gm', 'gm_bridge')
-if _GM_BRIDGE_DIR not in sys.path:
-    sys.path.insert(0, _GM_BRIDGE_DIR)
+# ═══════════════ 飞书告警（core.feishu_push，只 import 不改；失败只记日志） ═══════════════
 _send_feishu = None
 try:
-    from feishu import send_feishu_payload as _send_feishu  # noqa: E501
+    from core.feishu_push import send_feishu_payload as _send_feishu  # noqa: E501
     _FEISHU_OK = True
 except Exception as _e:
     _FEISHU_OK = False

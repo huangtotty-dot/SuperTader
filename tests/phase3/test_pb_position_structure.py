@@ -734,6 +734,7 @@ class TestPanelWiring(unittest.TestCase):
         self._patches = []
         for patcher in (
                 mock.patch("core.market_data.quote_bus.get_quotes", return_value={}),
+                mock.patch("core.chart_cache.save_minute_history", return_value=True),
                 mock.patch.object(_adapter, "_fetch_30min",
                                   lambda *a, **k: pd.DataFrame())):
             patcher.start()

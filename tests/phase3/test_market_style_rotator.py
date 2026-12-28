@@ -96,7 +96,6 @@ class TestStyleRegistry(unittest.TestCase):
         self.assertEqual(len(set(names)), 16)
         for s in msr.STYLES:
             self.assertTrue(s.get("name"))
-            self.assertTrue(s.get("osc_fit"))
             self.assertIn(s.get("mode"), ("proxy", "oversold", "trend", "range"))
 
     def test_含全部规模风格与交易状态(self):

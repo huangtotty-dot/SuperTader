@@ -12,8 +12,6 @@
 失败静默（Windows 上文件若正被另一进程以追加模式打开，`os.rename` 会抛
 `PermissionError` —— 此时本次跳过轮转、下个刷新周期再试，可接受的降级）。
 
-**故意不轮转**：`execution/auto/gm_main.py` 的 `auto_backtrace.jsonl` 是交易回补链
-审计数据，不是诊断日志，绝不能丢。
 """
 from __future__ import annotations
 

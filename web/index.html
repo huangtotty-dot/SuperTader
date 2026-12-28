@@ -59,7 +59,6 @@
   <div id="divergenceBanner" class="divergence-banner" style="display:none"></div>
 </div>
 <!-- P4-3: KILL_SWITCH 全页顶部红色横幅（自动盘急停） -->
-<div id="killSwitchBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:9999;background:#7a2a2a;color:#fff;font-weight:bold;text-align:center;padding:10px;box-shadow:0 2px 8px rgba(0,0,0,.4)"></div>
 
 <nav class="sidebar">
   <div class="sidebar-nav">
@@ -80,13 +79,12 @@
     </div>
     <div class="sidebar-item" data-tab="auto">
       <span class="sidebar-icon">🤖</span><span>自动盘</span>
-      <span id="buyConfirmBadge" class="confirm-badge" style="display:none"></span>
     </div>
   </div>
   <div class="sidebar-summary" id="sidebarSummary">
     <div class="sum-group-title" id="sumToggle" onclick="toggleSidebarSummary()"
          style="cursor:pointer;user-select:none"
-         title="盈亏汇总（手动盘 + 自动盘）—— 默认收起，点此展开 / 收起">
+         title="盈亏汇总（手动盘）—— 默认收起，点此展开 / 收起">
       盈亏汇总 <span id="sumToggleArrow" style="float:right">▸</span>
     </div>
     <div id="sumRows" style="display:none">
@@ -98,12 +96,6 @@
       <div class="sum-row"><span class="sum-label">仓位占比</span><span class="sum-val" id="sumPos">—</span></div>
       <div class="sum-row"><span class="sum-label">总浮亏</span><span class="sum-val" id="sumUnreal">—</span></div>
       <div class="sum-row"><span class="sum-label">已实现</span><span class="sum-val" id="sumRealLoss">—</span></div>
-      <div class="sum-group-title">自动盘</div>
-      <div class="sum-row"><span class="sum-label">总资产</span><span class="sum-val" id="sumAutoTotal">—</span></div>
-      <div class="sum-row"><span class="sum-label">持仓市值</span><span class="sum-val" id="sumAutoMv">—</span></div>
-      <div class="sum-row"><span class="sum-label">当日盈亏</span><span class="sum-val" id="sumAutoDayPnl">—</span></div>
-      <div class="sum-row"><span class="sum-label">浮动盈亏</span><span class="sum-val" id="sumAutoUnreal">—</span></div>
-      <div class="sum-row"><span class="sum-label">已实现</span><span class="sum-val" id="sumAutoReal">—</span></div>
     </div>
   </div>
   <div class="sidebar-controls">
@@ -679,7 +671,7 @@
     </div>
   </div>
 
-  <!-- ====== Tab 8: 自动盘（P4-3，读 t_io/bridge） ====== -->
+  <!-- ====== Tab 8: 自动盘（主升浪 / 板块轮动） ====== -->
   <div class="tab-page" id="tab-auto">
     <div class="section" id="auto-style-rotator">
       <h2>🧭 市场风格轮动器
@@ -691,7 +683,7 @@
       <div id="styleRotatorHead" class="style-rotator-head"><div class="empty">加载市场风格指标中...</div></div>
       <div id="styleRotatorGrid" class="style-rotator-grid"></div>
     </div>
-    <!-- 2026-12-28：自动盘按策略分页（主升浪 / 板块轮动）；OSC 页已删除 -->
+    <!-- 2026-12-28：自动盘按策略分页（主升浪 / 板块轮动） -->
     <div class="auto-strategy-tabs" id="autoStrategyTabs">
       <button class="auto-strategy-tab active" data-strategy="main_wave" onclick="switchAutoStrategy('main_wave')">主升浪趋势（5槽×20%）</button>
       <button class="auto-strategy-tab" data-strategy="sector_rotation" onclick="switchAutoStrategy('sector_rotation')">板块轮动（5槽×20%）</button>
@@ -1109,20 +1101,10 @@
      只是输入提示：任意代码照样可直接敲并回车。 -->
 <datalist id="mwNames"></datalist>
 
-<!-- 自动盘买入人工确认 modal（2026-08-30 建仓/加仓人工把关） -->
-<div id="buyConfirmModal" class="modal-mask" style="display:none">
-  <div class="modal">
-    <div class="modal-title" style="color:#ffb454">⏸ 自动盘买入待确认
-      <span class="cell-dim" style="font-size:12px;font-weight:normal">确认后引擎才会下单；拒绝则当日不再提示</span>
-    </div>
-    <div class="modal-body" id="buyConfirmList" style="max-height:60vh;overflow-y:auto"></div>
-  </div>
-</div>
-
 <!-- 2026-11-22（P2-5）：echarts.min.js（~1MB）不再同步阻塞首屏，改由 app.js 的
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261228a"></script>
+<script src="app.js?v=20261228b"></script>
 </body>
 </html>

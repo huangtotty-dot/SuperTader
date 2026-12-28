@@ -273,7 +273,7 @@ class MarketDataFacade:
         if market_of(code) == "BJ":
             return self._bj_daily(code, days, period)
         # 2026-08-31 手动盘数据源与自动盘对齐：去掉腾讯 cache-first，gm 优先（腾讯仅降级兜底）。
-        # 自动盘(gm_main)纯 gm 直拉；手动盘此处同样优先 gm，保证两侧数据/判定一致。
+        # 此处优先 gm，保证两侧数据/判定一致。
         if self._gm_ok():
             # ⚠️ 这里**刻意**不用 `_gm_ok_wait()`（2026-10-12 实测否证）：改成"等探针窗"后，
             #    6 线程 150 只的 GM 使用率 17%→73%，但**墙钟 10.6s→43.8s（+313%）** —— 因为

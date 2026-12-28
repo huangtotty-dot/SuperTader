@@ -63,7 +63,7 @@ AUTO_POOL = _load_auto_pool()
 
 # 2026-09-14 持仓并表：目标底仓（旧 AUTO_MIRROR_OVERRIDE）已迁入
 # t_io/state/holdings.json 的 `base` 字段——身份 / 实际持仓 / 目标底仓现由同一份真源承载，
-# 消除"两个表说不同的话"。引擎经 gm_main._load_mirror_holdings() 直读 base；本模块只留身份派生。
+# 消除"两个表说不同的话"。本模块只留身份派生。
 
 
 def auto_pool_codes() -> list:

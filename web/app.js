@@ -396,7 +396,6 @@ async function loadAndRender(date, silent) {
     loadOBAnalysis();
     loadMarketBeacon();          // 🧭 市场风向标（独立 section，自带调度）
     apiCall("load_quotes").then(q => updateSidebarSummary((q && q.quotes) || [])).catch(() => {});
-    loadAutoPnl();
     refreshAccountLabels();   // 全站账户列表（历史成交为源）：一次拉取，导入后刷新
     // 2026-11-02 owner：点「刷新」/轮询重载时，图表分析（交割单台账）也要跟着更新。
     // 静默轮询走 30s 客户端缓存（便宜）；手动刷新强制重拉。
@@ -927,7 +926,6 @@ async function refreshLive(reset) {
       }
       // 2026-10-28：建仓信号增量 + 人工确认闸也搭这趟车（原本各挂一个 10s/5s 轮询器）
       if (_ok("signals")) pollSignals(_ok("signals"));
-      if (_ok("buyconfirm")) pollBuyConfirm(_ok("buyconfirm"));
       // 2026-11-02：账户/持仓/交割单台账的文件指纹变了 ⇒ 重拉仓位管理器 + 图表分析
       _applyStateRev(_ok("state_rev"));
       updateRefreshAlarm();
@@ -940,7 +938,6 @@ async function refreshLive(reset) {
     // 老路径（bundle 不可用时）：信号/确认闸原来各有独立轮询器，现在搭这一拍，
     // 频率从 5s 降到 10s，但少两个常驻轮询器的桥往返。
     pollSignals();
-    pollBuyConfirm();
     const live = await apiCall("load_live", date);
     liveFailCnt = 0;   // fix P1-6: 主链路成功即清零
     renderLive(live, date === todayStr());
@@ -1766,7 +1763,6 @@ function renderAll(p, tradePnl) {
   loadAbnormalPool();          // 「建仓信号扫描」下面的异常监控池（2026-10-22）
   loadShelterPool();           // ⚓ 避风港湾（2026-10-29 owner，同款表）
   // P4-3: 自动盘状态 + 全页 KILL_SWITCH 横幅
-  loadAutoStatus();
 }
 
 /* ---- ECharts 辅助 ---- */
@@ -8680,7 +8676,7 @@ function renderMarketStyleRotator(d) {
   const wkRange = (d.week_start && d.week_end) ? `${d.week_start}～${d.week_end}` : "";
   head.innerHTML = `
     <div class="str-topline">
-      <span class="str-best">${bestLabel}：${esc(t.name || "—")} <b>${fmt(t.score, 1)}</b> 分${t.lead != null ? ` · 领先 ${fmt(t.lead, 1)}` : ""}${t.osc_fit ? `<span class="str-fit ${_strFitClass(t.osc_fit)}" style="margin-left:4px">OSC ${esc(t.osc_fit)}</span>` : ""}</span>
+      <span class="str-best">${bestLabel}：${esc(t.name || "—")} <b>${fmt(t.score, 1)}</b> 分${t.lead != null ? ` · 领先 ${fmt(t.lead, 1)}` : ""}</span>
       <span class="str-top3">${top3}</span>
     </div>
     <div class="str-metrics">${chips}</div>
@@ -8695,7 +8691,6 @@ function renderMarketStyleRotator(d) {
     return `<div class="str-tile${s.is_top ? " is-top" : ""}" title="${esc(tip)}">
       <div class="str-tile-top">
         <span class="str-name">${esc(s.name)}</span>
-        <span class="str-fit ${_strFitClass(s.osc_fit)}" title="OSC 研究适配参考（非买卖信号）">OSC ${esc(s.osc_fit || "—")}</span>
       </div>
       <div class="str-score-row">
         <span class="str-score ${scCls}">${fmt(s.score, 1)}</span>
@@ -8710,97 +8705,10 @@ function renderMarketStyleRotator(d) {
   grid.innerHTML = tiles;
 }
 
-async function loadAutoStatus() {
-  try {
-    const d = await apiCall("load_auto_status");
-    renderAutoStatus(d);
-  } catch (e) { /* pywebview 未就绪时忽略 */ }
-}
-
-function renderAutoStatus(d) {
-  const hb = d && d.heartbeat;
-  // KILL_SWITCH 全页顶部红色横幅（P4-3）
-  const ksb = document.getElementById("killSwitchBanner");
-  if (ksb) {
-    if (d && d.kill_switch) {
-      ksb.innerHTML = '⛔ KILL_SWITCH 已触发 —— 自动盘已停止下单/买入，请人工检查';
-      ksb.style.display = "block";
-    } else {
-      ksb.style.display = "none";
-    }
-  }
-  const el = document.getElementById("autoStatusBody");
-  if (!el) return;
-  if (!hb) {
-    el.innerHTML = '<div class="empty">无自动盘心跳（auto 引擎未运行，或 t_io/bridge/heartbeat.json 不存在）</div>';
-    renderAutoPositions(null);
-    return;
-  }
-  const counts = d.events || {};
-  const countBadge = k => counts[k] ? `<span class="badge" style="background:#2a4a5a;color:#8ad4ff">${k}: ${counts[k]}</span>` : "";
-  const latest = (d.latest || []).map(e => {
-    const color = e.event === "reject" ? "#f85149" : e.event === "risk" ? "#ffb454"
-      : e.event === "fill" ? "#3fb950" : "#8ad4ff";
-    const tm = (e.time || "").slice(11, 19);
-    const extra = e.side ? ` ${e.side}${e.qty ? ` ${e.qty}` : ""}${e.price ? `@${e.price}` : ""}` : "";
-    return `<div style="font-size:11px;line-height:1.7;border-bottom:1px solid #333;display:flex;gap:6px;align-items:center">
-      <span class="badge" style="background:${color};color:#111">${esc(e.event)}</span>
-      <span class="mono cell-dim">${esc(tm)}</span><span>${esc(e.code || "")}</span>
-      <span class="cell-dim">${esc(e.detail || "")}${extra}</span></div>`;
-  }).join("") || '<div class="cell-dim">今日无 order/fill/reject/risk 事件</div>';
-  const regime = esc(hb.index_regime || "—");
-  const cash = hb.cash != null ? fmt(hb.cash, 0) : "—";
-  const posCount = Object.keys(hb.positions || {}).length;
-  el.innerHTML = `
-    <div class="card">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-        <span class="live-dot"></span> 心跳 <span class="mono">${esc(hb.time || "")}</span> bar=${esc(hb.bar || "")}
-        ${countBadge("order")}${countBadge("fill")}${countBadge("reject")}${countBadge("risk")}
-        <span class="cell-dim mono" style="margin-left:auto">现金 ${cash} · 持仓 ${posCount} 只 · 大盘 ${regime} ${hb.index_score != null ? esc(hb.index_score) : ""}</span>
-      </div>
-      <div class="cell-dim" style="font-size:11px;margin-bottom:4px">最新 10 条 order/fill/reject/risk 事件（t_io/bridge/events_*.jsonl）</div>
-      ${latest}
-    </div>`;
-  renderAutoPositions(hb.positions);
-}
-
-function renderAutoPositions(positions) {
-  // 自动盘持仓台账（P4-3），来源标注「自动」
-  const els = ["autoPositionsBody"].map(
-    id => document.getElementById(id)).filter(Boolean);
-  if (!els.length) return;
-  if (!positions || !Object.keys(positions).length) {
-    const empty = '<div class="empty">无自动盘持仓数据（auto 引擎未运行或空仓）</div>';
-    els.forEach(el => { el.innerHTML = empty; });
-    return;
-  }
-  const srcBadge = '<span class="badge" style="background:#2a4a5a;color:#8ad4ff" title="自动盘（goldminer auto 侧管理）">自动</span>';
-  const rows = Object.entries(positions).map(([code, p]) => {
-    // 成本来源提示：引擎 heartbeat 的 cost 在加仓后不重新加权，故口径以 fill 派生为准
-    const costTip = p.cost_src === "fill派生"
-      ? '成交流派生的加权均价（不含手续费，同券商「持仓均价」）· 引擎 heartbeat 加仓后不重算'
-      : "引擎 heartbeat 快照（成交流数量对不上，无法派生）";
-    return `<tr>
-      <td>${(p.name && p.name !== code)
-        ? `${esc(p.name)} <span class="mono cell-dim">${esc(code)}</span>`
-        : `<span class="mono">${esc(code)}</span>`}</td>
-      <td>${srcBadge}</td>
-      <td class="num">${fmt(p.qty, 0)}</td>
-      <td class="num" title="${esc(costTip)}">${fmt(p.cost, 3)}</td>
-      <td class="num">${fmt(p.last_price, 3)}</td>
-      <td class="num">${fmt(p.market_value, 0)}</td>
-      <td class="num ${clsOf(p.unreal_pnl)}">${p.unreal_pnl == null ? "—" : (p.unreal_pnl >= 0 ? "+" : "") + fmt(p.unreal_pnl, 0)}</td>
-    </tr>`;
-  }).join("");
-  const html = `<table><thead><tr><th>股票</th><th>来源</th><th class="num">持仓</th><th class="num">成本</th>
-    <th class="num">最新价</th><th class="num">市值</th><th class="num">浮动盈亏</th></tr></thead><tbody>${rows}</tbody></table>`;
-  els.forEach(el => { el.innerHTML = html; });
-}
-
 /* ===== 自动盘 · 多策略分页（2026-12-28）：主升浪 / 板块轮动 =====
    主升浪读 t_io/state/main_wave/（新掘金 ID f07270e0… 独立模拟盘）；
    板块轮动读 t_io/state/sector_rotation_ma5/（新掘金 ID 842bcd59… 独立模拟盘）；
-   OSC 策略页已按 owner 要求移除。分页状态存 localStorage。 */
+   两个页面各自显示本策略指标；分页状态存 localStorage。 */
 const AUTO_STRATEGY_LS_KEY = "superTrader.autoStrategy";
 const MAIN_WAVE_FOLLOWUP_CACHE_MS = 60000;
 let _autoStrategy = "main_wave";
@@ -9286,586 +9194,10 @@ function renderSectorRotationAuto(d) {
   }
 }
 
-/* ---- 自动盘盈亏账单（2026-10-10 需求5）：每次建仓→清仓为一周期 ----
-   2026-11-22 P1-3：流水增量瘦帧 —— 每拍记住 fills 指纹（append-only：条数+最新一条的 md5），
-   下拍回传 `fills_sig` + `fills_limit=AUTO_FILLS_SHOW`（界面本来就只显示尾 200 条）。
-   指纹命中 ⇒ 响应**不带 fills**（~1MB → KB 级），复用本地缓存渲染；有新成交 ⇒ 回尾 200 条替换。
-   summary/stocks/daily 等小字段照常每拍更新。 */
-let _autoFillsSig = null, _autoFillsCache = null;
-async function loadAutoPnl() {
-  try {
-    const d = await apiCall("load_auto_pnl", _autoFillsSig, AUTO_FILLS_SHOW);
-    if (d && !d.error) {
-      if (d.fills_sig) {
-        _autoFillsSig = d.fills_sig;
-        if (d.fills) _autoFillsCache = d.fills;        // 新流水 ⇒ 替换本地缓存
-        else if (_autoFillsCache) d.fills = _autoFillsCache;   // 指纹命中 ⇒ 复用本地缓存渲染
-      }
-      renderAutoPnl(d);
-    }
-  } catch (e) { /* 桥接未就绪/后端异常时忽略 */ }
-}
-
-function renderAutoPnl(d) {
-  state.autoLedger = d || {};
-  if (document.hidden) return;   // P1-10：隐藏期只更新 state，DOM 回可见时按 state.autoLedger 补画
-  renderAutoLedger(d || {});
-  const body = document.getElementById("autoPnlBody");
-  if (!body) return;
-  if (d.error) { body.innerHTML = `<div class="empty">盈亏账单读取失败: ${esc(d.error)}</div>`; return; }
-  const s = d.summary || {};
-  updateSidebarAuto(s);
-  const sumEl = document.getElementById("autoPnlSummary");
-  if (sumEl) {
-    const f = (v, cls) => v == null ? "—" : `<span class="${cls || ""}">${(v >= 0 ? "+" : "") + fmt(v, 0)}</span>`;
-    sumEl.innerHTML = `总资产 <b>${fmt(s.total_assets || 0, 0)}</b> · `
-      + `已实现 ${f(s.realized_pnl, clsOf(s.realized_pnl))} · `
-      + `在场浮盈 ${f(s.unreal_pnl, clsOf(s.unreal_pnl))} · `
-      + `持仓市值 ${fmt(s.market_value || 0, 0)}（成本 ${fmt(s.cost_basis || 0, 0)}）· `
-      + `现金 ${s.cash == null ? "—" : fmt(s.cash, 0)} · `
-      + `在场 ${s.positions_count || 0} 只`;
-  }
-  const stocks = d.stocks || [];
-  if (!stocks.length) { body.innerHTML = '<div class="empty">无自动盘成交记录（t_io/bridge/events_*.jsonl 为空）</div>'; return; }
-  const rows = stocks.map(st => {
-    const cycles = (st.cycles || []).map(c => {
-      const open = c.status === "open";
-      const cls = clsOf(c.realized_pnl + (open ? (c.unreal_pnl || 0) : 0));
-      const pnlShow = open
-        ? `浮盈 <span class="${clsOf(c.unreal_pnl)}">${(c.unreal_pnl >= 0 ? "+" : "") + fmt(c.unreal_pnl, 0)}</span>`
-        : `<span class="${clsOf(c.realized_pnl)}">${(c.realized_pnl >= 0 ? "+" : "") + fmt(c.realized_pnl, 0)}</span> (${c.pnl_pct >= 0 ? "+" : ""}${c.pnl_pct}%)`;
-      return `<div class="pnl-cycle">
-        <span class="mono cell-dim">${esc(c.start)} → ${open ? '<span class="warn">在场</span>' : esc(c.end || "")}</span>
-        <span class="cell-dim">${c.days}天</span>
-        <span>${c.buy_qty}买/${c.sell_qty}卖</span>
-        <span class="cell-dim">均买${fmt(open && c.cost_price != null ? c.cost_price : c.avg_buy, 3)}${c.avg_sell ? " / 均卖" + fmt(c.avg_sell, 3) : ""} 费${fmt(c.fees, 0)}</span>
-        <span>${pnlShow}</span>
-        ${open && c.open_qty ? `<span class="cell-dim">在场${c.open_qty}股</span>` : ""}
-        ${c.irregular ? '<span class="badge" style="background:#5a3a2a;color:#ffb454" title="该周期含非策略/孤儿成交（pos_after 与逐笔不连续）">含非策略成交</span>' : ""}
-      </div>`;
-    }).join("");
-    // 2026-10-24 owner：「自动盘根据逐步流水模仿手动盘给出每支股票的盈亏状态」
-    //   ⇒ 列与「手动盘 · 逐股明细」对齐（已实现/浮动/合计/收益率/买入额/卖出额/费用/笔数/仍持有/区间），
-    //   末尾保留自动盘特有的「周期明细」。数据全部来自 fill 流（不动 heartbeat）。
-    const _f = v => v == null ? "—" : ((v >= 0 ? "+" : "") + fmt(v, 0));
-    const tot = st.total_pnl != null ? st.total_pnl : (st.realized_pnl + (st.unreal_pnl || 0));
-    // 2026-10-24 owner：「自动盘我没有看到每支股票的历史盈利状态」——
-    //   根因是 #autoPnlBody 那段在 `overflow-x:hidden` 的主区里，13 列把最右边的「周期明细」**裁掉了**
-    //   （不是没算，是看不见）。改成**点行展开**：主行只放汇总，历史（逐个周期）收在下方一行里。
-    const _nCyc = (st.cycles || []).length;
-    return `<tr class="auto-pnl-row" onclick="toggleAutoCycles(this)" style="cursor:pointer"
-        title="点一下看这只票的**历史**（每次建仓→清仓的盈亏）">
-      <td><span class="ac-arrow cell-dim">${_nCyc > 1 ? "▸" : "·"}</span>
-        ${esc(st.name || st.code)} <span class="mono cell-dim">${esc(st.code)}</span>
-        ${_nCyc > 1 ? `<span class="badge" style="font-size:9px">${_nCyc}段</span>` : ""}</td>
-      <td class="num ${clsOf(st.realized_pnl)}">${_f(st.realized_pnl)}</td>
-      <td class="num ${clsOf(st.unreal_pnl || 0)}">${st.unreal_pnl ? _f(st.unreal_pnl) : "—"}</td>
-      <td class="num ${clsOf(tot)}"><b>${_f(tot)}</b></td>
-      <td class="num">${st.pnl_pct == null ? "—" : (st.pnl_pct >= 0 ? "+" : "") + fmt(st.pnl_pct, 2) + "%"}</td>
-      <td class="num cell-dim">${fmt(st.buy_amt, 0)}</td>
-      <td class="num cell-dim">${fmt(st.sell_amt, 0)}</td>
-      <td class="num cell-dim">${fmt(st.fees, 0)}</td>
-      <td class="num">${st.trades_n || 0}</td>
-      <td class="num">${st.open_qty ? fmt(st.open_qty, 0) : "—"}</td>
-      <td class="num">${st.last_price == null ? "—" : fmt(st.last_price, 2)}
-        ${st.cost_price == null ? "" : `<div class="cell-dim" style="font-size:10px">成本 ${fmt(st.cost_price, 3)}</div>`}</td>
-      <td class="mono cell-dim" style="font-size:11px">${esc(st.first || "")} ~ ${esc(st.last || "")}</td>
-    </tr>
-    <tr class="auto-cyc-row" style="display:none">
-      <td colspan="12" style="padding:2px 10px 8px 26px;background:rgba(139,148,158,.05)">
-        <div class="cell-dim" style="font-size:10px;margin-bottom:2px">历史（建仓→清仓 / 天数 / 量 / 均价 / 盈亏）</div>
-        ${cycles || '<div class="cell-dim">无周期</div>'}
-      </td>
-    </tr>`;
-  }).join("");
-  // 外层加水平滚动兜底：窄窗口下别再把右边的列裁掉
-  body.innerHTML = `<div><table><thead><tr>
-    <th>股票</th><th class="num">已实现</th><th class="num" title="未平仓部分按日线缓存最新收盘估">浮动</th>
-    <th class="num">合计</th><th class="num" title="合计 ÷ 买入额">收益率</th>
-    <th class="num">买入额</th><th class="num">卖出额</th><th class="num">费用</th>
-    <th class="num">笔数</th><th class="num">仍持有</th>
-    <th class="num" title="日线缓存最新收盘；小字＝券商口径持仓成本（fill 派生、不含手续费）">现价<br><span style="font-size:9px;opacity:.6">/成本</span></th>
-    <th>区间</th>
-  </tr></thead><tbody>${rows}</tbody></table></div>
-  <div class="cell-dim" style="font-size:10px;margin-top:4px">点任意一行展开该票的**历史**（每次建仓→清仓一段）</div>`;
-}
-
-/* 展开/收起某只票的历史周期（数据本来就随 payload 下来，纯前端切换） */
-function toggleAutoCycles(tr) {
-  const next = tr && tr.nextElementSibling;
-  if (!next || !next.classList.contains("auto-cyc-row")) return;
-  const open = next.style.display !== "none";
-  next.style.display = open ? "none" : "";
-  const arw = tr.querySelector(".ac-arrow");
-  if (arw) arw.textContent = open ? "▸" : "▾";
-}
-
-/* ---- 自动盘成交流水 · 每日盈亏（2026-10-10 需求2）：自动盘无交割单，靠事件总线反推 ---- */
-const AUTO_FILLS_SHOW = 200;   // 流水表只显示最近 N 笔
-let _autoFillsOpen = false;    // 逐笔流水默认折叠（owner 2026-10-17）；展开状态跨重渲染保留
-
-function renderAutoLedger(d) {
-  if (!echarts) {   // P2-5：图库未就绪 ⇒ 排队补画（echarts.graphic 不能裸用）
-    _ensureEcharts().then(() => renderAutoLedger(d))
-      .catch(e => console.error("[图表] 自动盘台账 echarts 加载失败：", e));
-    return;
-  }
-  if (document.hidden) return;   // P1-10：隐藏期跳过 DOM（state.autoLedger 已由 renderAutoPnl 更新）
-  const sumEl = document.getElementById("autoLedgerSummary");
-  const bodyEl = document.getElementById("autoFillsBody");
-  if (!sumEl && !bodyEl) return;
-  const fills = (d && d.fills) || [];
-  const daily = (d && d.daily) || [];
-  // P1-3：fills 可能被后端截到尾 AUTO_FILLS_SHOW 条（fills_total = 全量条数）；汇总口径如实标注
-  const fillsTotal = (d && d.fills_total != null) ? d.fills_total : fills.length;
-  if (sumEl) {
-    if (!fills.length && !daily.length) {
-      sumEl.textContent = "无自动盘成交流水（t_io/bridge/events_*.jsonl 为空）";
-    } else {
-      const realSum = fills.reduce((a, f) => a + (f.side === "SELL" ? (f.net || 0) : 0), 0);
-      const buySum = fills.reduce((a, f) => a + (f.side === "BUY" ? (f.net || 0) : 0), 0);
-      const _trunc = fillsTotal > fills.length ? `（示最近 ${fills.length} 笔）` : "";
-      sumEl.innerHTML = `逐笔 ${fillsTotal} 笔${_trunc} · 买入净流出 <span class="down mono">${fmt(buySum, 0)}</span> · `
-        + `卖出净流入 <span class="up mono">+${fmt(realSum, 0)}</span> · 收盘快照 ${daily.length} 日`;
-    }
-  }
-  // 2026-11-22 owner：掘金式绩效指标网格（数据源=equity_daily 官方净值序列，rf=2%）
-  const perfEl = document.getElementById("autoPerfGrid");
-  // 2026-11-22 owner：指标卡点击看详解——PERF_DOC 字典 + 弹窗
-  const PERF_DOC = {
-    equity_start: { t: "期初资产", f: "统计窗口第一天开盘前的账户净资产", r: "一切的起点。本窗口从 2026-10-14（OSC 策略上线日）起算，与掘金「建账 50 万」口径不同——所以和掘金的百分比对不上是正常现象，比的是同一段行情的相对表现。", g: v => `本窗口起点 ${fmt(v, 0)} 元。` },
-    equity_end: { t: "期末资金", f: "最新收盘后的账户净资产 = 现金 + 持仓市值", r: "这是账户现在「值多少钱」。与掘金仿真后台分毫不差才算口径正确。", g: v => `当前 ${fmt(v, 0)} 元（掘金后台同值，口径已对齐 ✅）。` },
-    cum_pnl: { t: "累计盈亏", f: "期末 − 期初 − 资金流调整", r: "策略真实赚/亏的钱，已剔除入金、出金、拒单解冻这类「资金搬家」。这是所有指标里最诚实的一个——曲线可以骗人，它不会。", g: v => v >= 0 ? `策略累计真赚 ${fmt(v, 0)} 元。` : `策略累计真亏 ${fmt(v, 0)} 元——这是仿真盘存在的意义：用假钱买真教训。` },
-    fees_total: { t: "累计手续费", f: "全部成交的佣金 + 印花税 + 过户费合计", r: "高频/短周期策略的隐形杀手。如果累计利润 < 累计手续费，等于在给券商打工。做 T 类策略必须让「单笔预期利润」显著大于「双边费用」才有活路。", g: v => `已付出 ${fmt(v, 0)} 元。对照累计盈亏看：费用占毛利的比例越高，策略越「勤快但不赚钱」。` },
-    cum_ret: { t: "累计收益率", f: "每日收益连乘 − 1（复利口径）", r: "窗口总账。注意复利与单利的差别：每天 −1% 连亏 20 天不是 −20%，而是 −18.2%（复利亏得慢）；同理复利赚得也慢。", g: (v, p) => v >= 0 ? `窗口复利 +${(v*100).toFixed(1)}%。` : `窗口复利 ${(v*100).toFixed(1)}%——同期沪深300 是 ${(p.cum_bench*100).toFixed(1)}%，差距就是策略的「超额」。` },
-    cum_bench: { t: "基准收益率", f: "同期沪深300 指数涨跌幅", r: "回答一个问题：「这段时间闭眼买指数会怎样？」它是衡量策略的及格线——策略跑输指数，说明折腾不如不折腾。", g: v => `同期指数 ${(v*100).toFixed(1)}%。` },
-    excess_ret: { t: "超额收益率", f: "累计收益率 − 基准收益率", r: "策略相对指数的净贡献。>0 说明策略比指数强；<0 说明不如买指数躺平。这是「值不值得继续开发这套策略」的第一判据。", g: v => v >= 0 ? `+${(v*100).toFixed(1)}%：跑赢指数。` : `${(v*100).toFixed(1)}%：跑输指数 ${Math.abs(v*100).toFixed(1)} 个点——当前阶段指数躺平比策略强。` },
-    ann_ret: { t: "年化收益率", f: "(1+累计收益)^(244/天数) − 1", r: "把窗口表现折算成「保持这个节奏一年会怎样」。窗口只有几十天时年化会被极度放大（连亏 28 天年化 −93% 就是这么来的），只作节奏参考，不作预测。", g: v => `${(v*100).toFixed(1)}%。短窗口年化波动极大，别拿它外推明年。` },
-    max_drawdown: { t: "最大回撤", f: "净值从任一历史高点到其后最低点的最大跌幅", r: "「最惨的时候账户缩水多少」。这是心理承受力指标，也是你定的放行标准硬闸：≤5%。当前 −26% 意味着最高点入场的人最多亏掉四分之一。", g: v => `当前 ${(v*100).toFixed(1)}%，放行标准要求 ≥ −5%——超标 5 倍，这是离实盘最远的指标之一。` },
-    win_rate: { t: "胜率", f: "日收益为正的交易日占比", r: "胜率低 ≠ 烂策略（赔率可能很高），但「胜率低 + 盈亏比也低」就是双杀。当前 32% 胜率叠加 11:1 的到期亏损/pop 盈利倒挂，属于后者。", g: v => `当前 ${(v*100).toFixed(0)}% 的交易日赚钱。对照盈亏比看才有意义。` },
-    volatility: { t: "年化波动率", f: "日收益标准差 × √244", r: "账户每天上下颠簸的程度。波动率本身不是坏事（高收益往往伴随高波动），关键看波动换来了什么——那就是夏普比率。", g: v => `当前 ${(v*100).toFixed(1)}%。沪深300 通常 15~20%，本账户波动约为指数 1.8 倍。` },
-    alpha: { t: "Alpha（CAPM 年化）", f: "日收益对沪深300 回归后，剔除 β 部分的年化超额", r: "「剔除大盘影响后，策略自己的真本事」。>0 才有真 alpha；<0 说明连大盘都跑不赢。它和「超额收益率」的区别：超额是简单相减，Alpha 还剔除了 β 杠杆的影响（β>1 时大盘涨跌会被放大，Alpha 把这部分还回去）。", g: v => `当前 ${fmt(v, 2)}（年化 ${(v*100).toFixed(0)}%）：剔除大盘后策略自身仍在亏损，没有真 alpha。` },
-    beta: { t: "Beta", f: "账户收益对沪深300 收益的回归斜率", r: "「大盘涨 1%，账户平均涨多少」。β=1 同幅波动；>1 进攻型（涨时更猛跌时更狠）；<1 防御型。做 T/短炒策略理想状态是 β 显著 <1 且 α>0——赚自己的钱，不看大盘脸色。", g: v => `当前 ${fmt(v, 2)} ≈ 1：账户波动与大盘几乎同步，策略没有体现出「独立于大盘」的特性。` },
-    sharpe: { t: "夏普比率", f: "(日收益均值 − 无风险) ÷ 日收益标准差，年化", r: "「每承受一份波动，换来多少超额收益」。>1 合格、>2 优秀、<0 意味着波动换来的是亏损。你定的放行标准是 ≥1.5。", g: v => v >= 1 ? `当前 ${fmt(v, 2)}，合格线以上。` : `当前 ${fmt(v, 2)}：每颠簸一份就亏 7.45 份的钱——策略在「高效亏钱」，不是调参能救的级别，要改收益结构。` },
-    sortino: { t: "索提诺比率", f: "同夏普，但波动率只计「下行波动」（亏损日的波动）", r: "夏普的公平版：上涨波动不是风险，只有下跌才是。索提诺比夏普低得越多，说明亏损日越「扎实」（不是被少数大涨日平均掉的）。", g: (v, p) => `当前 ${fmt(v, 2)}，比夏普（${fmt(p.sharpe, 2)}）更低——亏损是持续性的，不是靠偶尔大涨遮丑。` },
-    calmar: { t: "卡玛比率", f: "年化收益率 ÷ |最大回撤|", r: "「每承受一份最惨亏损，换来多少年收益」。>1 才值得长期持有；<0 说明在回撤里越陷越深。这是趋势/CTA 策略最看重的指标。", g: v => `当前 ${fmt(v, 2)}：年化亏的钱是最大回撤的 ${Math.abs(v).toFixed(1)} 倍——投入产出完全倒挂。` },
-    info_ratio: { t: "信息比率", f: "超额收益均值 ÷ 超额收益波动，年化", r: "「跑赢大盘的稳定性」。主动管理的核心指标：>0.5 合格、>1 优秀。它惩罚「偶尔蒙对」——只有稳定跑赢才算数。", g: v => `当前 ${fmt(v, 2)}：跑输大盘这件事倒是很「稳定」。` },
-    treynor: { t: "特雷诺比率", f: "(年化收益 − 无风险) ÷ Beta", r: "「每承担一份系统性风险（β），换来多少收益」。和夏普的区别：夏普看总波动，特雷诺只看大盘联动的风险。适合评估组合中的一个子策略。", g: v => `当前 ${fmt(v, 2)}：承担大盘风险换来的是负回报。` },
-    risk_free: { t: "无风险利率", f: "固定 2%", r: "参考锚点，≈ 十年期国债/货币基金水平。夏普/特雷诺的计算基准——收益至少要超过它，承担风险才有意义。", g: () => "固定口径，不随市场变。" },
-    days: { t: "统计天数", f: "参与计算的有效净值日数", r: "样本量。28 天的指标只能看「方向」，不能看「结论」——统计上至少 60~120 天才有初步意义，放行标准要求的是滚动 8 周（≈40 天）起步。", g: v => `当前 ${v} 天：够看趋势，不够下结论。` },
-  };
-  window.showPerfDoc = function(key) {
-    const p = (window._lastAutoPnl && window._lastAutoPnl.summary && window._lastAutoPnl.summary.perf) || null;
-    const doc = PERF_DOC[key];
-    if (!doc || !p) return;
-    const overlay = document.createElement("div");
-    overlay.className = "modal-mask";
-    const val = p[key];
-    const valTxt = (typeof val === "number")
-      ? (Math.abs(val) < 10 && key !== "days" && key !== "fees_total" && !/equity|pnl/.test(key)
-          ? (["cum_ret","cum_bench","excess_ret","ann_ret","max_drawdown","win_rate","volatility","risk_free"].includes(key)
-              ? (val*100).toFixed(2) + "%" : val.toFixed(2))
-          : fmt(val, 0) + (["equity_start","equity_end","cum_pnl","fees_total"].includes(key) ? " 元" : ""))
-      : String(val);
-    overlay.innerHTML = `<div class="modal" style="width:560px;max-height:82vh">
-      <div class="modal-title"><span>${esc(doc.t)} <span class="cell-dim" style="font-size:12px">当前：${esc(valTxt)}</span></span>
-        <button class="mini-btn" onclick="this.closest('.modal-mask').remove()">×</button></div>
-      <div class="modal-body" style="font-size:13px;line-height:1.8">
-        <div style="margin-bottom:10px"><b style="color:#8ad4ff">是什么</b><br>${esc(doc.f)}</div>
-        <div style="margin-bottom:10px"><b style="color:#8ad4ff">怎么读</b><br>${esc(doc.r)}</div>
-        <div><b style="color:#d29922">当前值解读</b><br>${esc(doc.g(val, p))}</div>
-        <div class="cell-dim" style="margin-top:12px;font-size:11px">口径：equity_daily 官方净值序列（资金流调整后），无风险利率 2%，年化按 244 交易日。</div>
-      </div>
-    </div>`;
-    document.body.appendChild(overlay);
-    overlay.addEventListener("click", e => { if (e.target === overlay) overlay.remove(); });
-  };
-  if (perfEl) {
-    const p = (d && d.summary && d.summary.perf) || null;
-    if (!p) {
-      perfEl.innerHTML = "";
-    } else {
-      const pc = v => (v == null ? "#8b949e" : pnlColor(v));
-      const pctTxt = (v, digits = 2) => v == null ? "—" : (v * 100).toFixed(digits) + "%";
-      const numTxt = (v, digits = 2) => v == null ? "—" : fmt(v, digits);
-      const cell = (key, label, valHtml) =>
-        `<div class="card" style="padding:8px 10px;margin:0;cursor:pointer" title="点击查看指标详解" onclick="showPerfDoc('${key}')">
-           <div class="cell-dim" style="font-size:11px">${label}</div>
-           <div class="mono" style="font-size:15px;margin-top:2px">${valHtml}</div>
-         </div>`;
-      const colored = (txt, v) => `<span style="color:${pc(v)}">${txt}</span>`;
-      window._lastAutoPnl = d;   // 供 showPerfDoc 取当前 perf 数据
-      perfEl.innerHTML = [
-        cell("equity_start", "期初资产", numTxt(p.equity_start, 0) + " 元"),
-        cell("equity_end", "期末资金", numTxt(p.equity_end, 0) + " 元"),
-        cell("cum_pnl", "累计盈亏", colored(numTxt(p.cum_pnl, 0) + " 元", p.cum_pnl)),
-        cell("fees_total", "累计手续费", numTxt(p.fees_total, 0) + " 元"),
-        cell("cum_ret", "累计收益率", colored(pctTxt(p.cum_ret), p.cum_ret)),
-        cell("cum_bench", "基准收益率", colored(pctTxt(p.cum_bench), p.cum_bench)),
-        cell("excess_ret", "超额收益率", colored(pctTxt(p.excess_ret), p.excess_ret)),
-        cell("ann_ret", "年化收益率", colored(pctTxt(p.ann_ret), p.ann_ret)),
-        cell("max_drawdown", "最大回撤", colored(pctTxt(p.max_drawdown), p.max_drawdown)),
-        cell("win_rate", "胜率", pctTxt(p.win_rate, 1)),
-        cell("volatility", "年化波动率", pctTxt(p.volatility)),
-        cell("alpha", "Alpha(年化)", colored(numTxt(p.alpha, 2), p.alpha)),
-        cell("beta", "Beta", numTxt(p.beta, 2)),
-        cell("sharpe", "夏普比率", colored(numTxt(p.sharpe, 2), p.sharpe)),
-        cell("sortino", "索提诺比率", colored(numTxt(p.sortino, 2), p.sortino)),
-        cell("calmar", "卡玛比率", colored(numTxt(p.calmar, 2), p.calmar)),
-        cell("info_ratio", "信息比率", colored(numTxt(p.info_ratio, 2), p.info_ratio)),
-        cell("treynor", "特雷诺比率", colored(numTxt(p.treynor, 2), p.treynor)),
-        cell("risk_free", "无风险利率", pctTxt(p.risk_free, 1)),
-        cell("days", "统计天数", String(p.days) + " 天"),
-      ].join("");
-    }
-  }
-  // 每日权益 / 累计已实现 / 现金 / 当日α（右轴）
-  // 2026-11-22 口径修正：equity/cash/市值来自 equity_daily 官方口径（收盘后经资金事件处理），
-  // α=相对沪深300 当日超额收益（equity_daily.alpha，小数→%）。
-  if (!daily.length) {
-    echClear("echAutoEquity");
-  } else {
-    const dates = daily.map(r => r.date.slice(5));
-    const suspectIdx = daily.map((r, i) => (r.suspect ? i : -1)).filter(i => i >= 0);
-    const flowIdx = daily.map((r, i) => (r.suspect_flow ? i : -1)).filter(i => i >= 0);
-    const pct = v => v == null ? null : +(v * 100).toFixed(2);
-    /* 2026-12-15 owner：「尽量让纵深显得波动更大些，现在的显示方式看不到明显的变化」。
-       原因：权益、累计已实现（0~−15万）、现金 三线共用一根左轴（−20万~+60万）⇒
-       权益只占上半张图 1/3 高度，50万→34万的大回撤被压得几乎水平。改为：
-         · 轴 0 = **权益专用轴**，紧贴权益 min/max（±5% 留白）⇒ 波动铺满纵深；
-         · 累计已实现 / 现金 移到隐藏副轴（轴 2，自带 scale），形状/图例/tooltip 不变；
-         · 右轴仍是当日 α%（轴 1）。 */
-    const _eqVals = daily.map(r => r.equity).filter(v => v != null && isFinite(v));
-    let _eqAxisMin, _eqAxisMax;
-    if (_eqVals.length) {
-      const _lo = Math.min(..._eqVals), _hi = Math.max(..._eqVals);
-      const _pad = Math.max((_hi - _lo) * 0.06, (_hi || 1) * 0.005);
-      _eqAxisMin = Math.floor((_lo - _pad) / 1000) * 1000;
-      _eqAxisMax = Math.ceil((_hi + _pad) / 1000) * 1000;
-    }
-    echRender("echAutoEquity", {
-      ...ECH_BASE,
-      grid: { ...ECH_BASE.grid, right: 52 },   // 右轴 α% 标签占位
-      tooltip: { ...ECH_BASE.tooltip, trigger: "axis", formatter: p => {
-        const i = p[0].dataIndex, r = daily[i];
-        const line = (n, v, c) => v == null ? "" :
-          `<br>${n}: <span style="color:${c}">${(v >= 0 ? "+" : "") + fmt(v, 0)}</span>`;
-        const pctLine = (n, v) => v == null ? "" :
-          `<br>${n}: <span style="color:${pnlColor(v)}">${(v >= 0 ? "+" : "") + (v * 100).toFixed(2)}%</span>`;
-        return `${r.date}` + line("权益", r.equity, "#8ad4ff")
-          + line("现金", r.cash, "#8b949e") + line("市值", r.market_value, "#8b949e")
-          + line("当日盈亏", r.day_pnl, pnlColor(r.day_pnl))
-          + pctLine("当日收益率", r.account_ret)
-          + pctLine("当日α(对沪深300)", r.alpha)
-          + line("累计已实现", r.realized_cum, pnlColor(r.realized_cum))
-          + (r.hb_diff ? `<br><span style="color:#d29922">⤴ 资金事件：冻结态快照与官方口径差 ${fmt(r.hb_diff, 0)}（收盘后拒单解冻/资金调整，已按官方口径修正）</span>` : "")
-          + (r.suspect ? '<br><span style="color:#ffb454">⚠ 当日权益跳变 &gt;15%：疑似入金/出金/资金重置（非策略盈亏）</span>' : "");
-      } },
-      legend: { data: ["权益", "累计已实现", "现金", "当日α(右轴%)"], textStyle: { color: "#8b949e", fontSize: 11 }, top: 0 },
-      xAxis: { ...ECH_BASE.xAxis, type: "category", data: dates },
-      yAxis: [ { ...ECH_BASE.yAxis, min: _eqAxisMin, max: _eqAxisMax,
-                 axisLabel: { ...ECH_BASE.yAxis.axisLabel, color: "#8ad4ff" } },
-               { ...ECH_BASE.yAxis, splitLine: { show: false },
-                 axisLabel: { color: "#d29922", formatter: "{value}%" } },
-               { ...ECH_BASE.yAxis, show: false, scale: true } ],
-      series: [
-        { name: "权益", type: "line", smooth: true, symbolSize: 5, data: daily.map(r => r.equity),
-          lineStyle: { color: "#8ad4ff", width: 2 }, itemStyle: { color: "#8ad4ff" },
-          areaStyle: { opacity: 1, color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: "rgba(138,212,255,.30)" },
-            { offset: 1, color: "rgba(138,212,255,.02)" },
-          ]) },
-          markPoint: suspectIdx.length ? { symbol: "pin", symbolSize: 34,
-            itemStyle: { color: "#ffb454" }, label: { formatter: "⚠", color: "#111" },
-            data: suspectIdx.map(i => ({ coord: [dates[i], daily[i].equity], name: "资金流动" })) } : undefined,
-          markLine: flowIdx.length ? { symbol: "none", label: { formatter: "资金事件", color: "#d29922", fontSize: 10 },
-            lineStyle: { color: "#d29922", type: "dotted" },
-            data: flowIdx.map(i => ({ xAxis: dates[i] })) } : undefined },
-        { name: "累计已实现", type: "line", smooth: true, symbolSize: 5, yAxisIndex: 2,
-          data: daily.map(r => r.realized_cum), lineStyle: { color: "#3fb950" }, itemStyle: { color: "#3fb950" } },
-        { name: "现金", type: "line", smooth: true, symbolSize: 0, showSymbol: false, yAxisIndex: 2,
-          data: daily.map(r => r.cash), lineStyle: { color: "#8b949e", type: "dashed", width: 1 },
-          itemStyle: { color: "#8b949e" } },
-        { name: "当日α(右轴%)", type: "bar", yAxisIndex: 1, barMaxWidth: 10,
-          data: daily.map(r => pct(r.alpha)),
-          itemStyle: { color: p => (p.value >= 0 ? "#b5803a" : "#4a6a8a"), opacity: 0.55 } },
-      ],
-    });
-  }
-  if (!bodyEl) return;
-  if (!fills.length) { bodyEl.innerHTML = '<div class="empty">无成交流水</div>'; return; }
-  const shown = fills.slice(0, AUTO_FILLS_SHOW);
-  const rows = shown.map(f => {
-    const buy = f.side === "BUY";
-    return `<tr>
-      <td class="mono cell-dim">${esc(f.date)} ${esc(f.time || "")}</td>
-      <td>${esc(f.name || f.code)} <span class="mono cell-dim">${esc(f.code)}</span></td>
-      <td><span class="badge" style="background:${buy ? "#2a4a5a" : "#3a2a2a"};color:${buy ? "#8ad4ff" : "#ffb454"}">${buy ? "买入" : "卖出"}</span></td>
-      <td class="num">${fmt(f.qty, 0)}</td>
-      <td class="num">${fmt(f.price, 3)}</td>
-      <td class="num">${fmt(f.amount, 0)}</td>
-      <td class="num ${clsOf(f.net)}">${(f.net >= 0 ? "+" : "") + fmt(f.net, 0)}</td>
-      <td class="num cell-dim">${fmt(f.pos_after, 0)}</td>
-    </tr>`;
-  }).join("");
-  // 2026-10-17 owner：逐笔流水**默认折叠**（表格本体很长，日常看的是上面的每日盈亏与汇总）。
-  // 用原生 <details>：不引入新样式/脚本；`_autoFillsOpen` 记住展开状态，
-  // 否则每次数据刷新重渲染都会把它重新收起。
-  bodyEl.innerHTML = `<details${_autoFillsOpen ? " open" : ""} ontoggle="_autoFillsOpen=this.open">`
-    + `<summary class="card-title" style="cursor:pointer;user-select:none">`
-    + `逐笔流水（近 ${shown.length}/${fills.length} 笔，倒序）`
-    + `<span class="cell-dim" style="font-weight:normal;font-size:11px;margin-left:8px">`
-    + `点击展开 / 收起 · 净发生金额＝成交金额∓手续费；余额＝该笔成交后持仓</span></summary>`
-    + `<table style="margin-top:6px"><thead><tr><th>时间</th><th>股票</th><th>方向</th><th class="num">数量</th><th class="num">均价</th>`
-    + `<th class="num">成交金额</th><th class="num">净发生金额</th><th class="num">余额</th></tr></thead><tbody>${rows}</tbody></table></details>`;
-}
-
-/* ---- 自动盘买入人工确认闸（2026-08-30 建仓/加仓/底仓回补人工把关） ---- */
-let _shownReqs = {};   // {code: request_id} 已弹出未处理的请求（防重复弹窗）
-const BUY_CONFIRM_KIND = { build: "建仓", add: "加仓", topup: "底仓回补" };
-
-function renderBuyConfirmBadge(n) {
-  const el = document.getElementById("buyConfirmBadge");
-  if (!el) return;
-  if (n > 0) { el.textContent = n; el.style.display = "inline-block"; }
-  else el.style.display = "none";
-}
-
-function closeBuyConfirmModal() {
-  const m = document.getElementById("buyConfirmModal");
-  if (m) m.style.display = "none";
-}
-
-async function respondBuyConfirm(code, requestId, decision) {
-  try {
-    const r = await apiCall("respond_buy_confirm", code, requestId, decision);
-    if (!r || !r.ok) { statusEl("确认回复失败: " + ((r && r.error) || ""), "err"); return; }
-    delete _shownReqs[code];
-    const item = document.querySelector(`.buy-confirm-item[data-code="${code}"]`);
-    if (item) item.remove();
-    const modal = document.getElementById("buyConfirmModal");
-    const list = document.getElementById("buyConfirmList");
-    if (list && !list.querySelectorAll(".buy-confirm-item").length) closeBuyConfirmModal();
-    pollBuyConfirm();
-  } catch (e) { statusEl("确认回复失败: " + e.message, "err"); }
-}
-
-/* `pre`（2026-10-28）：poll_live_bundle 已带回挂起请求时直接用它，省一次桥往返。 */
-async function pollBuyConfirm(pre) {
-  try {
-    const d = pre || await apiCall("load_buy_confirm_pending");
-    const pending = (d && d.pending) || [];
-    const answered = (d && d.answered) || {};
-    const modal = document.getElementById("buyConfirmModal");
-    const list = document.getElementById("buyConfirmList");
-    let changed = false;
-    for (const req of pending) {
-      const code = req.code;
-      if (answered[code] === req.request_id) { delete _shownReqs[code]; continue; }
-      if (_shownReqs[code] === req.request_id) continue;
-      _shownReqs[code] = req.request_id;
-      changed = true;
-      if (!list) break;
-      const kind = BUY_CONFIRM_KIND[req.kind] || req.action || "买入";
-      const reasons = (req.reasons || []).map(esc).join("<br>")
-        || '<span class="cell-dim">无理由</span>';
-      const item = document.createElement("div");
-      item.className = "buy-confirm-item";
-      item.dataset.code = code;
-      item.dataset.requestId = req.request_id;
-      item.innerHTML = `
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-          <span class="badge" style="background:#ffb454;color:#111">${esc(kind)}</span>
-          <b>${esc(req.name || code)}</b> <span class="mono cell-dim">${esc(code)}</span>
-        </div>
-        <div class="cell-dim" style="font-size:12px;margin-bottom:6px">
-          预计买入 <b>${fmt(req.qty, 0)}</b> 股 @ <b>${req.price != null ? fmt(req.price, 3) : "—"}</b>
-          ${req.pos_qty > 0 ? ` · 现持仓 <b>${fmt(req.pos_qty, 0)}</b>` : ""}
-        </div>
-        <div class="cell-dim" style="font-size:11px;margin-bottom:10px">${reasons}</div>
-        <div style="display:flex;gap:8px">
-          <button class="mini-btn primary" style="flex:1" data-confirm="confirm">✅ 确认买入</button>
-          <button class="mini-btn danger" style="flex:1" data-confirm="reject">❌ 拒绝</button>
-        </div>`;
-      list.appendChild(item);
-    }
-    const remaining = pending.filter(
-      r => answered[r.code] !== r.request_id && _shownReqs[r.code] === r.request_id).length;
-    renderBuyConfirmBadge(remaining);
-    if (changed && modal && list && list.querySelectorAll(".buy-confirm-item").length) {
-      modal.style.display = "flex";
-    }
-  } catch (e) { /* pywebview 未就绪时忽略 */ }
-}
-
-function initBuyConfirmEvents() {
-  const modal = document.getElementById("buyConfirmModal");
-  if (!modal) return;
-  modal.addEventListener("click", async (e) => {
-    const btn = e.target.closest("button[data-confirm]");
-    if (!btn) return;
-    const item = btn.closest(".buy-confirm-item");
-    if (!item) return;
-    await respondBuyConfirm(item.dataset.code, item.dataset.requestId, btn.dataset.confirm);
-  });
-}
-
-/* ---- 每日选股记录（2026-10-17）：盘前候选 → 10:00 三关漏斗 → 选中 + 逐只原因 ----
-   owner：要能回答「每天早上候选了多少、最后选了哪些、原因是什么」，且能选日期回看。
-   数据源见 gui.Api.load_osc_day：优先 decision_{date}.json（新落盘），
-   否则从 backtrace/fills/策略日志读时还原（缺的字段如实显示「未记录」，绝不显示成 0）。 */
-let _oscDayCache = {};        // date -> payload（同一天不重复取）
-let _oscDayCur = null;        // 当前渲染的 payload（筛选时复用，不重新请求）
-
-const OSC_REASON_CN = {
-  "ok": "三关全过",
-  "not_weak(prev_close>=ma20)": "非超跌(昨收≥MA20)",
-  "gap_not_held(low<prev_close)": "①破昨收",
-  "not_above_prev_close": "②未站上昨收",
-  "not_above_vwap": "③未站上VWAP",
-  "bar_missing": "10:00棒缺失",
-  "prev_close_missing": "昨收缺失",
-  "board_filtered": "板块过滤",
-};
-const OSC_STATUS_CN = { picked: "✓ 选中", spare: "候补", failed: "未过" };
-
-function oscReasonCn(r) { return OSC_REASON_CN[r] || r || "—"; }
-
-async function loadOscDay(force) {
-  const _di = document.getElementById("oscDayDate");
-  const date = (_di && _di.value) || state.date;      // 面板日期优先，回退全局选中日（同 #pbScanDate）
-  const el = document.getElementById("oscDayBody");
-  if (!date) { if (el) el.innerHTML = '<div class="empty">未选定日期</div>'; return; }
-  if (!force && _oscDayCache[date]) { renderOscDay(_oscDayCache[date]); return; }
-  if (el) el.innerHTML = '<div class="empty">读取中…</div>';
-  try {
-    const d = await apiCall("load_osc_day", date);
-    _oscDayCache[date] = d;
-    renderOscDay(d);
-  } catch (e) {
-    if (el) el.innerHTML = `<div class="empty">读取失败: ${esc(e.message)}</div>`;
-  }
-}
-
-function _oscVal(v) { return (v === null || v === undefined) ? '<span class="cell-dim">未记录</span>' : v; }
-
-function _oscStockRows(rows, buys) {
-  if (!rows || !rows.length) return '<tr><td colspan="7" class="cell-dim">无</td></tr>';
-  buys = buys || {};
-  return rows.map(s => {
-    // 10:00 决策 ≠ 成交：可能被拒/资金不足/顺移。买侧结果取自 fills.buys。
-    const b = buys[s.code];
-    const deal = b
-      ? (b.filled_qty ? `成交 ${b.filled_qty}股` : `${esc(b.status || "?")}${b.defer_reason ? "·" + esc(b.defer_reason) : ""}`)
-      : "—";
-    return `<tr style="cursor:pointer" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code)}')" title="双击看K线">
-    <td>${esc(s.name || s.code)} <span class="mono cell-dim">${esc(s.code)}</span></td>
-    <td class="cell-dim">${esc(s.board || "—")}</td>
-    <td class="num">${s.gap != null ? pctHtml(s.gap * 100, "10:00 缺口") : "—"}</td>
-    <td class="num">${s.rank != null ? s.rank : "—"}</td>
-    <td>${esc(OSC_STATUS_CN[s.status] || s.status || "—")}</td>
-    <td class="cell-dim">${esc(oscReasonCn(s.reason))}</td>
-    <td class="cell-dim">${deal}</td>
-  </tr>`; }).join("");
-}
-
-function filterOscStocks() {
-  const body = document.getElementById("oscStocksBody");
-  if (!body || !_oscDayCur) return;
-  const kw = ((document.getElementById("oscStockFilter") || {}).value || "").trim().toLowerCase();
-  const rc = ((document.getElementById("oscReasonFilter") || {}).value || "");
-  let rows = _oscDayCur.stocks || [];
-  if (kw) rows = rows.filter(s => (s.code || "").includes(kw)
-    || (s.name || "").includes(kw) || (s.board || "").includes(kw));
-  if (rc) rows = rows.filter(s => (s.reason || "") === rc);
-  body.innerHTML = _oscStockRows(rows, _oscDayCur.buys);
-  const cnt = document.getElementById("oscStockCount");
-  if (cnt) cnt.textContent = `${rows.length}/${(_oscDayCur.stocks || []).length} 只`;
-}
-
-function renderOscDay(d) {
-  const el = document.getElementById("oscDayBody");
-  if (!el) return;
-  _oscDayCur = d || {};
-  if (!d || !d.available) {
-    const miss = (d && d.missing && d.missing.length) ? `（缺：${esc(d.missing.join("、"))}）` : "";
-    el.innerHTML = `<div class="empty">${esc((d && d.date) || "")} 无选股记录${miss}</div>`;
-    return;
-  }
-  const pm = d.premarket || {};
-  const fn = d.funnel || {};
-  const src = d.source === "recorded"
-    ? '<span class="badge" style="background:#1f6f3f;color:#fff" title="当日 10:00 落盘的结构化记录">已记录</span>'
-    : '<span class="badge" style="background:#7a5c1f;color:#fff" title="当日未落盘，由审计/成交/策略日志还原；缺失项显示「未记录」">还原</span>';
-  const reasonOpts = ["", ...Object.keys(d.reason_counts || {})]
-    .map(k => `<option value="${esc(k)}">${k ? esc(oscReasonCn(k)) : "全部原因"}</option>`).join("");
-  el.innerHTML = `
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-      <b>${esc(d.date || "")}</b> ${src}
-      <span class="cell-dim">盘前候选 <b>${_oscVal(pm.candidates_n)}</b> 只</span>
-      <span class="cell-dim">拿到10:00棒 <b>${_oscVal(fn.pool_n)}</b></span>
-      <span class="cell-dim">三关全过 <b>${_oscVal(fn.all)}</b></span>
-      <span class="cell-dim">最终选中 <b>${(d.picks || []).length}</b></span>
-      ${pm.universe ? `<span class="cell-dim">宇宙: ${esc(pm.universe === "full_market" ? "全市场" : "猎手池")}</span>` : ""}
-    </div>
-    ${fn.pool_n != null ? `<div class="cell-dim" style="font-size:12px;margin-bottom:8px">
-      漏斗（各关<b>独立</b>通过数，不是上一关的幸存者）：
-      超跌 ${_oscVal(fn.weak)} · ①全程不破昨收 <b>${_oscVal(fn.g1)}</b>/${fn.pool_n}
-      · ②站上昨收 <b>${_oscVal(fn.g2)}</b>/${fn.pool_n}
-      · ③站上VWAP <b>${_oscVal(fn.g3)}</b>/${fn.pool_n}
-      ${d.bars && d.bars.got != null ? ` · 10:00棒 ${d.bars.got}/${d.bars.want}` : ""}
-    </div>` : ""}
-    ${pm.board_dist && Object.keys(pm.board_dist).length ? `<div class="cell-dim" style="font-size:12px;margin-bottom:8px">板块分布：
-      ${Object.entries(pm.board_dist).map(([b, n]) => `${esc(b)} ${n}只`).join(" / ")}</div>` : ""}
-    ${d.partial && d.missing && d.missing.length ? `<div class="cell-dim" style="font-size:11px;margin-bottom:6px">
-      ⚠ 该日缺：${esc(d.missing.join("、"))}（显示为「未记录」；这些数据从下一交易日起自动落盘）</div>` : ""}
-    <div class="card-title" style="margin-top:6px">最终选中（gap 降序）· 成交列取自 fills</div>
-    <table><thead><tr><th>股票</th><th>板块</th><th class="num">gap</th><th class="num">排名</th><th>状态</th><th>原因</th><th>成交</th></tr></thead>
-      <tbody>${_oscStockRows(d.picks || [], d.buys)}</tbody></table>
-    <div class="card-title" style="margin-top:14px;display:flex;gap:8px;align-items:center">
-      全部候选
-      <span id="oscStockCount" class="cell-dim" style="font-weight:normal"></span>
-      <input type="text" id="oscStockFilter" class="mini-input" placeholder="筛选 代码/名称/板块"
-             style="width:160px;margin-left:auto" oninput="filterOscStocks()">
-      <select id="oscReasonFilter" class="mini-btn" style="font-size:11px" onchange="filterOscStocks()">${reasonOpts}</select>
-    </div>
-    <table><thead><tr><th>股票</th><th>板块</th><th class="num">gap</th><th class="num">排名</th><th>状态</th><th>原因</th><th>成交</th></tr></thead>
-      <tbody id="oscStocksBody">${_oscStockRows(d.stocks || [], d.buys)}</tbody></table>
-    ${(d.stocks || []).length && d.source !== "recorded"
-      ? '<div class="cell-dim" style="font-size:11px;margin-top:4px">⚠ 还原模式下逐只明细不完整（只有当日策略日志记下的「最接近」若干只 + 已触发的 picks/spares），完整名单从下一交易日起自动记录。</div>' : ""}`;
-  filterOscStocks();
-}
-
-async function refreshPBNow() {
-  if (pbRefreshRunning) return;
-  const _di = document.getElementById("pbScanDate");
-  const date = (_di && _di.value) || state.date;      // 与 recomputePB 同口径
-  if (!date) return;
-  const btn = document.getElementById("pbRefreshBtn");
-  pbRefreshRunning = true;
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ 刷新中"; }
-  try {
-    const pb = await apiCall("refresh_pb", date);
-    // 叠加已轮询到的最新价/涨幅（同 app.js:397 的周期刷新口径）——
-    // 不叠的话 `refresh_pb` 的返回会把「价/涨幅」列洗成空，与"刷新"的意图刚好相反。
-    renderPB(applyQuotesToPB(pb || {}));
-    statusEl(`已刷新建仓扫描（${date}｜刷新于 ${(pb && pb.refreshed_at) || "?"}）`, "ok");
-  } catch (e) {
-    statusEl(`刷新建仓扫描失败: ${e.message}`, "err");
-  } finally {
-    pbRefreshRunning = false;
-    if (btn) { btn.disabled = false; btn.textContent = "🔄 刷新"; }
-  }
-}
-
 // ---- 建仓扫描：按面板所选日期重放（日线口径，支持历史任意一天）----
 let pbRecomputeRunning = false;
 function _pbSyncScanDate() {   // 面板日期选择器跟随全局选中日
   const el = document.getElementById("pbScanDate");
-  if (el && state.date && el.value !== state.date) el.value = state.date;
-}
-function _oscSyncDayDate() {   // 每日选股记录的面板日期，同款跟随全局选中日
-  const el = document.getElementById("oscDayDate");
   if (el && state.date && el.value !== state.date) el.value = state.date;
 }
 async function recomputePB() {
@@ -9942,7 +9274,7 @@ let stockChartCode = null;
 // 而不是 replaceMerge —— 后者每次销毁重建全部 series，见 renderStockChart 里的注释。
 let _chartSeriesKeys = null;
 // 2026-10-20：K 线弹窗打开期间**暂停后台重面板轮询**（auto/ob/beacon/live）。
-// 根因：pywebview 的 evaluate_js 串行，load_auto_pnl 这类 3~5s 的大响应会把
+// 根因：pywebview 的 evaluate_js 串行，后台大响应会把
 // K 线首帧/实时尾堵在队列里；弹窗打开时背后的面板没人看，暂停最划算。
 let chartModalOpen = false;
 let stockChartName = "";
@@ -14869,7 +14201,6 @@ function _hunterTabActive() {
 function _repaintAfterHidden() {
   try { if (window._pbLastPayload) renderPB(window._pbLastPayload); } catch (e) { }
   try { const _lf = window._lastLiveFrame; if (_lf) renderLive(_lf.live, _lf.isToday); } catch (e) { }
-  try { if (state.autoLedger) renderAutoPnl(state.autoLedger); } catch (e) { }
   try { if (window._lastIndicesFrame) loadIndices(window._lastIndicesFrame); } catch (e) { }
 }
 
@@ -18606,22 +17937,6 @@ function updateSidebarSummary(quotes) {
   }
 }
 
-// 侧栏「自动盘」三行（数据来自 load_auto_pnl 的 summary）
-function updateSidebarAuto(summary) {
-  const s = summary || {};
-  const set = (id, val, cls) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (val == null) { el.textContent = "—"; return; }
-    el.innerHTML = cls ? `<span class="${cls}">${(val >= 0 ? "+" : "") + fmt(val, 0)}</span>` : fmt(val, 0);
-  };
-  set("sumAutoTotal", s.total_assets);
-  set("sumAutoMv", s.market_value);
-  set("sumAutoDayPnl", (s.day_pnl != null ? s.day_pnl : null), s.day_pnl != null ? clsOf(s.day_pnl) : "");
-  set("sumAutoUnreal", s.unreal_pnl, clsOf(s.unreal_pnl));
-  set("sumAutoReal", s.realized_pnl, clsOf(s.realized_pnl));
-}
-
 /* ================= 初始化 ================= */
 let dateSelect, refreshBtn, autoPoll;
 let pollTimer = null;      // 60s 盘后轮询
@@ -18630,7 +17945,7 @@ const _liveTimers = {};    // name -> { kick: timeoutId, interval: intervalId }
 // ⚠️ 2026-10-10 **改为「完成后才排下一次」**，这是本次卡顿修复的核心。
 // 原来用 `setInterval(fn, periodMs)`，而 fn 是 async（refreshLive…）——
 // setInterval **不 await**，所以只要单次耗时 > 间隔就会**并发叠加**。实测投递层单次往返
-// 16-20s 时：load_console(2s 间隔) 叠 8 个、signals(5s) 叠 4 个、live/auto/buyConfirm(10s) 各叠 2 个
+// 16-20s 时：load_console(2s 间隔) 叠 8 个、signals(5s) 叠 4 个、live/auto(10s) 各叠 2 个
 // ⇒ 常驻 18+ 个调用同时在飞，全挤进 pywebview 的 UI 线程队列 ⇒ 每次更慢 ⇒ 叠得更多。
 // 这是**正反馈**，也是日志里"每次调用都慢、且延迟稳定停在 20s 平台"的成因。
 // 改成完成后 setTimeout 排下一次：每个轮询器至多 1 个在飞，队列有界，反馈环断开。
@@ -18707,7 +18022,7 @@ function startPoll() {
   pollTimer = setTimeout(tick, 60000);
 }
 function stopLivePoll() {
-  ["live", "console", "auto", "buyConfirm", "styleRotation"].forEach(_stopStaggered);
+  ["live", "console", "auto", "styleRotation"].forEach(_stopStaggered);
   document.getElementById("liveTag").style.display = "none";
 }
 function startLivePoll() {
@@ -18727,7 +18042,7 @@ function startLivePoll() {
   _startStaggered("pricealert", () => pollPriceAlerts(), 10000, 5200, true);
   // P4-3: 自动盘 10s 轮询（自动盘 tab 激活时拉取 bridge）
   _startStaggered("auto", () => {
-    if (chartModalOpen) return;        // K 线弹窗打开：暂停 auto_pnl/auto_status（3~5s 重活）
+    if (chartModalOpen) return;        // K 线弹窗打开：暂停背后的大盘/持仓刷新
     const act = document.querySelector(".sidebar-item.active");
     const t = act && act.dataset.tab;
     if (t !== "auto") return;
@@ -18745,7 +18060,6 @@ function startLivePoll() {
   }, 600000, 7500);
   // 人工确认闸（2026-10-28）：**不再单独轮询** —— 已并入 `poll_live_bundle`，
   // 跟着 10s 的 live 拍一起回来（频率不变、少一次常驻桥往返）。这里只先拉一次首屏。
-  pollBuyConfirm();
 }
 
 /* ══════════ 多日指数分时（2026-11-25 owner）══════════════════════════════
@@ -19745,7 +19059,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261227a", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261228b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
@@ -19781,8 +19095,6 @@ async function init() {
       if (dateSelect.value !== todayStr()) userPinnedDate = true;
       const _pd = document.getElementById("pbScanDate");   // 建仓面板日期跟随全局选中日
       if (_pd) _pd.value = dateSelect.value;
-      const _od = document.getElementById("oscDayDate");   // 每日选股记录面板同款跟随
-      if (_od) _od.value = dateSelect.value;
       // 板块星轨图是「截至所选日期」的，切日期时若正在猎手页则重画（隐藏时画会拿到 0 尺寸）
       const _act = document.querySelector(".sidebar-item.active");
       if (_act && _act.dataset.tab === "hunter") { loadSectorStars(); loadSectorMaBreadth(); }
@@ -19793,7 +19105,6 @@ async function init() {
     if (dateSelect.value) loadAndRender(dateSelect.value, false);
   });
   // 自动盘买入人工确认闸：确认/拒绝按钮事件委托 + 初始拉取（全局轮询在 startLivePoll）
-  initBuyConfirmEvents();
   // 选股猎手运行按钮 + 历史日期下拉
   const hunterBtn = document.getElementById("hunterRunBtn");
   if (hunterBtn) hunterBtn.addEventListener("click", () => loadHunter(true));
@@ -19853,7 +19164,6 @@ async function init() {
 
   await loadAndRender(dates[0], false);
   _pbSyncScanDate();   // 建仓面板日期选择器默认=当前选中日
-  _oscSyncDayDate();   // 每日选股记录面板日期默认=当前选中日
   startPoll();
   // 📈 年限宽度懒启动：默认页面是「总览」，面板在「手动盘」里 ⇒ 切到该 tab 再拉
   //（首次要全量解析 5500 个日线缓存 ≈10~20s，别让它和首屏抢 CPU）。

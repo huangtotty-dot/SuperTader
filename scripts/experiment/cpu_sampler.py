@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CPU 采样器 —— superTrader 全栈 CPU 归因（只读，零风险）。
 
-为什么需要它：系统里跑着多个互不相干的进程（main.py / gui.py / gm_main.py /
+为什么需要它：系统里跑着多个互不相干的进程（main.py / gui.py /
 guardian / iopv / watcher），此前所有"哪里慢"的判断都靠推断或单次日志，**没有
 按时间序列、按进程、按线程的 CPU 证据**。看不到就无法系统优化。
 
@@ -66,7 +66,6 @@ def _cap_log(fp, max_mb=10.0):
 
 # 进程角色识别（按命令行关键字 → 角色名），顺序即优先级
 ROLE_RULES = [
-    ("gm_main.py", "gm_main(交易)"),
     ("auto_process_guardian", "guardian(守护)"),
     ("iopv_snapshot", "iopv"),
     ("watcher", "watcher(桥告警)"),

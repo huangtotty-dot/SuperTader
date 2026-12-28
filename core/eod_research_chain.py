@@ -27,45 +27,26 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT_REL = Path("t_io") / "validation" / "eod_research_chain"
 
 # 指纹只覆盖真实上游，不把本链输出（composite、影子记录、最终报告）重新当输入。
-# 日线和分钟缓存由 osc_accel / 卖侧结算直接消费，不能只 hash breadth 就声称闭包完整。
+# 日线与分钟缓存是宽度/合成温度等真实上游，不能只 hash breadth 就声称闭包完整。
 _EOD_STATIC_INPUTS = (
     "t_io/cache/breadth_daily.json",
     "t_io/index_regime/e5_ths_cache.json",
     "t_io/cache/sentiment_local.json",
     "t_io/tdx/tdx_daily.parquet",
     "stock_hunter/watchlist_concept.json",
-    "t_io/state/weak_strong_book/positions.json",
     "t_io/rotation/industry_map.csv",
     "t_io/state/sector_rotation_ma5/slot_ledger.json",
     "t_io/state/sector_rotation_ma5/scan_latest.json",
     "t_io/state/sector_rotation_ma5/pending.json",
 )
-_EOD_DAY_INPUTS = (
-    "t_io/state/weak_strong_book/decision_{day}.json",
-    "t_io/state/weak_strong_book/prescreen_{day}.json",
-    "t_io/state/weak_strong_book/fills_{day}.json",
-    "t_io/state/weak_strong_book/preplace_probe_{day}.json",
-    "t_io/state/weak_strong_book/decision_regime_{day}.jsonl",
-)
+_EOD_DAY_INPUTS = ()
 _EOD_CODE_FILES = (
     "core/eod_research_chain.py",
     "core/data_kernel/dag.py",
     "scripts/ops/rebuild_composite_temp.py",
     "scripts/experiment/h_hypothesis_daily.py",
-    "core/h6_postpeak_shadow.py",
-    "core/osc_accel_shadow.py",
-    "core/osc_fundamental_shadow.py",
-    "core/osc_sentiment_entry_shadow.py",
-    "core/osc_ice_defense_shadow.py",
-    "core/osc_cash_buffer_shadow.py",
     "core/sector_rotation_tp20_shadow.py",
     "core/sector_rotation_strong_weak40_shadow.py",
-    "core/osc_exit_shadow.py",
-    "scripts/osc_decision_regime.py",
-    "execution/auto/oversold_gap_confirm/regime_sidecar.py",
-    "execution/auto/oversold_gap_confirm/executor.py",
-    "execution/auto/_gm/analysis/index_regime.py",
-    "execution/auto/_gm/config/params.py",
 )
 
 
@@ -76,14 +57,6 @@ def eod_dag():
         DagNode("eod_cache"),
         DagNode("breadth", ("eod_cache",)),
         DagNode("composite", ("breadth",)),
-        DagNode("h6_shadow_plan", ("composite",), critical=False, group="shadow"),
-        DagNode("osc_accel_shadow", ("breadth",), critical=False, group="shadow"),
-        DagNode("osc_fundamental_shadow", ("breadth",), critical=False, group="shadow"),
-        DagNode("osc_sentiment_entry_shadow", ("composite",), critical=False, group="shadow"),
-        DagNode("osc_ice_defense_shadow", ("composite",), critical=False, group="shadow"),
-        DagNode("osc_cash_buffer_shadow", ("breadth",), critical=False, group="shadow"),
-        DagNode("osc_exit_eod_audit", ("composite",), critical=False, group="shadow"),
-        DagNode("osc_decision_regime_eod", ("breadth",), critical=False, group="shadow"),
         DagNode("sector_rotation_tp20_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("sector_rotation_strong_weak40_shadow", ("breadth",), critical=False, group="shadow"),
         DagNode("hypothesis", ("composite",)),
@@ -119,8 +92,7 @@ def _eod_input_paths(day: str, root: Path, extra_paths=()) -> list[Path]:
             "t_io/cache/tushare_mins/**/*",
             "t_io/cache/fundamental/eastmoney_yjbb/raw_*.json",
             "t_io/cache/fundamental/eastmoney_yjbb/yjbb_*.csv",
-            "t_io/cache/fundamental/eastmoney_dividend/raw_*.json",
-            "t_io/state/weak_strong_book/preplace_probe_*.json"):
+            "t_io/cache/fundamental/eastmoney_dividend/raw_*.json"):
         paths.update(fp for fp in root.glob(pattern) if fp.is_file())
     for fp in extra_paths:
         candidate = Path(fp).resolve()
@@ -152,19 +124,6 @@ def _eod_file_fingerprint(fp: Path, rel: str, bulk_index=None) -> dict:
             payload = {k: v for k, v in payload.items() if k != "built_at"}
         result = {**base, "sha256": sha256_bytes(canonical_json(payload).encode("utf-8")),
                   "normalization": "drop_top_level_built_at"}
-    # 本文件同时包含本链写入的 eod 行；只有既有 premarket 行是本轮真实输入。
-    elif rel.startswith("t_io/state/weak_strong_book/decision_regime_"):
-        premarket = []
-        for line in fp.read_text(encoding="utf-8").splitlines():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                premarket.append({"invalid_line": line})
-                continue
-            if isinstance(row, dict) and row.get("phase") == "premarket":
-                premarket.append(row)
-        result = {**base, "sha256": sha256_bytes(canonical_json(premarket).encode("utf-8")),
-                  "normalization": "premarket_rows_only"}
     else:
         result = {**base, "sha256": sha256_file(fp), "normalization": None}
     after = fp.stat()
@@ -256,40 +215,6 @@ def _composite(as_of: str, root: Path):
     return rebuild.rebuild(as_of=as_of, root=root, backup=False)
 
 
-def _shadow(as_of: str, root: Path):
-    from core import h6_postpeak_shadow as shadow
-    return shadow.create_eod_plans(as_of, root=root)
-
-
-def _osc_accel_shadow(as_of: str, root: Path):
-    from core import osc_accel_shadow as shadow
-    return shadow.record_signal(as_of, root=root)
-
-
-def _osc_fundamental_shadow(as_of: str, root: Path):
-    """OSC 高候选日基本面过滤影子（2026-12-22 owner 批准，2026-12-23 起）。只读旁路。"""
-    from core import osc_fundamental_shadow as shadow
-    return shadow.record_and_settle(as_of, root=root)
-
-
-def _osc_sentiment_entry_shadow(as_of: str, root: Path):
-    """OSC 综合情绪冰点双臂及机会成本（2026-12-24 起）。只读旁路。"""
-    from core import osc_sentiment_entry_shadow as shadow
-    return shadow.record_and_settle(as_of, root=root)
-
-
-def _osc_ice_defense_shadow(as_of: str, root: Path):
-    """极冰点硬核防御持股前向影子（2026-12-28 起）。只读旁路。"""
-    from core import osc_ice_defense_shadow as shadow
-    return shadow.record_day(as_of, root=root)
-
-
-def _osc_cash_buffer_shadow(as_of: str, root: Path):
-    """OSC 下一首选一手保留及增减量机会成本（2026-12-28 起）。只读旁路。"""
-    from core import osc_cash_buffer_shadow as shadow
-    return shadow.record_and_settle(as_of, root=root)
-
-
 def _sector_rotation_tp20_shadow(as_of: str, root: Path):
     """板块轮动主策略 TP20 止盈前向影子（2026-12-28 起）。只读旁路，不改生产。"""
     from core import sector_rotation_tp20_shadow as shadow
@@ -349,23 +274,6 @@ def _sector_ingest(as_of: str, root: Path, recap_file: str, apply_board: bool):
         raise RuntimeError(f"daily_recap_ingest rc={proc.returncode}: {(proc.stderr or '')[-300:]}")
     return {"status": "ingested", "date": source_date, "apply_board": bool(apply_board),
             "source": str(source), "stdout_tail": (proc.stdout or "")[-500:]}
-
-
-def _osc_exit_eod(as_of: str, root: Path):
-    """S0 盘后旁路补算；绝不覆盖 natural_bar 的正式自然样本。"""
-    from core import osc_exit_shadow as shadow
-    # 2026-12-23 工作包 C：按日期/版本进入独立目录；2026-12-21+ 写
-    # eod_audit_prod_minus0p5，旧日期仍落 eod_audit（旧 legacy 归档不动）。
-    out_dir = shadow.default_out_dir(str(root), trigger="eod_audit", date=as_of)
-    return shadow.eod_audit(as_of, root=str(root), out_dir=str(out_dir))
-
-
-def _osc_regime_eod(as_of: str, root: Path):
-    """只读本地指数缓存，并继承同日真实 premarket 的 gate_enabled。"""
-    from scripts import osc_decision_regime as regime
-    return regime.run_eod(
-        as_of, book_dir=str(root / "t_io" / "state" / "weak_strong_book"),
-        gate_enabled=None, root=str(root))
 
 
 def _json_safe_failure_payload(value, path="$", paths=None):
@@ -755,12 +663,7 @@ def waiting_state(as_of: str, root=ROOT) -> dict | None:
 
 def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                       composite_runner=None, hypothesis_runner=None,
-                      recap_file=None, apply_board=False, shadow_runner=None,
-                      osc_exit_eod_runner=None, osc_regime_eod_runner=None,
-                      osc_fundamental_shadow_runner=None,
-                      osc_sentiment_entry_shadow_runner=None,
-                      osc_ice_defense_shadow_runner=None,
-                      osc_cash_buffer_shadow_runner=None,
+                      recap_file=None, apply_board=False,
                       sector_rotation_tp20_shadow_runner=None,
                       sector_rotation_strong_weak40_shadow_runner=None,
                       trigger=None, force=False) -> dict:
@@ -909,18 +812,6 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
             "detail": "breadth 仅可由今日行修复成功钩子包含当日；随后再核验落盘内容"},
         "breadth": lambda: breadth_freshness(day, root),
         "composite": lambda: (composite_runner or _composite)(day, root),
-        "h6_shadow_plan": lambda: (shadow_runner or _shadow)(day, root),
-        "osc_accel_shadow": lambda: _osc_accel_shadow(day, root),
-        "osc_fundamental_shadow": lambda: (
-            osc_fundamental_shadow_runner or _osc_fundamental_shadow)(day, root),
-        "osc_sentiment_entry_shadow": lambda: (
-            osc_sentiment_entry_shadow_runner or _osc_sentiment_entry_shadow)(day, root),
-        "osc_ice_defense_shadow": lambda: (
-            osc_ice_defense_shadow_runner or _osc_ice_defense_shadow)(day, root),
-        "osc_cash_buffer_shadow": lambda: (
-            osc_cash_buffer_shadow_runner or _osc_cash_buffer_shadow)(day, root),
-        "osc_exit_eod_audit": lambda: (osc_exit_eod_runner or _osc_exit_eod)(day, root),
-        "osc_decision_regime_eod": lambda: (osc_regime_eod_runner or _osc_regime_eod)(day, root),
         "sector_rotation_tp20_shadow": lambda: (
             sector_rotation_tp20_shadow_runner or _sector_rotation_tp20_shadow)(day, root),
         "sector_rotation_strong_weak40_shadow": lambda: (
@@ -976,10 +867,6 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
                 detail = {k: raw.get(k) for k in
                           ("as_of", "target_status", "n_rows", "last", "series_sha256",
                            "series_path", "meta_path")}
-            elif name in ("osc_exit_eod_audit", "osc_decision_regime_eod"):
-                status = str(raw.get("status") or
-                             ("succeeded" if raw.get("completed") else "no_action"))
-                detail = raw
             elif name == "sector_ingest":
                 status = str(raw.get("status") or "not_requested")
                 detail = raw if recap_file else raw.get("detail")

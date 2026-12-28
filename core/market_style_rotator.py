@@ -42,21 +42,21 @@ INDEX_NAMES = tuple(n for n, _s in INDEX_SPECS)
 STYLES = (
     {
         "key": "large_value", "name": "大盘价值", "group": "规模×风格",
-        "desc": "权重蓝筹 / 金融 / 中特估", "osc_fit": "低", "mode": "proxy",
+        "desc": "权重蓝筹 / 金融 / 中特估", "mode": "proxy",
         "indices": {"中证A500": 0.55, "上证指数": 0.25},
         "sectors": {"金融": 0.35, "同花顺中特估100": 0.35, "地产": 0.15, "石油": 0.15},
         "bias": {"size": -0.15, "growth": -0.10},
     },
     {
         "key": "large_growth", "name": "大盘成长", "group": "规模×风格",
-        "desc": "核心资产 / 消费白马 / 大盘成长", "osc_fit": "中低", "mode": "proxy",
+        "desc": "核心资产 / 消费白马 / 大盘成长", "mode": "proxy",
         "indices": {"中证A500": 0.50, "创业板指": 0.25},
         "sectors": {"同花顺漂亮100": 0.35, "大消费": 0.25, "消费电子": 0.20, "医药": 0.20},
         "bias": {"size": -0.10, "growth": 0.15},
     },
     {
         "key": "mid_value", "name": "中盘价值", "group": "规模×风格",
-        "desc": "中证500 价值 / 周期制造", "osc_fit": "中", "mode": "proxy",
+        "desc": "中证500 价值 / 周期制造", "mode": "proxy",
         "indices": {"中证500": 0.55, "上证指数": 0.15},
         "sectors": {"化工": 0.20, "有色金属": 0.15, "汽车": 0.15,
                     "轻工制造": 0.15, "大农业": 0.15, "通用机械": 0.20},
@@ -64,7 +64,7 @@ STYLES = (
     },
     {
         "key": "mid_growth", "name": "中盘成长", "group": "规模×风格",
-        "desc": "中证500 成长 / 制造升级", "osc_fit": "中", "mode": "proxy",
+        "desc": "中证500 成长 / 制造升级", "mode": "proxy",
         "indices": {"中证500": 0.65, "中证A500": 0.15},
         "sectors": {"通用机械": 0.20, "军工": 0.20, "汽车": 0.20,
                     "电池": 0.20, "光伏": 0.20},
@@ -72,7 +72,7 @@ STYLES = (
     },
     {
         "key": "small_value", "name": "小盘价值", "group": "规模×风格",
-        "desc": "小盘价值 / 传统中小盘", "osc_fit": "中", "mode": "proxy",
+        "desc": "小盘价值 / 传统中小盘", "mode": "proxy",
         "indices": {"中证1000": 0.55, "上证指数": 0.15},
         "sectors": {"轻工制造": 0.20, "大农业": 0.20, "化工": 0.15,
                     "汽车": 0.15, "电力": 0.10, "环保与公用": 0.10, "专业服务": 0.10},
@@ -80,7 +80,7 @@ STYLES = (
     },
     {
         "key": "small_growth", "name": "小盘成长", "group": "规模×风格",
-        "desc": "中证1000 / 创业板小盘成长", "osc_fit": "中高", "mode": "proxy",
+        "desc": "中证1000 / 创业板小盘成长", "mode": "proxy",
         "indices": {"中证1000": 0.60, "创业板指": 0.40},
         "sectors": {"半导体": 0.25, "消费电子": 0.20, "机器人": 0.20,
                     "低空经济": 0.15, "数据要素": 0.20},
@@ -88,7 +88,7 @@ STYLES = (
     },
     {
         "key": "micro_theme", "name": "微盘/题材投机", "group": "主题/情绪",
-        "desc": "微盘 / 涨停接力 / 题材投机", "osc_fit": "高", "mode": "proxy",
+        "desc": "微盘 / 涨停接力 / 题材投机", "mode": "proxy",
         "indices": {"中证1000": 0.80, "创业板指": 0.20},
         "sectors": {"商业航天": 0.15, "量子科技": 0.15, "低空经济": 0.15,
                     "数据要素": 0.15, "网络安全": 0.15, "专业服务": 0.10,
@@ -97,7 +97,7 @@ STYLES = (
     },
     {
         "key": "dividend_defensive", "name": "红利低波", "group": "主题/情绪",
-        "desc": "高股息 / 低波防御 / 公用事业", "osc_fit": "低", "mode": "proxy",
+        "desc": "高股息 / 低波防御 / 公用事业", "mode": "proxy",
         "indices": {"上证指数": 0.45, "中证A500": 0.25},
         "sectors": {"电力": 0.20, "环保与公用": 0.15, "石油": 0.15,
                     "煤炭": 0.15, "同花顺中特估100": 0.20, "金融": 0.15},
@@ -105,7 +105,7 @@ STYLES = (
     },
     {
         "key": "tech_growth", "name": "科技成长", "group": "主题/情绪",
-        "desc": "AI 算力 / 半导体 / 光通信", "osc_fit": "中高", "mode": "proxy",
+        "desc": "AI 算力 / 半导体 / 光通信", "mode": "proxy",
         "indices": {"科创50": 0.35, "创业板指": 0.25},
         "sectors": {"半导体": 0.20, "AI应用": 0.12, "光通信": 0.10, "液冷": 0.06,
                     "云计算": 0.08, "算力租赁": 0.06, "PCB": 0.05,
@@ -114,7 +114,7 @@ STYLES = (
     },
     {
         "key": "advanced_mfg", "name": "高端制造", "group": "主题/情绪",
-        "desc": "机器人 / 军工 / 低空 / 商业航天", "osc_fit": "中高", "mode": "proxy",
+        "desc": "机器人 / 军工 / 低空 / 商业航天", "mode": "proxy",
         "indices": {"中证1000": 0.30, "创业板指": 0.15},
         "sectors": {"机器人": 0.18, "通用机械": 0.12, "低空经济": 0.12,
                     "商业航天": 0.12, "军工": 0.12, "物理AI": 0.08,
@@ -124,14 +124,14 @@ STYLES = (
     },
     {
         "key": "consumer_pharma", "name": "消费医药", "group": "主题/情绪",
-        "desc": "大消费 / 医药 / 农业", "osc_fit": "中", "mode": "proxy",
+        "desc": "大消费 / 医药 / 农业", "mode": "proxy",
         "indices": {"中证A500": 0.30, "上证指数": 0.20},
         "sectors": {"大消费": 0.35, "医药": 0.35, "大农业": 0.15, "轻工制造": 0.15},
         "bias": {},
     },
     {
         "key": "cyclical", "name": "周期资源", "group": "主题/情绪",
-        "desc": "有色 / 石油 / 煤炭 / 化工", "osc_fit": "中", "mode": "proxy",
+        "desc": "有色 / 石油 / 煤炭 / 化工", "mode": "proxy",
         "indices": {"上证指数": 0.35, "中证500": 0.25},
         "sectors": {"有色金属": 0.22, "石油": 0.18, "煤炭": 0.16,
                     "化工": 0.18, "电力": 0.14, "环保与公用": 0.12},
@@ -139,22 +139,22 @@ STYLES = (
     },
     {
         "key": "financial_realestate", "name": "金融地产", "group": "主题/情绪",
-        "desc": "银行 / 券商 / 保险 / 地产", "osc_fit": "低", "mode": "proxy",
+        "desc": "银行 / 券商 / 保险 / 地产", "mode": "proxy",
         "indices": {"上证指数": 0.35, "中证A500": 0.35},
         "sectors": {"金融": 0.45, "地产": 0.25, "同花顺中特估100": 0.30},
         "bias": {"size": -0.15, "growth": -0.15},
     },
     {
         "key": "oversold_rebound", "name": "超跌反弹", "group": "交易状态",
-        "desc": "急跌后修复 / 高波动反弹", "osc_fit": "高", "mode": "oversold",
+        "desc": "急跌后修复 / 高波动反弹", "mode": "oversold",
     },
     {
         "key": "trend_bull", "name": "趋势主升", "group": "交易状态",
-        "desc": "指数站上均线 / 单边上行", "osc_fit": "低", "mode": "trend",
+        "desc": "指数站上均线 / 单边上行", "mode": "trend",
     },
     {
         "key": "range_balanced", "name": "均衡震荡", "group": "交易状态",
-        "desc": "低波横盘 / 无明确主线", "osc_fit": "中低", "mode": "range",
+        "desc": "低波横盘 / 无明确主线", "mode": "range",
     },
 )
 STYLE_BY_KEY = {s["key"]: s for s in STYLES}
@@ -603,7 +603,7 @@ def _compute_scores_once(inputs: dict, target: str, live: dict | None = None):
         score = _match_score(raw)
         styles.append({
             "key": spec["key"], "name": spec["name"], "group": spec.get("group", ""),
-            "desc": spec.get("desc", ""), "osc_fit": spec.get("osc_fit", ""),
+            "desc": spec.get("desc", ""),
             "mode": mode, "score": score, "raw": round(raw, 4),
             "components": comp, "drivers": drivers[:3],
         })
@@ -727,7 +727,7 @@ def compute_style_rotator(inputs: dict, live: dict | None = None,
         "live_time": (use_live or {}).get("time") if cur.get("live") else None,
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "top": {"key": top["key"], "name": top["name"], "score": top["score"],
-                "osc_fit": top.get("osc_fit", ""), "lead": lead},
+                "lead": lead},
         "top3": [{"key": s["key"], "name": s["name"], "score": s["score"]} for s in top3],
         "styles": styles,
         "metrics": metrics_summary,
