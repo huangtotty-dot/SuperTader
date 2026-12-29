@@ -9,8 +9,9 @@
   3. 买点（T 日收盘，T+1 开盘买）：
      收盘>MA5 且 >MA10 且 >MA60，MA5 较昨日抬升，vma5/vma20<=1.0；
      质量过滤：触发前 5 日 MA 粘合 pre_spread_min5<=6%，回撤 peak -8%~-25%；
-  4. 环境闸门：comp>=45 才允许新开仓（comp 来自 composite_temp.json）；comp<45 不买；
-  5. 离场（T 日收盘确认，T+1 开盘卖）：收盘跌破 MA10；或 comp<45 清仓。
+  4. 环境闸门：COMP_GATE_ENABLED=True 时 comp>=45 才允许新开仓；2026-12-29 owner
+     前向验证期间临时关闭（COMP_GATE_ENABLED=False：comp<45 也正常开仓），恢复时改回 True；
+  5. 离场（T 日收盘确认，T+1 开盘卖）：收盘跌破 MA10；闸门开启时还包括 comp<45 清仓。
   6. 每日后续股：当前有效备选池全部股票（即使未触发买点/comp<45），供 UI 选日期复盘；
      历史日期的后续表现（fwd5/10/20）只用于复盘展示，不进入信号。
 
@@ -47,6 +48,9 @@ PRE_SPREAD_MAX_PCT = 6.0
 DD_MIN_PCT = -25.0
 DD_MAX_PCT = -8.0
 COMP_ENTRY_MIN = 45.0
+# 2026-12-29 owner：情绪打分卡点（comp>=45 才开仓 / comp<45 次日清仓）先临时去掉做前向验证；
+# 恢复时改回 True（唯一开关；UI/流程/卖腿/飞书均按此开关自适应）。
+COMP_GATE_ENABLED = False
 # 2026-12-29 owner 拍板？量能细化过滤（Backtrader 2023-10~2026-12 组合复验：act_ratio>=3 & vol_min_v520<=0.6 最佳）
 VOL_ACT_MIN_RATIO = 3.0     # 触发后持续放量：T0..min(T,T0+9) 平均成交额 / T0 前20日均额
 VOL_MIN_V520_MAX = 0.6      # 触发以来 5日/20日均量比最低值 <= 0.6（出现过明显缩量）
@@ -444,7 +448,11 @@ def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
     if buy_qualified:
         reasons = []
         if cok is True:
-            status, note = "ready", "已满足买点（comp≥%g，可买）" % COMP_ENTRY_MIN
+            status = "ready"
+            if COMP_GATE_ENABLED:
+                note = "已满足买点（comp≥%g，可买）" % COMP_ENTRY_MIN
+            else:
+                note = "已满足买点（情绪闸门已临时关闭，可买）"
         elif cok is False:
             status = "comp_blocked"
             note = ("已满足买点·仅综合情绪 comp<%g 未过（其余条件全部满足，comp≥%g 才可买）"
@@ -511,14 +519,26 @@ def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
     return r
 
 
+def comp_gate_ok(comp: float | None) -> bool:
+    """情绪闸门是否放行：开关关闭时恒放行（前向验证），开启时需 comp>=COMP_ENTRY_MIN。"""
+    if not COMP_GATE_ENABLED:
+        return True
+    return comp is not None and comp >= COMP_ENTRY_MIN
+
+
 def make_followup_payload(date: str, stocks: list, comp: float | None = None,
                           universe_n: int = 0, trigger_n_today: int = 0) -> dict:
-    comp_ok = comp is not None and comp >= COMP_ENTRY_MIN
-    cok = bool(comp_ok) if comp is not None else None
+    comp_ok = comp_gate_ok(comp)
+    cok = bool(comp_ok) if (comp is not None or not COMP_GATE_ENABLED) else None
     stocks_out = [diagnose_buy_point(s, cok) for s in (stocks or [])]
     n_sig = sum(1 for s in stocks_out if s.get("buy_qualified"))
     n_ready = sum(1 for s in stocks_out if s.get("buy_status") == "ready")
     n_blocked = sum(1 for s in stocks_out if s.get("buy_status") == "comp_blocked")
+    if not COMP_GATE_ENABLED:
+        gate_txt = "情绪闸门已临时关闭（前向验证：comp<45 也可开仓）"
+    else:
+        gate_txt = ("comp>=45 允许新开仓" if comp_ok else
+                    ("comp<45 暂停新开仓（仅观察）" if comp is not None else "comp 缺失，暂停新开仓"))
     return {
         "schema": "main-wave-followup.v1",
         "version": VERSION,
@@ -526,8 +546,8 @@ def make_followup_payload(date: str, stocks: list, comp: float | None = None,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "comp": comp,
         "comp_ok": bool(comp_ok),
-        "gate": ("comp>=45 允许新开仓" if comp_ok else
-                 ("comp<45 暂停新开仓（仅观察）" if comp is not None else "comp 缺失，暂停新开仓")),
+        "comp_gate_enabled": bool(COMP_GATE_ENABLED),
+        "gate": gate_txt,
         "universe_n": int(universe_n),
         "trigger_n_today": int(trigger_n_today),
         "pool_stocks": len(stocks_out),
@@ -551,9 +571,12 @@ def run_scan(as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
             "error": "cache_stale_or_universe_too_small",
             "universe_n": int(fix.get("universe_n") or 0),
             "comp": None, "comp_ok": False,
+            "comp_gate_enabled": bool(COMP_GATE_ENABLED),
             "gate": "日线缓存未更新/覆盖不足，暂停信号",
-            "entry": "t+1 开盘价买入（T日收盘信号；comp>=45 才允许）",
-            "exit_rule": "收盘跌破 MA10 → 次日开盘卖；comp<45 → 次日开盘清仓",
+            "entry": ("t+1 开盘价买入（T日收盘信号；comp>=45 才允许）" if COMP_GATE_ENABLED
+                      else "t+1 开盘价买入（T日收盘信号；情绪闸门已临时关闭，comp<45 也开仓）"),
+            "exit_rule": ("收盘跌破 MA10 → 次日开盘卖；comp<45 → 次日开盘清仓" if COMP_GATE_ENABLED
+                          else "收盘跌破 MA10 → 次日开盘卖（情绪闸门已临时关闭，不再按 comp<45 清仓）"),
             "diagnostics": {"universe_n": int(fix.get("universe_n") or 0), "trigger_n_today": 0,
                             "pool_n": 0, "root_n": 0, "quality_n": 0, "signal_n": 0},
             "signals": [],
@@ -579,9 +602,12 @@ def run_scan(as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
         "version": VERSION, "as_of": as_of,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "comp": comp, "comp_ok": bool(comp_ok),
+        "comp_gate_enabled": bool(COMP_GATE_ENABLED),
         "gate": payload["gate"],
-        "entry": "t+1 开盘价买入（T日收盘信号；comp>=45 才允许）",
-        "exit_rule": "收盘跌破 MA10 → 次日开盘卖；comp<45 → 次日开盘清仓",
+        "entry": ("t+1 开盘价买入（T日收盘信号；comp>=45 才允许）" if COMP_GATE_ENABLED
+                  else "t+1 开盘价买入（T日收盘信号；情绪闸门已临时关闭，comp<45 也开仓）"),
+        "exit_rule": ("收盘跌破 MA10 → 次日开盘卖；comp<45 → 次日开盘清仓" if COMP_GATE_ENABLED
+                      else "收盘跌破 MA10 → 次日开盘卖（情绪闸门已临时关闭，不再按 comp<45 清仓）"),
         "diagnostics": {
             "universe_n": fix["universe_n"], "trigger_n_today": fix["triggers_by_date"].get(as_of, 0),
             "pool_n": payload["pool_stocks"], "root_n": sum(1 for s in stocks if s.get("root_signal")),

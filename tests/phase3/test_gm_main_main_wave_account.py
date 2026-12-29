@@ -586,5 +586,57 @@ class TestMainWaveUiCapitalSemantics(unittest.TestCase):
         self.assertIn("账户读取失败", app)
 
 
+class TestCompGateSwitch(_Base):
+    """2026-12-29 owner：前向验证期间情绪打分卡点临时去掉；恢复开关后按原逻辑清仓。"""
+
+    def _scan_res(self, *, gate_enabled, comp=22.2):
+        stock = {"code": "002819", "name": "东方中科", "board": "半导体",
+                 "buy_signal": True, "buy_qualified": True, "buy_status": "ready"}
+        return {
+            "as_of": "2026-12-29", "generated_at": "2026-12-29 15:36:00",
+            "version": M.VERSION, "comp": comp, "comp_ok": bool(not gate_enabled or comp >= 45),
+            "comp_gate_enabled": bool(gate_enabled),
+            "gate": "comp<45 暂停新开仓（仅观察）" if gate_enabled else "情绪闸门已临时关闭（前向验证：comp<45 也可开仓）",
+            "diagnostics": {"signal_n": 1}, "signals": ([stock] if (not gate_enabled or comp >= 45) else []),
+            "followup": {"date": "2026-12-29", "stocks": [stock], "comp": comp,
+                         "comp_ok": bool(not gate_enabled or comp >= 45),
+                         "comp_gate_enabled": bool(gate_enabled)},
+        }
+
+    def test_闸门关闭时comp低也保留买单且不因情绪卖持仓(self):
+        self._patch(M, "run_scan", lambda today, daily_dir=None: self._scan_res(gate_enabled=False))
+        self._patch(M, "_account_snapshot", lambda ctx: {
+            "ok": True, "positions": {"600001": {"qty": 100, "available": 100}}, "cash": {"available": 10000.0}})
+        self._patch(M, "_closes_through", lambda code, today: [10.0] * 11)
+        pushed = []
+        with mock.patch("core.main_wave_alert.push_buy_signals",
+                        side_effect=lambda *a, **k: pushed.append(k) or {"sent": False, "reason": "dry"}):
+            out = M.run_daily_scan(None, datetime(2026, 12, 29, 15, 36))
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["signals"], 1)
+        self.assertEqual(out["pending_sell"], [])
+        p = self._read_pending()
+        self.assertEqual([s["code"] for s in p["buy"]], ["002819"])
+        self.assertFalse(p["comp_gate_enabled"])
+        self.assertTrue(p["comp_ok"])
+        self.assertFalse(pushed[0]["gate_enabled"], "飞书应知道闸门已临时关闭")
+        scan = json.loads((self.root / M.STATE_REL / "scan_latest.json").read_text(encoding="utf-8"))
+        self.assertFalse(scan["comp_gate_enabled"])
+        self.assertIn("闸门已临时关闭", scan["gate"])
+
+    def test_恢复闸门后comp低于45按原逻辑次日清仓(self):
+        self._patch(M, "run_scan", lambda today, daily_dir=None: self._scan_res(gate_enabled=True))
+        self._patch(M, "_account_snapshot", lambda ctx: {
+            "ok": True, "positions": {"600001": {"qty": 100, "available": 100}}, "cash": {"available": 10000.0}})
+        self._patch(M, "_closes_through", lambda code, today: [10.0] * 11)
+        with mock.patch("core.main_wave_alert.push_buy_signals",
+                        return_value={"sent": False, "reason": "dry", "new_codes": []}):
+            out = M.run_daily_scan(None, datetime(2026, 12, 29, 15, 36))
+        self.assertEqual(out["pending_sell"], ["600001"])
+        p = self._read_pending()
+        self.assertEqual(p["sell_reasons"], {"600001": "comp_below_45"})
+        self.assertEqual(p["buy"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

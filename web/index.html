@@ -693,7 +693,7 @@
     <div id="auto-strategy-main_wave" class="auto-strategy-page">
       <div class="section">
         <h2>主升浪 · 策略状态
-          <span class="cell-dim" style="font-size:12px;font-weight:normal">新掘金 ID · 放量突破→缩量回踩→站上MA5/10 · comp≥45 才开仓 · 5 槽 × 20% · 收盘破MA10 次日开盘卖</span>
+          <span class="cell-dim" style="font-size:12px;font-weight:normal">新掘金 ID · 放量突破→缩量回踩→站上MA5/10 · 情绪闸门临时关闭（前向验证）· 5 槽 × 20% · 收盘破MA10 次日开盘卖</span>
           <button class="mini-btn" style="margin-left:auto" onclick="loadMainWaveAuto(true)">↻ 刷新</button>
         </h2>
         <div id="mwStatusBody"><div class="empty">加载主升浪状态...</div></div>
@@ -710,7 +710,7 @@
       </div>
       <div class="section">
         <h2>待买信号 / 待卖队列
-          <span class="cell-dim" style="font-size:12px;font-weight:normal">今日收盘生成 → 次日 09:30~09:45 先卖后买；comp&lt;45 时仅观察不买</span>
+          <span class="cell-dim" style="font-size:12px;font-weight:normal">今日收盘生成 → 次日 09:30~09:45 先卖后买；情绪闸门已临时关闭（前向验证：comp&lt;45 也开仓）</span>
         </h2>
         <div id="mwSignalsBody"><div class="empty">加载中…</div></div>
       </div>
@@ -733,9 +733,9 @@
             <li><b>买点条件（T 日收盘判定，T+1 开盘买）</b>：收盘 &gt; MA5 且 &gt; MA10 且 &gt; MA60；MA5 较昨日抬升；5日/20日均量比 ≤ 1.0（缩量）。</li>
             <li><b>质量过滤</b>：触发前 5 日 MA 粘合 ≤ 6%；距触发后高点回撤 −8% ~ −25%。</li>
             <li><b>量能过滤（策略 v0.2，2026-12-29 起）</b>：触发后持续放量 <b>act_ratio ≥ 3.0</b>（触发日 T0 至 min(T, T0+9) 平均成交额 ÷ T0 前 20 日均额）；且触发以来 5日/20日均量比最低值 <b>vol_min_v520 ≤ 0.6</b>（出现过明显缩量）。</li>
-            <li><b>环境闸门与交易规则</b>：综合情绪 <b>comp ≥ 45</b> 才允许开仓；5 槽 × 每槽 ≤ 总资金 20%；收盘跌破 MA10 或 comp&lt;45 → 次日开盘卖。</li>
-            <li><b>📣 买点飞书即时通知（2026-12-29 起）</b>：扫描到买点满足（buy_signal=True）立即推飞书；comp&lt;45 也推送并标注「仅情绪闸门未过」；同一日期同一代码只推一次，发送失败下次扫描自动重试。</li>
-            <li><b>表格标注</b>：<span style="color:#3fb950">绿色行</span> = 除综合情绪（comp&lt;45）外其余买点条件已全部满足（本应入选）；未满足项在「买点判定 / 未满足原因」列逐条列出；买入排序：已满足买点（可买）→ 仅情绪不过 → 其它按「最新质量距离买点」排序（满足条件数越多越靠前，同数按质量缺口小→池内天数新→代码）；超过 5 槽仍全部显示（仅展示不截断，可手动买入）。</li>
+            <li><b>环境闸门与交易规则</b>：<b>情绪打分卡点临时去掉（2026-12-29 前向验证）</b>——comp&lt;45 也正常开仓、不再因 comp&lt;45 次日清仓（恢复时改回 comp≥45 才开仓/comp&lt;45 清仓）；5 槽 × 每槽 ≤ 总资金 20%；收盘跌破 MA10 → 次日开盘卖。</li>
+            <li><b>📣 买点飞书即时通知（2026-12-29 起）</b>：扫描到买点满足（buy_signal=True）立即推飞书；前向验证期间闸门关闭按「可买」推送；恢复闸门后 comp&lt;45 也推送并标注「仅情绪闸门未过」；同一日期同一代码只推一次，发送失败下次扫描自动重试。</li>
+            <li><b>表格标注</b>：<span style="color:#3fb950">绿色行</span> = 仅情绪闸门恢复后：除综合情绪（comp&lt;45）外其余买点条件已全部满足（本应入选）；未满足项在「买点判定 / 未满足原因」列逐条列出；买入排序：已满足买点（可买）→ 仅情绪不过 → 其它按「最新质量距离买点」排序（满足条件数越多越靠前，同数按质量缺口小→池内天数新→代码）；超过 5 槽仍全部显示（仅展示不截断，可手动买入）。</li>
           </ol>
         </div>
         <div id="mwFollowupSummary" class="cell-dim" style="font-size:12px;margin-bottom:8px"></div>
@@ -1133,6 +1133,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261229t"></script>
+<script src="app.js?v=20261229u"></script>
 </body>
 </html>

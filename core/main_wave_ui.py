@@ -153,7 +153,10 @@ def load_followup(root=None, date=None) -> dict:
     # 2026-12-29：为历史归档/最新 followup 补买点判定与未满足原因（旧文件缺字段也能立即展示）
     try:
         from strategies.main_wave import diagnose_buy_point
-        cok = bool(payload.get("comp_ok")) if payload.get("comp") is not None else None
+        if payload.get("comp_gate_enabled") is False:
+            cok = True  # 2026-12-29 前向验证期间情绪闸门临时关闭
+        else:
+            cok = bool(payload.get("comp_ok")) if payload.get("comp") is not None else None
         stocks = [diagnose_buy_point(s, cok) for s in (payload.get("stocks") or [])]
         out["stocks"] = stocks
         # 2026-12-29 owner：候选池排序优先显示满足买点的股票（ready 优先，其次仅情绪未过，再其它），
@@ -325,6 +328,7 @@ def build_view(root=None, now=None) -> dict:
             "generated_at": scan.get("generated_at"),
             "comp": scan.get("comp"),
             "comp_ok": scan.get("comp_ok"),
+            "comp_gate_enabled": scan.get("comp_gate_enabled"),
             "gate": scan.get("gate"),
             "signals": signals,
             "diagnostics": scan.get("diagnostics") or {},
@@ -337,6 +341,7 @@ def build_view(root=None, now=None) -> dict:
             "signal_n": latest_followup.get("signal_n"),
             "comp": latest_followup.get("comp"),
             "comp_ok": latest_followup.get("comp_ok"),
+            "comp_gate_enabled": latest_followup.get("comp_gate_enabled"),
             "gate": latest_followup.get("gate"),
         },
     }

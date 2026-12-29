@@ -8,8 +8,9 @@
   T 日收盘（15:35/16:05/16:35/17:05 重试，直到本地日线缓存更新到当日）:
     · strategies.main_wave.run_scan(T) 更新备选池 / 每日后续股 / 买点信号；
     · 写 t_io/state/main_wave/followup/{T}.json + index.json + latest.json；
-    · comp>=45 才把买点信号放入 pending.buy；comp<45 仅观察、不买；
-    · 持仓收盘跌破 MA10，或 comp<45 → 加入次日开盘卖出队列。
+    · 买点信号按 comp_gate_ok 放入 pending.buy（2026-12-29 起前向验证期间
+      COMP_GATE_ENABLED=False：情绪打分卡点临时去掉，comp<45 也正常开仓/不因情绪清仓）；
+    · 持仓收盘跌破 MA10，或（闸门开启时）comp<45 → 加入次日开盘卖出队列。
   T+1 开盘（09:30~09:45 首根 60s bar）:
     · 先卖后买；最多 5 槽，每槽投入（含费）≤ 当日总资金 20%；
     · 买点按 pending.buy 顺序（粘合紧→距触发近→代码），限价=现价×1.02，100 股整手；
@@ -38,7 +39,7 @@ if _ROOT_DIR not in sys.path:
     sys.path.append(_ROOT_DIR)
 
 from strategies.main_wave import (  # noqa: E402
-    VERSION, MAX_SLOTS, SLOT_PCT, COMP_ENTRY_MIN, DAILY_DIR_DEFAULT,
+    VERSION, MAX_SLOTS, SLOT_PCT, COMP_ENTRY_MIN, COMP_GATE_ENABLED, DAILY_DIR_DEFAULT,
     run_scan, should_exit_ma10,
 )
 
@@ -620,6 +621,7 @@ def run_daily_scan(context, now):
     _update_followup_store(res.get("followup") or {})
     comp = _num(res.get("comp"))
     comp_ok = bool(res.get("comp_ok"))
+    gate_enabled = bool(res.get("comp_gate_enabled", COMP_GATE_ENABLED))
     sell_codes = []
     sell_reasons = {}
     try:
@@ -628,7 +630,7 @@ def run_daily_scan(context, now):
             for code, pos in (snap.get("positions") or {}).items():
                 if int(pos.get("qty", 0)) <= 0:
                     continue
-                if comp is not None and comp < float(COMP_ENTRY_MIN):
+                if gate_enabled and comp is not None and comp < float(COMP_ENTRY_MIN):
                     sell_codes.append(code); sell_reasons[code] = "comp_below_45"
                     continue
                 closes = _closes_through(code, today)
@@ -645,6 +647,7 @@ def run_daily_scan(context, now):
         "sell_reasons": sell_reasons,
         "comp": comp,
         "comp_ok": comp_ok,
+        "comp_gate_enabled": gate_enabled,
         "gate": res.get("gate"),
         "diagnostics": res.get("diagnostics") or {},
         "strategy_version": res.get("version") or VERSION,
@@ -652,17 +655,18 @@ def run_daily_scan(context, now):
     _write_json(sdir / "pending.json", pending)
     scan_latest = {k: v for k, v in res.items() if k != "followup"}
     scan_latest["followup_summary"] = {k: (res.get("followup") or {}).get(k) for k in (
-        "date", "pool_stocks", "signal_n", "comp", "comp_ok", "gate", "universe_n", "trigger_n_today")}
+        "date", "pool_stocks", "signal_n", "comp", "comp_ok", "comp_gate_enabled",
+        "gate", "universe_n", "trigger_n_today")}
     scan_latest["strategy_id"] = STRATEGY_ID
     _write_json(sdir / "scan_latest.json", scan_latest)
-    # 2026-12-29 owner：买点满足第一时间推飞书（comp<45 仅情绪闸门未过也通知，卡片注明状态）
+    # 2026-12-29 owner：买点满足第一时间推飞书（闸门关闭期间按可买推送；开启时 comp<45 也推送并标注）
     try:
         from core.main_wave_alert import push_buy_signals
         _push = push_buy_signals(
             (res.get("followup") or {}).get("stocks") or [],
             date=today, comp=comp, comp_ok=comp_ok, gate=res.get("gate"),
             pending_codes=[str(x.get("code") or "") for x in (pending.get("buy") or [])],
-            generated_at=str(res.get("generated_at") or ""))
+            generated_at=str(res.get("generated_at") or ""), gate_enabled=gate_enabled)
         if _push.get("sent"):
             _append_event({"event": "feishu_buy_pushed", "date": today,
                            "codes": _push.get("new_codes") or _push.get("codes")})
@@ -791,7 +795,9 @@ def init(context):
         os.makedirs(_state_dir(), exist_ok=True)
     except Exception:
         pass
-    _log("[mw] 配置: 主升浪V0.8式放量突破→缩量回踩→站上MA5/10 + 质量(粘合<=6%,回撤-8~-25%) + comp>=45闸门 | 5槽x20% | 买 09:30-09:45 | 收盘扫描 15:35/16:05/16:35/17:05 | 卖: 收盘破MA10 或 comp<45 次日开盘")
+    _log("[mw] 配置: 主升浪V0.8式放量突破→缩量回踩→站上MA5/10 + 质量(粘合<=6%%,回撤-8~-25%%) + comp闸门=%s | 5槽x20%% | 买 09:30-09:45 | 收盘扫描 15:35/16:05/16:35/17:05 | 卖: 收盘破MA10%s次日开盘" % (
+        "开启(comp>=45)" if COMP_GATE_ENABLED else "临时关闭(前向验证)",
+        " 或 comp<45" if COMP_GATE_ENABLED else ""))
     try:
         subscribe(symbols=[BENCH_SYMBOL], frequency="60s", count=1,
                   fields="symbol,eob,open,high,low,close,volume,amount")

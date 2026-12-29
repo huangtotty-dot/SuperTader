@@ -67,10 +67,14 @@ def buy_signals_of(stocks) -> list[dict]:
 
 
 def build_buy_card(stocks: list[dict], *, date: str, comp=None, comp_ok=None,
-                   gate: str = "", pending_codes=None, generated_at: str = "") -> dict:
+                   gate: str = "", pending_codes=None, generated_at: str = "",
+                   gate_enabled: bool = True) -> dict:
     """构造飞书卡片 payload（纯函数，可离线单测）。stocks 应为已筛选的买点股票。"""
     comp_txt = "—" if _num(comp) is None else f"{_num(comp):.1f}"
-    zone_txt = "可开仓" if comp_ok else ("暂停开仓（仅观察）" if comp is not None else "comp 缺失")
+    if not gate_enabled:
+        zone_txt = "情绪闸门已临时关闭（前向验证可开仓）"
+    else:
+        zone_txt = "可开仓" if comp_ok else ("暂停开仓（仅观察）" if comp is not None else "comp 缺失")
     pending = set(str(x).split("_")[0] for x in (pending_codes or []))
     elements = [feishu_md_div(
         f"**日期** {date}　**综合情绪 comp** {comp_txt}（{zone_txt}）\n"
@@ -81,7 +85,7 @@ def build_buy_card(stocks: list[dict], *, date: str, comp=None, comp_ok=None,
         code = str(s.get("code") or "")
         name = str(s.get("name") or "")
         board = str(s.get("board") or "")
-        selected = bool(comp_ok) or (code in pending)
+        selected = bool(comp_ok) or (code in pending) or (not gate_enabled)
         if selected:
             status = "✅ **可买**：已进入待买队列（次日 09:30~09:45 先卖后买）"
         elif comp is not None and not comp_ok:
@@ -109,7 +113,7 @@ def build_buy_card(stocks: list[dict], *, date: str, comp=None, comp_ok=None,
 
 def push_buy_signals(stocks, *, date: str, comp=None, comp_ok=None, gate: str = "",
                      pending_codes=None, generated_at: str = "", root=None,
-                     dry_run: bool = False) -> dict:
+                     dry_run: bool = False, gate_enabled: bool = True) -> dict:
     """推送买点通知（同日期同代码去重；失败不记去重，下次重试）。"""
     root_p = Path(root) if root else BASE
     sd = root_p / STATE_REL
@@ -124,7 +128,8 @@ def push_buy_signals(stocks, *, date: str, comp=None, comp_ok=None, gate: str = 
         return {"sent": False, "reason": "already_pushed",
                 "codes": [str(s.get("code")) for s in picks], "new_codes": []}
     payload = build_buy_card(new, date=date, comp=comp, comp_ok=comp_ok, gate=gate,
-                             pending_codes=pending_codes, generated_at=generated_at)
+                             pending_codes=pending_codes, generated_at=generated_at,
+                             gate_enabled=gate_enabled)
     codes_new = [str(s.get("code") or "") for s in new]
     if dry_run:
         return {"sent": False, "reason": "dry_run", "codes": [str(s.get("code")) for s in picks],

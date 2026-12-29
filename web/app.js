@@ -8949,8 +8949,10 @@ function renderMainWaveAuto(d) {
     : '<span class="badge" style="background:#5a3a2a;color:#ffb454">心跳离线/超时</span>';
   const kpi = (k, v, extra) => `<div class="srot-kpi"><div class="k">${esc(k)}</div><div class="v">${v}${extra || ""}</div></div>`;
   const compTxt = sc.comp == null ? "—" : _mwNum(sc.comp, 1);
-  const gateTxt = sc.comp_ok ? '<span class="badge" style="background:#1f7a45;color:#fff">可开仓</span>'
-    : '<span class="badge" style="background:#5a3a2a;color:#ffb454">暂停新开仓</span>';
+  const gateTxt = sc.comp_gate_enabled === false
+    ? '<span class="badge" style="background:#5a3a2a;color:#ffb454" title="2026-12-29 前向验证期间临时去掉情绪打分卡点，恢复时改回">闸门已临时关闭</span>'
+    : (sc.comp_ok ? '<span class="badge" style="background:#1f7a45;color:#fff">可开仓</span>'
+      : '<span class="badge" style="background:#5a3a2a;color:#ffb454">暂停新开仓</span>');
   const kpis = [
     kpi("总资金", _capTotalTxt),
     kpi("可用现金", _capCashTxt),
@@ -9253,6 +9255,7 @@ function _mwRenderFollowupRows() {
   const buyCell = s => {
     const qualified = !!(s.buy_qualified || s.buy_signal);
     if (qualified) {
+      if (d.comp_gate_enabled === false) return '<span class="badge" style="background:#1f7a45;color:#fff">已满足买点</span><div style="font-size:11px" class="cell-dim">情绪闸门已临时关闭（前向验证，可买）</div>';
       if (d.comp_ok) return '<span class="badge" style="background:#1f7a45;color:#fff">已满足买点</span><div style="font-size:11px" class="cell-dim">comp≥45，可开仓</div>';
       return '<span class="badge" style="background:#1f7a45;color:#fff">已满足买点·仅情绪未过</span>'
         + '<div style="font-size:11px;line-height:1.5" class="cell-dim">其余条件全部满足；综合情绪 comp&lt;45 暂停开仓</div>';
@@ -19632,7 +19635,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229t", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229u", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

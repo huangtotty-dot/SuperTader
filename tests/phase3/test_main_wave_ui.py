@@ -106,10 +106,19 @@ class TestMainWaveView(unittest.TestCase):
     def test_core_helpers(self):
         self.assertTrue(MW.should_exit_ma10([10.0] * 10 + [9.0]))
         self.assertFalse(MW.should_exit_ma10([10.0] * 11))
-        p1 = MW.make_followup_payload("2026-12-25", [], comp=22.2)
-        self.assertFalse(p1["comp_ok"])
-        p2 = MW.make_followup_payload("2026-12-25", [], comp=50.0)
-        self.assertTrue(p2["comp_ok"])
+        with mock.patch.object(MW, "COMP_GATE_ENABLED", True):
+            p1 = MW.make_followup_payload("2026-12-25", [], comp=22.2)
+            self.assertFalse(p1["comp_ok"])
+            p2 = MW.make_followup_payload("2026-12-25", [], comp=50.0)
+            self.assertTrue(p2["comp_ok"])
+        # 2026-12-29 前向验证：情绪打分卡点临时去掉 → comp<45 也放行
+        self.assertFalse(MW.COMP_GATE_ENABLED)
+        p3 = MW.make_followup_payload("2026-12-25", [], comp=22.2)
+        self.assertTrue(p3["comp_ok"])
+        self.assertFalse(p3["comp_gate_enabled"])
+        self.assertIn("临时关闭", p3["gate"])
+        p4 = MW.make_followup_payload("2026-12-25", [], comp=None)
+        self.assertTrue(p4["comp_ok"], "闸门关闭时 comp 缺失也不拦开仓")
 
     def test_diagnose_buy_point_comp_blocked_and_not_ready_reasons(self):
         ready = {"code": "600010", "name": "测试", "root_signal": True, "quality_ok": True,
@@ -140,12 +149,22 @@ class TestMainWaveView(unittest.TestCase):
         vt = "；".join(rv["buy_fail_reasons"])
         self.assertIn("持续放量不足", vt)
         self.assertIn("缩量不充分", vt)
-        # make_followup_payload 落盘时自动带买点判定与计数
-        p = MW.make_followup_payload("2026-12-25", [ready], comp=22.2)
-        self.assertEqual(p["signal_n"], 1)
-        self.assertEqual(p["comp_blocked_n"], 1)
-        self.assertEqual(p["buy_ready_n"], 0)
-        self.assertEqual(p["stocks"][0]["buy_status"], "comp_blocked")
+        # make_followup_payload 落盘时自动带买点判定与计数（闸门开启口径）
+        with mock.patch.object(MW, "COMP_GATE_ENABLED", True):
+            p = MW.make_followup_payload("2026-12-25", [ready], comp=22.2)
+            self.assertEqual(p["signal_n"], 1)
+            self.assertEqual(p["comp_blocked_n"], 1)
+            self.assertEqual(p["buy_ready_n"], 0)
+            self.assertEqual(p["stocks"][0]["buy_status"], "comp_blocked")
+            self.assertTrue(p["comp_gate_enabled"])
+        # 当前生产口径（闸门临时关闭）：comp<45 也直接 ready 可买
+        p_off = MW.make_followup_payload("2026-12-25", [ready], comp=22.2)
+        self.assertFalse(p_off["comp_gate_enabled"])
+        self.assertTrue(p_off["comp_ok"])
+        self.assertEqual(p_off["buy_ready_n"], 1)
+        self.assertEqual(p_off["comp_blocked_n"], 0)
+        self.assertEqual(p_off["stocks"][0]["buy_status"], "ready")
+        self.assertIn("临时关闭", p_off["stocks"][0]["buy_note"])
         # load_followup 对旧归档记录即时补判定
         d = U.load_followup(self.root, "2026-12-24")
         row = d["stocks"][0]
@@ -196,6 +215,30 @@ class TestMainWaveView(unittest.TestCase):
         self.assertGreater(met["600301"], met["600302"])
         self.assertGreater(met["600302"], met["600303"])
         self.assertTrue(all(s.get("buy_total", 0) > 0 for s in d["stocks"]))
+
+    def test_followup_gate_disabled_marks_ready(self):
+        """2026-12-29：闸门关闭时 comp<45 的买点也标 ready（可买），不再绿色行/仅情绪未过。"""
+        fdir = self.root / U.STATE_REL / "followup"
+        date = "2026-12-28"
+        stock = {"code": "002819", "name": "东方中科", "board": "半导体",
+                 "trigger_date": "2026-09-24", "days_since_trig": 62, "status": "买点触发",
+                 "close": 10.0, "ma5": 9.5, "ma10": 9.0, "ma60": 8.0, "ma5_rising": True,
+                 "buy_v520": 0.8, "pre_spread_min5_pct": 4.0, "dd_from_peak_pct": -12.0,
+                 "act_ratio": 3.5, "vol_min_v520": 0.5, "root_signal": True,
+                 "quality_ok": True, "buy_signal": True}
+        (fdir / f"{date}.json").write_text(json.dumps({
+            "schema": "main-wave-followup.v1", "date": date, "comp": 22.2,
+            "comp_ok": True, "comp_gate_enabled": False,
+            "gate": "情绪闸门已临时关闭（前向验证：comp<45 也可开仓）",
+            "universe_n": 5000, "trigger_n_today": 0, "pool_stocks": 1, "signal_n": 1,
+            "stocks": [stock],
+        }, ensure_ascii=False), encoding="utf-8")
+        d = U.load_followup(self.root, date)
+        self.assertFalse(d["comp_gate_enabled"])
+        self.assertEqual(d["stocks"][0]["buy_status"], "ready")
+        self.assertEqual(d["buy_ready_n"], 1)
+        self.assertEqual(d["comp_blocked_n"], 0)
+        self.assertIn("临时关闭", d["gate"])
 
     def test_build_followup_detects_pool(self):
         # 合成 130 日：t=122 放量 3 日大涨入池；t=125 仍在 90 日池内
@@ -292,6 +335,14 @@ class TestMainWaveAlert(unittest.TestCase):
                                     comp_ok=True, gate="comp>=45 允许新开仓",
                                     pending_codes=["002819"])
         self.assertIn("可买", json.dumps(c2, ensure_ascii=False))
+        # 2026-12-29 前向验证：闸门关闭 → comp<45 也标可买，并注明闸门临时关闭
+        c3 = self.MA.build_buy_card([self.stock], date="2026-12-29", comp=26.5,
+                                    comp_ok=True, gate="情绪闸门已临时关闭（前向验证：comp<45 也可开仓）",
+                                    pending_codes=["002819"], gate_enabled=False)
+        txt3 = json.dumps(c3, ensure_ascii=False)
+        self.assertIn("情绪闸门已临时关闭", txt3)
+        self.assertIn("可买", txt3)
+        self.assertNotIn("仅情绪闸门未过", txt3)
 
     def test_push_dedup_and_retry_on_failure(self):
         MA = self.MA

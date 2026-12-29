@@ -308,6 +308,24 @@ function ok(name, cond, msg) {
       env.sum().innerHTML.includes('买点满足') && env.sum().innerHTML.includes('仅情绪'));
   }
 
+  // 9d. 2026-12-29 前向验证：情绪闸门临时关闭 → 买点满足直接可买，不再绿色行/仅情绪未过
+  {
+    const d = doc('2026-12-29', [
+      { code: '002819', name: '东方中科', board: '半导体', status: '买点触发',
+        buy_signal: true, buy_qualified: true, buy_status: 'ready' },
+    ]);
+    d.comp_ok = true; d.comp_gate_enabled = false;
+    d.gate = '情绪闸门已临时关闭（前向验证：comp<45 也可开仓）';
+    const env = makeEnv(() => Promise.resolve(d));
+    env.mod.auto({ followup_dates: ['2026-12-29'], followup_latest: { date: '2026-12-29' } });
+    await flush();
+    const html = env.body().innerHTML;
+    ok('9d1 闸门关闭：满足买点显示可买+闸门临时关闭',
+      html.includes('已满足买点') && html.includes('情绪闸门已临时关闭')
+      && !html.includes('已满足买点·仅情绪未过'), html.slice(0, 400));
+    ok('9d2 闸门关闭：不再是绿色行', !html.includes('background:rgba(63,185,80,0.13)'));
+  }
+
   console.log(`\n共通过 ${passed} 项`);
   if (process.exitCode) process.exit(process.exitCode);
 })();
