@@ -48,7 +48,7 @@ function blank(code) {
 }
 const srcBlank = blank(src);
 function extract(name) {
-  const re = new RegExp('\\bfunction\\s+' + name + '\\s*\\(');
+  const re = new RegExp('(?:async\\s+)?function\\s+' + name + '\\s*\\(');
   const m = re.exec(srcBlank);
   if (!m) throw new Error('app.js 里找不到函数: ' + name);
   let depth = 0, started = false;

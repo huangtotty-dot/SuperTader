@@ -151,6 +151,11 @@ class TestMainWaveView(unittest.TestCase):
         self.assertIn('<ol', html)
         self.assertIn("function toggleMainWaveRules()", js)
         self.assertIn('getElementById("mwRulesPanel")', js)
+        # 2026-12-29 owner：候选池不再按日期下拉分类；单一实时池，每日新触发加入 / 到期删除
+        self.assertNotIn('id="mwFollowupDate"', html)
+        self.assertIn("function refreshMainWavePool()", js)
+        self.assertIn("候选池改为单一实时池", js)
+        self.assertIn("触发当日直接入池", html)
 
     def test_build_followup_detects_pool(self):
         # 合成 130 日：t=122 放量 3 日大涨入池；t=125 仍在 90 日池内
@@ -175,6 +180,48 @@ class TestMainWaveView(unittest.TestCase):
         self.assertEqual(len(st), 1)
         self.assertEqual(st[0]["code"], "600002")
         self.assertEqual(st[0]["trigger_date"], dates[121])
+        # 2026-12-29 owner：触发当日直接入池（不再等 T+3）
+        self.assertEqual(MW.POOL_START_LAG, 0)
+        t0 = st[0]["trigger_date"]
+        res0 = MW.build_followup(t0, [t0], daily_dir=ddir, watchlist_path=self.root / U.WL_REL)
+        st0 = res0["stocks_by_date"][t0]
+        self.assertEqual(len(st0), 1)
+        self.assertEqual(st0[0]["days_since_trig"], 0)
+
+    def test_followup_sort_buy_point_first_and_show_beyond_slots(self):
+        fdir = self.root / U.STATE_REL / "followup"
+        date = "2026-12-26"
+        stocks = []
+        # 7 只满足买点（超过 5 槽仍全部显示）+ 2 只未满足
+        for i in range(7):
+            stocks.append({"code": f"6001{i:02d}", "name": f"买点{i}", "board": "医药",
+                           "trigger_date": "2026-12-20", "days_since_trig": 10,
+                           "close": 10.0, "ma5": 9.5, "ma10": 9.0, "ma60": 8.0,
+                           "buy_v520": 0.8, "pre_spread_min5_pct": 4.0,
+                           "dd_from_peak_pct": -12.0, "root_signal": True,
+                           "quality_ok": True, "buy_signal": True, "status": "买点触发"})
+        stocks.append({"code": "600201", "name": "未满足", "board": "医药",
+                       "trigger_date": "2026-12-24", "days_since_trig": 1,
+                       "close": 10.0, "ma5": 10.5, "ma10": 11.0, "ma60": 8.0,
+                       "buy_v520": 1.5, "pre_spread_min5_pct": 8.0,
+                       "dd_from_peak_pct": -3.0, "root_signal": False,
+                       "quality_ok": False, "buy_signal": False, "status": "站上MA5"})
+        (fdir / f"{date}.json").write_text(json.dumps({
+            "schema": "main-wave-followup.v1", "date": date, "comp": 50.0, "comp_ok": True,
+            "gate": "comp>=45 允许新开仓", "universe_n": 5000, "trigger_n_today": 1,
+            "pool_stocks": len(stocks), "signal_n": 7, "stocks": stocks,
+        }, ensure_ascii=False), encoding="utf-8")
+        d = U.load_followup(self.root, date)
+        self.assertTrue(d["available"])
+        self.assertEqual(len(d["stocks"]), 8)
+        # 7 只满足买点的排最前（不截断），未满足排后
+        self.assertEqual([s["code"] for s in d["stocks"][:7]],
+                         [f"6001{i:02d}" for i in range(7)])
+        self.assertEqual(d["stocks"][7]["code"], "600201")
+        self.assertEqual(d["buy_ready_n"], 7)
+        self.assertTrue(all(s["buy_status"] == "ready" for s in d["stocks"][:7]))
+        self.assertEqual(d["stocks"][7]["buy_status"], "not_ready")
+        self.assertTrue(d["stocks"][7]["buy_fail_reasons"])
 
 
 if __name__ == "__main__":

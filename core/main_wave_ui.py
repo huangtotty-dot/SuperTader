@@ -156,6 +156,19 @@ def load_followup(root=None, date=None) -> dict:
         cok = bool(payload.get("comp_ok")) if payload.get("comp") is not None else None
         stocks = [diagnose_buy_point(s, cok) for s in (payload.get("stocks") or [])]
         out["stocks"] = stocks
+        # 2026-12-29 owner：候选池排序优先显示满足买点的股票（ready 优先，其次仅情绪未过，再其它），
+        # 超过5槽也全部显示（不截断，用户可能手动买）；其余按池内天数/代码
+        def _pool_sort_key(s):
+            st = s.get("buy_status")
+            if st == "ready":
+                pri = 0
+            elif st == "comp_blocked" or s.get("buy_qualified") or s.get("buy_signal"):
+                pri = 1
+            else:
+                pri = 2
+            return (pri, int(s.get("days_since_trig") or 999), str(s.get("code") or ""))
+        stocks.sort(key=_pool_sort_key)
+        out["stocks"] = stocks
         out["buy_ready_n"] = sum(1 for s in stocks if s.get("buy_status") == "ready")
         out["comp_blocked_n"] = sum(1 for s in stocks if s.get("buy_status") == "comp_blocked")
     except Exception:

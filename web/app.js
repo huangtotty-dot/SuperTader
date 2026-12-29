@@ -9073,9 +9073,24 @@ function renderMainWaveAuto(d) {
    · 同一 latest 多次轮询不额外请求；数据 unavailable（迟到/缺文件）允许下一次轮询重试。 */
 function _mwFollowupOnAutoPayload(d) {
   const dates = (d && d.followup_dates) || [];
-  const latest = ((d && d.followup_latest) || {}).date
+  const latest0 = ((d && d.followup_latest) || {}).date
     || (dates.length ? dates[dates.length - 1] : "");
-  if (!dates.length && !latest) return null;
+  if (!dates.length && !latest0) return null;
+  const selPool = document.getElementById("mwFollowupDate");
+  if (!selPool) {
+    // 2026-12-29：候选池改为单一实时池（无日期下拉框）——始终跟随最新日期，新触发/到期失效由后端每日重建
+    const want = latest0;
+    if (!want) return null;
+    const prevLatest = _mwFollowupLatest;
+    _mwFollowupLatest = want;
+    const cur = _mwFollowupCur;
+    const latestChanged = want !== prevLatest;
+    if (latestChanged || !cur || cur.date !== want || !cur.available) {
+      loadMainWaveFollowup(!!(latestChanged || !cur), { date: want, source: "auto_pool" });
+    }
+    return { date: want, latest: want, latestChanged, mode: "pool" };
+  }
+  const latest = latest0;
   const prevLatest = _mwFollowupLatest;
   const want = _mwSyncFollowupDates(dates, latest || prevLatest || "");
   if (!want) return null;
@@ -9109,11 +9124,21 @@ function switchMainWaveFollowupToLatest() {
 
 async function loadMainWaveFollowup(force, opts) {
   const sel = document.getElementById("mwFollowupDate");
-  const date = String(((opts && opts.date) || (sel && sel.value) || "")).slice(0, 10);
+  let date = String(((opts && opts.date) || (sel && sel.value) || "")).slice(0, 10);
   const body = document.getElementById("mwFollowupBody");
   if (!date) {
-    if (body) body.innerHTML = '<div class="empty">暂无可选日期（先运行主升浪扫描或回填后续股）</div>';
-    return null;
+    // 2026-12-29：候选池无日期下拉框 → 后端 date=None 取最新池
+    try {
+      const d = await apiCall("load_main_wave_followup", "");
+      if (d && d.available) _mwFollowupCur = d;
+      renderMainWaveFollowup(d, String((d && d.date) || ""));
+      return d;
+    } catch (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      _mwFollowupCur = { available: false, date: "", error: msg };
+      if (body) body.innerHTML = `<div class="empty">候选池读取失败：${esc(msg)}</div>`;
+      return { available: false, date: "", error: msg };
+    }
   }
   const c = _mwFollowupCache[date];
   const fresh = c && (Date.now() - c.ts) < MAIN_WAVE_FOLLOWUP_CACHE_MS && c.data && c.data.available;
@@ -9182,11 +9207,15 @@ function renderMainWaveFollowup(d, requestedDate) {
     const buyTxt = blockedN > 0
       ? `买点满足 <b>${readyN}</b> 只（其中仅情绪 comp&lt;45 未过 <b>${blockedN}</b> 只，绿色行；其余条件已满足）`
       : `买点满足 <b>${readyN}</b> 只`;
-    sumEl.innerHTML = `日期 <b>${esc(d.date || "")}</b> · comp <b>${comp}</b> · ${esc(d.gate || "")} · 全市场合格 <b>${d.universe_n ?? "—"}</b> · 今日新触发 <b>${d.trigger_n_today ?? "—"}</b>（触发后第 <b>3</b> 个交易日起入表观察，下表最新触发日通常是 T-3） · 活跃备选池 <b>${d.pool_stocks ?? (d.stocks || []).length}</b> · ${buyTxt}`;
+    sumEl.innerHTML = `候选池更新日 <b>${esc(d.date || "")}</b> · comp <b>${comp}</b> · ${esc(d.gate || "")} · 全市场合格 <b>${d.universe_n ?? "—"}</b> · 今日新触发 <b>${d.trigger_n_today ?? "—"}</b>（触发当日直接入池，有效 90 交易日到期自动删除） · 当前候选池 <b>${d.pool_stocks ?? (d.stocks || []).length}</b> 只 · ${buyTxt}`;
   }
   _mwRenderFollowupRows();
 }
 function filterMainWaveFollowup() { _mwRenderFollowupRows(); }
+function refreshMainWavePool() {
+  const d = _mwFollowupCur && _mwFollowupCur.date ? _mwFollowupCur.date : "";
+  return loadMainWaveFollowup(true, { date: d, source: "refresh" });
+}
 function toggleMainWaveRules() {
   const p = document.getElementById("mwRulesPanel");
   const btn = document.getElementById("mwRulesBtn");
@@ -19596,7 +19625,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229o", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229p", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
