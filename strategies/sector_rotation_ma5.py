@@ -645,8 +645,7 @@ def plan_slot_orders(
             "pct_of_total": round(total_cost / float(total_capital) * 100.0, 2) if total_capital > 0 else None,
         })
         _audit(code, True, slot, "slot_selected",
-               f"占槽 #{slot}（按候选优先级顺序分配：板块名次→核心口径优先→当日涨幅→代码；"
-               f"每槽预算 {cap:.0f}，限价 {px:.3f}，{qty} 股）")
+               f"每槽预算 {cap:.0f}，限价 {px:.3f}，{qty} 股")
     return out
 
 

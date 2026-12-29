@@ -9438,18 +9438,26 @@ function _srotSlotCell(s) {
   if (!s) return '<span class="cell-dim">—</span>';
   const hyp = s.slot_plan_scope === "hypothetical_comp_ok";
   const isDef = String(s.strategy || "") === "defense_weak";
+  let reasonTxt = String(s.slot_reason || "");
+  if (s.slot_selected) {
+    // 标签已写“占槽 #n”；旧版 scan 的 reason 前缀会重复，这里归一化为“每槽预算…”等细节
+    reasonTxt = reasonTxt
+      .replace(/^占槽\s*#?\d*\s*[（(]?/, "")
+      .replace(/^按候选优先级顺序分配：板块名次→核心口径优先→当日涨幅→代码[；;]?/, "")
+      .replace(/[）)]$/, "");
+  }
   let badge;
   if (s.slot_selected) {
     const no = s.slot_no != null ? " #" + s.slot_no : "";
     const label = hyp ? "若情绪通过·占槽" + no : (isDef ? "防御小预算·占槽" + no : "占槽" + no);
-    badge = `<span class="badge" style="background:${hyp ? '#2d5a3d' : '#1f6feb'};color:#fff" title="${esc(s.slot_reason || '')}">${esc(label)}</span>`;
+    badge = `<span class="badge" style="background:${hyp ? '#2d5a3d' : '#1f6feb'};color:#fff" title="${esc(reasonTxt || label)}">${esc(label)}</span>`;
   } else if (s.slot_reason) {
-    badge = `<span class="badge" style="background:#333;color:#bbb" title="${esc(s.slot_reason || '')}">未占槽</span>`;
+    badge = `<span class="badge" style="background:#333;color:#bbb" title="${esc(reasonTxt)}">未占槽</span>`;
   } else {
     return '<span class="cell-dim">—</span>';
   }
-  const reason = s.slot_reason
-    ? `<div style="font-size:11px;line-height:1.5;max-width:300px;white-space:normal" class="cell-dim">${esc(s.slot_reason)}</div>`
+  const reason = reasonTxt
+    ? `<div style="font-size:11px;line-height:1.5;max-width:300px;white-space:normal" class="cell-dim">${esc(reasonTxt)}</div>`
     : "";
   return badge + reason;
 }
@@ -9491,7 +9499,16 @@ function _srotRefHtml(scan, extraSelected) {
     : "";
   const meta = legacyHint + `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">综合情绪 comp <b>${esc(compVal)}</b>${sc.weak_paused ? "（弱势区，实际执行防御子策略）" : ""} · 已选中（进入待买）<b>${nSel}</b> 只 · 未选中·仅综合情绪条件未过 <b>${nBlocked}</b> 只 · launch 阶段/其他条件未过 <b>${nLaunch}</b> 只 · <span style="color:#3fb950">绿色行</span>=除综合情绪条件外均已满足（本应入选，被情绪闸门拦下） · 「占槽 #n」=按 5 槽规则预测会被选中填满槽位（依据：板块名次→核心口径优先→当日涨幅→代码，单板块≤4槽、每槽≤20%、现金不足半槽不碎仓） · <span class="badge" style="background:#5a3a2a;color:#ffb454">仅参考·不下单</span></div>`;
   if (!refRows.length) return { meta: meta, tableHtml: "", nSelected: 0, nBlocked: 0, nLaunch: 0 };
-  const rows = refRows.map(({ s }) => {
+  // 2026-12-29：相邻同一板块的“板块”单元格合并（rowspan），避免同一板块名逐行重复显示
+  const boardSpan = new Array(refRows.length).fill(0);
+  for (let i = 0; i < refRows.length;) {
+    let j = i + 1;
+    const b = String(refRows[i].s.board || "");
+    while (j < refRows.length && String(refRows[j].s.board || "") === b) j++;
+    boardSpan[i] = j - i;
+    i = j;
+  }
+  const rows = refRows.map(({ s }, idx) => {
     let reasons;
     if (s.selected) {
       reasons = '<span class="cell-dim">已通过全部条件，进入待买队列</span>'
@@ -9504,11 +9521,14 @@ function _srotRefHtml(scan, extraSelected) {
     } else if (Array.isArray(s.fail_reasons) && s.fail_reasons.length) reasons = s.fail_reasons.map(x => `<div style="font-size:11px;line-height:1.5">${esc(x)}</div>`).join("");
     else reasons = '<span class="cell-dim">—</span>';
     const greenRow = !!(s && s.blocked_by_sentiment);
+    const boardCell = boardSpan[idx] > 0
+      ? `<td rowspan="${boardSpan[idx]}" style="white-space:nowrap;vertical-align:middle">${esc(s.board || "")}</td>`
+      : "";
     return `<tr${greenRow ? ' style="background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"' : ''}>
       <td>${_srotSelectBadge(s)}</td>
       <td>${_srotSlotCell(s)}</td>
       <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
-      <td>${esc(s.board || "")}</td><td class="num">#${s.board_rank ?? "—"}</td>
+      ${boardCell}<td class="num">#${s.board_rank ?? "—"}</td>
       <td class="num">${_srotNum(s.board_score, 3)}</td>
       <td class="num">${s.ret1 == null ? "—" : "+" + _srotNum(s.ret1, 2) + "%"}</td>
       <td class="num">${s.board_ret1 == null ? "—" : (Number(s.board_ret1) >= 0 ? "+" : "") + _srotNum(s.board_ret1, 2) + "%"}</td>
@@ -19533,7 +19553,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229k", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229l", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

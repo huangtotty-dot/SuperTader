@@ -193,6 +193,27 @@ async function main() {
       launch_signals: [{ code: '688618', name: '三旺通信', fail_reasons: ['精选: x'] }],
     }, []);
     assert.ok(refLegacy.meta.includes('旧版字段'), '旧版 scan 应提示重启后才有情绪/槽位标注');
+    // 同一板块多行：板块单元格 rowspan 合并，只显示一次；占槽 #n 不在说明文字里重复
+    const dupScan = {
+      sentiment: { comp: 25 }, weak_paused: true,
+      offensive_signals: [], launch_signals: [],
+      sentiment_blocked_signals: [
+        { code: '301165', name: '锐捷网络', board: '光通信', selected: false,
+          blocked_by_sentiment: true, slot_selected: true, slot_no: 1,
+          slot_plan_scope: 'hypothetical_comp_ok',
+          slot_reason: '占槽 #1（按候选优先级顺序分配：板块名次→核心口径优先→当日涨幅→代码；每槽预算 100000，限价 76.633，1300 股）' },
+        { code: '688618', name: '三旺通信', board: '光通信', selected: false,
+          blocked_by_sentiment: true, slot_selected: true, slot_no: 2,
+          slot_plan_scope: 'hypothetical_comp_ok',
+          slot_reason: '每槽预算 100000，限价 21.410，4600 股' },
+      ],
+    };
+    const refDup = env.mod.refHtml(dupScan, []);
+    assert.strictEqual((refDup.tableHtml.match(/>光通信</g) || []).length, 1,
+                       '同一板块相邻行应合并 rowspan，只出现一次板块名');
+    assert.ok(refDup.tableHtml.includes('rowspan="2"'), '应为两行设置 rowspan=2');
+    assert.ok(!refDup.tableHtml.includes('占槽 #1（'), '占槽 #n 不应在说明中重复');
+    assert.ok(refDup.tableHtml.includes('每槽预算 100000'), '说明应保留预算/限价/股数');
     // 已选中："待买表" 正式 signals 也带 selected 标记时显示 已选中
     const ref2 = env.mod.refHtml({
       sentiment: { comp: 55 }, weak_paused: false,
