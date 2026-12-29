@@ -113,7 +113,8 @@ class TestMainWaveView(unittest.TestCase):
     def test_diagnose_buy_point_comp_blocked_and_not_ready_reasons(self):
         ready = {"code": "600010", "name": "测试", "root_signal": True, "quality_ok": True,
                  "buy_signal": True, "close": 10.0, "ma5": 9.5, "ma10": 9.0, "ma60": 8.0,
-                 "buy_v520": 0.8, "pre_spread_min5_pct": 4.0, "dd_from_peak_pct": -12.0}
+                 "buy_v520": 0.8, "pre_spread_min5_pct": 4.0, "dd_from_peak_pct": -12.0,
+                 "act_ratio": 3.5, "vol_min_v520": 0.5}
         r = MW.diagnose_buy_point(ready, comp_ok=False)
         self.assertTrue(r["buy_qualified"])
         self.assertEqual(r["buy_status"], "comp_blocked")
@@ -130,6 +131,14 @@ class TestMainWaveView(unittest.TestCase):
         txt = "；".join(r3["buy_fail_reasons"])
         for key in ("未站上5日线", "未站上10日线", "未缩量", "MA粘合", "回踩不充分"):
             self.assertIn(key, txt)
+        # 量能过滤（V0.12）：root/qual 都过但持续放量不足/未缩量 → 未满足买点，列出量能原因
+        vol_bad = dict(ready, buy_signal=False, act_ratio=1.9, vol_min_v520=0.85,
+                       root_signal=True, quality_ok=True)
+        rv = MW.diagnose_buy_point(vol_bad, comp_ok=False)
+        self.assertFalse(rv["buy_qualified"])
+        vt = "；".join(rv["buy_fail_reasons"])
+        self.assertIn("持续放量不足", vt)
+        self.assertIn("缩量不充分", vt)
         # make_followup_payload 落盘时自动带买点判定与计数
         p = MW.make_followup_payload("2026-12-25", [ready], comp=22.2)
         self.assertEqual(p["signal_n"], 1)
@@ -199,6 +208,7 @@ class TestMainWaveView(unittest.TestCase):
                            "close": 10.0, "ma5": 9.5, "ma10": 9.0, "ma60": 8.0,
                            "buy_v520": 0.8, "pre_spread_min5_pct": 4.0,
                            "dd_from_peak_pct": -12.0, "root_signal": True,
+                           "act_ratio": 3.5, "vol_min_v520": 0.5,
                            "quality_ok": True, "buy_signal": True, "status": "买点触发"})
         stocks.append({"code": "600201", "name": "未满足", "board": "医药",
                        "trigger_date": "2026-12-24", "days_since_trig": 1,

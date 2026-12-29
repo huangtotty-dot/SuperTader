@@ -9280,6 +9280,8 @@ function _mwRenderFollowupRows() {
     <td class="num">${_mwNum(s.dd_from_peak_pct, 2)}%</td>
     <td class="num">${_mwNum(s.pre_spread_min5_pct, 2)}%</td>
     <td class="num">${_mwNum(s.buy_v520, 3)}</td>
+    <td class="num">${_mwNum(s.act_ratio, 2)}</td>
+    <td class="num">${_mwNum(s.vol_min_v520, 2)}</td>
     <td class="num">${_mwNum(s.buy_v1_20, 3)}</td>
     <td class="num">${pct(s.fwd5_pct)}</td>
     <td class="num">${pct(s.fwd10_pct)}</td>
@@ -9289,7 +9291,10 @@ function _mwRenderFollowupRows() {
   body.innerHTML = `<div style="max-height:560px;overflow:auto"><table><thead><tr>
     <th>股票</th><th>板块</th><th>触发日</th><th class="num">池内天数</th><th>状态</th><th>买点判定 / 未满足原因</th>
     <th class="num">收盘</th><th class="num">当日涨幅</th><th class="num">回撤</th><th class="num">粘合%</th>
-    <th class="num">v5/20</th><th class="num">信号量比</th>
+    <th class="num">v5/20</th>
+    <th class="num" title="触发后持续放量：T0..min(T,T0+9) 平均成交额 / T0 前20日均额（≥3.0）">持续放量</th>
+    <th class="num" title="触发以来 5日/20日均量比最低值（≤0.6 出现过明显缩量）">最低v5/20</th>
+    <th class="num">信号量比</th>
     <th class="num" title="仅历史复盘展示：从信号日收盘起算的未来5日涨幅">后续5日</th>
     <th class="num" title="仅历史复盘展示：从信号日收盘起算的未来10日涨幅">后续10日</th>
     <th class="num" title="仅历史复盘展示：从信号日收盘起算的未来20日涨幅">后续20日</th>
@@ -19625,7 +19630,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229p", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229q", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

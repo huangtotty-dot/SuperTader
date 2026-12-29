@@ -30,7 +30,7 @@ BASE = Path(__file__).resolve().parents[1]
 DAILY_DIR_DEFAULT = BASE / "t_io" / "cache" / "daily_kline"
 WATCHLIST_DEFAULT = BASE / "stock_hunter" / "watchlist_concept.json"
 COMPOSITE_TEMP_DEFAULT = BASE / "t_io" / "index_regime" / "composite_temp.json"
-VERSION = "main-wave-ma5-v0.1"
+VERSION = "main-wave-ma5-v0.2"
 
 ALLOWED_PREFIXES = ("00", "30", "60", "68")
 MIN_HISTORY = 120
@@ -47,6 +47,9 @@ PRE_SPREAD_MAX_PCT = 6.0
 DD_MIN_PCT = -25.0
 DD_MAX_PCT = -8.0
 COMP_ENTRY_MIN = 45.0
+# 2026-12-29 owner 拍板？量能细化过滤（Backtrader 2023-10~2026-12 组合复验：act_ratio>=3 & vol_min_v520<=0.6 最佳）
+VOL_ACT_MIN_RATIO = 3.0     # 触发后持续放量：T0..min(T,T0+9) 平均成交额 / T0 前20日均额
+VOL_MIN_V520_MAX = 0.6      # 触发以来 5日/20日均量比最低值 <= 0.6（出现过明显缩量）
 MAX_SLOTS = 5
 SLOT_PCT = 0.20
 
@@ -299,7 +302,32 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
                             and v520 is not None and v520 <= 1.0)
                 qual = bool(pre_spread_min5 is not None and pre_spread_min5 <= PRE_SPREAD_MAX_PCT
                             and dd is not None and DD_MIN_PCT <= dd <= DD_MAX_PCT)
-                buy_signal = bool(root and qual)
+                # 2026-12-29 v0.2 量能细化过滤：
+                #   act_ratio = mean(amount[T0..min(T,T0+9)]) / mean(amount[T0-20..T0-1])
+                #   vol_min_v520 = min(vma5/vma20 over T0..T)  → 需 <= VOL_MIN_V520_MAX（缩量）
+                act_ratio = None
+                try:
+                    if T0 >= 20 and T0 < n:
+                        base_amt = float(np.mean(amounts[T0 - 20:T0]))
+                        act_end = min(T, T0 + 9)
+                        act_amt = float(np.mean(amounts[T0:act_end + 1]))
+                        if base_amt > 0 and np.isfinite(act_amt):
+                            act_ratio = act_amt / base_amt
+                except Exception:
+                    act_ratio = None
+                vol_min_v520 = None
+                try:
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        seg = np.zeros(T - T0 + 1, dtype=float)
+                        ok_seg = (vma20[T0:T + 1] > 0) & np.isfinite(vma5[T0:T + 1]) & np.isfinite(vma20[T0:T + 1])
+                        seg[ok_seg] = vma5[T0:T + 1][ok_seg] / vma20[T0:T + 1][ok_seg]
+                        if ok_seg.any():
+                            vol_min_v520 = float(np.min(seg[ok_seg]))
+                except Exception:
+                    vol_min_v520 = None
+                vol_ok = bool(act_ratio is not None and act_ratio >= VOL_ACT_MIN_RATIO
+                              and vol_min_v520 is not None and vol_min_v520 <= VOL_MIN_V520_MAX)
+                buy_signal = bool(root and qual and vol_ok)
                 ret1 = arr["ret1"][T]
                 v1_20 = float(vols[T] / vma20[T]) if (np.isfinite(vma20[T]) and vma20[T] > 0) else None
                 # 后续表现（仅供历史复盘展示）
@@ -329,6 +357,9 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
                     "trig_maxret_pct": round(float(arr["maxret3"][T0]) * 100.0, 2) if np.isfinite(arr["maxret3"][T0]) else None,
                     "buy_v520": round(v520, 3) if v520 is not None else None,
                     "buy_v1_20": round(v1_20, 3) if v1_20 is not None else None,
+                    "act_ratio": round(act_ratio, 3) if act_ratio is not None else None,
+                    "vol_min_v520": round(vol_min_v520, 3) if vol_min_v520 is not None else None,
+                    "vol_ok": bool(vol_ok),
                     "ma5": round(float(ma5[T]), 3), "ma10": round(float(ma10[T]), 3),
                     "ma20": round(float(ma20[T]), 3), "ma60": round(float(ma60[T]), 3),
                     "root_signal": root, "quality_ok": qual, "buy_signal": buy_signal,
@@ -355,10 +386,6 @@ def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
     r = dict(rec) if isinstance(rec, dict) else {}
     root_ok = bool(r.get("root_signal"))
     qual_ok = bool(r.get("quality_ok"))
-    if "buy_signal" in r:
-        buy_qualified = bool(r.get("buy_signal"))
-    else:
-        buy_qualified = bool(root_ok and qual_ok)
     reasons: list[str] = []
     if not root_ok:
         c = _num(r.get("close")); ma5 = _num(r.get("ma5"))
@@ -389,6 +416,28 @@ def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
                 reasons.append(f"回撤 {dd:.2f}% > {DD_MAX_PCT:g}%（回踩不充分，需 {DD_MIN_PCT:g}%~{DD_MAX_PCT:g}%）")
             if dd < DD_MIN_PCT:
                 reasons.append(f"回撤 {dd:.2f}% < {DD_MIN_PCT:g}%（回撤过深）")
+    # 2026-12-29 v0.2 量能过滤（旧归档缺字段时不追溯判错）
+    has_vol = ("act_ratio" in r) or ("vol_min_v520" in r) or ("vol_ok" in r)
+    vol_ok_now = True
+    if has_vol:
+        act = _num(r.get("act_ratio"))
+        vmin = _num(r.get("vol_min_v520"))
+        if act is None or act < VOL_ACT_MIN_RATIO:
+            vol_ok_now = False
+            if act is None:
+                reasons.append("持续放量数据缺失（act_ratio）")
+            else:
+                reasons.append(f"持续放量不足：act_ratio {act:.2f} < {VOL_ACT_MIN_RATIO:g}")
+        if vmin is None or vmin > VOL_MIN_V520_MAX:
+            vol_ok_now = False
+            if vmin is None:
+                reasons.append("缩量数据缺失（vol_min_v520）")
+            else:
+                reasons.append(f"缩量不充分：触发以来最低5/20日均量比 {vmin:.2f} > {VOL_MIN_V520_MAX:g}")
+    if "buy_signal" in r:
+        buy_qualified = bool(r.get("buy_signal"))
+    else:
+        buy_qualified = bool(root_ok and qual_ok and vol_ok_now)
     cok = None if r.get("comp") is None and comp_ok is None else comp_ok
     if buy_qualified:
         reasons = []
