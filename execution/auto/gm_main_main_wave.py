@@ -655,6 +655,27 @@ def run_daily_scan(context, now):
         "date", "pool_stocks", "signal_n", "comp", "comp_ok", "gate", "universe_n", "trigger_n_today")}
     scan_latest["strategy_id"] = STRATEGY_ID
     _write_json(sdir / "scan_latest.json", scan_latest)
+    # 2026-12-29 owner：买点满足第一时间推飞书（comp<45 仅情绪闸门未过也通知，卡片注明状态）
+    try:
+        from core.main_wave_alert import push_buy_signals
+        _push = push_buy_signals(
+            (res.get("followup") or {}).get("stocks") or [],
+            date=today, comp=comp, comp_ok=comp_ok, gate=res.get("gate"),
+            pending_codes=[str(x.get("code") or "") for x in (pending.get("buy") or [])],
+            generated_at=str(res.get("generated_at") or ""))
+        if _push.get("sent"):
+            _append_event({"event": "feishu_buy_pushed", "date": today,
+                           "codes": _push.get("new_codes") or _push.get("codes")})
+        elif _push.get("reason") not in ("no_buy_signal", "already_pushed", None):
+            _append_event({"event": "feishu_buy_push_error", "date": today,
+                           "codes": _push.get("new_codes") or [],
+                           "error": str(_push.get("error") or _push.get("reason") or "")[:200]})
+    except Exception as _fe:
+        try:
+            _append_event({"event": "feishu_buy_push_error", "date": today,
+                           "error": "%s:%s" % (type(_fe).__name__, str(_fe)[:160])})
+        except Exception:
+            pass
     _append_event({"event": "scan_ok", "date": today, "signals": [s.get("code") for s in pending["buy"]],
                    "pending_sell": sell_codes, "sell_reasons": sell_reasons,
                    "comp": comp, "comp_ok": comp_ok, "diagnostics": pending["diagnostics"]})

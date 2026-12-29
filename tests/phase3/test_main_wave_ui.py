@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
@@ -262,6 +263,75 @@ class TestMainWaveView(unittest.TestCase):
         self.assertTrue(all(s["buy_status"] == "ready" for s in d["stocks"][:7]))
         self.assertEqual(d["stocks"][7]["buy_status"], "not_ready")
         self.assertTrue(d["stocks"][7]["buy_fail_reasons"])
+
+
+class TestMainWaveAlert(unittest.TestCase):
+    def setUp(self):
+        from core import main_wave_alert as MA
+        self.MA = MA
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.stock = {"code": "002819", "name": "东方中科", "board": "半导体",
+                      "trigger_date": "2026-09-24", "days_since_trig": 62,
+                      "close": 10.5, "ret1_pct": 10.0, "dd_from_peak_pct": -18.3,
+                      "pre_spread_min5_pct": 4.09, "buy_v520": 0.62,
+                      "act_ratio": 3.81, "vol_min_v520": 0.44,
+                      "buy_met": 9, "buy_total": 9, "buy_signal": True}
+
+    def test_card_contains_keyword_and_comp_gate_status(self):
+        c = self.MA.build_buy_card([self.stock], date="2026-12-29", comp=26.5,
+                                   comp_ok=False, gate="comp<45 暂停新开仓（仅观察）")
+        txt = json.dumps(c, ensure_ascii=False)
+        self.assertIn("掘金模拟盘", txt)
+        self.assertIn("002819", txt)
+        self.assertIn("东方中科", txt)
+        self.assertIn("仅情绪闸门未过", txt)
+        self.assertIn("act_ratio 3.81", txt)
+        c2 = self.MA.build_buy_card([self.stock], date="2026-12-29", comp=55.0,
+                                    comp_ok=True, gate="comp>=45 允许新开仓",
+                                    pending_codes=["002819"])
+        self.assertIn("可买", json.dumps(c2, ensure_ascii=False))
+
+    def test_push_dedup_and_retry_on_failure(self):
+        MA = self.MA
+        calls = []
+
+        def fake_send(payload, **kw):
+            calls.append((payload, kw))
+            return (True, "")
+
+        with mock.patch.object(MA, "send_feishu_payload_ex", side_effect=fake_send):
+            r1 = MA.push_buy_signals([self.stock], date="2026-12-29", comp=26.5,
+                                     comp_ok=False, root=self.root)
+            self.assertTrue(r1["sent"])
+            self.assertEqual(r1["new_codes"], ["002819"])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("main-wave-buy-2026-12-29-002819", calls[0][1].get("message_id", ""))
+            # 同日同代码再次扫描：不重复推
+            r2 = MA.push_buy_signals([self.stock], date="2026-12-29", comp=26.5,
+                                     comp_ok=False, root=self.root)
+            self.assertFalse(r2["sent"])
+            self.assertEqual(r2["reason"], "already_pushed")
+            self.assertEqual(len(calls), 1)
+            # 新交易日：重新推送
+            r3 = MA.push_buy_signals([self.stock], date="2026-12-30", comp=26.5,
+                                     comp_ok=False, root=self.root)
+            self.assertTrue(r3["sent"])
+            self.assertEqual(len(calls), 2)
+        # dry_run 不发网络
+        r4 = MA.push_buy_signals([self.stock], date="2026-12-31", comp=26.5,
+                                 comp_ok=False, root=self.root, dry_run=True)
+        self.assertEqual(r4["reason"], "dry_run")
+        # 发送失败不写去重，可重试
+        with mock.patch.object(MA, "send_feishu_payload_ex", return_value=(False, "timeout")):
+            r5 = MA.push_buy_signals([self.stock], date="2027-01-04", comp=26.5,
+                                     comp_ok=False, root=self.root)
+            self.assertFalse(r5["sent"])
+        with mock.patch.object(MA, "send_feishu_payload_ex", return_value=(True, "")):
+            r6 = MA.push_buy_signals([self.stock], date="2027-01-04", comp=26.5,
+                                     comp_ok=False, root=self.root)
+            self.assertTrue(r6["sent"])
 
 
 if __name__ == "__main__":
