@@ -9275,6 +9275,7 @@ function _mwRenderFollowupRows() {
     <td class="num">${s.days_since_trig ?? "—"}</td>
     <td>${statusBadge(s)}</td>
     <td>${buyCell(s)}</td>
+    <td class="num" title="按最新质量：满足买点条件数/总条件数（越多越接近买点；同数缺口越小越靠前）">${s.buy_met != null && s.buy_total ? `${s.buy_met}/${s.buy_total}` : "—"}</td>
     <td class="num">${_mwNum(s.close, 3)}</td>
     <td class="num">${pct(s.ret1_pct)}</td>
     <td class="num">${_mwNum(s.dd_from_peak_pct, 2)}%</td>
@@ -9290,6 +9291,7 @@ function _mwRenderFollowupRows() {
   }).join("");
   body.innerHTML = `<div style="max-height:560px;overflow:auto"><table><thead><tr>
     <th>股票</th><th>板块</th><th>触发日</th><th class="num">池内天数</th><th>状态</th><th>买点判定 / 未满足原因</th>
+    <th class="num" title="按最新质量：满足买点条件数/总条件数（越多越接近买点；同数缺口越小越靠前）">距买点</th>
     <th class="num">收盘</th><th class="num">当日涨幅</th><th class="num">回撤</th><th class="num">粘合%</th>
     <th class="num">v5/20</th>
     <th class="num" title="触发后持续放量：T0..min(T,T0+9) 平均成交额 / T0 前20日均额（≥3.0）">持续放量</th>
@@ -19630,7 +19632,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229r", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229s", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

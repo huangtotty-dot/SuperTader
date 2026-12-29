@@ -166,7 +166,12 @@ def load_followup(root=None, date=None) -> dict:
                 pri = 1
             else:
                 pri = 2
-            return (pri, int(s.get("days_since_trig") or 999), str(s.get("code") or ""))
+            # 2026-12-29 owner：按最新质量「越接近买点越靠前」：
+            # 买点满足优先；其余按 满足条件数多 → 质量缺口小 → 池内天数新 → 代码
+            met = int(s.get("buy_met") or 0)
+            gap = _num(s.get("buy_gap"))
+            gap = 9.0 if gap is None else float(gap)
+            return (pri, -met, gap, int(s.get("days_since_trig") or 999), str(s.get("code") or ""))
         stocks.sort(key=_pool_sort_key)
         out["stocks"] = stocks
         out["buy_ready_n"] = sum(1 for s in stocks if s.get("buy_status") == "ready")

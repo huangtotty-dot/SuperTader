@@ -297,8 +297,9 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
                 pre_spread_min5 = min(sp) if sp else None
                 v520 = float(vma5[T] / vma20[T]) if (np.isfinite(vma5[T]) and vma20[T] > 0) else None
                 ma5_prev = float(ma5[T - 1]) if T >= 1 and np.isfinite(ma5[T - 1]) else None
+                ma5_rising = bool(ma5_prev is not None and ma5[T] >= ma5_prev)
                 root = bool(c > ma5[T] and c > ma10[T] and c > ma60[T]
-                            and ma5_prev is not None and ma5[T] >= ma5_prev
+                            and ma5_rising
                             and v520 is not None and v520 <= 1.0)
                 qual = bool(pre_spread_min5 is not None and pre_spread_min5 <= PRE_SPREAD_MAX_PCT
                             and dd is not None and DD_MIN_PCT <= dd <= DD_MAX_PCT)
@@ -360,6 +361,7 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
                     "act_ratio": round(act_ratio, 3) if act_ratio is not None else None,
                     "vol_min_v520": round(vol_min_v520, 3) if vol_min_v520 is not None else None,
                     "vol_ok": bool(vol_ok),
+                    "ma5_rising": bool(ma5_rising),
                     "ma5": round(float(ma5[T]), 3), "ma10": round(float(ma10[T]), 3),
                     "ma20": round(float(ma20[T]), 3), "ma60": round(float(ma60[T]), 3),
                     "root_signal": root, "quality_ok": qual, "buy_signal": buy_signal,
@@ -452,6 +454,56 @@ def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
     else:
         status = "not_ready"
         note = ("未满足买点：" + "；".join(reasons)) if reasons else "未满足买点"
+    # 2026-12-29 owner：按最新质量计算「距离买点」——满足条件数越多、质量缺口越小越靠前
+    checks = []  # [(passed, normalized_gap)]
+    c = _num(r.get("close")); ma5 = _num(r.get("ma5"))
+    ma10 = _num(r.get("ma10")); ma60 = _num(r.get("ma60"))
+    def _check_gt(a, b, denom):
+        if a is None or b is None:
+            return None
+        ok = a > b
+        gap = 0.0 if ok else min(1.0, abs(b - a) / max(abs(denom or b or 1.0), 1e-9))
+        return (ok, gap)
+    for got in (_check_gt(c, ma5, ma5), _check_gt(c, ma10, ma10), _check_gt(c, ma60, ma60)):
+        if got is not None:
+            checks.append(got)
+    rising = r.get("ma5_rising")
+    if rising is None:
+        if root_ok:
+            rising = True
+        elif all(x[0] for x in checks[:3]) and _num(r.get("buy_v520")) is not None and float(r.get("buy_v520")) <= 1.0:
+            rising = False
+    if rising is not None:
+        checks.append((bool(rising), 0.0 if rising else 1.0))
+    v520 = _num(r.get("buy_v520"))
+    if v520 is not None:
+        checks.append((v520 <= 1.0, 0.0 if v520 <= 1.0 else min(1.0, (v520 - 1.0))))
+    sp = _num(r.get("pre_spread_min5_pct"))
+    if sp is not None:
+        checks.append((sp <= PRE_SPREAD_MAX_PCT, 0.0 if sp <= PRE_SPREAD_MAX_PCT else min(1.0, (sp - PRE_SPREAD_MAX_PCT) / PRE_SPREAD_MAX_PCT)))
+    dd = _num(r.get("dd_from_peak_pct"))
+    if dd is not None:
+        in_band = DD_MIN_PCT <= dd <= DD_MAX_PCT
+        if in_band:
+            dd_gap = 0.0
+        elif dd > DD_MAX_PCT:
+            dd_gap = min(1.0, (dd - DD_MAX_PCT) / 8.0)
+        else:
+            dd_gap = min(1.0, (DD_MIN_PCT - dd) / 25.0)
+        checks.append((in_band, dd_gap))
+    act = _num(r.get("act_ratio"))
+    if act is not None:
+        checks.append((act >= VOL_ACT_MIN_RATIO, 0.0 if act >= VOL_ACT_MIN_RATIO else min(1.0, (VOL_ACT_MIN_RATIO - act) / VOL_ACT_MIN_RATIO)))
+    vmin = _num(r.get("vol_min_v520"))
+    if vmin is not None:
+        checks.append((vmin <= VOL_MIN_V520_MAX, 0.0 if vmin <= VOL_MIN_V520_MAX else min(1.0, (vmin - VOL_MIN_V520_MAX) / VOL_MIN_V520_MAX)))
+    buy_met = sum(1 for ok, _ in checks if ok)
+    buy_total = len(checks)
+    buy_gap = round(sum(g for _, g in checks) / buy_total, 4) if buy_total else 9.0
+    r["buy_met"] = int(buy_met)
+    r["buy_total"] = int(buy_total)
+    r["buy_gap"] = float(buy_gap)
+    r["buy_proximity"] = round(buy_met / buy_total, 4) if buy_total else 0.0
     r["buy_qualified"] = bool(buy_qualified)
     r["buy_fail_reasons"] = [] if buy_qualified else reasons
     r["buy_status"] = status

@@ -166,6 +166,36 @@ class TestMainWaveView(unittest.TestCase):
         self.assertIn("候选池改为单一实时池", js)
         self.assertIn("触发当日直接入池", html)
 
+    def test_followup_sort_by_latest_quality_distance_to_buy(self):
+        """2026-12-29 owner：池内其它股票按最新质量『越接近买点越靠前』排序。"""
+        fdir = self.root / U.STATE_REL / "followup"
+        date = "2026-12-27"
+        base = {"board": "医药", "trigger_date": "2026-12-20", "status": "站上MA5",
+                "root_signal": False, "quality_ok": False, "buy_signal": False,
+                "ma5": 9.5, "ma10": 9.0, "ma60": 8.0, "ma5_rising": True,
+                "pre_spread_min5_pct": 5.0, "dd_from_peak_pct": -12.0,
+                "act_ratio": 3.5, "vol_min_v520": 0.5, "buy_v520": 0.8}
+        # 接近买点：只差 close>MA5（8/9 满足，缺口小）
+        near = dict(base, code="600301", name="接近", close=9.4, days_since_trig=5)
+        # 较远：close 低于 MA5 且 v520 未缩量、回撤不充分（满足更少）
+        far = dict(base, code="600302", name="较远", close=9.0, days_since_trig=1,
+                   buy_v520=1.7, dd_from_peak_pct=-2.0)
+        # 更远：根均线全破
+        far2 = dict(base, code="600303", name="最远", close=7.0, days_since_trig=0,
+                    buy_v520=2.0, pre_spread_min5_pct=9.0, dd_from_peak_pct=5.0,
+                    act_ratio=1.5, vol_min_v520=0.9)
+        (fdir / f"{date}.json").write_text(json.dumps({
+            "schema": "main-wave-followup.v1", "date": date, "comp": 50.0, "comp_ok": True,
+            "gate": "comp>=45 允许新开仓", "universe_n": 5000, "trigger_n_today": 1,
+            "pool_stocks": 3, "signal_n": 0, "stocks": [far2, far, near],
+        }, ensure_ascii=False), encoding="utf-8")
+        d = U.load_followup(self.root, date)
+        self.assertEqual([s["code"] for s in d["stocks"]], ["600301", "600302", "600303"])
+        met = {s["code"]: s["buy_met"] for s in d["stocks"]}
+        self.assertGreater(met["600301"], met["600302"])
+        self.assertGreater(met["600302"], met["600303"])
+        self.assertTrue(all(s.get("buy_total", 0) > 0 for s in d["stocks"]))
+
     def test_build_followup_detects_pool(self):
         # 合成 130 日：t=122 放量 3 日大涨入池；t=125 仍在 90 日池内
         dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2026-06-01", periods=130)]
