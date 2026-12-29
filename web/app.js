@@ -9187,6 +9187,14 @@ function renderMainWaveFollowup(d, requestedDate) {
   _mwRenderFollowupRows();
 }
 function filterMainWaveFollowup() { _mwRenderFollowupRows(); }
+function toggleMainWaveRules() {
+  const p = document.getElementById("mwRulesPanel");
+  const btn = document.getElementById("mwRulesBtn");
+  if (!p) return;
+  const show = p.style.display === "none" || !p.style.display;
+  p.style.display = show ? "" : "none";
+  if (btn) btn.classList.toggle("primary", show);
+}
 function _mwRenderFollowupRows() {
   const body = document.getElementById("mwFollowupBody");
   const d = _mwFollowupCur;
@@ -19588,7 +19596,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229n", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229o", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

@@ -142,6 +142,16 @@ class TestMainWaveView(unittest.TestCase):
         self.assertIn("buy_status", row)
         self.assertIn("buy_fail_reasons", row)
 
+    def test_rules_panel_button_toggle(self):
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="mwRulesBtn"', html)
+        self.assertIn('onclick="toggleMainWaveRules()"', html)
+        self.assertIn('id="mwRulesPanel"', html)
+        self.assertIn('<ol', html)
+        self.assertIn("function toggleMainWaveRules()", js)
+        self.assertIn('getElementById("mwRulesPanel")', js)
+
     def test_build_followup_detects_pool(self):
         # 合成 130 日：t=122 放量 3 日大涨入池；t=125 仍在 90 日池内
         dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2026-06-01", periods=130)]
