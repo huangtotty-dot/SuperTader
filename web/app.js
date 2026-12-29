@@ -12545,12 +12545,18 @@ function _applyYFit() {
   if (!isFinite(lo) || !isFinite(hi) || !(hi > lo)) return;
   const pad = (hi - lo) * 0.04;
   const yMain = { min: +(lo - pad).toFixed(3), max: +(hi + pad).toFixed(3) };
-  // 量能副图：有成交额用成交额（与 y 轴 formatter 的「亿」口径一致），否则用成交量
-  const volArr = (Array.isArray(period.amount) && period.amount.length)
-    ? period.amount : period.volume;
+  // 量能副图：有成交额时 series 画的是 amount/1e8（亿）；这里 y 轴 max 必须用同一口径，
+  // 否则会把「元」级别原始值当(max) 而刻度显示成 57333514亿、柱子压成一条线（2026-12-29 修复）
+  const _datesLen = (period.dates || []).length;
+  const _useAmt = Array.isArray(period.amount) && period.amount.length === _datesLen && _datesLen > 0;
   let vmax = 0;
-  if (Array.isArray(volArr)) {
-    for (let i = si; i <= ei; i++) { const v = Number(volArr[i]); if (isFinite(v) && v > vmax) vmax = v; }
+  if (_useAmt) {
+    for (let i = si; i <= ei; i++) {
+      const raw = Number(period.amount[i]);
+      if (isFinite(raw) && raw > 0) { const v = raw / 1e8; if (v > vmax) vmax = v; }
+    }
+  } else if (Array.isArray(period.volume)) {
+    for (let i = si; i <= ei; i++) { const v = Number(period.volume[i]); if (isFinite(v) && v > vmax) vmax = v; }
   }
   // MACD 副图：极值必含 0 轴
   let mlo = 0, mhi = 0;
@@ -13946,9 +13952,9 @@ function renderStockChart(applyZoom = true) {
     yAxis: [
       { scale: true, gridIndex: 0, axisLabel: { color: "#b4b6b8", fontSize: 9 },
         splitLine: { lineStyle: { color: "#323337" } } },
-      // 成交额窗口的 y 轴：有成交额时显示「亿」刻度（否则保持不显示，避免把手当亿）
+      // 成交额窗口的 y 轴：有成交额（且长度与 dates 对齐）时显示「亿」刻度（否则不显示，避免把手当亿）
       { scale: true, gridIndex: 1,
-        axisLabel: (Array.isArray(period.amount) && period.amount.length)
+        axisLabel: (Array.isArray(period.amount) && period.amount.length === period.dates.length)
           ? { color: "#b4b6b8", fontSize: 9,
               formatter: v => (Math.abs(v) >= 10 ? v.toFixed(0) : v.toFixed(1)) + "亿" }
           : { show: false },
@@ -19582,7 +19588,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229m", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229n", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，
