@@ -150,6 +150,16 @@ def load_followup(root=None, date=None) -> dict:
         return {"schema": "main-wave-followup.v1", "available": False,
                 "error": f"{d} 无后续股记录", "dates": dates, "date": d}
     out = dict(payload)
+    # 2026-12-29：为历史归档/最新 followup 补买点判定与未满足原因（旧文件缺字段也能立即展示）
+    try:
+        from strategies.main_wave import diagnose_buy_point
+        cok = bool(payload.get("comp_ok")) if payload.get("comp") is not None else None
+        stocks = [diagnose_buy_point(s, cok) for s in (payload.get("stocks") or [])]
+        out["stocks"] = stocks
+        out["buy_ready_n"] = sum(1 for s in stocks if s.get("buy_status") == "ready")
+        out["comp_blocked_n"] = sum(1 for s in stocks if s.get("buy_status") == "comp_blocked")
+    except Exception:
+        pass
     out["available"] = True
     out["dates"] = dates
     out["prev_date"] = dates[dates.index(d) - 1] if d in dates and dates.index(d) > 0 else None

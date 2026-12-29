@@ -287,6 +287,27 @@ function ok(name, cond, msg) {
   ok('8b switchAutoStrategy 不再重复调用 loadMainWaveFollowup(false)',
     !/loadMainWaveAuto\(true\);\s*\n\s*loadMainWaveFollowup\(false\);/.test(src));
 
+  // 9. 买点判定渲染：仅情绪不过绿色行 + 未满足原因展示
+  {
+    const env = makeEnv(() => Promise.resolve(doc('2026-12-29', [
+      { code: '002819', name: '东方中科', board: '半导体', status: '买点触发',
+        buy_signal: true, buy_qualified: true, buy_status: 'comp_blocked' },
+      { code: '300320', name: '海达股份', board: '化工', status: '站上MA5',
+        buy_signal: false, buy_qualified: false,
+        buy_fail_reasons: ['未缩量：5日/20日均量比 2.42 > 1.0',
+                           '回撤 -3.61% > -8%（回踩不充分，需 -25%~-8%）'] },
+    ])));
+    env.mod.auto({ followup_dates: ['2026-12-29'], followup_latest: { date: '2026-12-29' } });
+    await flush();
+    const html = env.body().innerHTML;
+    ok('9a 已满足买点但仅情绪未过应有绿色行标签',
+      html.includes('已满足买点·仅情绪未过') && html.includes('background:rgba(63,185,80,0.13)'));
+    ok('9b 未满足买点应列原因',
+      html.includes('未满足买点') && html.includes('未缩量') && html.includes('回踩不充分'));
+    ok('9c 汇总显示买点满足/仅情绪未过',
+      env.sum().innerHTML.includes('买点满足') && env.sum().innerHTML.includes('仅情绪'));
+  }
+
   console.log(`\n共通过 ${passed} 项`);
   if (process.exitCode) process.exit(process.exitCode);
 })();

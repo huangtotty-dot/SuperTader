@@ -9174,7 +9174,15 @@ function renderMainWaveFollowup(d, requestedDate) {
   if (dates.length) _mwSyncFollowupDates(dates, dates[dates.length - 1]);
   if (sumEl) {
     const comp = d.comp == null ? "—" : _mwNum(d.comp, 1);
-    sumEl.innerHTML = `日期 <b>${esc(d.date || "")}</b> · comp <b>${comp}</b> · ${esc(d.gate || "")} · 全市场合格 <b>${d.universe_n ?? "—"}</b> · 今日新触发 <b>${d.trigger_n_today ?? "—"}</b> · 活跃备选池 <b>${d.pool_stocks ?? (d.stocks || []).length}</b> · 买点信号 <b>${d.signal_n ?? "—"}</b>`;
+    const stocks = d.stocks || [];
+    const qualifiedN = stocks.filter(s => !!(s.buy_qualified || s.buy_signal)).length;
+    const readyN = d.buy_ready_n != null ? d.buy_ready_n : qualifiedN;
+    const blockedN = d.comp_blocked_n != null ? d.comp_blocked_n
+      : (d.comp_ok === false ? qualifiedN : 0);
+    const buyTxt = blockedN > 0
+      ? `买点满足 <b>${readyN}</b> 只（其中仅情绪 comp&lt;45 未过 <b>${blockedN}</b> 只，绿色行；其余条件已满足）`
+      : `买点满足 <b>${readyN}</b> 只`;
+    sumEl.innerHTML = `日期 <b>${esc(d.date || "")}</b> · comp <b>${comp}</b> · ${esc(d.gate || "")} · 全市场合格 <b>${d.universe_n ?? "—"}</b> · 今日新触发 <b>${d.trigger_n_today ?? "—"}</b>（触发后第 <b>3</b> 个交易日起入表观察，下表最新触发日通常是 T-3） · 活跃备选池 <b>${d.pool_stocks ?? (d.stocks || []).length}</b> · ${buyTxt}`;
   }
   _mwRenderFollowupRows();
 }
@@ -9204,12 +9212,32 @@ function _mwRenderFollowupRows() {
     const bg = st === "买点触发" ? "#1f7a45" : (st === "破MA10" ? "#5a2a2a" : (st === "站上MA5/10(待质量)" ? "#2a4a5a" : "#3a3a3a"));
     return `<span class="badge" style="background:${bg};color:#fff">${esc(st || "—")}</span>`;
   };
-  const html = rows.map(s => `<tr style="cursor:pointer" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code)}')" title="双击看K线">
+  // 2026-12-29：买点判定 / 未满足原因（与板块轮动的“情绪闸门/绿色行”同一语义）
+  const buyCell = s => {
+    const qualified = !!(s.buy_qualified || s.buy_signal);
+    if (qualified) {
+      if (d.comp_ok) return '<span class="badge" style="background:#1f7a45;color:#fff">已满足买点</span><div style="font-size:11px" class="cell-dim">comp≥45，可开仓</div>';
+      return '<span class="badge" style="background:#1f7a45;color:#fff">已满足买点·仅情绪未过</span>'
+        + '<div style="font-size:11px;line-height:1.5" class="cell-dim">其余条件全部满足；综合情绪 comp&lt;45 暂停开仓</div>';
+    }
+    const rs = Array.isArray(s.buy_fail_reasons) ? s.buy_fail_reasons : [];
+    return '<span class="badge" style="background:#333;color:#aaa">未满足买点</span>'
+      + (rs.length
+        ? `<div style="font-size:11px;line-height:1.5;max-width:340px;white-space:normal" class="cell-dim">${rs.map(esc).join("<br>")}</div>`
+        : '<div style="font-size:11px" class="cell-dim">原因数据缺失</div>');
+  };
+  const html = rows.map(s => {
+    const compBlocked = !!(s.buy_qualified || s.buy_signal) && !d.comp_ok;
+    const rowStyle = compBlocked
+      ? "cursor:pointer;background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"
+      : "cursor:pointer";
+    return `<tr style="${rowStyle}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code)}')" title="双击看K线">
     <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
     <td>${esc(s.board || "")}</td>
     <td>${esc(s.trigger_date || "—")}</td>
     <td class="num">${s.days_since_trig ?? "—"}</td>
     <td>${statusBadge(s)}</td>
+    <td>${buyCell(s)}</td>
     <td class="num">${_mwNum(s.close, 3)}</td>
     <td class="num">${pct(s.ret1_pct)}</td>
     <td class="num">${_mwNum(s.dd_from_peak_pct, 2)}%</td>
@@ -9219,9 +9247,10 @@ function _mwRenderFollowupRows() {
     <td class="num">${pct(s.fwd5_pct)}</td>
     <td class="num">${pct(s.fwd10_pct)}</td>
     <td class="num">${pct(s.fwd20_pct)}</td>
-  </tr>`).join("");
+  </tr>`;
+  }).join("");
   body.innerHTML = `<div style="max-height:560px;overflow:auto"><table><thead><tr>
-    <th>股票</th><th>板块</th><th>触发日</th><th class="num">池内天数</th><th>状态</th>
+    <th>股票</th><th>板块</th><th>触发日</th><th class="num">池内天数</th><th>状态</th><th>买点判定 / 未满足原因</th>
     <th class="num">收盘</th><th class="num">当日涨幅</th><th class="num">回撤</th><th class="num">粘合%</th>
     <th class="num">v5/20</th><th class="num">信号量比</th>
     <th class="num" title="仅历史复盘展示：从信号日收盘起算的未来5日涨幅">后续5日</th>
@@ -19553,7 +19582,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229l", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229m", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

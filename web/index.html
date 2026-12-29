@@ -728,11 +728,17 @@
           <span id="mwFollowupNewDateHint" class="badge" style="display:none;margin-left:4px;cursor:pointer;background:#5a3a2a;color:#ffb454"></span>
           <button class="mini-btn primary" style="margin-left:4px" onclick="loadMainWaveFollowup(true)" title="读取所选日期的每日后续股">↻ 读取</button>
         </h2>
+        <div class="cell-dim" style="font-size:12px;line-height:1.75;margin-bottom:6px">
+          <b>口径</b>：触发日 = 放量突破入池日（<b>只是入池，不是买点</b>）；触发后第 <b>3</b> 个交易日起进入本表观察，因此下表最新触发日通常是 T-3，T-2~T 的新触发股尚未入表（数量见汇总「今日新触发」）。
+          <b>买点条件</b>（T 日收盘判定、T+1 开盘买）：收盘 &gt; MA5 且 &gt; MA10 且 &gt; MA60、MA5 较昨日抬升、5日/20日均量比 ≤ 1.0（缩量）；
+          质量过滤：触发前 5 日 MA 粘合 ≤ 6%、距触发后高点回撤 −8% ~ −25%；环境闸门：综合情绪 comp ≥ 45 才允许开仓。
+          <span style="color:#3fb950">绿色行</span> = 除综合情绪（comp&lt;45）外其余买点条件已全部满足；未满足项在「买点判定 / 未满足原因」列逐条列出。
+        </div>
         <div id="mwFollowupSummary" class="cell-dim" style="font-size:12px;margin-bottom:8px"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px">
           <select id="mwFollowupFilter" class="mini-btn" style="font-size:11px" onchange="filterMainWaveFollowup()">
             <option value="">全部状态</option>
-            <option value="buy">买点触发</option>
+            <option value="buy">买点满足（含仅情绪未过）</option>
             <option value="root">根信号（站上MA5/10）</option>
             <option value="watch">回踩/站上MA5</option>
             <option value="break">破MA10</option>
@@ -1123,6 +1129,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261229l"></script>
+<script src="app.js?v=20261229m"></script>
 </body>
 </html>

@@ -110,6 +110,38 @@ class TestMainWaveView(unittest.TestCase):
         p2 = MW.make_followup_payload("2026-12-25", [], comp=50.0)
         self.assertTrue(p2["comp_ok"])
 
+    def test_diagnose_buy_point_comp_blocked_and_not_ready_reasons(self):
+        ready = {"code": "600010", "name": "测试", "root_signal": True, "quality_ok": True,
+                 "buy_signal": True, "close": 10.0, "ma5": 9.5, "ma10": 9.0, "ma60": 8.0,
+                 "buy_v520": 0.8, "pre_spread_min5_pct": 4.0, "dd_from_peak_pct": -12.0}
+        r = MW.diagnose_buy_point(ready, comp_ok=False)
+        self.assertTrue(r["buy_qualified"])
+        self.assertEqual(r["buy_status"], "comp_blocked")
+        self.assertIn("仅综合情绪", r["buy_note"])
+        self.assertEqual(r["buy_fail_reasons"], [])
+        r_ok = MW.diagnose_buy_point(ready, comp_ok=True)
+        self.assertEqual(r_ok["buy_status"], "ready")
+        notready = {"root_signal": False, "quality_ok": False, "buy_signal": False,
+                    "close": 10.0, "ma5": 10.5, "ma10": 11.0, "ma60": 8.0, "buy_v520": 1.5,
+                    "pre_spread_min5_pct": 8.0, "dd_from_peak_pct": -3.0}
+        r3 = MW.diagnose_buy_point(notready, comp_ok=False)
+        self.assertFalse(r3["buy_qualified"])
+        self.assertEqual(r3["buy_status"], "not_ready")
+        txt = "；".join(r3["buy_fail_reasons"])
+        for key in ("未站上5日线", "未站上10日线", "未缩量", "MA粘合", "回踩不充分"):
+            self.assertIn(key, txt)
+        # make_followup_payload 落盘时自动带买点判定与计数
+        p = MW.make_followup_payload("2026-12-25", [ready], comp=22.2)
+        self.assertEqual(p["signal_n"], 1)
+        self.assertEqual(p["comp_blocked_n"], 1)
+        self.assertEqual(p["buy_ready_n"], 0)
+        self.assertEqual(p["stocks"][0]["buy_status"], "comp_blocked")
+        # load_followup 对旧归档记录即时补判定
+        d = U.load_followup(self.root, "2026-12-24")
+        row = d["stocks"][0]
+        self.assertIn("buy_status", row)
+        self.assertIn("buy_fail_reasons", row)
+
     def test_build_followup_detects_pool(self):
         # 合成 130 日：t=122 放量 3 日大涨入池；t=125 仍在 90 日池内
         dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2026-06-01", periods=130)]

@@ -344,10 +344,80 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
             "triggers_by_date": trig_by_date}
 
 
+def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
+    """2026-12-29：买点判定 + 未满足原因（供 UI 标注；不改变原记录信号含义）。
+
+    买点（T 日收盘判、T+1 开盘买）= 根信号(root_signal) 且 质量过滤(quality_ok)；
+    另需综合情绪闸门 comp>=45（comp_ok）才可开仓。返回补充字段：
+      buy_qualified / buy_fail_reasons / buy_status / buy_note
+    buy_status: ready(可买) / comp_blocked(仅情绪未过) / ready_unknown_comp / not_ready
+    """
+    r = dict(rec) if isinstance(rec, dict) else {}
+    root_ok = bool(r.get("root_signal"))
+    qual_ok = bool(r.get("quality_ok"))
+    if "buy_signal" in r:
+        buy_qualified = bool(r.get("buy_signal"))
+    else:
+        buy_qualified = bool(root_ok and qual_ok)
+    reasons: list[str] = []
+    if not root_ok:
+        c = _num(r.get("close")); ma5 = _num(r.get("ma5"))
+        ma10 = _num(r.get("ma10")); ma60 = _num(r.get("ma60"))
+        v520 = _num(r.get("buy_v520"))
+        if None in (c, ma5, ma10, ma60):
+            reasons.append("均线/收盘数据缺失，无法判定")
+        else:
+            if c <= ma5:
+                reasons.append(f"收盘 {c:.2f} ≤ MA5 {ma5:.2f}（未站上5日线）")
+            if c <= ma10:
+                reasons.append(f"收盘 {c:.2f} ≤ MA10 {ma10:.2f}（未站上10日线）")
+            if c <= ma60:
+                reasons.append(f"收盘 {c:.2f} ≤ MA60 {ma60:.2f}（未在60日线上方）")
+            if v520 is not None and v520 > 1.0:
+                reasons.append(f"未缩量：5日/20日均量比 {v520:.2f} > 1.0")
+            if not reasons:
+                reasons.append("MA5 未较昨日抬升")
+    if not qual_ok:
+        sp = _num(r.get("pre_spread_min5_pct"))
+        dd = _num(r.get("dd_from_peak_pct"))
+        if sp is None or dd is None:
+            reasons.append("质量数据缺失（MA粘合/回撤）")
+        else:
+            if sp > PRE_SPREAD_MAX_PCT:
+                reasons.append(f"前期MA粘合 {sp:.2f}% > {PRE_SPREAD_MAX_PCT:g}%")
+            if dd > DD_MAX_PCT:
+                reasons.append(f"回撤 {dd:.2f}% > {DD_MAX_PCT:g}%（回踩不充分，需 {DD_MIN_PCT:g}%~{DD_MAX_PCT:g}%）")
+            if dd < DD_MIN_PCT:
+                reasons.append(f"回撤 {dd:.2f}% < {DD_MIN_PCT:g}%（回撤过深）")
+    cok = None if r.get("comp") is None and comp_ok is None else comp_ok
+    if buy_qualified:
+        reasons = []
+        if cok is True:
+            status, note = "ready", "已满足买点（comp≥%g，可买）" % COMP_ENTRY_MIN
+        elif cok is False:
+            status = "comp_blocked"
+            note = ("已满足买点·仅综合情绪 comp<%g 未过（其余条件全部满足，comp≥%g 才可买）"
+                    % (COMP_ENTRY_MIN, COMP_ENTRY_MIN))
+        else:
+            status, note = "ready_unknown_comp", "已满足买点（comp 状态未知）"
+    else:
+        status = "not_ready"
+        note = ("未满足买点：" + "；".join(reasons)) if reasons else "未满足买点"
+    r["buy_qualified"] = bool(buy_qualified)
+    r["buy_fail_reasons"] = [] if buy_qualified else reasons
+    r["buy_status"] = status
+    r["buy_note"] = note
+    return r
+
+
 def make_followup_payload(date: str, stocks: list, comp: float | None = None,
                           universe_n: int = 0, trigger_n_today: int = 0) -> dict:
-    n_sig = sum(1 for s in stocks if s.get("buy_signal"))
     comp_ok = comp is not None and comp >= COMP_ENTRY_MIN
+    cok = bool(comp_ok) if comp is not None else None
+    stocks_out = [diagnose_buy_point(s, cok) for s in (stocks or [])]
+    n_sig = sum(1 for s in stocks_out if s.get("buy_qualified"))
+    n_ready = sum(1 for s in stocks_out if s.get("buy_status") == "ready")
+    n_blocked = sum(1 for s in stocks_out if s.get("buy_status") == "comp_blocked")
     return {
         "schema": "main-wave-followup.v1",
         "version": VERSION,
@@ -359,9 +429,11 @@ def make_followup_payload(date: str, stocks: list, comp: float | None = None,
                  ("comp<45 暂停新开仓（仅观察）" if comp is not None else "comp 缺失，暂停新开仓")),
         "universe_n": int(universe_n),
         "trigger_n_today": int(trigger_n_today),
-        "pool_stocks": len(stocks),
+        "pool_stocks": len(stocks_out),
         "signal_n": n_sig,
-        "stocks": stocks,
+        "buy_ready_n": n_ready,
+        "comp_blocked_n": n_blocked,
+        "stocks": stocks_out,
     }
 
 
@@ -464,5 +536,6 @@ def latest_complete_date(daily_dir: str | Path = DAILY_DIR_DEFAULT, min_coverage
 __all__ = [
     "VERSION", "MAX_SLOTS", "SLOT_PCT", "COMP_ENTRY_MIN", "POOL_LEN", "TRIG_LOOKBACK",
     "load_watchlist", "load_comp", "load_stock_rows", "build_followup",
+    "diagnose_buy_point",
     "make_followup_payload", "run_scan", "should_exit_ma10", "latest_complete_date",
 ]
