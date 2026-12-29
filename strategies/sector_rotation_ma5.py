@@ -374,6 +374,7 @@ def generate_signals(
             "mkt_ret1": round(mkt_ret1, 2) if mkt_ret1 is not None else None,
             "board_trigger_rel": bool(cfg.board_trigger_rel)}
     signals: list[dict[str, Any]] = []
+    launch_signals: list[dict[str, Any]] = []   # 2026-12-29：launch 阶段候选（仅启动前提，未过 trigger/strong）
     for code, f in features.items():
         b = board_map.get(code, "")
         if not b or b not in top_rank:
@@ -393,56 +394,103 @@ def generate_signals(
         diag["n_launch"] += 1
         ret1 = _num(f.get("ret1"))
         b_ret1 = _num(bs.get("b_ret1"))
-        if ret1 is None or b_ret1 is None:
-            continue
-        if ret1 < cfg.trigger_ret1_pct:
-            continue
-        if cfg.board_trigger_rel:
-            if mkt_ret1 is None or b_ret1 < mkt_ret1:
-                continue
-        elif b_ret1 < cfg.trigger_board_ret1_pct:
-            continue
-        diag["n_trigger"] += 1
-        # 精选条件
-        if ret1 < cfg.strong_ret1_pct:
-            continue
         rk = rank_ret1.get(code)
-        if cfg.require_non_leader and (rk is None or not np.isfinite(rk) or rk <= 1):
-            continue
         p60 = pct_ret60.get(code)
         p20 = pct_ret20.get(code)
-        if p60 is None or p20 is None or not np.isfinite(p60) or not np.isfinite(p20):
-            continue
-        if p60 < cfg.weak_ret60_pct or p20 < cfg.weak_ret20_pct:
-            continue
         pa = pct_amt.get(code)
-        if cfg.avoid_large_amount and pa is not None and np.isfinite(pa) and pa <= cfg.large_amount_pct:
-            continue
-        diag["n_strong"] += 1
         br, score = top_rank[b]
         vol20 = _num(f.get("vol20"))
-        signals.append({
+        base_sig = {
             "code": code,
             "name": names.get(code, ""),
             "board": b,
             "board_rank": br,
             "board_score": round(score, 4),
             "close": round(float(f["close"]), 3),
-            "ret1": round(float(ret1), 2),
+            "ret1": round(float(ret1), 2) if ret1 is not None else None,
             "vol20": round(float(vol20), 2) if vol20 is not None else None,
             "ret5": round(float(f["ret5"]), 2) if _num(f.get("ret5")) is not None else None,
             "ret20": round(float(f["ret20"]), 2) if _num(f.get("ret20")) is not None else None,
             "ret60": round(float(f["ret60"]), 2) if _num(f.get("ret60")) is not None else None,
             "below_streak_prev": below,
             "dd60": round(float(dd60), 2),
-            "board_ret1": round(float(b_ret1), 2),
-            "rank_ret1_in_board": int(rk),
-            "pct_ret60_in_board": round(float(p60), 3),
-            "pct_ret20_in_board": round(float(p20), 3),
+            "board_ret1": round(float(b_ret1), 2) if b_ret1 is not None else None,
+            "rank_ret1_in_board": int(rk) if rk is not None and np.isfinite(rk) else None,
+            "pct_ret60_in_board": round(float(p60), 3) if p60 is not None and np.isfinite(p60) else None,
+            "pct_ret20_in_board": round(float(p20), 3) if p20 is not None and np.isfinite(p20) else None,
             "pct_amt_in_board": round(float(pa), 3) if pa is not None and np.isfinite(pa) else None,
-        })
+        }
+        # launch 阶段候选：通过板块 TopN + reclaim + launch，但未必过 trigger/strong；
+        # 同时记录逐项未通过原因（fail_reasons）供 UI 标注
+        fail_reasons: list[str] = []
+        # trigger：个股涨幅 + 板块强度
+        trig_ok = True
+        if ret1 is None:
+            fail_reasons.append("触发: 个股当日涨幅缺失")
+            trig_ok = False
+        elif ret1 < cfg.trigger_ret1_pct:
+            fail_reasons.append(
+                f"触发: 个股当日涨幅 {ret1:.2f}% < {cfg.trigger_ret1_pct:g}%")
+            trig_ok = False
+        if b_ret1 is None:
+            fail_reasons.append("触发: 板块当日涨幅缺失")
+            trig_ok = False
+        elif cfg.board_trigger_rel:
+            if mkt_ret1 is None:
+                fail_reasons.append("触发: 全市场均涨幅缺失")
+                trig_ok = False
+            elif b_ret1 < mkt_ret1:
+                fail_reasons.append(
+                    f"触发: 板块当日涨幅 {b_ret1:.2f}% < 全市场均涨幅 {mkt_ret1:.2f}%")
+                trig_ok = False
+        elif b_ret1 < cfg.trigger_board_ret1_pct:
+            fail_reasons.append(
+                f"触发: 板块当日涨幅 {b_ret1:.2f}% < {cfg.trigger_board_ret1_pct:g}%")
+            trig_ok = False
+        if trig_ok:
+            diag["n_trigger"] += 1
+        # 精选 strong：个股涨幅、非龙头、60/20日弱转强、成交额回避
+        strong_ok = True
+        if ret1 is None:
+            strong_ok = False
+        elif ret1 < cfg.strong_ret1_pct:
+            fail_reasons.append(
+                f"精选: 个股当日涨幅 {ret1:.2f}% < {cfg.strong_ret1_pct:g}%")
+            strong_ok = False
+        if cfg.require_non_leader:
+            if rk is None or not np.isfinite(rk):
+                fail_reasons.append("精选: 板块内涨幅排名缺失")
+                strong_ok = False
+            elif rk <= 1:
+                fail_reasons.append(
+                    f"精选: 板块内涨幅排名第{int(rk)}（龙头剔除）")
+                strong_ok = False
+        if p60 is None or not np.isfinite(p60):
+            fail_reasons.append("精选: 板块内60日涨幅分位缺失")
+            strong_ok = False
+        elif p60 < cfg.weak_ret60_pct:
+            fail_reasons.append(
+                f"精选: 板块内60日涨幅分位 {p60:.2f} < {cfg.weak_ret60_pct:g}")
+            strong_ok = False
+        if p20 is None or not np.isfinite(p20):
+            fail_reasons.append("精选: 板块内20日涨幅分位缺失")
+            strong_ok = False
+        elif p20 < cfg.weak_ret20_pct:
+            fail_reasons.append(
+                f"精选: 板块内20日涨幅分位 {p20:.2f} < {cfg.weak_ret20_pct:g}")
+            strong_ok = False
+        if (cfg.avoid_large_amount and pa is not None and np.isfinite(pa)
+                and pa <= cfg.large_amount_pct):
+            fail_reasons.append(
+                f"精选: 板块内成交额分位 {pa:.2f} ≤ {cfg.large_amount_pct:g}（大成交额回避）")
+            strong_ok = False
+        if trig_ok and strong_ok:
+            diag["n_strong"] += 1
+            signals.append(base_sig)
+        launch_signals.append({**base_sig, "stage": "launch", "fail_reasons": fail_reasons})
     diag["n_final"] = len(signals)
     signals.sort(key=lambda s: (s["board_rank"], -s["ret1"], s["code"]))
+    launch_signals.sort(key=lambda s: (s["board_rank"], -(s.get("ret1") or 0.0), s["code"]))
     board_rows = []
     for _, r in top_boards.iterrows():
         board_rows.append({
@@ -452,7 +500,8 @@ def generate_signals(
             "b_pct5": round(float(r["b_pct5"]), 2), "b_pct20": round(float(r["b_pct20"]), 2),
             "b_reclaim_frac": round(float(r["b_reclaim_frac"]), 2),
         })
-    return {"top_boards": board_rows, "signals": signals, "diagnostics": diag}
+    return {"top_boards": board_rows, "signals": signals,
+            "launch_signals": launch_signals, "diagnostics": diag}
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -473,6 +522,7 @@ def plan_slot_orders(
     min_fill_ratio: float = 0.5,
     max_per_board: int = 0,
     board_map: dict[str, str] | None = None,
+    audit: dict | None = None,
 ) -> list[dict]:
     """按「5 槽 × 每槽 ≤ 总资金 20%」把候选信号转成可下单的数量。
 
@@ -482,7 +532,16 @@ def plan_slot_orders(
         qty×price×(1+fee_buy) ≤ 预算）；
       · 股数按 lot_size 向下取整；买不起 1 手跳过；候选按传入顺序优先。
     返回：[{code, slot, qty, price, amount, fee, total_cost, budget_cap, pct_of_total}]
+
+    2026-12-29：可选 `audit` 字典按代码写入每只候选的占槽结论（不改返回/不参与下单），
+    供 UI 标注“多只满足时到底哪几只占 5 槽、其余为什么没占上”：
+      {code: {selected, slot, status, reason}}
     """
+    def _audit(code, selected, slot, status, reason):
+        if audit is not None and code:
+            audit[code] = {"selected": bool(selected), "slot": slot,
+                           "status": status, "reason": reason}
+
     held = {str(c).split("_")[0] for c in (held_codes or [])}
     used = {}
     if used_slots:
@@ -505,6 +564,18 @@ def plan_slot_orders(
     picked = set(held)
     out: list[dict] = []
     if cap <= 0 or not free_slots:
+        for cand in candidates or []:
+            code = str(cand.get("code", "")).split("_")[0]
+            if not code:
+                continue
+            if code in held:
+                _audit(code, False, None, "already_held",
+                       f"已持有该股（占用 {len(occupied_slots)}/{int(max_slots)} 槽），不重复买入")
+            elif cap <= 0:
+                _audit(code, False, None, "no_capital", "总资金/单槽预算≤0，无法分配槽位")
+            else:
+                _audit(code, False, None, "slots_full",
+                       f"槽位已满（{len(occupied_slots)}/{int(max_slots)} 个槽已被现有持仓占用）")
         return out
     board_cap = int(max_per_board or 0)
     bmap = dict(board_map or {})
@@ -515,30 +586,47 @@ def plan_slot_orders(
             if b:
                 board_counts[b] = board_counts.get(b, 0) + 1
     for cand in candidates or []:
-        if not free_slots:
-            break
         code = str(cand.get("code", "")).split("_")[0]
-        if not code or code in picked:
+        if not code:
+            continue
+        if code in picked:
+            if code in held:
+                _audit(code, False, None, "already_held", "已持有该股，不重复买入")
+            else:
+                _audit(code, False, None, "duplicate", "重复候选，已按更靠前的条目分配")
+            continue
+        if not free_slots:
+            _audit(code, False, None, "slots_full",
+                   f"槽位已满（{int(max_slots)}/{int(max_slots)} 个槽已被现有持仓/更靠前候选占满）")
             continue
         cand_board = str(cand.get("board") or bmap.get(code) or "")
         if board_cap > 0 and cand_board and board_counts.get(cand_board, 0) >= board_cap:
+            _audit(code, False, None, "board_cap",
+                   f"单板块上限：{cand_board} 已占 {board_counts.get(cand_board, 0)}/{board_cap} 槽")
             continue
         px = _num((prices or {}).get(code))
         if px is None:
             px = _num(cand.get("price"))
         if px is None or px <= 0:
+            _audit(code, False, None, "no_price", "价格缺失，无法计算股数")
             continue
         budget = min(cap, cash_left)
         # 剩余现金不足半槽时不强开“碎仓”（否则会白占一个槽位）
         if budget <= 0 or budget < cap * float(min_fill_ratio):
-            break
+            _audit(code, False, None, "cash_low",
+                   f"可用现金不足半槽（剩余现金 {cash_left:.0f} < 半槽 {cap * float(min_fill_ratio):.0f}），不碎仓占位")
+            continue
         qty = int(budget // (px * (1.0 + float(fee_buy)) * float(lot_size))) * int(lot_size)
         if qty <= 0:
+            _audit(code, False, None, "cannot_afford",
+                   f"现金/槽预算 {budget:.0f} 买不起 1 手（单价 {px:.3f}）")
             continue
         amount = qty * px
         fee = amount * float(fee_buy)
         total_cost = amount + fee
         if total_cost > cap + 1e-6 or total_cost > cash_left + 1e-6:
+            _audit(code, False, None, "cost_exceeds",
+                   f"含费成本 {total_cost:.0f} 超出槽预算/剩余现金")
             continue
         slot = free_slots.pop(0)
         cash_left -= total_cost
@@ -556,6 +644,9 @@ def plan_slot_orders(
             "budget_cap": round(cap, 2),
             "pct_of_total": round(total_cost / float(total_capital) * 100.0, 2) if total_capital > 0 else None,
         })
+        _audit(code, True, slot, "slot_selected",
+               f"占槽 #{slot}（按候选优先级顺序分配：板块名次→核心口径优先→当日涨幅→代码；"
+               f"每槽预算 {cap:.0f}，限价 {px:.3f}，{qty} 股）")
     return out
 
 
@@ -778,14 +869,23 @@ def run_scan(
     res = generate_signals(features, board_map, names=names, cfg=eff_cfg)
     relaxed_only_n = 0
     mkt = res.get("diagnostics", {}).get("mkt_ret1")
+    mkt_up_guard = bool(cfg.sentiment_relax_require_mkt_up)
+    mkt_ok = bool(mkt is not None and float(mkt) > float(cfg.sentiment_relax_mkt_min))
+    # 2026-12-29：除综合情绪条件外全部满足、本应入选但被情绪条件拦下的候选（只做标注，不进下单）
+    sentiment_blocked: list[dict[str, Any]] = []
     if eff_cfg != cfg:
         strict_res = generate_signals(features, board_map, names=names, cfg=cfg)
         strict_codes = {str(s.get("code")) for s in (strict_res.get("signals") or [])}
         kept = []
         for sig in res.get("signals") or []:
             sig["relaxed_only"] = str(sig.get("code")) not in strict_codes
-            if (sig["relaxed_only"] and bool(cfg.sentiment_relax_require_mkt_up)
-                    and (mkt is None or float(mkt) <= float(cfg.sentiment_relax_mkt_min))):
+            if sig["relaxed_only"] and mkt_up_guard and not mkt_ok:
+                sentiment_blocked.append({
+                    **sig, "stage": "sentiment_blocked",
+                    "sentiment_reason": (
+                        f"综合情绪条件未过：放宽信号要求全市场当日均涨幅 mkt_ret1>{cfg.sentiment_relax_mkt_min:g}，"
+                        f"当前 mkt_ret1={mkt}；除该综合情绪条件外已满足选股条件，本应入选"),
+                })
                 continue
             kept.append(sig)
         for sig in kept:
@@ -802,14 +902,18 @@ def run_scan(
         res.setdefault("diagnostics", {})["n_final"] = len(kept)
         res["diagnostics"]["n_relaxed_only"] = relaxed_only_n
         res["diagnostics"]["n_core"] = core_n
-        res["diagnostics"]["mkt_up_guard"] = bool(cfg.sentiment_relax_require_mkt_up)
+        res["diagnostics"]["mkt_up_guard"] = mkt_up_guard
     else:
+        strict_codes = {str(s.get("code")) for s in (res.get("signals") or [])}
         for sig in res.get("signals") or []:
             sig["relaxed_only"] = False
             sig["core"] = True
         res.setdefault("diagnostics", {})["n_relaxed_only"] = 0
         res["diagnostics"]["n_core"] = len(res.get("signals") or [])
         res["diagnostics"]["mkt_up_guard"] = False
+    # 2026-12-29：保存主策略（进攻）参考信号——弱势区 comp<40 实际执行防御子策略，
+    # 但这里仍保留按主策略口径生成的候选，供 UI 展示参考（不进入下单 signals）。
+    offensive_signals = list(res.get("signals") or [])
     n_def_cands = 0
     weak_defense_active = False
     if weak_paused:
@@ -832,12 +936,98 @@ def run_scan(
             res["diagnostics"]["n_final"] = 0
             res["diagnostics"]["n_defense_candidates"] = 0
             res["diagnostics"]["defense_signals"] = 0
+        # 2026-12-29：弱势区除综合情绪条件（comp<40 暂停新开仓）外已满足的股票——
+        # 按 comp>=sentiment_stable_min 时实际生效的“平稳区最小放宽口径”再做一次假设性判定；
+        # 命中者 = 本应入选但被综合情绪条件单独拦下，仅作标注（不进入 signals/pending）。
+        try:
+            stable_cfg = config_for_sentiment(float(cfg.sentiment_stable_min), cfg)
+            res_if_ok = generate_signals(features, board_map, names=names, cfg=stable_cfg)
+        except Exception:
+            res_if_ok = {"signals": []}
+        comp_txt = ("%g" % float(comp)) if comp is not None else "缺失"
+        strict_launch_fail = {
+            str(s.get("code")): list(s.get("fail_reasons") or [])
+            for s in (res.get("launch_signals") or [])
+        }
+        for sig in res_if_ok.get("signals") or []:
+            code = str(sig.get("code"))
+            relaxed_only = code not in strict_codes
+            if relaxed_only and mkt_up_guard and not mkt_ok:
+                reason = (f"综合情绪条件未过：comp={comp_txt} < {cfg.sentiment_stable_min:g}"
+                          f"（弱势区暂停新开仓），且放宽信号要求全市场均涨幅 mkt_ret1={mkt} 未>"
+                          f"{cfg.sentiment_relax_mkt_min:g}")
+            else:
+                reason = (f"综合情绪条件未过：comp={comp_txt} < {cfg.sentiment_stable_min:g}"
+                          f"（弱势区暂停新开仓）；除综合情绪条件外已满足全部选股条件，"
+                          f"若 comp≥{cfg.sentiment_stable_min:g} 本应入选")
+            # 2026-12-29：列出该股在严格 R2 口径下未过的具体项（帮助理解为何“除情绪外都满足”）
+            strict_fail = list(strict_launch_fail.get(code) or [])
+            if not strict_fail:
+                below = int(sig.get("below_streak_prev") or 0)
+                dd = _num(sig.get("dd60"))
+                if below < cfg.launch_below_days:
+                    strict_fail.append(
+                        f"launch: 截至昨日连续在MA5下方 {below} 日 < {cfg.launch_below_days} 日"
+                        f"（平稳区放宽到 {stable_cfg.launch_below_days} 日）")
+                if dd is not None and dd > cfg.launch_dd60_pct:
+                    strict_fail.append(
+                        f"launch: 距60日高点回撤 {dd:.2f}% > {cfg.launch_dd60_pct:g}%"
+                        f"（平稳区放宽到 {stable_cfg.launch_dd60_pct:g}%）")
+                if not strict_fail:
+                    strict_fail.append("严格 R2 口径未过（由平稳区放宽项通过）")
+            sentiment_blocked.append({
+                **sig, "stage": "sentiment_blocked",
+                "relaxed_only": bool(relaxed_only),
+                "sentiment_reason": reason,
+                "strict_fail_reasons": strict_fail,
+            })
     else:
         res.setdefault("diagnostics", {})["weak_paused"] = False
         res["diagnostics"]["n_defense_candidates"] = 0
         res["diagnostics"]["defense_signals"] = 0
     res["diagnostics"]["weak_defense_active"] = bool(weak_defense_active)
     res["diagnostics"]["weak_defense_enabled"] = bool(cfg.weak_defense_enabled)
+    res["diagnostics"]["n_offensive"] = int(len(offensive_signals))
+    res["offensive_signals"] = offensive_signals
+    # 2026-12-29：统一标注每只候选的“是否被选中”：
+    #   selected=True  → 正式进入 signals / pending.buy（会被下单）；
+    #   blocked_by_sentiment=True → 除综合情绪条件外已满足、本应入选但被拦下（不下单）；
+    #   not_qualified → 其余条件未过（见 fail_reasons）。
+    main_selected_codes = set() if weak_paused else {
+        str(s.get("code")) for s in (res.get("signals") or [])}
+    blocked_reason: dict[str, str] = {}
+    for sig in sentiment_blocked:
+        c = str(sig.get("code"))
+        if c and c not in main_selected_codes:
+            blocked_reason.setdefault(c, str(sig.get("sentiment_reason") or "综合情绪条件未过"))
+    # 弱势区严格 R2 命中的进攻信号同样只被情绪闸门拦下（它们在平稳放宽口径下也会通过）
+    if weak_paused:
+        for sig in offensive_signals:
+            c = str(sig.get("code"))
+            if c and c not in main_selected_codes:
+                blocked_reason.setdefault(
+                    c,
+                    f"综合情绪条件未过：comp={('%g' % float(comp)) if comp is not None else '缺失'}"
+                    f" < {cfg.sentiment_stable_min:g}（弱势区暂停新开仓）；除综合情绪条件外已满足全部选股条件")
+    # 最终 signals（非弱势=主策略正式信号；弱势=防御子策略正式信号）均为“已选中”
+    for sig in res.get("signals") or []:
+        sig["selected"] = True
+        sig["blocked_by_sentiment"] = False
+        sig["select_status"] = "selected"
+        sig["sentiment_reason"] = None
+    for lst in (offensive_signals, res.get("launch_signals") or [], sentiment_blocked):
+        for sig in lst:
+            c = str(sig.get("code"))
+            sel = c in main_selected_codes
+            blocked = bool((not sel) and (c in blocked_reason))
+            sig["selected"] = sel
+            sig["blocked_by_sentiment"] = blocked
+            sig["select_status"] = ("selected" if sel else
+                                    ("blocked_by_sentiment" if blocked else "not_qualified"))
+            sig["sentiment_reason"] = blocked_reason.get(c) if blocked else None
+    res["sentiment_blocked_signals"] = sentiment_blocked
+    res["diagnostics"]["n_sentiment_blocked"] = int(len(sentiment_blocked))
+    res["diagnostics"]["n_selected"] = int(len(res.get("signals") or []))
     return {
         "version": VERSION,
         "as_of": used_asof,

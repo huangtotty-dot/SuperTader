@@ -724,7 +724,8 @@
       <div class="section" id="mw-followup-section">
         <h2>每日后续股 · 选日期复盘
           <span class="cell-dim" style="font-size:12px;font-weight:normal">当日有效备选池全部股票（放量突破入池，90 交易日内有效）· 双击行看 K 线 · 后续 5/10/20 日涨幅仅用于历史复盘</span>
-          <select id="mwFollowupDate" class="mini-btn" style="margin-left:8px;min-width:120px" onchange="loadMainWaveFollowup(true)" title="选择交易日期查看当日后续股"></select>
+          <select id="mwFollowupDate" class="mini-btn" style="margin-left:8px;min-width:120px" onchange="onMainWaveFollowupDateChange()" title="选择交易日期查看当日后续股"></select>
+          <span id="mwFollowupNewDateHint" class="badge" style="display:none;margin-left:4px;cursor:pointer;background:#5a3a2a;color:#ffb454"></span>
           <button class="mini-btn primary" style="margin-left:4px" onclick="loadMainWaveFollowup(true)" title="读取所选日期的每日后续股">↻ 读取</button>
         </h2>
         <div id="mwFollowupSummary" class="cell-dim" style="font-size:12px;margin-bottom:8px"></div>
@@ -763,12 +764,29 @@
         <div id="srotPositionsBody"><div class="empty">加载中…</div></div>
       </div>
       <div class="section">
-        <h2>今日 Top3 板块（启动分 s_breakout2）</h2>
+        <h2>今日 Top5 板块（启动分 s_breakout2）
+          <span class="cell-dim" style="font-size:12px;font-weight:normal">按最近一次收盘扫描（as_of 见上方「最新扫描」）</span>
+        </h2>
+        <div class="cell-dim" id="srotBoardsRule" style="font-size:12px;line-height:1.75;margin-bottom:6px">
+          <b>打分规则</b>：<b>s_breakout2 = 0.35·rank(板块当日均涨幅 b_ret1) + 0.25·(rank(站上5日线占比 b_pct5) − rank(站上20日线占比 b_pct20)) + 0.20·(1 − rank(20日涨幅均值 b_ret20)) + 0.20·rank(当日回站占比 b_reclaim_frac)</b>。
+          rank 为合格板块之间的百分位（升序 pct，值越大 rank 越高）；合格 = 成分股 ≥ 20 且剔除风格指数（同花顺中特估100 / 同花顺漂亮100），取前 5。
+          板块口径 = 概念主板块（watchlist_concept 首个分类，MERGES 合并后），板块指标为成分股等权统计；「回站」= 当日收盘首次站上 MA5（前收 &lt; 前 MA5）。
+          <b>偏好含义</b>：当日走强 + 站上5日线比例相对20日线抬升 + 20日仍弱（反转项 1−rank(b_ret20)）+ 当日回站占比高；
+          <span style="color:#ffb454">已持续大涨的板块会被「20日仍弱」项拉低排名</span>（例如当日涨幅最高但 20 日已大涨的板块，启动分未必进前 5）。
+        </div>
         <div id="srotBoardsBody"><div class="empty">加载中…</div></div>
       </div>
-      <div class="section">
-        <h2>待买信号 / 待卖队列
-          <span class="cell-dim" style="font-size:12px;font-weight:normal">今日收盘生成 → 次日 09:30~09:45 先卖后买</span>
+      <div class="section" id="srotHistorySection">
+        <h2>历史复盘 · 按日期查看当日扫描结果
+          <span class="cell-dim" style="font-size:12px;font-weight:normal">每个交易日收盘扫描的 Top5 板块 / 漏斗 / 候选与是否被选中（含待买/待卖队列）</span>
+          <select id="srotHistoryDate" class="mini-btn" style="margin-left:8px;min-width:120px" onchange="onSectorRotationHistoryLoadClick()" title="选择交易日期查看当日扫描结果"></select>
+          <button class="mini-btn primary" style="margin-left:4px" onclick="onSectorRotationHistoryLoadClick()" title="读取所选日期的扫描结果">↻ 读取</button>
+        </h2>
+        <div id="srotHistoryBody"><div class="empty">选择日期后点「读取」</div></div>
+      </div>
+      <div class="section" id="srotSignalsSection">
+        <h2>候选与是否被选中（待买 / 待卖队列）
+          <span class="cell-dim" style="font-size:12px;font-weight:normal">今日收盘生成 → 次日 09:30~09:45 先卖后买 · 同一张表列出全部候选：已选中（正式进入待买）/ 绿色行=仅综合情绪条件未过（其余条件已满足、本应入选）/ 未选中（launch 阶段或其他条件未达）；仅「已选中」会进入待买队列，其余仅供观察。launch（启动前提）= 首次站上5日线前连续在5日线下方≥5日且距60日高点回撤≤−15%（平稳/强势区放宽到≥2日/≤−10%），通过 launch 后还需 trigger（个股/板块涨幅）和 strong 精选才是最终进攻信号</span>
         </h2>
         <div id="srotSignalsBody"><div class="empty">加载中…</div></div>
       </div>
@@ -1105,6 +1123,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261228b"></script>
+<script src="app.js?v=20261229k"></script>
 </body>
 </html>

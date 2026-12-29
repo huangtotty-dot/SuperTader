@@ -166,6 +166,30 @@ class TestGenerateSignals(unittest.TestCase):
         res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
         self.assertNotIn(cand, [s["code"] for s in res["signals"]])
 
+    def test_launch_signals_output_for_launch_stage_candidates(self):
+        # launch 阶段候选：过 board/reclaim/launch 但未过强精选（strong_ret1_pct=100 阻断）
+        feats, bmap, names, cfg, cand = self._universe()
+        res = S.generate_signals(feats, bmap, names=names,
+                                 cfg=replace(cfg, strong_ret1_pct=100.0))
+        self.assertEqual(res["signals"], [])
+        launch = res["launch_signals"]
+        self.assertIn(cand, [s["code"] for s in launch])
+        self.assertNotIn("600018", [s["code"] for s in launch])  # 龙头 launch 不满足
+        row = next(s for s in launch if s["code"] == cand)
+        self.assertEqual(row["stage"], "launch")
+        self.assertGreaterEqual(row["ret1"], 5.0)
+        self.assertEqual(res["diagnostics"]["n_launch"], len(launch))
+        # 详细未通过原因：被 strong_ret1_pct=100 阻断 → 给出精选·个股涨幅不足
+        self.assertTrue(any("精选: 个股当日涨幅" in r and "< 100" in r
+                            for r in row["fail_reasons"]))
+        # 板块强度阈值抬高 → 触发阶段原因可见
+        res_trig = S.generate_signals(feats, bmap, names=names,
+                                      cfg=replace(cfg, trigger_board_ret1_pct=99.0))
+        self.assertEqual(res_trig["signals"], [])
+        row2 = next(s for s in res_trig["launch_signals"] if s["code"] == cand)
+        self.assertTrue(any("触发: 板块当日涨幅" in r and "< 99" in r
+                            for r in row2["fail_reasons"]))
+
     def test_reject_leader_rank1(self):
         feats, bmap, names, cfg, cand = self._universe({"ret1": 13.0})
         res = S.generate_signals(feats, bmap, names=names, cfg=cfg)
@@ -310,6 +334,48 @@ class TestSlotAllocation(unittest.TestCase):
         # 已持 3 只 A → 只能再买 1 只 A
         self.assertEqual([o["code"] for o in orders2], ["600001"])
 
+    def test_audit_explains_slot_selection_and_unfilled_reasons(self):
+        """2026-12-29：audit 标注哪几只占槽、其余为什么没占上（不改返回/不改下单）。"""
+        # 6 只候选 / 5 槽 → 前 5 只占槽、第 6 只 slots_full
+        cands = [{"code": f"60000{i}", "board": f"B{i}"} for i in range(1, 7)]
+        prices = {c["code"]: 10.0 for c in cands}
+        audit = {}
+        orders = S.plan_slot_orders(cands, total_capital=1_000_000, available_cash=1_000_000,
+                                    held_codes=[], prices=prices, audit=audit)
+        self.assertEqual([o["code"] for o in orders], ["600001", "600002", "600003", "600004", "600005"])
+        self.assertEqual([o["slot"] for o in orders], [1, 2, 3, 4, 5])
+        self.assertTrue(audit["600001"]["selected"])
+        self.assertEqual(audit["600001"]["slot"], 1)
+        self.assertEqual(audit["600001"]["status"], "slot_selected")
+        self.assertFalse(audit["600006"]["selected"])
+        self.assertEqual(audit["600006"]["status"], "slots_full")
+        self.assertIn("槽位已满", audit["600006"]["reason"])
+        # 同板块上限 / 已持有 / 买不起 1 手 / 现金不足半槽
+        c2 = [{"code": "600011", "board": "A"}, {"code": "600012", "board": "A"},
+              {"code": "600013", "board": "C"}, {"code": "600014", "board": "C"}]
+        a2 = {}
+        S.plan_slot_orders(c2, total_capital=1_000_000, available_cash=1_000_000,
+                           held_codes=["600099"], prices={c["code"]: 10.0 for c in c2},
+                           board_map={"600099": "Z"}, max_per_board=1, audit=a2)
+        self.assertTrue(a2["600011"]["selected"])
+        self.assertEqual(a2["600012"]["status"], "board_cap")
+        self.assertIn("单板块上限", a2["600012"]["reason"])
+        a3 = {}
+        S.plan_slot_orders([{"code": "600099"}], total_capital=1_000_000,
+                           available_cash=1_000_000, held_codes=["600099"],
+                           prices={"600099": 10.0}, audit=a3)
+        self.assertEqual(a3["600099"]["status"], "already_held")
+        a4 = {}
+        S.plan_slot_orders([{"code": "600021"}], total_capital=1_000_000,
+                           available_cash=50_000, held_codes=[],
+                           prices={"600021": 10.0}, audit=a4)
+        self.assertEqual(a4["600021"]["status"], "cash_low")
+        a5 = {}
+        S.plan_slot_orders([{"code": "600031"}], total_capital=1_000_000,
+                           available_cash=1_000_000, held_codes=[],
+                           prices={"600031": 3000.0}, audit=a5)
+        self.assertEqual(a5["600031"]["status"], "cannot_afford")
+
 
 class TestExit(unittest.TestCase):
     def test_exit_on_close(self):
@@ -425,6 +491,13 @@ class TestWeakDefense(unittest.TestCase):
             self.assertEqual([s["code"] for s in res["signals"]], ["601398"])  # v1.11 lowvol20 优先 + max_positions=1
             self.assertEqual(res["signals"][0]["strategy"], "defense_weak")
             self.assertEqual(res["diagnostics"]["n_defense_candidates"], 2)
+            # 2026-12-29：弱势区仍保留主策略（进攻）参考候选（此处特征不满足 R2 严格，空）
+            self.assertIn("offensive_signals", res)
+            self.assertEqual(res["offensive_signals"], [])
+            self.assertEqual(res["diagnostics"]["n_offensive"], 0)
+            # launch_signals 同样必须存在（空列表=真实为空，区别于旧版缺字段）
+            self.assertIn("launch_signals", res)
+            self.assertEqual(res["launch_signals"], [])
             # 关闭防御 → 弱势区无信号
             cfg2 = replace(S.DEFAULT_CONFIG, weak_defense_enabled=False)
             with mock.patch.object(S, "load_features_asof", return_value=(feats, bmap, names, "2026-12-25")):
@@ -432,6 +505,66 @@ class TestWeakDefense(unittest.TestCase):
                                   cfg=cfg2, composite_temp_path=comp_fp)
             self.assertEqual(res2["signals"], [])
             self.assertFalse(res2["sentiment"]["weak_defense_active"])
+
+
+class TestSentimentBlockedMarking(unittest.TestCase):
+    """2026-12-29：除综合情绪条件外全部满足、本应入选但被情绪条件拦下的股票标注。"""
+
+    def _run(self, comp, cand_overrides):
+        feats, bmap, names, cfg, cand = TestGenerateSignals()._universe(cand_overrides)
+        with tempfile.TemporaryDirectory() as td:
+            fp = Path(td) / "comp.json"
+            fp.write_text(json.dumps({"2026-12-28": {"comp": comp}}), encoding="utf-8")
+            with mock.patch.object(S, "load_features_asof",
+                                   return_value=(feats, bmap, names, "2026-12-28")):
+                res = S.run_scan("2026-12-28", daily_dir=td,
+                                 watchlist_path=Path(td) / "wl.json",
+                                 composite_temp_path=fp)
+        return res, cand
+
+    def test_weak_zone_marks_sentiment_only_blocked(self):
+        # 线下仅 4 日（<严格 R2 的 5 日）但满足平稳区放宽（>=2 日）且回撤 <= -10%：
+        # 严格口径不入选（不在 offensive_signals），但“除综合情绪外已满足”→ 标注 blocked_by_sentiment
+        res, cand = self._run(25.0, {"below_streak_prev": 4, "dd60": -20.0})
+        self.assertTrue(res["sentiment"]["weak_paused"])
+        self.assertNotIn(cand, [s["code"] for s in res["offensive_signals"]])
+        row = next(s for s in res["sentiment_blocked_signals"] if s["code"] == cand)
+        self.assertEqual(row["stage"], "sentiment_blocked")
+        self.assertTrue(row["blocked_by_sentiment"])
+        self.assertFalse(row["selected"])
+        self.assertEqual(row["select_status"], "blocked_by_sentiment")
+        self.assertIn("综合情绪条件未过", row["sentiment_reason"])
+        # 严格 R2 口径下未过的具体项（便于 UI 说明“为何除情绪外都满足”）
+        self.assertTrue(any("launch:" in x for x in row["strict_fail_reasons"]))
+        self.assertGreaterEqual(res["diagnostics"]["n_sentiment_blocked"], 1)
+        # 弱势区实际下单仍只有防御信号（若命中核心33），进攻参考候选不得混入 signals
+        self.assertTrue(all(s.get("strategy") == "defense_weak" for s in res["signals"]))
+        self.assertNotIn(cand, [s["code"] for s in res["signals"]])
+
+    def test_weak_zone_strict_pass_also_marked_blocked(self):
+        # 满足严格 R2（线下 8 日）→ 在 offensive_signals 中，但弱势区仍只被情绪闸门拦下
+        res, cand = self._run(25.0, {"below_streak_prev": 8, "dd60": -25.0})
+        row = next(s for s in res["offensive_signals"] if s["code"] == cand)
+        self.assertFalse(row["selected"])
+        self.assertTrue(row["blocked_by_sentiment"])
+        self.assertEqual(row["select_status"], "blocked_by_sentiment")
+        self.assertIn("综合情绪条件未过", row["sentiment_reason"])
+        lrow = next(s for s in res["launch_signals"] if s["code"] == cand)
+        self.assertTrue(lrow["blocked_by_sentiment"])
+        self.assertFalse(lrow["selected"])
+
+    def test_stable_zone_marks_selected(self):
+        res, cand = self._run(50.0, {"below_streak_prev": 4, "dd60": -20.0})
+        self.assertFalse(res["sentiment"]["weak_paused"])
+        codes = [s["code"] for s in res["signals"]]
+        self.assertIn(cand, codes)
+        row = next(s for s in res["offensive_signals"] if s["code"] == cand)
+        self.assertTrue(row["selected"])
+        self.assertEqual(row["select_status"], "selected")
+        self.assertFalse(row["blocked_by_sentiment"])
+        self.assertIsNone(row["sentiment_reason"])
+        self.assertEqual(res["sentiment_blocked_signals"], [])
+        self.assertGreaterEqual(res["diagnostics"]["n_selected"], 1)
 
 
 class TestEndToEndScan(unittest.TestCase):
@@ -488,6 +621,18 @@ class TestEndToEndScan(unittest.TestCase):
         self.assertEqual(res["signals"], [])
         self.assertTrue(res["diagnostics"]["weak_paused"])
         self.assertEqual(res["diagnostics"]["n_final"], 0)
+        # 2026-12-29：弱势区实际不下单，但按进攻策略（R2 严格口径）选出的股票仍需输出供 UI 参考
+        off_codes = [s["code"] for s in res["offensive_signals"]]
+        self.assertIn("600019", off_codes)
+        self.assertNotIn("600018", off_codes)
+        self.assertEqual(res["diagnostics"]["n_offensive"], len(res["offensive_signals"]))
+        # launch 阶段候选（启动前提）也随扫描输出，供 UI 标注 launch
+        launch_codes = [s["code"] for s in res["launch_signals"]]
+        self.assertIn("600019", launch_codes)
+        self.assertNotIn("600018", launch_codes)
+        lrow = next(s for s in res["launch_signals"] if s["code"] == "600019")
+        self.assertEqual(lrow["stage"], "launch")
+        self.assertEqual(res["diagnostics"]["n_launch"], len(res["launch_signals"]))
         # 关闭弱势暂停开关 → 仍按 R2 严格要求产出信号
         cfg_np = replace(S.DEFAULT_CONFIG, sentiment_weak_no_entry=False)
         res_np = S.run_scan(self.days[-1], daily_dir=self.daily, watchlist_path=self.wl,
@@ -496,6 +641,8 @@ class TestEndToEndScan(unittest.TestCase):
         self.assertIn("600019", codes)
         self.assertNotIn("600018", codes)  # 龙头不满足 launch
         self.assertFalse(res_np["sentiment"]["weak_paused"])
+        # 非弱势时进攻参考与信号一致
+        self.assertEqual([s["code"] for s in res_np["offensive_signals"]], codes)
         f = res_np["diagnostics"]
         self.assertGreater(f["n_trigger"], 0)
         self.assertEqual(f["n_final"], len(res_np["signals"]))

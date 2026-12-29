@@ -88,6 +88,28 @@ def _tail_events(state_dir: Path, limit: int = 30):
         return []
 
 
+def _capital_view(live: dict):
+    """资金状态展示口径（2026-12-29）：区分 ok / zero / unknown / error；
+    旧版 live_status 无 capital_status 时：positive 可判有效；0/缺失无法区分 ⇒ unknown，不得冒充真实 0。"""
+    live = live if isinstance(live, dict) else {}
+    status = str(live.get("capital_status") or "").strip()
+    reason = str(live.get("capital_reason") or "").strip()
+    total = _num(live.get("total_capital"))
+    if status == "ok":
+        if total is None or total <= 0:
+            return "unknown", reason or "capital_total_missing", None, False
+        return "ok", reason or "ok", total, True
+    if status == "zero":
+        return "zero", reason or "total_capital_zero", 0.0, False
+    if status in ("unknown", "error"):
+        return status, reason or ("account_error" if status == "error" else "capital_unknown"), None, False
+    if total is not None and total > 0:
+        return "ok", reason or "legacy_positive_total", total, True
+    if not live:
+        return "unknown", "no_live_status", None, False
+    return "unknown", reason or "legacy_status_without_capital_status", None, False
+
+
 def _age_seconds(ts: str, now: datetime):
     try:
         t = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S")
@@ -208,11 +230,19 @@ def build_view(root=None, now=None) -> dict:
         else:
             slot_rows.append({"slot": s, "occupied": False, "code": "", "name": ""})
 
-    total_cap = _num(live.get("total_capital"))
+    cap_status, cap_reason, cap_total, cap_ok = _capital_view(live)
     cash_obj = live.get("cash") if isinstance(live.get("cash"), dict) else {}
     cash_avail = _num(cash_obj.get("available"))
     if cash_avail is None:
         cash_avail = _num(cash_obj.get("available_cash"))
+    if cap_status in ("unknown", "error"):
+        total_cap = None
+        cash_avail = None
+    elif cap_status == "zero":
+        total_cap = 0.0
+        cash_avail = cash_avail if cash_avail is not None else 0.0
+    else:
+        total_cap = cap_total
     exposure = round(total_mv / total_cap * 100.0, 2) if (total_cap and total_cap > 0 and total_mv) else None
 
     def _enrich_sig(s):
@@ -248,6 +278,8 @@ def build_view(root=None, now=None) -> dict:
         },
         "account": {
             "total_capital": total_cap, "cash_available": cash_avail,
+            "capital_status": cap_status, "capital_reason": cap_reason,
+            "capital_ok": bool(cap_ok),
             "exposure_pct": exposure, "slots_max": MAX_SLOTS, "slot_pct": SLOT_PCT,
             "slots_used": len(positions),
         },

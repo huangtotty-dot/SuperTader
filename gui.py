@@ -51,6 +51,16 @@ TRADE_HISTORY_LEDGER = STATE_DIR / "trade_history_ledger.json"  # 券商交割�
 IMPORT_SNAPSHOT_DIR = STATE_DIR / "snapshots"  # 导入历史成交后的状态快照（测试可 patch）
 
 
+def _file_sha256(fp) -> str:
+    """导入文件的 SHA-256（交割单记忆：同一份文件重传可识别为未变）。"""
+    import hashlib
+    h = hashlib.sha256()
+    with open(str(fp), "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _save_import_snapshot(led: dict, keep: int = 20) -> str:
     """导入历史成交后保存**最新状态快照**（2026-12-02 owner）。
 
@@ -1811,6 +1821,10 @@ _REVIEW_TIMEOUT_SEC = 1800
 # 纯磁盘组装 ~毫秒级、零网络；TTL=15s > auto 10s 轮询（铁律①已登记 _TTL_REGISTRY）。
 _SROT_AUTO_CACHE = {"ts": 0.0, "data": None}
 _SROT_AUTO_TTL = 15.0
+# 2026-12-29：板块轮动历史复盘（按日期读 history/{date}.json）；点击触发、前端缓存 60s，
+# TTL=30s <= 0.8*60s（拍内去重）；js_api 线程零网络、只读本地 JSON。
+_SROT_HISTORY_CACHE = {"ts": 0.0, "date": None, "data": None}
+_SROT_HISTORY_TTL = 30.0
 # 2026-12-28：自动盘·主升浪策略页（只读 t_io/state/main_wave 小 JSON）。
 # TTL=15s > auto 10s 轮询；followup 为点击触发、前端缓存 60s，TTL=30s <= 0.8*60s。
 _MW_AUTO_CACHE = {"ts": 0.0, "data": None}
@@ -2445,6 +2459,30 @@ def _em_neg_store(key):
 # 背景：体检表趋势/背离/风险提醒改用 30min 口径。`load_ob_analysis` 跑在 pywebview 串行主线程，
 # 任何网络调用都会冻界面 ⇒ 该层**只读磁盘/内存缓存**（零网络），由后台按 30 分钟时段预热。
 _M30_OB_ENABLED = True                                 # 回滚开关：False ⇒ 体检表退回日线口径
+# 持仓「组合风险」减仓警报（2026-12-29 owner）：5日乖离率 + ATR波动率 组合成单一分数。
+# 口径：组合风险 = ATR波动率 + |5日乖离率|（两者都是百分比，直接相加）。
+# 阈值 10 来自 `scripts/experiment/holdings_risk_backtrader_20261229.py`
+# 对当前 8 只持仓 2023-09~2026-12-28 的 Backtrader 测试：
+#   risk>=10 清仓/risk<8 回补 → 总收益 +50.86% / 最大回撤 -21.53% / Calmar 0.61
+#   vs 买入持有 +39.03% / -43.31% / 0.24（同期）；事件层面 risk>=10 的股票·日占 15.6%，
+#   未来5日最大回撤中位 -5.99% vs 基准 -3.26%、p10 -16.08% vs -10.43%。
+# ⚠️ 实测它放大的是**回撤/波动**不是方向（高分组未来5日均值仍为正）⇒ 警报=降波/减仓提示，
+#    不是"必跌"的看空信号。只作提示，不自动下单。
+HOLDINGS_RISK_THRESHOLD = 10.0
+
+
+def holdings_combined_risk(bias5, atr_pct):
+    """持仓组合风险分 = ATR波动率 + |5日乖离率|；返回 (score, alert, components_ok)。"""
+    try:
+        if bias5 is None or atr_pct is None:
+            return None, False, False
+        b = float(bias5); a = float(atr_pct)
+        if not (b == b and a == a):              # NaN 不当 0，也不报警
+            return None, False, False
+        score = round(a + abs(b), 2)
+        return score, bool(score >= HOLDINGS_RISK_THRESHOLD), True
+    except Exception:
+        return None, False, False
 _OB_M30_STATE: dict = {}                               # 刷新守护线程幂等标记 {"started": bool}
 _DIAG_REPORTER_STATE: dict = {}                        # 吞点计数落盘线程幂等标记 {"started": bool}（P1-6）
 # 磁盘预热单飞（2026-10-18）：OB 表发现当前 slot 未热时按需补算（零网络）。
@@ -4466,7 +4504,8 @@ _TAGS_DISK_LOCK = threading.Lock()
 def _tags_disk_key(key) -> str:
     code, offline, d, sig = key
     s = "-" if not sig else f"{sig[0]}:{sig[1]}"
-    return f"{code}|{int(bool(offline))}|{d}|{s}"
+    # v2（2026-12-29）：新增 atr_pct 字段，旧落盘缓存缺该字段 ⇒ 升版本让其自然失效重算
+    return f"v2|{code}|{int(bool(offline))}|{d}|{s}"
 
 
 def _tags_disk_load(day: str) -> dict:
@@ -9517,6 +9556,8 @@ class Api:
                 else:
                     risk, advice = "低", "✓ 指标中性（KDJ/CCI/BOLL 偏强属动能）：持有/关注"
 
+            _risk_score, _risk_alert, _risk_ok = holdings_combined_risk(
+                _tagres.get("bias5"), _tagres.get("atr_pct"))
             out["stocks"].append({
                 "code": code, "name": info.get("name", code),
                 "price": cur_close,
@@ -9539,6 +9580,11 @@ class Api:
                 "up30": _tagres.get("up30"),
                 "up30_prev": _tagres.get("up30_prev"),
                 "chg5": _tagres.get("chg5"),
+                "atr_pct": _tagres.get("atr_pct"),
+                # 组合风险（2026-12-29 owner）：ATR波动率 + |5日乖离率|；>=阈值前端血红旗警报
+                "risk_score": _risk_score,
+                "risk_alert": _risk_alert,
+                "risk_threshold": HOLDINGS_RISK_THRESHOLD,
                 # 20 日线观察（2026-10-14）：`above_ma20` True/False/None(数据不足)，
                 # `ma20_daily` 供 tooltip。**观察列、不驱动任何判定**（前端 ma20FlagCellHtml 同款）。
                 "above_ma20": _above_ma20,
@@ -15409,9 +15455,27 @@ class Api:
                     chg5 = round((cur / _c5 - 1.0) * 100.0, 2)
         except Exception:
             chg5 = None
+        # ATR 波动率（2026-12-29 owner：「在所有板块中加一列 ATR的波动率」）
+        # = 14日 Wilder ATR / 现价 × 100%（ATR=14日平均真实波幅，TR=max(高-低, |高-昨收|, |低-昨收|)，
+        # Wilder 平滑 alpha=1/14）。**描述列**，不参与任何判定/排序；不足 15 根 → None（显示 —）。
+        atr_pct = None
+        try:
+            if n >= 15:
+                _pc = pd.Series(closes, dtype=float).shift(1)
+                _hh = pd.Series(highs, dtype=float)
+                _ll = pd.Series(lows, dtype=float)
+                _tr = pd.concat([_hh - _ll, (_hh - _pc).abs(), (_ll - _pc).abs()],
+                                axis=1).max(axis=1)
+                _atr = _tr.ewm(alpha=1.0 / 14.0, adjust=False, min_periods=14).mean()
+                _av = float(_atr.iloc[-1])
+                if np.isfinite(_av) and cur > 0:
+                    atr_pct = round(_av / cur * 100.0, 2)
+        except Exception:
+            atr_pct = None
         return {"trend": trend, "box_pos": box_pos, "price": round(cur, 3),
                 "dev365": dev365, "bias5": bias5, "up30": up30, "up30_prev": up30_prev,
-                "chg5": chg5, "trend_src": _trend_src, "tags": tags[:7]}
+                "chg5": chg5, "atr_pct": atr_pct,
+                "trend_src": _trend_src, "tags": tags[:7]}
 
     @staticmethod
     def _tags_partial(codes, offline, date=None):
@@ -17300,6 +17364,28 @@ class Api:
         c.update({"ts": _t.time(), "data": _clean(data)})
         return c["data"]
 
+    def load_sector_rotation_history(self, date=None):
+        """板块轮动历史复盘：按日期读 t_io/state/sector_rotation_ma5/history/{date}.json。
+
+        用户选择日期触发（不轮询）；前端缓存 SECTOR_ROTATION_HISTORY_CACHE_MS=60000ms，
+        后端 TTL=30s <= 0.8*60s（拍内去重）。js_api 线程零网络、只读本地 JSON。
+        """
+        import time as _t
+        d = str(date or "")[:10]
+        c = _SROT_HISTORY_CACHE
+        now = _t.time()
+        if (c.get("data") is not None and c.get("date") == d
+                and (now - float(c.get("ts") or 0.0)) < _SROT_HISTORY_TTL):
+            return c["data"]
+        try:
+            from core import sector_rotation_ui as _srui
+            data = _srui.load_history(date=d or None)
+        except Exception as _e:
+            data = {"schema": "sector-rotation-history.v1", "available": False,
+                    "error": "%s: %s" % (type(_e).__name__, str(_e)[:160])}
+        c.update({"ts": now, "date": d, "data": _clean(data)})
+        return c["data"]
+
     def load_main_wave_auto(self):
         """自动盘·主升浪策略页：只读 t_io/state/main_wave 小 JSON，毫秒级返回。
 
@@ -17873,6 +17959,57 @@ class Api:
         led["imported_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         # 保存时间也落进台账（导入响应/后续加载都能显示"状态已保存"）
         led["saved_at"] = led["imported_at"]
+        # 导入记忆（2026-12-29 owner：「手动盘盈亏分析要有记忆功能，每次上传近一年交割单
+        # 只要更新变化信息」）：台账里的 trades 是成交级记忆，这里再记
+        # 文件指纹 + 每次增量差异（新增/更新/未变/移除/保留历史），
+        # 下次无论隔多久上传滚动近一年交割单，窗口外旧数据不丢、窗口内只更新变化行。
+        try:
+            _mem = dict(((prev or {}).get("import_memory") or {})) if isinstance(prev, dict) else {}
+            _files = list(_mem.get("files") or [])
+            _now = led["imported_at"]
+            _fsum = {x.get("name"): x for x in (led.get("file_summaries") or [])}
+            _last_diff = led.get("import_diff") or {}
+            for _p in fps:
+                _st = _p.stat()
+                _fs = _fsum.get(_p.name) or {}
+                _files.append({
+                    "name": _p.name,
+                    "sha256": _file_sha256(_p),
+                    "size": int(_st.st_size),
+                    "file_mtime": datetime.fromtimestamp(_st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                    "imported_at": _now,
+                    "mode": "statement" if statement else "history",
+                    "start": _fs.get("start") or "",
+                    "end": _fs.get("end") or "",
+                    "n_rows": int(_fs.get("n_rows") or 0),
+                    "accounts": _fs.get("accounts") or [],
+                    "diff": _last_diff,
+                })
+            _hist = list(_mem.get("history") or [])
+            _hist.append({
+                "at": _now,
+                "mode": "statement" if statement else "history",
+                "files": [p.name for p in fps],
+                "range": led.get("range") or {},
+                "diff": _last_diff,
+            })
+            _rng2 = led.get("range") or {}
+            _mem.update({
+                "version": 1,
+                "updated_at": _now,
+                "data_from": _rng2.get("start"),
+                "data_through": led.get("data_through"),
+                "total_trades": int(_rng2.get("n_trades") or 0),
+                "last_mode": "statement" if statement else "history",
+                "last_files": [p.name for p in fps],
+                "last_diff": _last_diff,
+                "files": _files[-50:],
+                "history": _hist[-50:],
+            })
+            led["import_memory"] = _mem
+            led.pop("file_summaries", None)
+        except Exception:
+            _swallow("gui.import_trade_history.memory")
         # 2026-12-02 owner：「加载最新交割单后更新所有的盈亏信息」——
         # ① 台账补到最近已完成交易日（浮动/合计跟当日收盘）；
         # ② 把台账的有符号已实现写回 accounts_config.realized_pnl（侧栏/账户汇总的单一来源）。
@@ -18643,6 +18780,7 @@ class Api:
             _up30 = (_tags_map.get(c) or {}).get("up30")
             _up30_prev = (_tags_map.get(c) or {}).get("up30_prev")
             _chg5 = (_tags_map.get(c) or {}).get("chg5")
+            _atr_pct = (_tags_map.get(c) or {}).get("atr_pct")
             for _ld, _ev in _event_items:
                 _ld10 = str(_ld)[:10]
                 rows.append({
@@ -18670,6 +18808,7 @@ class Api:
                     "up30": _up30,
                     "up30_prev": _up30_prev,
                     "chg5": _chg5,
+                    "atr_pct": _atr_pct,
                     # —— 以下与建仓表同名列同义 ——
                     "verdict": k.get("verdict") or ("insufficient_data" if not k else "pending"),
                     "composite_score": int(k.get("score") or 0),
@@ -19967,6 +20106,7 @@ class Api:
                         r["up30"] = info.get("up30")
                         r["up30_prev"] = info.get("up30_prev")
                         r["chg5"] = info.get("chg5")
+                        r["atr_pct"] = info.get("atr_pct")
         except Exception:
             _swallow("gui.get_high_confidence_signals")  # 原裸 pass：计数化（P1-6），行为等价
         return result
@@ -20070,6 +20210,7 @@ class Api:
                         r["up30"] = info.get("up30")
                         r["up30_prev"] = info.get("up30_prev")
                         r["chg5"] = info.get("chg5")
+                        r["atr_pct"] = info.get("atr_pct")
         except Exception:
             _swallow("gui.refresh_pb")  # 原裸 pass：计数化（P1-6），行为等价
         # 当日「均线回站」+ 突破时刻（2026-10-23 owner，三张表同源）

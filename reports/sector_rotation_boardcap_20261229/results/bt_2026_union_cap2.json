@@ -1,0 +1,680 @@
+{
+  "metrics": {
+    "start_date": "2026-01-05",
+    "end_date": "2026-12-22",
+    "initial_cash": 500000.0,
+    "final_equity": 605464.79,
+    "total_return_pct": 21.09,
+    "cagr_pct": 21.76,
+    "max_drawdown_pct": -24.78,
+    "sharpe": 0.843,
+    "trading_days": 235,
+    "flat_days": 33,
+    "flat_pct": 14.0,
+    "avg_positions": 2.11,
+    "closed_trades": 105,
+    "win_trades": 43,
+    "win_rate_pct": 41.0,
+    "mean_pnlcomm": 664.08,
+    "sum_pnlcomm": 69728.0,
+    "engine": "backtrader",
+    "backtrader_version": "1.9.78.123",
+    "schedule": ".agent_tmp\\srot_boardcap_20261229\\schedule_v112_core33.json",
+    "codes_feeds": 316,
+    "commission": 0.0005954,
+    "slippage": 0.0001,
+    "price_protect": 0.02,
+    "min_fill_ratio": 0.5,
+    "fills": 213,
+    "rejects": 0,
+    "recover_exit": true,
+    "defense_max_pos": 1,
+    "defense_slot_pct": 0.2,
+    "use_sale_proceeds": false,
+    "ignore_defense_ma5_exit": true,
+    "main_take_profit_pct": 0.0,
+    "weak_candle_exit": false,
+    "weak_gap_min": 0.3,
+    "weak_close_pos_max": 0.3,
+    "weak_upper_ratio_min": 0.25,
+    "weak_upper_body_min": 0.5,
+    "weak_upper_pct_min": 0.5,
+    "weak_range_pct_min": 1.0,
+    "intraday_ma5_exit": false,
+    "max_per_board": 2,
+    "board_cap_blocked_n": 446,
+    "feed_union_caps": "0,1,2,3,4"
+  },
+  "closed_trades": [
+    {
+      "code": "688008",
+      "pnl": 2242.9,
+      "pnlcomm": 2134.36,
+      "bars": 5
+    },
+    {
+      "code": "688123",
+      "pnl": 5318.58,
+      "pnlcomm": 5202.55,
+      "bars": 6
+    },
+    {
+      "code": "601818",
+      "pnl": 1501.67,
+      "pnlcomm": 1382.7,
+      "bars": 3
+    },
+    {
+      "code": "600028",
+      "pnl": -477.39,
+      "pnlcomm": -595.18,
+      "bars": 2
+    },
+    {
+      "code": "600028",
+      "pnl": -477.49,
+      "pnlcomm": -595.83,
+      "bars": 5
+    },
+    {
+      "code": "002456",
+      "pnl": -946.66,
+      "pnlcomm": -1063.74,
+      "bars": 4
+    },
+    {
+      "code": "300671",
+      "pnl": -2365.37,
+      "pnlcomm": -2480.7,
+      "bars": 4
+    },
+    {
+      "code": "688073",
+      "pnl": 331.84,
+      "pnlcomm": 214.3,
+      "bars": 4
+    },
+    {
+      "code": "688110",
+      "pnl": 4065.03,
+      "pnlcomm": 3953.84,
+      "bars": 5
+    },
+    {
+      "code": "000536",
+      "pnl": 625.99,
+      "pnlcomm": 507.22,
+      "bars": 8
+    },
+    {
+      "code": "300223",
+      "pnl": -4793.3,
+      "pnlcomm": -4897.83,
+      "bars": 3
+    },
+    {
+      "code": "688449",
+      "pnl": -10411.12,
+      "pnlcomm": -10523.21,
+      "bars": 4
+    },
+    {
+      "code": "000333",
+      "pnl": -1915.99,
+      "pnlcomm": -2026.99,
+      "bars": 5
+    },
+    {
+      "code": "605288",
+      "pnl": -7454.85,
+      "pnlcomm": -7557.99,
+      "bars": 3
+    },
+    {
+      "code": "600191",
+      "pnl": 1242.28,
+      "pnlcomm": 1127.54,
+      "bars": 4
+    },
+    {
+      "code": "601088",
+      "pnl": -2830.88,
+      "pnlcomm": -2943.37,
+      "bars": 1
+    },
+    {
+      "code": "600802",
+      "pnl": 765.77,
+      "pnlcomm": 651.26,
+      "bars": 5
+    },
+    {
+      "code": "002966",
+      "pnl": 207.12,
+      "pnlcomm": 94.48,
+      "bars": 4
+    },
+    {
+      "code": "000681",
+      "pnl": 128.45,
+      "pnlcomm": 15.81,
+      "bars": 5
+    },
+    {
+      "code": "300229",
+      "pnl": 338.08,
+      "pnlcomm": 225.46,
+      "bars": 5
+    },
+    {
+      "code": "002916",
+      "pnl": 12865.74,
+      "pnlcomm": 12745.84,
+      "bars": 6
+    },
+    {
+      "code": "300454",
+      "pnl": 4466.82,
+      "pnlcomm": 4352.8,
+      "bars": 9
+    },
+    {
+      "code": "688316",
+      "pnl": -1974.28,
+      "pnlcomm": -2083.06,
+      "bars": 4
+    },
+    {
+      "code": "600992",
+      "pnl": -2863.49,
+      "pnlcomm": -2979.48,
+      "bars": 4
+    },
+    {
+      "code": "603887",
+      "pnl": -4772.28,
+      "pnlcomm": -4893.0,
+      "bars": 1
+    },
+    {
+      "code": "300846",
+      "pnl": 6414.92,
+      "pnlcomm": 6295.32,
+      "bars": 7
+    },
+    {
+      "code": "300352",
+      "pnl": -3060.4,
+      "pnlcomm": -3182.44,
+      "bars": 1
+    },
+    {
+      "code": "002123",
+      "pnl": -5120.12,
+      "pnlcomm": -5239.98,
+      "bars": 2
+    },
+    {
+      "code": "600490",
+      "pnl": -7730.77,
+      "pnlcomm": -7849.01,
+      "bars": 3
+    },
+    {
+      "code": "300567",
+      "pnl": 48675.11,
+      "pnlcomm": 48532.03,
+      "bars": 23
+    },
+    {
+      "code": "600160",
+      "pnl": -2639.87,
+      "pnlcomm": -2726.53,
+      "bars": 4
+    },
+    {
+      "code": "603379",
+      "pnl": -4050.72,
+      "pnlcomm": -4169.78,
+      "bars": 4
+    },
+    {
+      "code": "002234",
+      "pnl": -3452.3,
+      "pnlcomm": -3573.18,
+      "bars": 1
+    },
+    {
+      "code": "002279",
+      "pnl": -8451.66,
+      "pnlcomm": -8568.75,
+      "bars": 2
+    },
+    {
+      "code": "000630",
+      "pnl": 2362.01,
+      "pnlcomm": 2237.63,
+      "bars": 9
+    },
+    {
+      "code": "000048",
+      "pnl": 1089.39,
+      "pnlcomm": 966.68,
+      "bars": 4
+    },
+    {
+      "code": "600103",
+      "pnl": -8923.16,
+      "pnlcomm": -9039.94,
+      "bars": 2
+    },
+    {
+      "code": "301270",
+      "pnl": -316.97,
+      "pnlcomm": -435.86,
+      "bars": 5
+    },
+    {
+      "code": "601077",
+      "pnl": 3328.8,
+      "pnlcomm": 3205.15,
+      "bars": 1
+    },
+    {
+      "code": "301368",
+      "pnl": -1531.34,
+      "pnlcomm": -1646.47,
+      "bars": 3
+    },
+    {
+      "code": "688682",
+      "pnl": -664.05,
+      "pnlcomm": -780.21,
+      "bars": 3
+    },
+    {
+      "code": "002970",
+      "pnl": -3378.68,
+      "pnlcomm": -3489.88,
+      "bars": 2
+    },
+    {
+      "code": "600900",
+      "pnl": 267.77,
+      "pnlcomm": 149.01,
+      "bars": 1
+    },
+    {
+      "code": "600018",
+      "pnl": -19.88,
+      "pnlcomm": -138.22,
+      "bars": 1
+    },
+    {
+      "code": "002335",
+      "pnl": -3119.31,
+      "pnlcomm": -3234.29,
+      "bars": 5
+    },
+    {
+      "code": "300125",
+      "pnl": -2776.44,
+      "pnlcomm": -2898.12,
+      "bars": 4
+    },
+    {
+      "code": "601179",
+      "pnl": -4112.79,
+      "pnlcomm": -4229.55,
+      "bars": 8
+    },
+    {
+      "code": "688248",
+      "pnl": 24299.44,
+      "pnlcomm": 24174.62,
+      "bars": 12
+    },
+    {
+      "code": "688607",
+      "pnl": -10401.18,
+      "pnlcomm": -10527.3,
+      "bars": 3
+    },
+    {
+      "code": "300895",
+      "pnl": -1260.41,
+      "pnlcomm": -1346.21,
+      "bars": 3
+    },
+    {
+      "code": "300204",
+      "pnl": 2562.64,
+      "pnlcomm": 2429.52,
+      "bars": 6
+    },
+    {
+      "code": "300671",
+      "pnl": 107989.11,
+      "pnlcomm": 107805.24,
+      "bars": 20
+    },
+    {
+      "code": "605255",
+      "pnl": -4631.34,
+      "pnlcomm": -4770.31,
+      "bars": 3
+    },
+    {
+      "code": "601288",
+      "pnl": 12200.29,
+      "pnlcomm": 12049.09,
+      "bars": 12
+    },
+    {
+      "code": "601728",
+      "pnl": -1003.59,
+      "pnlcomm": -1147.62,
+      "bars": 1
+    },
+    {
+      "code": "300763",
+      "pnl": -5400.54,
+      "pnlcomm": -5540.71,
+      "bars": 3
+    },
+    {
+      "code": "605117",
+      "pnl": -8884.05,
+      "pnlcomm": -9014.55,
+      "bars": 3
+    },
+    {
+      "code": "601816",
+      "pnl": 677.17,
+      "pnlcomm": 535.4,
+      "bars": 1
+    },
+    {
+      "code": "688275",
+      "pnl": -3023.1,
+      "pnlcomm": -3160.64,
+      "bars": 5
+    },
+    {
+      "code": "301292",
+      "pnl": 3662.2,
+      "pnlcomm": 3520.5,
+      "bars": 6
+    },
+    {
+      "code": "600028",
+      "pnl": 661.87,
+      "pnlcomm": 519.65,
+      "bars": 1
+    },
+    {
+      "code": "688316",
+      "pnl": 18252.41,
+      "pnlcomm": 18100.03,
+      "bars": 6
+    },
+    {
+      "code": "002792",
+      "pnl": 31257.11,
+      "pnlcomm": 31097.02,
+      "bars": 6
+    },
+    {
+      "code": "002929",
+      "pnl": 19143.73,
+      "pnlcomm": 18992.3,
+      "bars": 7
+    },
+    {
+      "code": "688603",
+      "pnl": 31471.79,
+      "pnlcomm": 31303.83,
+      "bars": 6
+    },
+    {
+      "code": "002838",
+      "pnl": -15862.87,
+      "pnlcomm": -16025.53,
+      "bars": 2
+    },
+    {
+      "code": "300853",
+      "pnl": 23625.89,
+      "pnlcomm": 23470.41,
+      "bars": 13
+    },
+    {
+      "code": "688070",
+      "pnl": -9313.45,
+      "pnlcomm": -9470.99,
+      "bars": 2
+    },
+    {
+      "code": "000564",
+      "pnl": -5722.46,
+      "pnlcomm": -5891.98,
+      "bars": 3
+    },
+    {
+      "code": "002880",
+      "pnl": -6275.77,
+      "pnlcomm": -6435.95,
+      "bars": 2
+    },
+    {
+      "code": "603392",
+      "pnl": -12536.29,
+      "pnlcomm": -12692.82,
+      "bars": 2
+    },
+    {
+      "code": "002165",
+      "pnl": 2784.73,
+      "pnlcomm": 2610.48,
+      "bars": 7
+    },
+    {
+      "code": "600941",
+      "pnl": 368.87,
+      "pnlcomm": 210.12,
+      "bars": 3
+    },
+    {
+      "code": "001309",
+      "pnl": -8233.48,
+      "pnlcomm": -8376.29,
+      "bars": 3
+    },
+    {
+      "code": "301666",
+      "pnl": -14970.51,
+      "pnlcomm": -15080.69,
+      "bars": 3
+    },
+    {
+      "code": "300578",
+      "pnl": -4491.86,
+      "pnlcomm": -4645.81,
+      "bars": 4
+    },
+    {
+      "code": "688031",
+      "pnl": -7327.96,
+      "pnlcomm": -7470.59,
+      "bars": 4
+    },
+    {
+      "code": "601818",
+      "pnl": -25.48,
+      "pnlcomm": -177.15,
+      "bars": 4
+    },
+    {
+      "code": "600900",
+      "pnl": 244.68,
+      "pnlcomm": 93.94,
+      "bars": 6
+    },
+    {
+      "code": "688615",
+      "pnl": -9058.52,
+      "pnlcomm": -9198.58,
+      "bars": 2
+    },
+    {
+      "code": "601816",
+      "pnl": 10374.09,
+      "pnlcomm": 10219.91,
+      "bars": 16
+    },
+    {
+      "code": "300689",
+      "pnl": -13798.62,
+      "pnlcomm": -13939.3,
+      "bars": 1
+    },
+    {
+      "code": "300990",
+      "pnl": -10957.84,
+      "pnlcomm": -11099.72,
+      "bars": 1
+    },
+    {
+      "code": "301369",
+      "pnl": -8130.46,
+      "pnlcomm": -8276.09,
+      "bars": 1
+    },
+    {
+      "code": "001270",
+      "pnl": -1629.06,
+      "pnlcomm": -1772.32,
+      "bars": 4
+    },
+    {
+      "code": "300223",
+      "pnl": -10330.23,
+      "pnlcomm": -10468.54,
+      "bars": 4
+    },
+    {
+      "code": "301018",
+      "pnl": -9550.81,
+      "pnlcomm": -9685.09,
+      "bars": 1
+    },
+    {
+      "code": "300674",
+      "pnl": 3993.58,
+      "pnlcomm": 3848.14,
+      "bars": 4
+    },
+    {
+      "code": "301511",
+      "pnl": 1090.21,
+      "pnlcomm": 954.51,
+      "bars": 2
+    },
+    {
+      "code": "688390",
+      "pnl": 11300.42,
+      "pnlcomm": 11154.12,
+      "bars": 5
+    },
+    {
+      "code": "300420",
+      "pnl": -9023.15,
+      "pnlcomm": -9160.92,
+      "bars": 3
+    },
+    {
+      "code": "301377",
+      "pnl": -10375.04,
+      "pnlcomm": -10494.41,
+      "bars": 2
+    },
+    {
+      "code": "301583",
+      "pnl": -3630.08,
+      "pnlcomm": -3761.54,
+      "bars": 7
+    },
+    {
+      "code": "300548",
+      "pnl": -11102.56,
+      "pnlcomm": -11236.86,
+      "bars": 4
+    },
+    {
+      "code": "688037",
+      "pnl": 3758.22,
+      "pnlcomm": 3628.55,
+      "bars": 8
+    },
+    {
+      "code": "601898",
+      "pnl": 145.53,
+      "pnlcomm": 11.69,
+      "bars": 6
+    },
+    {
+      "code": "601077",
+      "pnl": -4362.14,
+      "pnlcomm": -4493.92,
+      "bars": 1
+    },
+    {
+      "code": "300762",
+      "pnl": 4992.1,
+      "pnlcomm": 4855.77,
+      "bars": 5
+    },
+    {
+      "code": "688168",
+      "pnl": -1981.8,
+      "pnlcomm": -2111.62,
+      "bars": 5
+    },
+    {
+      "code": "688292",
+      "pnl": 12926.35,
+      "pnlcomm": 12785.49,
+      "bars": 5
+    },
+    {
+      "code": "688333",
+      "pnl": -5631.23,
+      "pnlcomm": -5757.65,
+      "bars": 5
+    },
+    {
+      "code": "000668",
+      "pnl": -3466.25,
+      "pnlcomm": -3598.74,
+      "bars": 1
+    },
+    {
+      "code": "600879",
+      "pnl": -2719.4,
+      "pnlcomm": -2852.8,
+      "bars": 3
+    },
+    {
+      "code": "002066",
+      "pnl": -8338.22,
+      "pnlcomm": -8470.49,
+      "bars": 3
+    },
+    {
+      "code": "603178",
+      "pnl": 3497.0,
+      "pnlcomm": 3360.01,
+      "bars": 6
+    }
+  ]
+}

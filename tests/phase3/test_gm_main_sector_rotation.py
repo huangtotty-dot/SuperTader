@@ -141,8 +141,20 @@ class TestRunDailyScanResults(_DriverCase):
     def test_scan_ok_writes_pending_and_scan_latest_with_diagnostics(self):
         self._assert_driver_case("TestRunDailyScanResults.test_scan_ok_writes_pending_and_scan_latest_with_diagnostics")
 
+    def test_scan_latest_persists_reference_fields_without_mixing_orders(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_latest_persists_reference_fields_without_mixing_orders")
+
     def test_scan_business_failure_no_pending(self):
         self._assert_driver_case("TestRunDailyScanResults.test_scan_business_failure_no_pending")
+
+    def test_scan_ok_writes_history_archive_and_index(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_ok_writes_history_archive_and_index")
+
+    def test_scan_slot_plan_preview_marks_selected_and_unfilled(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_slot_plan_preview_marks_selected_and_unfilled")
+
+    def test_scan_slot_plan_hypothetical_for_sentiment_blocked(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_slot_plan_hypothetical_for_sentiment_blocked")
 
     def test_scan_stale_no_pending_and_diagnostics(self):
         self._assert_driver_case("TestRunDailyScanResults.test_scan_stale_no_pending_and_diagnostics")
@@ -165,7 +177,7 @@ class TestDriverIsolation(_DriverCase):
                          "出现未授权真实 GM 调用: %r" % res.get("unauthorized_calls"))
         self.assertEqual(res.get("unauthorized_calls"), [])
         # 原业务断言真实执行（3 条原用例 + 全部通过）
-        self.assertEqual(res.get("tests_run"), 13)
+        self.assertEqual(res.get("tests_run"), 17)
         self.assertTrue(res.get("all_passed"), res.get("outcomes"))
         self.assertNotIn("execution.auto.gm_main_sector_rotation", sys.modules,
                          "父测试进程不得 import 策略模块（应只在子进程内）")

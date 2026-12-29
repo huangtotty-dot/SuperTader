@@ -158,6 +158,40 @@ def _write_json(fp, payload):
     raise last
 
 
+def _update_history_store(date: str, scan_payload: dict, pending_payload: dict, saved_at: str):
+    """2026-12-29：把当日收盘扫描结果按日期归档，供 UI 选择日期复盘。
+    写 t_io/state/sector_rotation_ma5/history/{YYYY-MM-DD}.json + index.json；
+    同一天重新扫描覆盖当日档（幂等）。失败只记日志，不影响扫描/下单主流程。"""
+    sdir = _state_dir()
+    hdir = sdir / "history"
+    hdir.mkdir(parents=True, exist_ok=True)
+    date = str(date or "")[:10]
+    if not date:
+        return
+    _write_json(hdir / f"{date}.json", {
+        "schema": "sector-rotation-history.v1",
+        "date": date,
+        "saved_at": saved_at,
+        "scan": scan_payload,
+        "pending": pending_payload,
+    })
+    idx = _read_json(hdir / "index.json", None)
+    dates = []
+    if isinstance(idx, dict):
+        dates = [str(x) for x in (idx.get("dates") or [])]
+    elif isinstance(idx, list):
+        dates = [str(x) for x in idx]
+    if date not in dates:
+        dates.append(date)
+    dates = sorted(set(dates))
+    _write_json(hdir / "index.json", {
+        "schema": "sector-rotation-history-index.v1",
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "dates": dates,
+        "latest": dates[-1] if dates else None,
+    })
+
+
 def _append_event(rec, root=None):
     try:
         p = _state_dir(root) / "events.jsonl"
@@ -410,6 +444,144 @@ def _board_map_for_orders(sdir, ledger=None, buys=None):
 
 
 # ══════════════════════════════════════════════════════════════════════
+# 槽位分配预测（2026-12-29：UI 标注“多只满足时哪几只占 5 槽、为什么没占上”）
+# ══════════════════════════════════════════════════════════════════════
+def _last_close_for_plan(code, today):
+    """读本地日线缓存 ≤ today 的最后一根收盘价（只读，仅槽位预测取价用）。"""
+    try:
+        rows = (json.loads((Path(DAILY_DIR_DEFAULT) / f"{code}.json").read_text(encoding="utf-8"))
+                .get("rows") or [])
+    except Exception:
+        return None
+    for r in reversed(rows):
+        if str(r.get("date", ""))[:10] <= str(today)[:10]:
+            px = _num(r.get("close"))
+            if px is not None and px > 0:
+                return float(px)
+    return None
+
+
+def _core_sort_key(sig):
+    """主策略候选排序键：板块名次 → 核心口径(pct60/20>=0.4)优先 → 当日涨幅降序 → 代码。"""
+    p60 = _num(sig.get("pct_ret60_in_board"))
+    p20 = _num(sig.get("pct_ret20_in_board"))
+    core = bool(p60 is not None and p20 is not None and p60 >= 0.4 and p20 >= 0.4)
+    return (int(sig.get("board_rank") or 99), 0 if core else 1,
+            -float(sig.get("ret1") or 0.0), str(sig.get("code") or ""))
+
+
+def _slot_plan_preview(sdir, snap, pending, today, buys=None, scope="actual"):
+    """预测 T+1 开盘 5 槽分配（只读、不改状态、不下单；仅供 UI 标注）。
+
+    用当前账户快照（持仓/现金）+ slot_ledger 槽位 + T 日收盘价×(1+2%) 代理次日限价，
+    走与 execute_open_orders 完全相同的 plan_slot_orders（含 max_per_board=4、
+    每槽<=20%、剩余现金不足半槽不碎仓），并由 audit 给出每只候选的占槽/未占槽原因。
+    """
+    sc = str(scope or "actual")
+    base = {"scope": sc, "available": False, "audit": {}, "orders": [],
+            "slots_max": MAX_SLOTS, "slot_pct": SLOT_PCT,
+            "price_basis": "T日收盘价×1.02 代理次日限价；按当前账户快照/持仓预测，"
+                           "次日开盘以实际价格与账户为准"}
+    if not isinstance(snap, dict) or not snap.get("ok"):
+        base["reason"] = "账户快照不可用，无法预测槽位分配"
+        return base
+    positions = dict(snap.get("positions") or {})
+    cash = snap.get("cash") or {}
+    avail = _num(cash.get("available"))
+    sell_codes = {str(x).split("_")[0] for x in (pending.get("sell") or [])}
+    held_after = {c: p for c, p in positions.items() if c not in sell_codes}
+    buy_list = list(buys if buys is not None else (pending.get("buy") or []))
+    prices = {}
+    codes = set(list(held_after.keys()) + [str(s.get("code") or "") for s in buy_list])
+    for c in codes:
+        if not c:
+            continue
+        px = _last_close_for_plan(c, today)
+        if px:
+            prices[c] = px
+    for s in buy_list:
+        c = str(s.get("code") or "")
+        if c and c not in prices:
+            px = _num(s.get("close"))
+            if px is not None and px > 0:
+                prices[c] = float(px)
+    for c, p in held_after.items():
+        if c not in prices:
+            px = _num((p or {}).get("vwap"))
+            if px is not None and px > 0:
+                prices[c] = float(px)
+    total_cap = compute_total_capital(cash, held_after, prices)
+    audit = {}
+    all_orders = []
+    if avail is None or total_cap <= 0:
+        reason = ("账户可用现金未知，无法预测槽位分配" if avail is None
+                  else "总资金计算<=0（%.0f），无法分配槽位" % total_cap)
+        for s in buy_list:
+            c = str(s.get("code") or "")
+            if c:
+                audit[c] = {"selected": False, "slot": None, "status": "no_account",
+                            "reason": reason}
+    else:
+        ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
+        used_slots = {}
+        for ent in (ledger.get("entries") or []):
+            c = str(ent.get("code", ""))
+            if c in held_after and ent.get("slot"):
+                try:
+                    used_slots[c] = int(ent["slot"])
+                except Exception:
+                    pass
+        strat_map = _ledger_strategy_by_code(sdir)
+        board_map = _board_map_for_orders(sdir, ledger, buy_list)
+        plan_prices = {c: px * (1.0 + PRICE_PROTECT_PCT) for c, px in prices.items()}
+        def_buys = [s for s in buy_list if str(s.get("strategy") or "") == "defense_weak"]
+        main_buys = [s for s in buy_list if str(s.get("strategy") or "") != "defense_weak"]
+        if main_buys:
+            all_orders += plan_slot_orders(
+                main_buys, total_capital=total_cap, available_cash=float(avail),
+                held_codes=list(held_after.keys()), prices=plan_prices,
+                max_slots=MAX_SLOTS, slot_pct=SLOT_PCT, used_slots=used_slots,
+                max_per_board=int(getattr(DEFAULT_CONFIG, "max_per_board", 4)),
+                board_map=board_map, audit=audit)
+        if def_buys and bool(DEFAULT_CONFIG.weak_defense_enabled):
+            held_def = [c for c in held_after.keys() if strat_map.get(c) == "defense_weak"]
+            all_orders += plan_slot_orders(
+                def_buys, total_capital=total_cap, available_cash=float(avail),
+                held_codes=held_def, prices=plan_prices,
+                max_slots=max(1, int(DEFAULT_CONFIG.weak_defense_max_positions)),
+                slot_pct=float(DEFAULT_CONFIG.weak_defense_slot_pct),
+                audit=audit)
+    out = dict(base)
+    out.update({
+        "available": True, "audit": audit,
+        "orders": [{"code": o["code"], "slot": o["slot"], "qty": o["qty"],
+                    "price": o["price"], "total_cost": o["total_cost"]} for o in all_orders],
+        "total_capital": round(total_cap, 2),
+        "available_cash": round(float(avail), 2) if avail is not None else None,
+        "held_after_sell": sorted(held_after.keys()),
+    })
+    return out
+
+
+def _annotate_slot_plan(signals, audit, scope="actual", note=None):
+    """给候选列表写 slot_selected / slot_no / slot_reason / slot_plan_scope（供 UI 标签）。"""
+    for s in signals or []:
+        if not isinstance(s, dict):
+            continue
+        c = str(s.get("code") or "").split("_")[0]
+        a = (audit or {}).get(c)
+        if isinstance(a, dict):
+            s["slot_selected"] = bool(a.get("selected"))
+            s["slot_no"] = a.get("slot")
+            s["slot_reason"] = str(a.get("reason") or "")
+        else:
+            s["slot_selected"] = False
+            s["slot_no"] = None
+            s["slot_reason"] = note or "未进入槽位分配（未入选待买队列）"
+        s["slot_plan_scope"] = scope
+
+
+# ══════════════════════════════════════════════════════════════════════
 # 开盘执行（先卖后买 + 5 槽 × 20%）
 # ══════════════════════════════════════════════════════════════════════
 def execute_open_orders(context, now):
@@ -612,6 +784,7 @@ def run_daily_scan(context, now):
         and DEFAULT_CONFIG.weak_defense_exit_on_comp_recovery
         and comp_now is not None and comp_now >= float(DEFAULT_CONFIG.sentiment_stable_min)
     )
+    snap = {"ok": False}
     try:
         strat_map = _ledger_strategy_by_code(sdir)
         snap = _account_snapshot(context)
@@ -659,8 +832,40 @@ def run_daily_scan(context, now):
         },
         "strategy_version": res.get("version"),
     }
+    # 2026-12-29：槽位分配预测（UI 标注“多只满足时哪几只占 5 槽、其余为什么没占上”）；
+    # 仅只读预测（不改下单），失败不得影响扫描/写盘主流程。
+    slot_plan = None
+    slot_plan_hyp = None
+    try:
+        slot_plan = _slot_plan_preview(sdir, snap, pending, today, scope="actual")
+        _annotate_slot_plan(res.get("signals") or [], slot_plan.get("audit"), scope="actual")
+        _annotate_slot_plan(res.get("offensive_signals") or [], slot_plan.get("audit"), scope="actual",
+                            note="未进入槽位分配（未入选待买队列）")
+        _annotate_slot_plan(res.get("launch_signals") or [], slot_plan.get("audit"), scope="actual",
+                            note="未进入槽位分配（未入选待买队列）")
+        blocked = res.get("sentiment_blocked_signals") or []
+        if blocked:
+            sort_key = lambda x: _core_sort_key(x)  # noqa: E731
+            hyp_buys = sorted(blocked, key=sort_key)
+            slot_plan_hyp = _slot_plan_preview(sdir, snap, {"sell": sell_codes}, today,
+                                               buys=hyp_buys, scope="hypothetical_comp_ok")
+            _annotate_slot_plan(blocked, slot_plan_hyp.get("audit"),
+                                scope="hypothetical_comp_ok",
+                                note="若 comp≥40 本应入选，但无法预测槽位")
+        pending["slot_plan"] = slot_plan
+    except Exception as e:
+        _log("[srot] slot plan preview error: %s" % e)
     _write_json(sdir / "pending.json", pending)
-    _write_json(sdir / "scan_latest.json", {k: v for k, v in res.items() if k != "config"})
+    scan_payload = {k: v for k, v in res.items() if k != "config"}
+    if slot_plan is not None:
+        scan_payload["slot_plan"] = slot_plan
+    if slot_plan_hyp is not None:
+        scan_payload["slot_plan_hypothetical"] = slot_plan_hyp
+    _write_json(sdir / "scan_latest.json", scan_payload)
+    try:
+        _update_history_store(today, scan_payload, pending, str(now))
+    except Exception as e:
+        _log("[srot] history store error: %s" % e)
     _append_event({"event": "scan_ok", "date": today, "reason": "ok",
                    "cache_as_of": used,
                    "top_boards": [b["board"] for b in pending["top_boards"]],

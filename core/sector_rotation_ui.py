@@ -3,11 +3,12 @@
 
 数据源（全部本地小文件，零网络、毫秒级）：
   t_io/state/sector_rotation_ma5/{heartbeat,live_status,pending,slot_ledger,scan_latest}.json
+  t_io/state/sector_rotation_ma5/history/{YYYY-MM-DD}.json + index.json（按日期复盘）
   t_io/state/sector_rotation_ma5/events.jsonl（尾部）
   t_io/cache/daily_kline/{code}.json（仅当前持仓 ≤5 只取最新收盘价）
   stock_hunter/watchlist_concept.json（名称/主板块展示）
 
-供 gui.py::Api.load_sector_rotation_auto 调用；纯函数，便于离线单测。
+供 gui.py::Api.load_sector_rotation_auto / load_sector_rotation_history 调用；纯函数，便于离线单测。
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 STATE_REL = Path("t_io") / "state" / "sector_rotation_ma5"
+HISTORY_REL = STATE_REL / "history"
 DAILY_REL = Path("t_io") / "cache" / "daily_kline"
 WL_REL = Path("stock_hunter") / "watchlist_concept.json"
 MAX_SLOTS = 5
@@ -100,6 +102,103 @@ def _tail_events(state_dir: Path, limit: int = 20):
         return out[-limit:]
     except Exception:
         return []
+
+
+def _enrich_sig(s, names, boards):
+    """给信号/候选补上名称与主板块（watchlist 缺失时保留原值）。"""
+    if not isinstance(s, dict):
+        return s
+    d = dict(s)
+    c = str(d.get("code", "")).split("_")[0]
+    d["name"] = names.get(c, d.get("name") or "")
+    d["board"] = boards.get(c, d.get("board") or "")
+    return d
+
+
+def _history_dates(sd: Path):
+    """历史复盘可选日期：history/index.json ∪ history/*.json ∪ 当前 scan_latest.as_of。"""
+    dates = []
+    idx = _read_json(sd / "history" / "index.json", None)
+    if isinstance(idx, dict):
+        dates = [str(x)[:10] for x in (idx.get("dates") or []) if str(x).strip()]
+    elif isinstance(idx, list):
+        dates = [str(x)[:10] for x in idx if str(x).strip()]
+    hdir = sd / "history"
+    if hdir.is_dir():
+        for p in hdir.glob("*.json"):
+            stem = p.stem
+            if len(stem) == 10 and stem[4] == "-" and stem != "index":
+                dates.append(stem)
+    scan = _read_json(sd / "scan_latest.json", {}) or {}
+    latest_asof = str(scan.get("as_of") or "")[:10]
+    if latest_asof:
+        dates.append(latest_asof)
+    return sorted(set(d for d in dates if d))
+
+
+def load_history(root=None, date=None) -> dict:
+    """读取某交易日的板块轮动扫描归档（供 UI 按日期复盘）。
+
+    · 优先读 t_io/state/sector_rotation_ma5/history/{date}.json；
+    · 当日尚无归档但 scan_latest.as_of == date 时，回退读当前 scan_latest + pending；
+    · date 为空取最新可用日期。
+    """
+    root = Path(root) if root else BASE
+    sd = root / STATE_REL
+    dates = _history_dates(sd)
+    d = str(date or "")[:10]
+    scan_latest = _read_json(sd / "scan_latest.json", {}) or {}
+    latest_asof = str(scan_latest.get("as_of") or "")[:10]
+    if not d:
+        d = dates[-1] if dates else ""
+    if not d:
+        return {"schema": "sector-rotation-history.v1", "available": False,
+                "error": "暂无板块轮动历史记录（先等待一次收盘扫描）", "dates": dates}
+    payload = _read_json(sd / "history" / f"{d}.json", None)
+    source = "history"
+    if isinstance(payload, dict) and isinstance(payload.get("scan"), dict):
+        raw_scan = payload["scan"]
+        pending = (payload.get("pending") or {}) if isinstance(payload.get("pending"), dict) else {}
+        saved_at = payload.get("saved_at")
+    elif d and latest_asof == d:
+        raw_scan = {k: v for k, v in scan_latest.items() if k != "config"}
+        pending = _read_json(sd / "pending.json", {}) or {}
+        saved_at = raw_scan.get("generated_at")
+        source = "scan_latest_fallback"
+    else:
+        return {"schema": "sector-rotation-history.v1", "available": False,
+                "date": d, "dates": dates, "error": f"{d} 无板块轮动扫描记录"}
+    names, boards = _load_watchlist(root)
+    scan = dict(raw_scan)
+    for key in ("signals", "offensive_signals", "launch_signals", "sentiment_blocked_signals"):
+        scan[key] = [_enrich_sig(x, names, boards) for x in (raw_scan.get(key) or [])]
+    scan["offensive_present"] = ("offensive_signals" in raw_scan)
+    scan["launch_present"] = ("launch_signals" in raw_scan)
+    scan["sentiment_blocked_present"] = ("sentiment_blocked_signals" in raw_scan)
+    diag = scan.get("diagnostics") or pending.get("diagnostics") or {}
+    sent = scan.get("sentiment") or pending.get("sentiment") or {}
+    scan["diagnostics"] = diag
+    scan["sentiment"] = sent
+    scan["weak_paused"] = bool(diag.get("weak_paused"))
+    pending = dict(pending)
+    pending["buy"] = [_enrich_sig(x, names, boards) for x in (pending.get("buy") or [])]
+    pending["sell"] = [str(x).split("_")[0] for x in (pending.get("sell") or [])]
+    try:
+        i = dates.index(d)
+    except ValueError:
+        i = -1
+    return {
+        "schema": "sector-rotation-history.v1",
+        "available": True,
+        "date": d,
+        "source": source,
+        "saved_at": saved_at,
+        "dates": dates,
+        "prev_date": dates[i - 1] if i > 0 else None,
+        "next_date": dates[i + 1] if i >= 0 and i + 1 < len(dates) else None,
+        "scan": scan,
+        "pending": pending,
+    }
 
 
 def _age_seconds(ts: str, now: datetime):
@@ -204,18 +303,17 @@ def build_view(root=None, now=None) -> dict:
         cash_avail = _num(cash_obj.get("available_cash"))
     exposure = round(total_mv / total_cap * 100.0, 2) if (total_cap and total_cap > 0 and total_mv) else None
 
-    def _enrich_sig(s):
-        if not isinstance(s, dict):
-            return s
-        d = dict(s)
-        c = str(d.get("code", "")).split("_")[0]
-        d["name"] = names.get(c, d.get("name") or "")
-        d["board"] = boards.get(c, d.get("board") or "")
-        return d
-
-    pending_buy = [_enrich_sig(x) for x in (pending.get("buy") or [])]
+    pending_buy = [_enrich_sig(x, names, boards) for x in (pending.get("buy") or [])]
     pending_sell = [str(x).split("_")[0] for x in (pending.get("sell") or [])]
-    signals = [_enrich_sig(x) for x in (scan.get("signals") or [])]
+    signals = [_enrich_sig(x, names, boards) for x in (scan.get("signals") or [])]
+    # 2026-12-29：弱势区实际走防御子策略，但保留进攻主策略候选 + launch 阶段候选供 UI 参考展示；
+    # 以及“除综合情绪条件外已满足、本应入选但被情绪条件拦下”的候选
+    offensive_signals = [_enrich_sig(x, names, boards) for x in (scan.get("offensive_signals") or [])]
+    launch_signals = [_enrich_sig(x, names, boards) for x in (scan.get("launch_signals") or [])]
+    sentiment_blocked_signals = [_enrich_sig(x, names, boards)
+                                 for x in (scan.get("sentiment_blocked_signals") or [])]
+    scan_diag = scan.get("diagnostics") or pending.get("diagnostics") or {}
+    scan_sentiment = scan.get("sentiment") or pending.get("sentiment") or {}
 
     hb_ts = hb.get("ts") or live.get("ts")
     hb_age = _age_seconds(hb_ts, now) if hb_ts else None
@@ -251,18 +349,36 @@ def build_view(root=None, now=None) -> dict:
             "sell": pending_sell,
             "buy_n": len(pending_buy),
             "sell_n": len(pending_sell),
+            # 2026-12-29：T+1 开盘 5 槽分配预测（扫描时点快照，仅展示）
+            "slot_plan": pending.get("slot_plan"),
         },
         "scan": {
             "as_of": scan.get("as_of"),
             "generated_at": scan.get("generated_at"),
+            "slot_plan": scan.get("slot_plan"),
+            "slot_plan_hypothetical": scan.get("slot_plan_hypothetical"),
             "top_boards": scan.get("top_boards") or pending.get("top_boards") or [],
             "signals": signals,
-            "diagnostics": scan.get("diagnostics") or pending.get("diagnostics") or {},
+            "offensive_signals": offensive_signals,
+            "offensive_n": len(offensive_signals),
+            "offensive_present": ("offensive_signals" in scan),
+            "launch_signals": launch_signals,
+            "launch_n": len(launch_signals),
+            "launch_present": ("launch_signals" in scan),
+            # 2026-12-29：除综合情绪条件外已满足、本应入选但被情绪条件拦下的候选（仅标注）
+            "sentiment_blocked_signals": sentiment_blocked_signals,
+            "sentiment_blocked_n": len(sentiment_blocked_signals),
+            "sentiment_blocked_present": ("sentiment_blocked_signals" in scan),
+            "weak_paused": bool(scan_diag.get("weak_paused")),
+            "sentiment": scan_sentiment,
+            "diagnostics": scan_diag,
         },
+        # 2026-12-29：历史复盘可选日期（history 归档 ∪ 当前 scan_latest.as_of）
+        "history_dates": _history_dates(sd),
         "events": _tail_events(sd, 20),
         "state_dir": str(sd),
         "built_at": now.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
 
-__all__ = ["build_view", "MAX_SLOTS", "SLOT_PCT"]
+__all__ = ["build_view", "load_history", "MAX_SLOTS", "SLOT_PCT"]

@@ -54,7 +54,7 @@ class TestShelterPoolBackend(unittest.TestCase):
         self.assertEqual([r["code"] for r in rows], ["600900", "002176"])
         # 建仓表同款字段（前端直接复用那套单元格渲染）
         for k in ("verdict", "composite_score", "conditions", "build_met", "build_stage",
-                  "tags", "dev365", "bias5", "_has_conf", "name"):
+                  "tags", "dev365", "bias5", "atr_pct", "_has_conf", "name"):
             self.assertIn(k, rows[0], f"缺少建仓表同款字段 {k}")
         self.assertIn("cond_labels", d)
 
@@ -96,8 +96,8 @@ class TestShelterPoolFrontend(unittest.TestCase):
     def test_渲染器复用建仓表单元格(self):
         i = self.js.index("function renderShelterPool")
         seg = self.js[i:i + 4000]
-        for fn in ("verdictBadge(", "condCellHtml(", "bias5CellHtml(", "dev365CellHtml(",
-                   "ma20FlagCellHtml(", "maReclaimCellHtml("):
+        for fn in ("verdictBadge(", "condCellHtml(", "bias5CellHtml(", "atrCellHtml(",
+                   "dev365CellHtml(", "ma20FlagCellHtml(", "maReclaimCellHtml("):
             self.assertIn(fn, seg, f"避风港湾必须复用 {fn}，否则样式会与建仓表漂掉")
 
     def test_加载与增删就位(self):

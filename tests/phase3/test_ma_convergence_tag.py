@@ -176,7 +176,7 @@ class TestBias5(unittest.TestCase):
         n_calls = js.count("bias5CellHtml(r.bias5") + js.count("bias5CellHtml(s.bias5")
         self.assertEqual(n_calls, 4,
                          "建仓信号扫描 / 异常监控池 / 避风港湾 (r) + 持仓30min体检 (s)")
-        self.assertIn('td class="num h-bias5"', js, "选股猎手行（就地回填）")
+        self.assertIn('td class="num h-bias5', js, "选股猎手行（就地回填；2026-12-29 加 riskbox-l 框）")
 
     def test_后端三个端点都下发bias5(self):
         from pathlib import Path as _P

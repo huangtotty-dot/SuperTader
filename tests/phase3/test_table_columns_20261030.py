@@ -48,13 +48,13 @@ def _hdr_span(anchor: str):
 
 def _cols(anchor: str, chg5: bool = False) -> int:
     seg = _hdr_span(anchor)
-    n = len(_TH.findall(seg)) + seg.count("${UP30_TH}")
+    n = len(_TH.findall(seg)) + seg.count("${UP30_TH}") + seg.count("${ATR_TH}")
     return n + (seg.count("${CHG5_TH}") if chg5 else 0)
 
 
 class TestRemovedColumns(unittest.TestCase):
     def test_建仓表删判定与扫描(self):
-        seg = _hdr_span('colspan="23" class="empty">无扫描结果')
+        seg = _hdr_span('colspan="24" class="empty">无扫描结果')
         self.assertNotIn("<th>判定</th>", seg, "判定列已按 owner 要求删除")
         self.assertNotIn(">扫描</th>", seg, "扫描列已按 owner 要求删除")
         # 单元格也不能留（否则整行错位）
@@ -82,17 +82,17 @@ class TestUp30Column(unittest.TestCase):
 
     def test_每张表列数与colspan一致(self):
         """表头列数必须等于 colspan（差一列整行就串位，肉眼很难发现）。"""
-        seg = _hdr_span('colspan="23" class="empty">无扫描结果')
-        self.assertEqual(_cols('colspan="23" class="empty">无扫描结果', chg5=True), 23)
-        self.assertIn('colspan="23" class="empty">无扫描结果', JS)
+        seg = _hdr_span('colspan="24" class="empty">无扫描结果')
+        self.assertEqual(_cols('colspan="24" class="empty">无扫描结果', chg5=True), 24)
+        self.assertIn('colspan="24" class="empty">无扫描结果', JS)
         m = re.search(r'colspan="(\d+)" class="empty">无扫描结果', seg)
         self.assertIsNone(m, "colspan 在 tbody 里、不在 thead；这里只做占位断言")
-        # 体检（当前 21 列：新增市值/日线阶段/20日线/占总资金/均线突破/上轮/破5日等）
-        self.assertEqual(_cols(_OB_TOTAL_CAP_ANCHOR, chg5=True), 21)
-        self.assertIn('colspan="21" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 21")
+        # 体检（当前 22 列：新增市值/日线阶段/20日线/占总资金/均线突破/上轮/破5日/ATR等）
+        self.assertEqual(_cols(_OB_TOTAL_CAP_ANCHOR, chg5=True), 22)
+        self.assertIn('colspan="22" class="cell-dim">${esc(s.code)}', JS, "体检错误行 colspan 要跟着 22")
         # 猎手（当前 18 列，子分组行 colspan 同步）
-        self.assertEqual(_cols('<tbody class="h-sector-group"'), 18)
-        self.assertIn('class="h-subgroup-head"><td colspan="18"', JS, "猎手子分组行 colspan 要跟着 18")
+        self.assertEqual(_cols('<tbody class="h-sector-group"'), 19)
+        self.assertIn('class="h-subgroup-head"><td colspan="19"', JS, "猎手子分组行 colspan 要跟着 19")
 
     def test_是描述列不是买卖信号(self):
         i = JS.index("function up30Tip")
@@ -131,7 +131,7 @@ class TestChg5Column(unittest.TestCase):
         self.assertEqual(JS.count("${CHG5_TH}"), 2, "建仓表 + 持仓体检各一处")
         self.assertGreaterEqual(JS.count("chg5CellHtml("), 3, "定义 + 两处渲染")
         self.assertIn('"chg5"', JS) if False else None
-        seg = _hdr_span('colspan="23" class="empty">无扫描结果')
+        seg = _hdr_span('colspan="24" class="empty">无扫描结果')
         self.assertIn("${CHG5_TH}", seg)
         seg2 = _hdr_span(_OB_TOTAL_CAP_ANCHOR)
         self.assertIn("${CHG5_TH}", seg2)
@@ -241,6 +241,50 @@ class TestUp30Backend(unittest.TestCase):
         self.assertIn('"up30": _up30', src, "异常监控池/避风港湾行字段")
         self.assertEqual(src.count('r["up30"] = info.get("up30")'), 2, "建仓表两条路径")
 
+
+
+class TestAtrColumn(unittest.TestCase):
+    """2026-12-29 owner：「在所有板块中加一列 ATR的波动率」。
+    ATR波动率 = 14日 Wilder ATR / 现价 × 100%；描述列，不参与任何判定/排序。"""
+
+    def test_五张表都有表头与单元格(self):
+        self.assertEqual(JS.count("${ATR_TH}"), 5, "五张表都要 ATR 表头")
+        self.assertGreaterEqual(JS.count("atrCellHtml("), 5, "定义 + 4 处表格渲染")
+        self.assertIn("h-atr", JS, "选股猎手行按 class 就地回填")
+        self.assertIn("ATR波动率", JS)
+
+    def test_后端口径(self):
+        py = (Path(_ROOT) / "gui.py").read_text(encoding="utf-8")
+        self.assertIn('"atr_pct": atr_pct', py)
+        self.assertIn('"atr_pct": _tagres.get("atr_pct")', py)
+        self.assertIn('_atr_pct = (_tags_map.get(c) or {}).get("atr_pct")', py)
+        self.assertIn('r["atr_pct"] = info.get("atr_pct")', py)
+
+    def test_atr数值与数据不足(self):
+        import numpy as np
+        import gui
+        n = 40
+        closes = [10.0 + i * 0.05 for i in range(n)]
+        df = pd.DataFrame({
+            "date": [f"2026-01-{(i % 28) + 1:02d}" for i in range(n)],
+            "open": closes, "high": [c * 1.02 for c in closes],
+            "low": [c * 0.98 for c in closes], "close": closes,
+            "volume": [1e6] * n,
+        })
+        r = gui.Api()._stock_tags_from_df(df, "600000", t30=False)
+        self.assertIn("atr_pct", r)
+        # 同口径手算：Wilder ATR(14)/现价*100
+        h = pd.Series(df["high"], dtype=float)
+        l = pd.Series(df["low"], dtype=float)
+        c = pd.Series(df["close"], dtype=float)
+        pc = c.shift(1)
+        tr = pd.concat([h - l, (h - pc).abs(), (l - pc).abs()], axis=1).max(axis=1)
+        atr = tr.ewm(alpha=1.0 / 14.0, adjust=False, min_periods=14).mean()
+        expect = round(float(atr.iloc[-1]) / float(c.iloc[-1]) * 100.0, 2)
+        self.assertAlmostEqual(r["atr_pct"], expect, places=2)
+        # 不足 15 根 → None（不能编）
+        r2 = gui.Api()._stock_tags_from_df(df.iloc[:14].copy(), "600000", t30=False)
+        self.assertIsNone(r2.get("atr_pct"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

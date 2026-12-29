@@ -1917,9 +1917,15 @@ function _afterTradeImport(d, label) {
   try {
     const _n = (d.range || {}).n_trades || 0;
     const _accs = (d.accounts || []).map(a => a.account).filter(Boolean);
+    const _ld = ((d.import_memory || {}).last_diff) || d.import_diff || {};
+    const _diffTxt = (_ld.added != null)
+      ? ` · 本次新增 ${_ld.added || 0}/修正 ${_ld.updated || 0}/未变 ${_ld.unchanged || 0}`
+        + ((_ld.removed || 0) ? `/移除 ${_ld.removed}` : "") + `/保留历史 ${_ld.retained || 0}`
+      : "";
     statusEl(`${label}：${_n} 笔`
       + (_accs.length > 1 ? ` · ${_accs.length} 个账户` : "")
       + ` · 已实现 ${fmt(d.total_realized, 0)} · 浮动 ${fmt(d.total_unrealized, 0)}`
+      + _diffTxt
       + (_reconText(d) ? ` · ${_reconText(d)}` : "")
       + ` —— 可点击逐股明细的「📊月度」查看每月盈亏`, "ok");
   } catch (e) { /* 状态栏不存在时忽略 */ }
@@ -2313,14 +2319,39 @@ function renderTradeHistory(d) {
       + (acc ? "" : (d.total_misc ? ` · 其他收支 <span class="${clsOf(d.total_misc)}">${f(d.total_misc)}</span>` : ""))
       + (d.imported_at ? ` · 导入于 ${esc(d.imported_at)}` : "")
       + (d.saved_at ? ` · <span style="color:#3fb950">状态已保存 ${esc(d.saved_at)}</span>` : "")
-      + (d.data_through
-          ? `<br>已记忆到 <b>${esc(d.data_through)}</b> —— 下次请导入该日**之后**的历史成交`
-            + (d.prev_data_through && d.advanced === false
+      + (() => {
+          // 2026-12-29 owner：「手动盘盈亏分析要有记忆功能，每次上传近一年交割单只要更新变化信息」
+          // 后端 import_memory 记文件指纹 + 本次 diff（新增/修正/未变/移除/保留历史）。
+          const mem = d.import_memory || {};
+          const ld = mem.last_diff || d.import_diff || {};
+          const hasDiff = ["added", "updated", "unchanged", "removed", "retained"]
+            .some(k => ld[k] != null && Number(ld[k]) >= 0);
+          const changed = hasDiff
+            ? ` · <b>本次更新</b>：新增 <b style="color:#3fb950">${ld.added || 0}</b> 笔`
+              + ` · 修正 <b style="color:#d29922">${ld.updated || 0}</b> 笔`
+              + ` · 未变 ${ld.unchanged || 0} 笔`
+              + ((ld.removed || 0) ? ` · 移除旧 ${ld.removed} 笔` : "")
+              + ` · 保留历史 <b>${ld.retained || 0}</b> 笔`
+            : "";
+          const lastFiles = (mem.last_files || []).join("、");
+          const modeTxt = mem.last_mode === "statement" ? "交割单" : "历史成交";
+          const through = d.data_through
+            ? ` · 已记忆到 <b>${esc(d.data_through)}</b>`
+            : "";
+          const total = mem.total_trades != null ? `（累计记忆 ${mem.total_trades} 笔）` : "";
+          return `<br><b>🧠 记忆</b>${through}${total}${changed}`
+            + (mem.updated_at
+                ? ` <span class="cell-dim" style="font-size:11px">· 上次导入 ${esc(mem.updated_at)}`
+                  + `${lastFiles ? " · " + esc(modeTxt) + " " + esc(lastFiles) : ""}</span>`
+                : "")
+            + (d.prev_data_through && d.advanced === false && !hasDiff
                 ? ` <span class="badge" style="background:#5a3a2a;color:#ffb454">本次未含新交易日（上次已到 ${esc(d.prev_data_through)}）</span>`
-                : (d.advanced && d.prev_data_through
+                : (d.advanced && d.prev_data_through && !hasDiff
                     ? ` <span class="badge" style="background:#1e3a2a;color:#3fb950">已新增至 ${esc(d.data_through)}</span>`
                     : ""))
-          : "");
+            + `<br><span class="cell-dim">🧠 每次上传「近一年交割单」即可：按日期窗口只更新新增/修正记录，`
+            + `窗口外旧历史自动保留；同一文件重传不会重复计数</span>`;
+        })();
   }
   // 0) 各账户汇总（含盈亏百分比）——始终展示全部账户，选中的高亮
   const accBox = document.getElementById("thAccounts");
@@ -6506,6 +6537,8 @@ function playAlert(kind) {
       for (let i = 0; i < 3; i++) beepTone(ctx, 740, t0 + i * 0.13, 0.09);
     } else if (kind === "JIANCANG") {  // 建仓 四连促音（520Hz）
       for (let i = 0; i < 4; i++) beepTone(ctx, 520, t0 + i * 0.18, 0.14);
+    } else if (kind === "HOLDINGS_RISK") { // 持仓组合风险警报：四声低沉长音（330Hz，与其他警报区分）
+      for (let i = 0; i < 4; i++) beepTone(ctx, 330, t0 + i * 0.30, 0.22);
     } else {                           // 买入/加仓 低频三连（440Hz）
       for (let i = 0; i < 3; i++) beepTone(ctx, 440, t0 + i * 0.2, 0.12);
     }
@@ -7011,8 +7044,56 @@ function bias5FromDma(dma, price) {
   return (p / m - 1) * 100;
 }
 function bias5CellHtml(v, extra, cls) {
-  return `<td class="num ${cls || ""}" style="text-align:center" title="${esc(bias5Tip(v, extra))}">`
+  return `<td class="num riskbox-l ${cls || ""}" style="text-align:center" title="${esc(bias5Tip(v, extra))}">`
     + bias5InnerHtml(v) + `</td>`;
+}
+
+/* ATR 波动率（2026-12-29 owner：「在所有板块中加一列 ATR的波动率」）
+   = 14日 Wilder ATR / 现价 × 100%。**描述列**，不参与任何判定/排序。
+   ATR14 = 14日平均真实波幅(TR) 的 Wilder 平滑（α=1/14）；
+   TR = max(最高−最低, |最高−昨收|, |最低−昨收|)。数值越大 = 最近14日日均波动幅度占现价越高。
+   日线不足 15 根 → —（不猜）。 */
+const ATR_TH = `<th class="num riskbox-r" title="ATR波动率 = 14日 Wilder ATR / 现价 × 100%。ATR14 = 14日平均真实波幅 TR=max(最高−最低, |最高−昨收|, |最低−昨收|) 的 Wilder 平滑（α=1/14）；衡量最近14个交易日日均波动幅度占现价比例。**描述列**，不参与任何判定/排序；数值越大波动越剧烈。日线不足15根显示 —">ATR波动率<br><span style="font-size:9px;opacity:.6">ATR14/价</span></th>`;
+function atrTip(v, extra) {
+  let t = "ATR波动率 = 14日 Wilder ATR / 现价 × 100%"
+    + "\nATR(14) = 14日平均真实波幅(TR) 的 Wilder 平滑（α=1/14）；TR = max(最高−最低, |最高−昨收|, |最低−昨收|)"
+    + "\n**描述列**：只描述最近14个交易日日均波动幅度占现价的比例，不参与任何判定/排序；越大=波动越剧烈";
+  if (v == null || v === "" || isNaN(Number(v))) {
+    t += "\n（该票日线不足15根，无法计算）";
+  } else {
+    t += `\n当前 ${Number(v).toFixed(2)}%`;
+  }
+  if (extra) t += String.fromCharCode(10) + extra;
+  return t;
+}
+function atrInnerHtml(v) {
+  if (v == null || v === "" || isNaN(Number(v))) return '<span class="cell-dim">—</span>';
+  return `<b>${Number(v).toFixed(2)}%</b>`;
+}
+function atrCellHtml(v, extra, cls) {
+  return `<td class="num riskbox-r ${cls || ""}" style="text-align:center" title="${esc(atrTip(v, extra))}">`
+    + atrInnerHtml(v) + `</td>`;
+}
+
+/* 持仓组合风险（2026-12-29 owner）：ATR波动率 + |5日乖离率| 单一分数。
+   阈值 10 来自 Backtrader 对当前 8 只持仓 2023-09~2026-12-28 的测试
+   （scripts/experiment/holdings_risk_backtrader_20261229.py）。⚠️ 放大的是回撤/波动，不是方向。 */
+const HOLDINGS_RISK_TH = 10;
+function holdingsRiskOf(bias5, atrPct) {
+  const b = Number(bias5), a = Number(atrPct);
+  if (bias5 == null || atrPct == null || !isFinite(b) || !isFinite(a)) {
+    return { score: null, alert: false };
+  }
+  const score = Math.round((a + Math.abs(b)) * 100) / 100;
+  return { score, alert: score >= HOLDINGS_RISK_TH };
+}
+let _obRiskSoundSeen = new Set();
+function _obRiskSound(rows) {
+  const cur = new Set(rows.map(x => String(x.s.code || "").split("_")[0]));
+  for (const k of Array.from(_obRiskSoundSeen)) if (!cur.has(k)) _obRiskSoundSeen.delete(k);
+  const fresh = Array.from(cur).filter(k => !_obRiskSoundSeen.has(k));
+  fresh.forEach(k => _obRiskSoundSeen.add(k));
+  if (fresh.length) playAlert("HOLDINGS_RISK");
 }
 
 /* 近5日涨幅（2026-12-02 owner）：现价 / 5 个交易日前收盘 − 1。
@@ -7588,6 +7669,7 @@ function renderAbnormalPool(d) {
       ${condCellHtml(r.conditions, labels, r._has_conf === false, null)}
       ${up30CellHtml(r.up30, r.up30_prev, r.build_reason || "")}
       ${bias5CellHtml(r.bias5, r.build_reason || "")}
+      ${atrCellHtml(r.atr_pct, r.build_reason || "")}
       ${dev365CellHtml(r.dev365, r.build_reason || "")}
       <td onclick="event.stopPropagation()" ondblclick="event.stopPropagation()">
         ${limitTimeHtml(r)}
@@ -7644,11 +7726,11 @@ function renderAbnormalPool(d) {
       const tl = _byTheme.get(t);
       // colspan=18 与 thead 固定 18 列一致；加一列需同步改这里
       return `<tr class="abn-theme-head" data-abndate="${esc(k)}">`
-        + `<td colspan="20"><span class="abn-theme-dot"></span>${esc(t)}<span class="abn-theme-count"> *${tl.length}</span></td></tr>`
+        + `<td colspan="22"><span class="abn-theme-dot"></span>${esc(t)}<span class="abn-theme-count"> *${tl.length}</span></td></tr>`
         + tl.map(r => rowHtml(r, k)).join("");
     }).join("");
     return `<tr class="abn-date-head" data-abndate="${esc(k)}" onclick="toggleAbnDate('${esc(k)}')">`
-      + `<td colspan="20"><span class="abn-caret">▸</span><span class="abn-date-bar"></span>`
+      + `<td colspan="22"><span class="abn-caret">▸</span><span class="abn-date-bar"></span>`
       + (k ? `📅 ${esc(k)}　涨停 ${list.length} 只` : `📅 无涨停日期　${list.length} 只`)
       + `</td></tr>` + _themeBody;
   }).join("");
@@ -7663,7 +7745,7 @@ function renderAbnormalPool(d) {
       <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
-      <th>时机条件</th>${UP30_TH}<th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
+      <th>时机条件</th>${UP30_TH}<th class="num riskbox-l" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>${ATR_TH}
       <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。实测：正偏 ≥+60% 时 5 日内回撤>10% 的概率翻倍到 22.6%（基线 11.1%），>120% 到 38.2%；负偏只有 ≤−60% 有负收益证据（5日 −4.09%，t=−5.29）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
       <th title="上方 🕘 = **涨停时间**（通达信本地 1 分钟线里**首次触及涨停价**的分钟；封=收盘仍封板）。下方是**手动**记录的涨停原因（一句话，最多 120 字），只展示、不参与任何判定；回车或点别处即保存">涨停原因<br><span style="font-size:9px;opacity:.6">时间 · 手动</span></th>
       <th></th>
@@ -8145,6 +8227,7 @@ function renderShelterPool(d) {
       ${condCellHtml(r.conditions, labels, r._has_conf === false, null)}
       ${up30CellHtml(r.up30, r.up30_prev, r.build_reason || "")}
       ${bias5CellHtml(r.bias5, r.build_reason || "")}
+      ${atrCellHtml(r.atr_pct, r.build_reason || "")}
       ${dev365CellHtml(r.dev365, r.build_reason || "")}
       <td style="text-align:center"><button class="mini-btn" title="从避风港湾移除"
         onclick="event.stopPropagation();shelterRemove('${esc(r.code)}')">×</button></td>
@@ -8161,7 +8244,7 @@ function renderShelterPool(d) {
       <th title="上一轮（当前这轮之前最近一次）连续站上 5 日线的总天数">上一轮<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
-      <th>时机条件</th>${UP30_TH}<th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
+      <th>时机条件</th>${UP30_TH}<th class="num riskbox-l" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>${ATR_TH}
       <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。实测：正偏 ≥+60% 时 5 日内回撤>10% 的概率翻倍到 22.6%（基线 11.1%），>120% 到 38.2%；负偏只有 ≤−60% 有负收益证据（5日 −4.09%，t=−5.29）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
       <th></th>
     </tr></thead><tbody>${body}</tbody></table>
@@ -8424,6 +8507,7 @@ function renderPB(pb) {
         ${up30CellHtml(r.up30, r.up30_prev)}
         ${chg5CellHtml(r.chg5)}
         ${bias5CellHtml(r.bias5)}
+        ${atrCellHtml(r.atr_pct, r.build_reason || "")}
         ${dev365CellHtml(r.dev365)}
         <td>${!r.in_holdings ? `<button class="mini-btn" style="font-size:10px;padding:0 5px;color:#3fb950" onclick="confirmPosition('${esc(r.code||'')}',document.getElementById('pb-row-${esc(r.code||'')}'))" title="人工确认建仓（回写 signal_history）">✓确认</button><button class="mini-btn" style="font-size:10px;padding:0 5px;color:#f85149" onclick="removeFromWatchlist('${esc(r.code||'')}',document.getElementById('pb-row-${esc(r.code||'')}'))" title="从股池移除">✕</button>` : ""}</td>
       </tr>`;
@@ -8468,11 +8552,11 @@ function renderPB(pb) {
           <th title="30min MA5 状态（**纯展示**）：现价相对 5×30min 均线 站上/跌破，及距上次翻转几根。⚠️ 实测**无前瞻信息量**（状态/跃迁 × 站上/跌破 四口径，同日同bar-of-day对照 |diff|≤0.03pp、|t|≤2.4）⇒ 仅供参考，不参与任何判定。朴素对照的 −0.343pp(t=−25.5) 是日内时段伪影">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
           ${UP30_TH}
           ${CHG5_TH}
-          <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
+          <th class="num riskbox-l" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>${ATR_TH}
           <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。日线不足 365 根显示 —">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
           <th></th>
         </tr></thead>
-        <tbody>${rows || '<tr><td colspan="23" class="empty">无扫描结果</td></tr>'}</tbody>
+        <tbody>${rows || '<tr><td colspan="24" class="empty">无扫描结果</td></tr>'}</tbody>
       </table>
       <div class="cell-dim" style="font-size:11px;margin-top:8px">●=通过 ○=未通过 · 时机条件：${Object.values(condLabels).join(" / ")} · 第5位🚫=否决因子(爆量≥3倍或偏离MA60超+20%) · GO(多头追强/空头抄底)→signal，震荡→降频 · 观察=震荡市结构达标(不推送) · 盘中每10s刷新</div>
     </div>`;
@@ -8718,8 +8802,21 @@ try {
 } catch (e) { /* 隐私模式 */ }
 let _srotAutoSig = "";
 let _mwAutoSig = "";
+// 2026-12-29 板块轮动历史复盘：按日期选择读 history/{date}.json；前端缓存 60s、后端 TTL 30s
+const SECTOR_ROTATION_HISTORY_CACHE_MS = 60000;
+let _srotHistoryCur = null;
+const _srotHistoryCache = {};
+let _srotHistoryMode = "latest";
+let _srotHistoryLatest = null;
+let _srotHistoryReqSeq = 0;
+let _srotHistoryAutoKey = "";
 let _mwFollowupCur = null;
 const _mwFollowupCache = {};
+// 2026-12-29 主升浪 followup 跨天刷新：明确区分「自动跟随 latest」vs「用户固定历史日期」
+let _mwFollowupMode = "latest";       // "latest" | "history"
+let _mwFollowupLatest = null;         // 最近一次 auto 载荷观察到的最新 followup 日期
+let _mwFollowupReqSeq = 0;            // 请求序号：旧响应晚到不得覆盖新选择
+let _mwFollowupInflight = null;       // {date, promise}：同日期请求合并，防重复请求
 
 function initAutoStrategyTabs() {
   switchAutoStrategy(_autoStrategy, false);
@@ -8740,8 +8837,9 @@ function switchAutoStrategy(key, doLoad) {
   if (key === "sector_rotation") {
     loadSectorRotationAuto(true);
   } else {
+    // 2026-12-29：followup 改为由 renderMainWaveAuto 在拿到 followup_dates/latest 后
+    // 统一触发（首次/跨天只发一次必要请求，避免与 auto 渲染重复拉取）。
     loadMainWaveAuto(true);
-    loadMainWaveFollowup(false);
   }
 }
 
@@ -8762,16 +8860,54 @@ async function loadMainWaveAuto(force) {
     if (el) el.innerHTML = `<div class="empty">主升浪状态读取失败：${esc(e && e.message || e)}</div>`;
   }
 }
+function _mwUpdateNewDateHint() {
+  const hint = document.getElementById("mwFollowupNewDateHint");
+  if (!hint) return;
+  const sel = document.getElementById("mwFollowupDate");
+  const cur = sel ? sel.value : "";
+  if (_mwFollowupMode === "history" && _mwFollowupLatest && cur && cur !== _mwFollowupLatest) {
+    hint.textContent = `已有新日期 ${_mwFollowupLatest}（点击切回最新）`;
+    hint.style.display = "";
+    hint.onclick = function () { switchMainWaveFollowupToLatest(); };
+  } else {
+    hint.textContent = "";
+    hint.style.display = "none";
+    hint.onclick = null;
+  }
+}
 function _mwSyncFollowupDates(dates, latest) {
   const sel = document.getElementById("mwFollowupDate");
-  if (!sel || !dates || !dates.length) return;
-  const want = (sel.value && dates.includes(sel.value)) ? sel.value : (latest || dates[dates.length - 1]);
+  if (!sel) return "";
+  dates = Array.isArray(dates) ? dates.slice() : [];
+  let latestDate = latest || (dates.length ? dates[dates.length - 1] : "");
+  if (latestDate && !dates.includes(latestDate)) dates.push(latestDate);
+  dates = Array.from(new Set(dates)).sort();
+  if (!dates.length) {
+    _mwUpdateNewDateHint();
+    return "";
+  }
+  if (latestDate) _mwFollowupLatest = latestDate;
+  else latestDate = dates[dates.length - 1];
   const sig = dates.join(",");
   if (sel.dataset.sig !== sig) {
     sel.dataset.sig = sig;
     sel.innerHTML = dates.slice().reverse().map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
   }
+  let want;
+  if (_mwFollowupMode === "history") {
+    const cur = sel.value;
+    if (cur && dates.includes(cur) && cur !== latestDate) {
+      want = cur;                              // 历史查看模式：轮询不得跳回最新
+    } else {
+      want = latestDate;                       // 原固定日期已不存在 ⇒ 回到自动跟随
+      _mwFollowupMode = "latest";
+    }
+  } else {
+    want = latestDate;                         // 自动跟随最新
+  }
   if (want && sel.value !== want) sel.value = want;
+  _mwUpdateNewDateHint();
+  return want;
 }
 function renderMainWaveAuto(d) {
   const statusEl = document.getElementById("mwStatusBody");
@@ -8787,11 +8923,27 @@ function renderMainWaveAuto(d) {
     _mwAutoSig = "";
     return;
   }
-  _mwSyncFollowupDates(d.followup_dates || [], (d.followup_latest || {}).date);
   const sig = JSON.stringify(d);
+  // 2026-12-29：每次 auto 载荷（含 10s 轮询）都过一遍 followup 同步/迟到重试；
+  // 必须放在 sig 去重之前，否则同日迟到文件/最新日期变化会被提前 return 吃掉。
+  _mwFollowupOnAutoPayload(d);
   if (sig === _mwAutoSig) return;
   _mwAutoSig = sig;
   const hb = d.heartbeat || {}, acc = d.account || {}, pd = d.pending || {}, sc = d.scan || {};
+  // 2026-12-29：资金状态区分（真实 0 / 未知或解析失败 / 查询失败），未知不得显示成 0
+  const _accStatus = acc.capital_status || "unknown";
+  const _capReason = acc.capital_reason || "";
+  const _capBadge = _accStatus === "ok"
+    ? '<span class="badge" style="background:#1f7a45;color:#fff" title="账户查询成功且资金字段可解析、总资金 > 0">资金有效</span>'
+    : (_accStatus === "zero"
+      ? '<span class="badge" style="background:#5a3a2a;color:#ffb454" title="查询成功且资金字段可解析，总资金确实为 0；禁止买入">真实零资金（禁止买入）</span>'
+      : (_accStatus === "error"
+        ? `<span class="badge" style="background:#5a2a2a;color:#ffb454" title="${esc(_capReason || '账户查询失败')}">账户读取失败</span>`
+        : `<span class="badge" style="background:#5a3a2a;color:#ffb454" title="${esc(_capReason || '资金字段缺失/未识别')}">资金未知（禁止买入）</span>`));
+  const _capTotalTxt = (_accStatus === "unknown") ? '<span class="cell-dim">未知</span>'
+    : (_accStatus === "error" ? '<span class="cell-dim">读取失败</span>' : _mwMoney(acc.total_capital));
+  const _capCashTxt = (_accStatus === "unknown" || _accStatus === "error")
+    ? '<span class="cell-dim">未知</span>' : _mwMoney(acc.cash_available);
   const dot = hb.running
     ? '<span class="live-dot"></span><span class="badge" style="background:#1f7a45;color:#fff">运行中</span>'
     : '<span class="badge" style="background:#5a3a2a;color:#ffb454">心跳离线/超时</span>';
@@ -8800,8 +8952,8 @@ function renderMainWaveAuto(d) {
   const gateTxt = sc.comp_ok ? '<span class="badge" style="background:#1f7a45;color:#fff">可开仓</span>'
     : '<span class="badge" style="background:#5a3a2a;color:#ffb454">暂停新开仓</span>';
   const kpis = [
-    kpi("总资金", _mwMoney(acc.total_capital)),
-    kpi("可用现金", _mwMoney(acc.cash_available)),
+    kpi("总资金", _capTotalTxt),
+    kpi("可用现金", _capCashTxt),
     kpi("仓位", acc.exposure_pct == null ? "—" : _mwNum(acc.exposure_pct, 1) + "%"),
     kpi("持仓槽位", `${acc.slots_max || 5} 槽 · 已用 ${acc.slots_used != null ? acc.slots_used : "—"}`, ` <span class="cell-dim">/ 每槽≤${_mwNum(acc.slot_pct || 20, 0)}%</span>`),
     kpi("综合情绪 comp", compTxt, ` <span style="margin-left:4px">${gateTxt}</span>`),
@@ -8817,6 +8969,7 @@ function renderMainWaveAuto(d) {
       <span class="cell-dim mono">${esc(hb.ts || "无心跳")}${hb.age_sec != null ? " · " + hb.age_sec + "s 前" : ""}</span>
       ${hb.phase ? `<span class="badge">${esc(hb.phase)}</span>` : ""}
       ${hb.stale ? '<span class="badge" style="background:#5a3a2a;color:#ffb454">心跳 &gt;180s</span>' : ""}
+      ${_capBadge}
       <span class="badge">${esc(sc.gate || "comp 闸门")}</span>
     </div>
     <div class="srot-kpi-grid">${kpis}</div>
@@ -8912,43 +9065,113 @@ function renderMainWaveAuto(d) {
       evEl.innerHTML = `<div class="card">${rows}</div>`;
     }
   }
-  if (!_mwFollowupCur) loadMainWaveFollowup(false);
 }
 
-async function loadMainWaveFollowup(force) {
+/* 2026-12-29：auto 载荷中的 followup 日期同步与按需加载。
+   · mode=latest：新 latest 出现 ⇒ 自动切到新日期并强制刷新（绕过 60s 旧缓存）；
+   · mode=history：保持用户所选历史日期，仅提示「已有新日期」；
+   · 同一 latest 多次轮询不额外请求；数据 unavailable（迟到/缺文件）允许下一次轮询重试。 */
+function _mwFollowupOnAutoPayload(d) {
+  const dates = (d && d.followup_dates) || [];
+  const latest = ((d && d.followup_latest) || {}).date
+    || (dates.length ? dates[dates.length - 1] : "");
+  if (!dates.length && !latest) return null;
+  const prevLatest = _mwFollowupLatest;
+  const want = _mwSyncFollowupDates(dates, latest || prevLatest || "");
+  if (!want) return null;
+  const latestChanged = !!(latest && latest !== prevLatest);
   const sel = document.getElementById("mwFollowupDate");
-  const date = (sel && sel.value) || "";
+  const current = sel && sel.value ? sel.value : want;
+  if (_mwFollowupMode === "latest") {
+    const cur = _mwFollowupCur;
+    const need = latestChanged || !cur || cur.date !== want || !cur.available;
+    if (need) loadMainWaveFollowup(latestChanged || !cur, { date: want, source: "auto" });
+  } else if (!_mwFollowupCur || _mwFollowupCur.date !== current) {
+    loadMainWaveFollowup(false, { date: current, source: "auto_history" });
+  }
+  return { date: want, latest: _mwFollowupLatest, latestChanged, mode: _mwFollowupMode };
+}
+function onMainWaveFollowupDateChange() {
+  const sel = document.getElementById("mwFollowupDate");
+  const d = (sel && sel.value) || "";
+  _mwFollowupMode = (d && _mwFollowupLatest && d === _mwFollowupLatest) ? "latest" : "history";
+  _mwUpdateNewDateHint();
+  return loadMainWaveFollowup(true, { date: d, source: "user" });
+}
+function switchMainWaveFollowupToLatest() {
+  const sel = document.getElementById("mwFollowupDate");
+  if (!sel || !_mwFollowupLatest) return null;
+  _mwFollowupMode = "latest";
+  sel.value = _mwFollowupLatest;
+  _mwUpdateNewDateHint();
+  return loadMainWaveFollowup(true, { date: _mwFollowupLatest, source: "hint" });
+}
+
+async function loadMainWaveFollowup(force, opts) {
+  const sel = document.getElementById("mwFollowupDate");
+  const date = String(((opts && opts.date) || (sel && sel.value) || "")).slice(0, 10);
   const body = document.getElementById("mwFollowupBody");
   if (!date) {
     if (body) body.innerHTML = '<div class="empty">暂无可选日期（先运行主升浪扫描或回填后续股）</div>';
-    return;
+    return null;
   }
   const c = _mwFollowupCache[date];
-  if (!force && c && (Date.now() - c.ts) < MAIN_WAVE_FOLLOWUP_CACHE_MS) {
-    renderMainWaveFollowup(c.data);
-    return;
+  const fresh = c && (Date.now() - c.ts) < MAIN_WAVE_FOLLOWUP_CACHE_MS && c.data && c.data.available;
+  if (!force && fresh) {
+    _mwFollowupReqSeq++;                       // 缓存直出也让更早的在途请求失效
+    const selNow = document.getElementById("mwFollowupDate");
+    if (!selNow || !selNow.value || selNow.value === date) renderMainWaveFollowup(c.data, date);
+    return c.data;
   }
-  try {
-    const d = await apiCall("load_main_wave_followup", date);
-    _mwFollowupCache[date] = { ts: Date.now(), data: d };
-    renderMainWaveFollowup(d);
-  } catch (e) {
-    if (body) body.innerHTML = `<div class="empty">每日后续股读取失败：${esc(e && e.message || e)}</div>`;
+  if (_mwFollowupInflight && _mwFollowupInflight.date === date) {
+    return _mwFollowupInflight.promise;        // 同日期在途请求合并，避免重复拉取
   }
+  const reqSeq = ++_mwFollowupReqSeq;
+  const promise = (async () => {
+    try {
+      const d = await apiCall("load_main_wave_followup", date);
+      if (d && d.available) _mwFollowupCache[date] = { ts: Date.now(), data: d };
+      else delete _mwFollowupCache[date];      // 缺文件/无数据不缓存 60s，允许下一次轮询重试
+      if (reqSeq !== _mwFollowupReqSeq) return d;   // 旧响应晚到：不得覆盖新选择
+      const selNow = document.getElementById("mwFollowupDate");
+      if (selNow && selNow.value && selNow.value !== date) return d;
+      renderMainWaveFollowup(d, date);
+      return d;
+    } catch (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      if (reqSeq === _mwFollowupReqSeq) {
+        const selNow = document.getElementById("mwFollowupDate");
+        if (!selNow || !selNow.value || selNow.value === date) {
+          const errD = { available: false, date: date, error: msg };
+          _mwFollowupCur = errD;
+          const sumEl = document.getElementById("mwFollowupSummary");
+          if (sumEl) sumEl.textContent = "";
+          if (body) body.innerHTML = `<div class="empty">每日后续股读取失败：${esc(msg)}</div>`;
+        }
+      }
+      return { available: false, date: date, error: msg };
+    } finally {
+      if (_mwFollowupInflight && _mwFollowupInflight.promise === promise) _mwFollowupInflight = null;
+    }
+  })();
+  _mwFollowupInflight = { date: date, promise: promise };
+  return promise;
 }
-function renderMainWaveFollowup(d) {
+function renderMainWaveFollowup(d, requestedDate) {
   const body = document.getElementById("mwFollowupBody");
   const sumEl = document.getElementById("mwFollowupSummary");
   if (!body) return;
   _mwFollowupCur = d || {};
   if (!d || !d.available) {
+    const dates = (d && d.dates) || [];
+    if (dates.length) _mwSyncFollowupDates(dates, dates[dates.length - 1]);
     if (sumEl) sumEl.textContent = "";
     body.innerHTML = `<div class="empty">${esc((d && (d.error || d.message)) || "该日期暂无后续股记录")}</div>`;
     return;
   }
-  _mwSyncFollowupDates(d.dates || [], d.date);
-  const sel = document.getElementById("mwFollowupDate");
-  if (sel && d.date && d.dates && d.dates.includes(d.date)) sel.value = d.date;
+  // 只用日期列表最大者当 latest；不得把主动查看的历史日期当成最新日期
+  const dates = d.dates || [];
+  if (dates.length) _mwSyncFollowupDates(dates, dates[dates.length - 1]);
   if (sumEl) {
     const comp = d.comp == null ? "—" : _mwNum(d.comp, 1);
     sumEl.innerHTML = `日期 <b>${esc(d.date || "")}</b> · comp <b>${comp}</b> · ${esc(d.gate || "")} · 全市场合格 <b>${d.universe_n ?? "—"}</b> · 今日新触发 <b>${d.trigger_n_today ?? "—"}</b> · 活跃备选池 <b>${d.pool_stocks ?? (d.stocks || []).length}</b> · 买点信号 <b>${d.signal_n ?? "—"}</b>`;
@@ -9049,6 +9272,8 @@ function renderSectorRotationAuto(d) {
   const sig = JSON.stringify(d);
   if (sig === _srotAutoSig) return;
   _srotAutoSig = sig;
+  // 2026-12-29：同步历史复盘可选日期；首次/新日期自动加载当天归档（用户选历史日期时不跳回最新）
+  _srotHistoryOnAutoPayload(d);
 
   const hb = d.heartbeat || {}, acc = d.account || {}, pd = d.pending || {}, sc = d.scan || {};
   const dot = hb.running
@@ -9065,9 +9290,14 @@ function renderSectorRotationAuto(d) {
     kpi("最新扫描", esc(sc.as_of || "—"), sc.generated_at ? ` <span class="cell-dim" style="font-size:11px">${esc(String(sc.generated_at).slice(11, 19))}</span>` : ""),
   ].join("");
   const dg = sc.diagnostics || {};
-  const diagTxt = Object.keys(dg).length
+  const sg = sc.sentiment || {};
+  const compTxt = sg.comp != null
+    ? `综合情绪 comp ${_srotNum(sg.comp, 1)}（${sg.zone || "—"}${sc.weak_paused ? " · 弱势防御中，进攻候选仅参考" : ""}）`
+    : "";
+  const funnelTxt = Object.keys(dg).length
     ? `扫描漏斗：全市场 ${dg.n_features ?? "—"} → 回站 ${dg.n_reclaim ?? "—"} → launch ${dg.n_launch ?? "—"} → 触发 ${dg.n_trigger ?? "—"} → 精选 ${dg.n_strong ?? "—"} → 最终 ${dg.n_final ?? "—"}`
     : "";
+  const diagTxt = [compTxt, funnelTxt].filter(Boolean).join(" · ");
   statusEl.innerHTML = `<div class="card">
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
       ${dot}<b>${esc(d.strategy || "板块轮动策略")}</b>
@@ -9119,43 +9349,31 @@ function renderSectorRotationAuto(d) {
     }
   }
 
-  // Top3 板块
+  // Top5 板块
   const boards = sc.top_boards || [];
-  if (boardsEl) {
-    if (!boards.length) {
-      boardsEl.innerHTML = '<div class="empty">暂无扫描结果</div>';
-    } else {
-      const rows = boards.map(b => `<tr>
-        <td class="srot-slot-badge">#${b.rank}</td><td><b>${esc(b.board || "")}</b></td>
-        <td class="num">${_srotNum(b.s_breakout2, 4)}</td><td class="num">${b.n ?? "—"}</td>
-        <td class="num">${b.b_ret1 == null ? "—" : (Number(b.b_ret1) >= 0 ? "+" : "") + _srotNum(b.b_ret1, 2) + "%"}</td>
-        <td class="num">${_srotNum(b.b_pct5, 1)}%</td><td class="num">${_srotNum(b.b_pct20, 1)}%</td>
-        <td class="num">${b.b_ret20 == null ? "—" : (Number(b.b_ret20) >= 0 ? "+" : "") + _srotNum(b.b_ret20, 2) + "%"}</td>
-        <td class="num">${_srotNum(b.b_reclaim_frac, 1)}%</td>
-      </tr>`).join("");
-      boardsEl.innerHTML = `<table><thead><tr><th>排名</th><th>板块</th><th class="num">启动分</th><th class="num">成分</th><th class="num">板块当日</th><th class="num">站上5日线</th><th class="num">站上20日线</th><th class="num">20日涨幅</th><th class="num">回站占比</th></tr></thead><tbody>${rows}</tbody></table>`;
-    }
-  }
+  if (boardsEl) boardsEl.innerHTML = _srotBoardsTableHtml(boards);
 
   // 待买/待卖 + 信号
   if (sigEl) {
     const buys = pd.buy || [];
-    const meta = `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">信号生成日 <b>${esc(pd.generated_on || "—")}</b> · 已执行日 <b>${esc(pd.consumed_on || "待执行")}</b> · 待买 <b>${buys.length}</b> · 待卖 <b>${(pd.sell || []).length}</b></div>`;
+    const sp = pd.slot_plan || {};
+    const spTxt = (sp && sp.available)
+      ? ` · <span class="cell-dim">槽位预测：总资金 ${_srotMoney(sp.total_capital)} · 可用现金 ${_srotMoney(sp.available_cash)} · 卖后持仓 ${(sp.held_after_sell || []).length}/${sp.slots_max || 5} 槽</span>`
+      : (sp && sp.reason ? ` · <span class="cell-dim">槽位预测：${esc(sp.reason)}</span>` : "");
+    const compTxt2 = sg.comp != null
+      ? ` · 综合情绪 comp <b>${_srotNum(sg.comp, 1)}</b>（${esc(sg.zone || "—")}${sc.weak_paused ? " · 弱势区：实际执行防御子策略" : ""}）`
+      : "";
+    const meta = `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">信号生成日 <b>${esc(pd.generated_on || "—")}</b> · 已执行日 <b>${esc(pd.consumed_on || "待执行")}</b> · 待买 <b>${buys.length}</b> · 待卖 <b>${(pd.sell || []).length}</b>${compTxt2}${spTxt}</div>`;
     let html = meta;
-    if (buys.length) {
-      const rows = buys.map(s => `<tr>
-        <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
-        <td>${esc(s.board || "")}</td><td class="num">#${s.board_rank ?? "—"}</td>
-        <td class="num">${_srotNum(s.board_score, 3)}</td>
-        <td class="num">+${_srotNum(s.ret1, 2)}%</td><td class="num">${_srotNum(s.close, 3)}</td>
-        <td class="num">${_srotNum(s.ret20, 2)}%</td><td class="num">${_srotNum(s.ret60, 2)}%</td>
-        <td class="num">${s.rank_ret1_in_board ?? "—"}</td>
-        <td class="num">${_srotNum(s.pct_ret60_in_board, 2)}</td><td class="num">${_srotNum(s.pct_ret20_in_board, 2)}</td>
-        <td class="num">${_srotNum(s.pct_amt_in_board, 2)}</td><td class="num">${_srotNum(s.dd60, 1)}%</td>
-      </tr>`).join("");
-      html += `<table><thead><tr><th>待买股票</th><th>板块</th><th class="num">板块名次</th><th class="num">启动分</th><th class="num">当日涨幅</th><th class="num">收盘</th><th class="num">20日涨幅</th><th class="num">60日涨幅</th><th class="num">板块内涨幅名次</th><th class="num">60日分位</th><th class="num">20日分位</th><th class="num">额分位</th><th class="num">60日回撤</th></tr></thead><tbody>${rows}</tbody></table>`;
+    const ref = _srotRefHtml(sc, buys);
+    const scanHasRef = sc.offensive_present !== false && sc.launch_present !== false;
+    if (!scanHasRef) {
+      html += ref.meta + '<div class="empty">当前 scan_latest.json 为旧版扫描（未包含进攻参考/launch 字段，扫描时间 ' + esc(sc.generated_at || sc.as_of || "—") + '）；请重启板块轮动策略进程，下一轮收盘扫描后显示候选与选中状态</div>';
+    } else if (!ref.tableHtml) {
+      const fTxt = `回站 ${dg.n_reclaim ?? "—"} → launch ${dg.n_launch ?? "—"} → 触发 ${dg.n_trigger ?? "—"} → 精选 ${dg.n_strong ?? "—"}`;
+      html += ref.meta + `<div class="empty">已按当前口径扫描，无待买信号也无候选（漏斗：${esc(fTxt)}）</div>`;
     } else {
-      html += '<div class="cell-dim" style="margin-bottom:6px">今日无待买信号（未到扫描时点 / 无候选 / 已执行）</div>';
+      html += ref.meta + ref.tableHtml;
     }
     const sells = pd.sell || [];
     html += sells.length
@@ -9182,7 +9400,7 @@ function renderSectorRotationAuto(d) {
         if (e.reason) extra += ` · ${e.reason}`;
         if (e.error) extra += ` · ${e.error}`;
         if (e.signals) extra += ` · 信号 ${Array.isArray(e.signals) ? e.signals.length : e.signals}`;
-        if (e.top_boards) extra += ` · Top3 ${Array.isArray(e.top_boards) ? e.top_boards.join("/") : e.top_boards}`;
+        if (e.top_boards) extra += ` · Top5 ${Array.isArray(e.top_boards) ? e.top_boards.join("/") : e.top_boards}`;
         if (e.result && e.result.bought) extra += ` · 买 ${e.result.bought.length}`;
         return `<div style="font-size:11px;line-height:1.7;border-bottom:1px solid #333;display:flex;gap:6px;align-items:center">
           <span class="badge" style="background:${typeColor(t)};color:#111">${esc(t)}</span>
@@ -9192,6 +9410,236 @@ function renderSectorRotationAuto(d) {
       evEl.innerHTML = `<div class="card">${rows}</div>`;
     }
   }
+}
+
+/* ===== 2026-12-29 板块轮动：公共渲染 + 历史复盘（按日期查看当日扫描结果） ===== */
+function _srotBoardsTableHtml(boards) {
+  boards = Array.isArray(boards) ? boards : [];
+  if (!boards.length) return '<div class="empty">暂无扫描结果</div>';
+  const rows = boards.map(b => `<tr>
+    <td class="srot-slot-badge">#${b.rank}</td><td><b>${esc(b.board || "")}</b></td>
+    <td class="num">${_srotNum(b.s_breakout2, 4)}</td><td class="num">${b.n ?? "—"}</td>
+    <td class="num">${b.b_ret1 == null ? "—" : (Number(b.b_ret1) >= 0 ? "+" : "") + _srotNum(b.b_ret1, 2) + "%"}</td>
+    <td class="num">${_srotNum(b.b_pct5, 1)}%</td><td class="num">${_srotNum(b.b_pct20, 1)}%</td>
+    <td class="num">${b.b_ret20 == null ? "—" : (Number(b.b_ret20) >= 0 ? "+" : "") + _srotNum(b.b_ret20, 2) + "%"}</td>
+    <td class="num">${_srotNum(b.b_reclaim_frac, 1)}%</td>
+  </tr>`).join("");
+  return `<table><thead><tr><th>排名</th><th>板块</th><th class="num">启动分</th><th class="num">成分</th><th class="num">板块当日</th><th class="num">站上5日线</th><th class="num">站上20日线</th><th class="num">20日涨幅</th><th class="num">回站占比</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function _srotSelectBadge(s) {
+  if (s && s.selected) return '<span class="badge" style="background:#1f7a45;color:#fff">已选中</span><div style="font-size:11px" class="cell-dim">进入待买队列</div>';
+  if (s && s.blocked_by_sentiment) return '<span class="badge" style="background:#1f7a45;color:#fff">未选中·仅综合情绪不过</span><div style="font-size:11px" class="cell-dim">其余条件已满足</div>';
+  return '<span class="badge" style="background:#333;color:#aaa">未选中</span>';
+}
+
+/* 2026-12-29：5 槽分配预测标签（多只满足时到底哪几只占槽 / 其余为什么没占上） */
+function _srotSlotCell(s) {
+  if (!s) return '<span class="cell-dim">—</span>';
+  const hyp = s.slot_plan_scope === "hypothetical_comp_ok";
+  const isDef = String(s.strategy || "") === "defense_weak";
+  let badge;
+  if (s.slot_selected) {
+    const no = s.slot_no != null ? " #" + s.slot_no : "";
+    const label = hyp ? "若情绪通过·占槽" + no : (isDef ? "防御小预算·占槽" + no : "占槽" + no);
+    badge = `<span class="badge" style="background:${hyp ? '#2d5a3d' : '#1f6feb'};color:#fff" title="${esc(s.slot_reason || '')}">${esc(label)}</span>`;
+  } else if (s.slot_reason) {
+    badge = `<span class="badge" style="background:#333;color:#bbb" title="${esc(s.slot_reason || '')}">未占槽</span>`;
+  } else {
+    return '<span class="cell-dim">—</span>';
+  }
+  const reason = s.slot_reason
+    ? `<div style="font-size:11px;line-height:1.5;max-width:300px;white-space:normal" class="cell-dim">${esc(s.slot_reason)}</div>`
+    : "";
+  return badge + reason;
+}
+
+function _srotRefHtml(scan, extraSelected) {
+  const sc = scan || {};
+  const sg = sc.sentiment || {};
+  const off = sc.offensive_signals || [];
+  const blocked = sc.sentiment_blocked_signals || [];
+  const launch = sc.launch_signals || [];
+  const rowMap = new Map();
+  const pri = { selected: 0, sentiment_blocked: 1, launch: 2 };
+  const put = (arr, stage, forceSelected) => (arr || []).forEach(s => {
+    if (!s || !s.code) return;
+    const c = String(s.code);
+    const isSel = !!(forceSelected || s.selected);
+    const st = isSel ? "selected" : (s.blocked_by_sentiment ? "sentiment_blocked" : stage);
+    const ss = (forceSelected && !s.selected) ? Object.assign({}, s, { selected: true }) : s;
+    const prev = rowMap.get(c);
+    if (!prev || (pri[st] ?? 9) < (pri[prev.stage] ?? 9)) rowMap.set(c, { s: ss, stage: st });
+  });
+  put(extraSelected, "selected", true);
+  put(blocked, "sentiment_blocked");
+  put(off, "launch");
+  put(launch, "launch");
+  const refRows = Array.from(rowMap.values()).sort((a, b) => {
+    const pa = pri[a.stage] ?? 9, pb = pri[b.stage] ?? 9;
+    if (pa !== pb) return pa - pb;
+    const ra = a.s.board_rank ?? 99, rb = b.s.board_rank ?? 99;
+    if (ra !== rb) return ra - rb;
+    return Number(b.s.ret1 || 0) - Number(a.s.ret1 || 0);
+  });
+  const nSel = refRows.filter(r => r.stage === "selected").length;
+  const nBlocked = refRows.filter(r => r.stage === "sentiment_blocked").length;
+  const nLaunch = refRows.filter(r => r.stage === "launch").length;
+  const compVal = sg.comp == null ? "—" : _srotNum(sg.comp, 1);
+  const legacyHint = (sc.sentiment_blocked_present === false)
+    ? '<div class="cell-dim" style="font-size:12px;color:#ffb454;margin-bottom:6px">当前 scan 为旧版字段（未包含综合情绪闸门「仅情绪不过」与 5 槽分配标注）：重启板块轮动策略进程并重新扫描后，绿色行与「占槽 #n」标签才会出现。</div>'
+    : "";
+  const meta = legacyHint + `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">综合情绪 comp <b>${esc(compVal)}</b>${sc.weak_paused ? "（弱势区，实际执行防御子策略）" : ""} · 已选中（进入待买）<b>${nSel}</b> 只 · 未选中·仅综合情绪条件未过 <b>${nBlocked}</b> 只 · launch 阶段/其他条件未过 <b>${nLaunch}</b> 只 · <span style="color:#3fb950">绿色行</span>=除综合情绪条件外均已满足（本应入选，被情绪闸门拦下） · 「占槽 #n」=按 5 槽规则预测会被选中填满槽位（依据：板块名次→核心口径优先→当日涨幅→代码，单板块≤4槽、每槽≤20%、现金不足半槽不碎仓） · <span class="badge" style="background:#5a3a2a;color:#ffb454">仅参考·不下单</span></div>`;
+  if (!refRows.length) return { meta: meta, tableHtml: "", nSelected: 0, nBlocked: 0, nLaunch: 0 };
+  const rows = refRows.map(({ s }) => {
+    let reasons;
+    if (s.selected) {
+      reasons = '<span class="cell-dim">已通过全部条件，进入待买队列</span>'
+        + (s.strategy ? ` <span class="cell-dim">（策略 ${esc(s.strategy)}）</span>` : "");
+    } else if (s.blocked_by_sentiment) {
+      reasons = `<div style="font-size:11px;line-height:1.5;color:#3fb950">${esc(s.sentiment_reason || "综合情绪条件未过")}</div>`;
+      if (Array.isArray(s.strict_fail_reasons) && s.strict_fail_reasons.length) {
+        reasons += `<div style="font-size:11px;line-height:1.5" class="cell-dim">严格 R2 口径未过项（平稳区放宽/情绪通过后通过）：${s.strict_fail_reasons.map(esc).join("；")}</div>`;
+      }
+    } else if (Array.isArray(s.fail_reasons) && s.fail_reasons.length) reasons = s.fail_reasons.map(x => `<div style="font-size:11px;line-height:1.5">${esc(x)}</div>`).join("");
+    else reasons = '<span class="cell-dim">—</span>';
+    const greenRow = !!(s && s.blocked_by_sentiment);
+    return `<tr${greenRow ? ' style="background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"' : ''}>
+      <td>${_srotSelectBadge(s)}</td>
+      <td>${_srotSlotCell(s)}</td>
+      <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
+      <td>${esc(s.board || "")}</td><td class="num">#${s.board_rank ?? "—"}</td>
+      <td class="num">${_srotNum(s.board_score, 3)}</td>
+      <td class="num">${s.ret1 == null ? "—" : "+" + _srotNum(s.ret1, 2) + "%"}</td>
+      <td class="num">${s.board_ret1 == null ? "—" : (Number(s.board_ret1) >= 0 ? "+" : "") + _srotNum(s.board_ret1, 2) + "%"}</td>
+      <td class="num">${_srotNum(s.close, 3)}</td>
+      <td class="num">${_srotNum(s.ret20, 2)}%</td><td class="num">${_srotNum(s.ret60, 2)}%</td>
+      <td class="num">${s.rank_ret1_in_board ?? "—"}</td>
+      <td class="num">${_srotNum(s.pct_ret60_in_board, 2)}</td><td class="num">${_srotNum(s.pct_ret20_in_board, 2)}</td>
+      <td class="num">${_srotNum(s.pct_amt_in_board, 2)}</td><td class="num">${_srotNum(s.dd60, 1)}%</td>
+      <td style="min-width:260px;white-space:normal">${reasons}</td>
+    </tr>`;
+  }).join("");
+  const tableHtml = `<table><thead><tr><th>是否被选中</th><th>5槽分配（预测）</th><th>参考股票</th><th>板块</th><th class="num">板块名次</th><th class="num">启动分</th><th class="num">当日涨幅</th><th class="num">板块当日</th><th class="num">收盘</th><th class="num">20日涨幅</th><th class="num">60日涨幅</th><th class="num">板块内涨幅名次</th><th class="num">60日分位</th><th class="num">20日分位</th><th class="num">额分位</th><th class="num">60日回撤</th><th>选中说明 / 未通过原因</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return { meta: meta, tableHtml: tableHtml, nSelected: nSel, nBlocked: nBlocked, nLaunch: nLaunch };
+}
+
+function _srotSyncHistoryDates(dates, latest) {
+  const sel = document.getElementById("srotHistoryDate");
+  if (!sel) return "";
+  dates = Array.isArray(dates) ? dates.slice() : [];
+  let latestDate = latest || (dates.length ? dates[dates.length - 1] : "");
+  if (latestDate && !dates.includes(latestDate)) dates.push(latestDate);
+  dates = Array.from(new Set(dates)).sort();
+  if (!dates.length) return "";
+  if (latestDate) _srotHistoryLatest = latestDate;
+  else latestDate = dates[dates.length - 1];
+  const sig = dates.join(",");
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = dates.slice().reverse().map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+    const cur = sel.value;
+    if (_srotHistoryMode !== "history" || !cur || !dates.includes(cur)) sel.value = latestDate;
+  }
+  if (!sel.value || !dates.includes(sel.value)) sel.value = latestDate;
+  return sel.value;
+}
+
+function _srotHistoryOnAutoPayload(d) {
+  const dates = (d && d.history_dates) || [];
+  if (!dates.length) return null;
+  const want = _srotSyncHistoryDates(dates, dates[dates.length - 1]);
+  if (!want) return null;
+  const key = dates.join(",") + "|" + want + "|" + _srotHistoryMode;
+  if (_srotHistoryAutoKey !== key) {
+    _srotHistoryAutoKey = key;
+    if (!_srotHistoryCur || _srotHistoryCur.date !== want || !_srotHistoryCur.available) {
+      loadSectorRotationHistory(false, want);
+    }
+  }
+  return want;
+}
+
+function onSectorRotationHistoryLoadClick() {
+  const sel = document.getElementById("srotHistoryDate");
+  const d = (sel && sel.value) || "";
+  _srotHistoryMode = (d && _srotHistoryLatest && d === _srotHistoryLatest) ? "latest" : "history";
+  _srotHistoryAutoKey = "";
+  return loadSectorRotationHistory(true, d);
+}
+
+async function loadSectorRotationHistory(force, dateOpt) {
+  const sel = document.getElementById("srotHistoryDate");
+  const date = String(dateOpt || (sel && sel.value) || "").slice(0, 10);
+  const body = document.getElementById("srotHistoryBody");
+  if (!date) {
+    if (body) body.innerHTML = '<div class="empty">暂无可选日期（待首个交易日收盘扫描归档后可选）</div>';
+    return null;
+  }
+  const c = _srotHistoryCache[date];
+  if (!force && c && (Date.now() - c.ts) < SECTOR_ROTATION_HISTORY_CACHE_MS && c.data && c.data.available) {
+    _srotHistoryReqSeq++;
+    renderSectorRotationHistory(c.data, date);
+    return c.data;
+  }
+  const reqSeq = ++_srotHistoryReqSeq;
+  try {
+    const d = await apiCall("load_sector_rotation_history", date);
+    if (d && d.available) _srotHistoryCache[date] = { ts: Date.now(), data: d };
+    if (reqSeq !== _srotHistoryReqSeq) return d;
+    const selNow = document.getElementById("srotHistoryDate");
+    if (selNow && selNow.value && selNow.value !== date) return d;
+    renderSectorRotationHistory(d, date);
+    return d;
+  } catch (e) {
+    const msg = (e && e.message) ? e.message : String(e);
+    if (reqSeq === _srotHistoryReqSeq) {
+      _srotHistoryCur = { available: false, date: date, error: msg };
+      if (body) body.innerHTML = `<div class="empty">历史复盘读取失败：${esc(msg)}</div>`;
+    }
+    return { available: false, date: date, error: msg };
+  }
+}
+
+function renderSectorRotationHistory(d, requestedDate) {
+  const body = document.getElementById("srotHistoryBody");
+  if (!body) return;
+  _srotHistoryCur = d || {};
+  if (!d || !d.available) {
+    const dates = (d && d.dates) || [];
+    if (dates.length) _srotSyncHistoryDates(dates, dates[dates.length - 1]);
+    body.innerHTML = `<div class="empty">${esc((d && (d.error || d.message)) || "该日期暂无扫描记录")}</div>`;
+    return;
+  }
+  const dates = d.dates || [];
+  if (dates.length) _srotSyncHistoryDates(dates, dates[dates.length - 1]);
+  const sc = d.scan || {}, pd = d.pending || {};
+  const dg = sc.diagnostics || {}, sg = sc.sentiment || {};
+  const compTxt = sg.comp == null ? "—" : _srotNum(sg.comp, 1);
+  const zoneTxt = sg.zone || "—";
+  const funnel = Object.keys(dg).length
+    ? `漏斗：全市场 ${dg.n_features ?? "—"} → 回站 ${dg.n_reclaim ?? "—"} → launch ${dg.n_launch ?? "—"} → 触发 ${dg.n_trigger ?? "—"} → 精选 ${dg.n_strong ?? "—"} → 最终 ${dg.n_final ?? "—"}`
+    : "";
+  const buys = pd.buy || [], sells = pd.sell || [];
+  let html = `<div class="card" style="margin-bottom:6px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <b>${esc(d.date || requestedDate || "")}</b>
+      <span class="badge">综合情绪 comp ${esc(compTxt)}（${esc(zoneTxt)}）</span>
+      ${sc.weak_paused ? '<span class="badge" style="background:#5a3a2a;color:#ffb454">弱势暂停主策略</span>' : ''}
+      <span class="cell-dim">扫描 ${esc(sc.generated_at || d.saved_at || "—")}</span>
+      <span class="cell-dim">待买 ${buys.length} · 待卖 ${sells.length}${pd.consumed_on ? " · 已执行日 " + esc(pd.consumed_on) : " · 未执行"}</span>
+    </div>${funnel ? `<div class="cell-dim" style="font-size:12px;margin-top:4px">${esc(funnel)}</div>` : ""}</div>`;
+  html += `<h3 style="font-size:13px;margin:8px 0 4px">当日 Top5 板块（启动分 s_breakout2）</h3>` + _srotBoardsTableHtml(sc.top_boards || []);
+  const ref = _srotRefHtml(sc, buys);
+  html += `<h3 style="font-size:13px;margin:10px 0 4px">候选与是否被选中（待买 / 待卖队列）</h3>` + ref.meta
+    + (ref.tableHtml || '<div class="empty">当日无候选 / 无待买信号</div>');
+  const sp = pd.slot_plan || sc.slot_plan || {};
+  if (sp && sp.available) {
+    html += `<div class="cell-dim" style="font-size:12px;margin-top:4px">槽位预测：总资金 ${_srotMoney(sp.total_capital)} · 可用现金 ${_srotMoney(sp.available_cash)} · 卖后持仓 ${(sp.held_after_sell || []).length}/${sp.slots_max || 5} 槽 · ${esc(sp.price_basis || "")}</div>`;
+  } else if (sp && sp.reason) {
+    html += `<div class="cell-dim" style="font-size:12px;margin-top:4px">槽位预测：${esc(sp.reason)}</div>`;
+  }
+  if (sells.length) html += `<div class="cell-dim" style="margin-top:4px">待卖：<span class="mono">${esc(sells.join(", "))}</span></div>`;
+  body.innerHTML = html;
 }
 
 // ---- 建仓扫描：按面板所选日期重放（日线口径，支持历史任意一天）----
@@ -14388,6 +14836,12 @@ function applySectorTags(tbody, category) {
         _b5Td.innerHTML = bias5InnerHtml(info.bias5);
         _b5Td.title = bias5Tip(info.bias5);
       }
+      // 2026-12-29：ATR波动率同源同批
+      const _atrTd = row.querySelector("td.h-atr");
+      if (_atrTd) {
+        _atrTd.innerHTML = atrInnerHtml(info.atr_pct);
+        _atrTd.title = atrTip(info.atr_pct);
+      }
       // 2026-10-30：近30日上涨次数占比同源同批，就地回填
       const _u30Td = row.querySelector("td.h-up30");
       if (_u30Td) {
@@ -15955,8 +16409,10 @@ function renderHunter(h) {
         <td class="num h-ma5prevbreak" data-hcode="${esc(s.code)}" style="text-align:center" title="上一轮连续跌破 5 日线的天数">${ma5PrevBreakHtml((s.code in hunterStreakBreakLive) ? hunterStreakBreakLive[s.code] : ((hunterStreakBreakCache[category] || {})[s.code] ?? s.ma5_streak_prev_break))}</td>
                 <td class="num h-up30" style="text-align:center"
             title="${esc(up30Tip((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30, (hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30_prev, s.build_reason || ""))}">${up30InnerHtml((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30, (hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].up30_prev)}</td>
-        <td class="num h-bias5" style="text-align:center"
+        <td class="num h-bias5 riskbox-l" style="text-align:center"
             title="${esc(bias5Tip((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].bias5, s.build_reason || ""))}">${bias5InnerHtml((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].bias5)}</td>
+        <td class="num h-atr riskbox-r" style="text-align:center"
+            title="${esc(atrTip((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].atr_pct, s.build_reason || ""))}">${atrInnerHtml((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].atr_pct)}</td>
         <td class="num h-dev365" style="text-align:center"
             title="${esc(dev365Tip((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].dev365, s.build_reason || ""))}">${dev365InnerHtml((hunterTagsCache[category] || {})[s.code] && (hunterTagsCache[category] || {})[s.code].dev365)}</td>
       </tr>`;
@@ -16087,13 +16543,13 @@ function renderHunter(h) {
       const _withWhy = _members.filter(m => m[1]).length;
       const _noteId = ("hnote-" + category + "-" + gk).replace(/[^\w一-龥-]/g, "_");
       const _gTip = [_gDesc ? `${gk}：${_gDesc}` : ""].filter(Boolean).join("");
-      const head = `<tr class="h-subgroup-head"><td colspan="18">
+      const head = `<tr class="h-subgroup-head"><td colspan="19">
         <span class="h-subgroup-name"${_gTip ? ` title="${esc(_gTip)}" style="cursor:help"` : ""}>📂 ${esc(gk)}</span>
         <span class="cell-dim" style="font-size:10px">${gs.length}只 · ${gScoreTxt}${gUp ? ` · 涨停${gUp}` : ""}</span>
         ${_gDesc ? `<span class="h-subgroup-desc" title="${esc(_gTip)}">${esc(_gDesc)}</span>` : ""}
         ${(_whyAll.length || _gDesc) ? `<button class="mini-btn h-note-btn" onclick="hunterToggleNote('${_noteId}', this)">▸ 说明 · 个股理由</button>` : ""}
       </td></tr>
-      ${(_whyAll.length || _gDesc) ? `<tr class="h-subgroup-note" id="${_noteId}" style="display:none"><td colspan="18">
+      ${(_whyAll.length || _gDesc) ? `<tr class="h-subgroup-note" id="${_noteId}" style="display:none"><td colspan="19">
         <div class="h-note-desc">${esc(_gDesc || "（该细分概念暂无解释）")}</div>
         <div class="h-note-hint cell-dim">本组 ${gs.length} 只，其中 ${_withWhy} 只有入选理由；再点一次按钮收起</div>
         <ul class="h-note-list">${_members.slice(0, 80).map(([n, r, v]) =>
@@ -16120,7 +16576,7 @@ function renderHunter(h) {
           const _av3 = _sc3.length
             ? Math.round(_sc3.reduce((a, s) => a + s.build_score, 0) / _sc3.length) : null;
           const _lu3 = arr.filter(s => s.limit_up).length;
-          return `<tr class="h-subgroup-head h-l3-sub"><td colspan="18">
+          return `<tr class="h-subgroup-head h-l3-sub"><td colspan="19">
         <span class="h-l3-sub-toggle" onclick="hunterToggleL3('${_id}', this)" title="点击展开/收起该三级概念的个股">▾</span>
         <span class="h-subgroup-name">📄 ${esc(_l3Text(l3) || l3)}</span>
         <span class="cell-dim" style="font-size:10px">${arr.length}只${_av3 != null ? ` · 均分 <b>${_av3}</b>` : ""}${_lu3 ? ` · 涨停${_lu3}` : ""}</span>
@@ -16131,7 +16587,7 @@ function renderHunter(h) {
           .sort((a, b) => (b[1].length - a[1].length) || a[0].localeCompare(b[0]));
         return head + _sortedL3.map(_l3Block).join("")
           + (_l3Loose.length
-              ? `<tr class="h-subgroup-head h-l3-sub"><td colspan="18">
+              ? `<tr class="h-subgroup-head h-l3-sub"><td colspan="19">
         <span class="h-subgroup-name">📄 未分到三级</span>
         <span class="cell-dim" style="font-size:10px">${_l3Loose.length}只</span></td></tr>`
                 + _l3Loose.map(s => hunterRow(s, gk)).join("")
@@ -16361,7 +16817,7 @@ function renderHunter(h) {
       <th title="当前已连续跌破 5 日线的天数">破5日线<br><span style="font-size:9px;opacity:.6">天数</span></th>
       <th title="上一轮连续跌破 5 日线的天数">上轮破线<br><span style="font-size:9px;opacity:.6">天数</span></th>
                                     ${UP30_TH}
-            <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
+            <th class="num riskbox-l" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>${ATR_TH}
             <th title="(现价 − 365 日均线) / 365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）。原来这列是「理由」，已挪到本格 tooltip">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
           </tr></thead>
           <tbody class="h-sector-group" data-category="${esc(category)}">${stockRows}</tbody></table>
@@ -16571,8 +17027,17 @@ function renderOB(ob) {
   });
   const _pb = (state.payload && state.payload.position_builder) || {};
   const _condLabels = _pb.cond_labels || {};
+  const _riskOfRow = (s) => {
+    if (s && s.risk_score != null && isFinite(Number(s.risk_score))) {
+      const sc = Number(s.risk_score);
+      return { score: sc, alert: (s.risk_alert != null) ? !!s.risk_alert : sc >= HOLDINGS_RISK_TH };
+    }
+    return holdingsRiskOf(s && s.bias5, s && s.atr_pct);
+  };
+  const _riskRows = (ob.stocks || []).map(s => ({ s, r: _riskOfRow(s) }))
+    .filter(x => x.r.alert && x.r.score != null);
   const rows = ob.stocks.map(s => {
-    if (s.error) return `<tr><td colspan="21" class="cell-dim">${esc(s.code)}: ${esc(s.error)}</td></tr>`;
+    if (s.error) return `<tr><td colspan="22" class="cell-dim">${esc(s.code)}: ${esc(s.error)}</td></tr>`;
     const ob_ = s.overbought || {};
     const vd = s.verdict || {};           // 2026-10-09：30min 综合判定 {level,label,reason}
     const dv = s.divergence || {};        // 30min {type,bars_ago}（进 tooltip）
@@ -16599,6 +17064,8 @@ function renderOB(ob) {
       : "判定依据：—";
     const _obBg = ((s.tags || []).some(t => (t.label || "") === "破5日线"))
       ? "background:rgba(248,81,73,.10);" : "";
+    const _rk = _riskOfRow(s);
+    const _riskOn = !!(s && !s.error && _rk.alert && _rk.score != null);
     const _base = String(s.code || "").split("_")[0];
     const _q = _qmap[_base] || {};
     const _px = (_q.price != null ? _q.price : s.price);
@@ -16614,8 +17081,8 @@ function renderOB(ob) {
       : `<span class="badge" style="background:#3a3a3a;color:#bbb" title="人工池（superTrader manual 侧管理）">人工</span>`;
     const _score = (sc.composite_score != null && !isNaN(Number(sc.composite_score)))
       ? Number(sc.composite_score) : null;
-    return `<tr ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')" data-obrow="${esc(s.code)}" data-ma5sum="${s.ma5_prev4_sum ?? ''}" style="cursor:pointer;${_obBg}" title="双击看K线">
-      <td>${focusStarHtml(s.code)}${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span> ${vCell}</td>
+    return `<tr class="${_riskOn ? "ob-risk-row" : ""}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name)}')" data-obrow="${esc(s.code)}" data-ma5sum="${s.ma5_prev4_sum ?? ''}" style="cursor:pointer;${_riskOn ? "background:rgba(248,81,73,.18);" : _obBg}" title="双击看K线">
+      <td>${focusStarHtml(s.code)}${esc(s.name)} <span class="mono cell-dim">${esc(s.code)}</span> ${_riskOn ? `<span class="badge ob-risk-badge" title="组合风险 = ATR波动率 + |5日乖离率| = ${_rk.score.toFixed(2)} ≥ ${HOLDINGS_RISK_TH}">🚨 减仓风险 ${_rk.score.toFixed(2)}</span>` : ""} ${vCell}</td>
       <td style="text-align:center">${poolBadge}</td>
       <td class="num" data-obmkt="${esc(s.code)}" title="总市值（亿元，随行情 10s 刷新）"><span class="cell-dim">—</span></td>
       ${dayStageCellHtml(s.structure)}
@@ -16643,6 +17110,7 @@ function renderOB(ob) {
       ${up30CellHtml(s.up30, s.up30_prev, vd.reason || "")}
       ${chg5CellHtml(s.chg5, vd.reason || "")}
       ${bias5CellHtml(s.bias5, vd.reason || "")}
+      ${atrCellHtml(s.atr_pct, vd.reason || "")}
       ${dev365CellHtml(s.dev365, vd.reason || "")}
     </tr>`;
   }).join("");
@@ -16655,6 +17123,11 @@ function renderOB(ob) {
         深红 ≥7 天（90 分位）。数据=本地日线缓存 + <b>盘中当日那根用实时价</b>（与「现价」列同源，
         随 10s 行情刷新；收盘后以日线缓存为准）。
       </div>
+      ${_riskRows.length ? `<div class="ob-risk-banner" role="alert">
+        <div class="ob-risk-banner-title">🚨 持仓组合风险警报　ATR波动率 + |5日乖离率| ≥ ${HOLDINGS_RISK_TH}</div>
+        <div class="ob-risk-banner-body">${_riskRows.map(({ s, r }) => `<span class="ob-risk-chip">🚨 <b>${esc(s.name || "")}</b> <span class="mono">${esc(String(s.code || "").split("_")[0])}</span>　风险分 <b>${r.score.toFixed(2)}</b> <span class="cell-dim">(= ATR ${fmt(s.atr_pct, 2)}% + |乖离 ${fmt(s.bias5, 2)}%|)</span></span>`).join("")}</div>
+        <div class="ob-risk-banner-note">Backtrader 对当前持仓 2023-09~2026-12-28 实测：≥${HOLDINGS_RISK_TH} 清仓 / &lt;${HOLDINGS_RISK_TH - 2} 回补 → 总收益 +50.86%、最大回撤 −21.53%（买入持有 +39.03% / −43.31%）。⚠️ 该分数放大的是<b>回撤/波动</b>，实测<b>不预测方向</b>（高分组未来5日均值仍为正）；警报=降波/减仓提示，不是必跌看空信号。</div>
+      </div>` : ""}
       <table><thead><tr>
         <th>股票</th>
         <th title="P3-2 池分管：人工=manual侧 / 自动=auto侧">池</th>
@@ -16675,7 +17148,7 @@ function renderOB(ob) {
         <th title="30min MA5 状态（**纯展示**）：站上/跌破 5×30min 均线，及距上次翻转几根。⚠️ 实测**无前瞻信息量** ⇒ 仅供参考，不参与任何判定">30m MA5<br><span style="font-size:9px;opacity:.6">仅展示</span></th>
         ${UP30_TH}
         ${CHG5_TH}
-        <th class="num" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>
+        <th class="num riskbox-l" title="${BIAS5_TH_TITLE}">5日乖离<br><span style="font-size:9px;opacity:.6">(价−MA5)/MA5</span></th>${ATR_TH}
         <th title="(现价 − 365 日均线)/365 日均线。**着色 = 风险灯**：≥ +60% 或 ≤ −45% 标红，其余绿（绿色≠看多）">偏离365日线<br><span style="font-size:9px;opacity:.6">风险灯</span></th>
       </tr></thead><tbody>${rows}</tbody></table>
       <div style="margin-top:6px;font-size:12px;line-height:1.8">
@@ -16684,6 +17157,7 @@ function renderOB(ob) {
       </div>
       <div class="cell-dim" style="font-size:10px;margin-top:4px">口径(2026-10-09)：判定=30min顶部/底背离特征综合（依据 t_io/validation/m30_top 981只×540日离线验证）· 趋势=30min三层状态机 · <b>20日线</b>=收盘价 vs 20 日简单均线（2026-10-14 新增，与建仓表/猎手表同口径；**观察列，不驱动判定**）· 双击行看K线</div>
     </div>`;
+  _obRiskSound(_riskRows);
 }
 
 /* ================= 每日大盘复盘（LLM，2026-08-23 新增） ================= */
@@ -19059,7 +19533,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261228b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261229k", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

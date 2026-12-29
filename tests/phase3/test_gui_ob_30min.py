@@ -227,6 +227,9 @@ class TestObM30(unittest.TestCase):
         self.assertTrue(s.get("top_features", {}).get("ok"), "30min 顶部特征应可用")
         self.assertIn(s["verdict"]["level"], ("high", "watch", "bull", "none", "na"))
         self.assertTrue(s["verdict"].get("label") and s["verdict"].get("reason"))
+        # 2026-12-29：组合风险（ATR + |5日乖离|）字段随体检行下发
+        for k in ("risk_score", "risk_alert", "risk_threshold"):
+            self.assertIn(k, s, f"体检行缺组合风险字段 {k}")
 
     def test_02_30min_absent_falls_back_daily(self):
         gui._fetch_min_bars_disk = lambda ts_code, freq: _empty_df()

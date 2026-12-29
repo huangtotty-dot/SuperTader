@@ -166,37 +166,85 @@ def parse_positions(raw) -> dict:
     return out
 
 
+CAPITAL_OK = "ok"
+CAPITAL_ZERO = "zero"
+CAPITAL_UNKNOWN = "unknown"
+CAPITAL_ERROR = "error"
+
+
 def parse_cash(raw) -> dict:
+    """解析账户现金/净资产；**不把未识别 schema 静默转成 0**。
+
+    返回 {available, nav, schema_ok, reason}：
+      · 数字（含 0）或 dict 中 available/available_cash/cash 为数值且 >=0 → schema_ok=True；
+      · dict 缺上述字段 / 值不可解析 / 对象 schema 未识别 → available=None, schema_ok=False；
+      · nav/account_nav 仅接受 >0，否则 None（不把 nav=0 当有效净资产）。
+    """
     if raw is None:
-        return {"available": None, "nav": None}
+        return {"available": None, "nav": None, "schema_ok": False, "reason": "cash_none"}
     if not isinstance(raw, dict):
         v = _num(raw)
-        return {"available": v, "nav": None}
+        if v is not None and v >= 0:
+            return {"available": v, "nav": None, "schema_ok": True, "reason": "ok"}
+        return {"available": None, "nav": None, "schema_ok": False,
+                "reason": "cash_unrecognized"}
     avail = None
+    reason = "available_missing"
     for k in ("available", "available_cash", "cash"):
-        v = _num(raw.get(k))
-        if v is not None:
-            avail = v
-            break
+        if k in raw:
+            v = _num(raw.get(k))
+            if v is not None and v >= 0:
+                avail = v
+                reason = "ok"
+                break
+            reason = "available_invalid"
     nav = None
     for k in ("nav", "account_nav"):
-        v = _num(raw.get(k))
-        if v is not None and v > 0:
-            nav = v
-            break
-    return {"available": avail, "nav": nav}
+        if k in raw:
+            v = _num(raw.get(k))
+            if v is not None and v > 0:
+                nav = v
+                break
+    return {"available": avail, "nav": nav,
+            "schema_ok": bool(avail is not None),
+            "reason": reason if avail is None else "ok"}
 
 
-def compute_total_capital(cash: dict, positions: dict, prices: dict) -> float:
-    avail = _num(cash.get("available")) or 0.0
+def compute_total_capital(cash: dict, positions: dict, prices: dict):
+    """总资金 = 有效 nav；否则 可用现金 + 持仓市值。
+
+    ⚠️ 2026-12-29：cash.available 缺失/未识别时返回 None（未知），**不再用 `or 0.0`
+    静默造出真实 0**；调用方必须区分 None 与 0.0。
+    """
     nav = _num(cash.get("nav"))
     if nav and nav > 0:
         return float(nav)
+    avail = _num(cash.get("available"))
+    if avail is None:
+        return None
     mv = 0.0
     for code, p in (positions or {}).items():
         px = _num((prices or {}).get(code)) or _num(p.get("vwap")) or 0.0
         mv += px * int(p.get("qty", 0) or 0)
     return float(avail + mv)
+
+
+def _capital_status_of(cash, positions, prices, total):
+    """返回 (capital_status, capital_reason)。
+
+    语义四态：ok（字段可解析且总资金>0）/ zero（真实零资金）/ unknown（schema 未知）/
+    error（由调用方处理查询异常）。持仓无法估值时按 unknown，不误判成 zero。
+    """
+    avail = _num((cash or {}).get("available"))
+    if not (cash or {}).get("schema_ok") or avail is None:
+        return CAPITAL_UNKNOWN, str((cash or {}).get("reason") or "cash_schema_unrecognized")
+    if total is not None and total > 0:
+        return CAPITAL_OK, "ok"
+    if positions:
+        return CAPITAL_UNKNOWN, "positions_unvalued"
+    if total == 0 and avail == 0:
+        return CAPITAL_ZERO, "total_capital_zero"
+    return CAPITAL_UNKNOWN, "total_capital_unavailable"
 
 
 def _account_snapshot(context):
@@ -214,12 +262,45 @@ def _account_snapshot(context):
                 prices = _get_prices([p["symbol"] for p in positions.values()])
             except Exception:
                 prices = {}
-        total = compute_total_capital(cash, positions, prices)
+        total_raw = compute_total_capital(cash, positions, prices)
+        status, reason = _capital_status_of(cash, positions, prices, total_raw)
+        total = total_raw if status in (CAPITAL_OK, CAPITAL_ZERO) else None
         return {"ok": True, "cash": cash, "positions": positions, "prices": prices,
-                "total_capital": total}
+                "total_capital": total,
+                "capital_status": status, "capital_reason": reason,
+                "capital_ok": bool(status == CAPITAL_OK)}
     except Exception as e:
-        _log("[mw] account snapshot failed: %s: %s" % (type(e).__name__, str(e)[:160]))
-        return {"ok": False, "error": "%s:%s" % (type(e).__name__, str(e)[:160])}
+        err = "%s:%s" % (type(e).__name__, str(e)[:160])
+        _log("[mw] account snapshot failed: %s" % err)
+        return {"ok": False, "error": err, "cash": {"available": None, "nav": None},
+                "positions": {}, "prices": {}, "total_capital": None,
+                "capital_status": CAPITAL_ERROR, "capital_reason": err,
+                "capital_ok": False}
+
+
+def _account_status_fields(snap):
+    """live_status 的账户/资金字段：区分真实零、未知、查询失败，绝不把未知写 0。"""
+    if snap.get("ok"):
+        total = _num(snap.get("total_capital"))
+        return {
+            "account_ok": True,
+            "capital_status": snap.get("capital_status") or CAPITAL_UNKNOWN,
+            "capital_reason": snap.get("capital_reason") or "",
+            "capital_ok": bool(snap.get("capital_ok")),
+            "total_capital": round(float(total), 2) if total is not None else None,
+            "cash": snap.get("cash"),
+            "positions": {c: {"qty": p.get("qty"), "available": p.get("available")}
+                          for c, p in (snap.get("positions") or {}).items()},
+        }
+    return {
+        "account_ok": False,
+        "capital_status": snap.get("capital_status") or CAPITAL_ERROR,
+        "capital_reason": snap.get("capital_reason") or snap.get("error") or "account_snapshot_failed",
+        "capital_ok": False,
+        "total_capital": None,
+        "cash": {"available": None, "nav": None},
+        "positions": {},
+    }
 
 
 def _get_prices(symbols):
@@ -355,15 +436,30 @@ def execute_open_orders(context, now):
 
     snap = _account_snapshot(context)
     if not snap.get("ok"):
-        _append_event({"event": "open_abort_account", "date": today, "error": snap.get("error")})
-        return {"ok": False, "error": "account_snapshot_failed"}
+        cap_reason = snap.get("capital_reason") or snap.get("error") or "account_snapshot_failed"
+        _append_event({"event": "open_abort_account", "date": today,
+                       "error": snap.get("error"),
+                       "capital_status": snap.get("capital_status", CAPITAL_ERROR),
+                       "capital_reason": cap_reason})
+        if pending.get("buy"):
+            _append_event({"event": "buy_abort_capital", "date": today,
+                           "total_capital": None, "cash_available": None,
+                           "capital_status": CAPITAL_ERROR, "capital_reason": cap_reason,
+                           "codes": [str(s.get("code", "")).split("_")[0]
+                                     for s in (pending.get("buy") or [])],
+                           "sold": []})
+        return {"ok": False, "error": "account_snapshot_failed",
+                "capital_status": CAPITAL_ERROR, "capital_reason": cap_reason,
+                "buy_aborted": bool(pending.get("buy"))}
     positions = dict(snap["positions"])
     cash = snap["cash"]
     avail = _num(cash.get("available"))
-    if avail is None:
-        _append_event({"event": "open_abort_cash", "date": today})
-        return {"ok": False, "error": "cash_unavailable"}
+    cap_status = snap.get("capital_status") or CAPITAL_UNKNOWN
+    cap_reason = snap.get("capital_reason") or ""
+    cap_ok = bool(snap.get("capital_ok"))
 
+    # 先卖后买：纯卖/卖腿不受买入资金状态影响（2026-12-29 修复：原实现在
+    # avail is None 时提前 return，连卖出都跳过）。
     sold_codes = set()
     for code in [str(x).split("_")[0] for x in (pending.get("sell") or [])]:
         pos = positions.get(code)
@@ -375,18 +471,56 @@ def execute_open_orders(context, now):
         if ok:
             sold_codes.add(code)
 
-    result = {"ok": True, "sold": sorted(sold_codes), "bought": [], "skipped": []}
+    result = {"ok": True, "sold": sorted(sold_codes), "bought": [], "skipped": [],
+              "capital_status": cap_status, "capital_reason": cap_reason,
+              "capital_ok": cap_ok}
     buys = pending.get("buy") or []
     held_after_sell = {c: p for c, p in positions.items() if c not in sold_codes}
-    prices = {}
-    if buys and len(held_after_sell) < MAX_SLOTS:
-        codes = [str(s.get("code", "")).split("_")[0] for s in buys]
-        prices = _get_prices(codes)
-        total_cap = compute_total_capital(cash, held_after_sell, prices)
-        if total_cap <= 0:
-            _append_event({"event": "buy_abort_capital", "date": today, "total_capital": total_cap})
-            result["skipped"].append("total_capital<=0")
-        else:
+
+    if buys:
+        # 资金不可交易（真实零 / schema 未知 / 查询失败）→ 禁止买入、不消费 pending 买项、
+        # 不写虚假的 open_executed。纯卖腿已在上面处理；若卖腿已成交，只从 pending.sell
+        # 移除已卖代码，pending.buy 原样保留等待资金恢复后重试。
+        if not cap_ok or cap_status != CAPITAL_OK:
+            codes = [str(s.get("code", "")).split("_")[0] for s in buys]
+            result["ok"] = False
+            result["error"] = "capital_" + str(cap_status or CAPITAL_UNKNOWN)
+            result["buy_aborted"] = True
+            result["skipped"].append("buy_abort_capital:" + str(cap_status or CAPITAL_UNKNOWN))
+            _append_event({"event": "buy_abort_capital", "date": today,
+                           "total_capital": snap.get("total_capital"),
+                           "cash_available": avail,
+                           "capital_status": cap_status,
+                           "capital_reason": cap_reason,
+                           "codes": codes, "sold": sorted(sold_codes)})
+            if sold_codes:
+                pending["sell"] = [c for c in (pending.get("sell") or [])
+                                   if str(c).split("_")[0] not in sold_codes]
+                _write_json(pfp, pending)
+            return result
+
+        prices = {}
+        if len(held_after_sell) < MAX_SLOTS:
+            codes = [str(s.get("code", "")).split("_")[0] for s in buys]
+            prices = _get_prices(codes)
+            total_cap = snap.get("total_capital")
+            if total_cap is None or total_cap <= 0:
+                # 理论上 cap_ok=True 已保证 >0；兜底仍走中止语义，不消费买队列。
+                result["ok"] = False
+                result["error"] = "capital_zero"
+                result["buy_aborted"] = True
+                result["skipped"].append("buy_abort_capital:zero")
+                _append_event({"event": "buy_abort_capital", "date": today,
+                               "total_capital": snap.get("total_capital"),
+                               "cash_available": avail,
+                               "capital_status": CAPITAL_ZERO,
+                               "capital_reason": "total_capital_unavailable",
+                               "codes": codes, "sold": sorted(sold_codes)})
+                if sold_codes:
+                    pending["sell"] = [c for c in (pending.get("sell") or [])
+                                       if str(c).split("_")[0] not in sold_codes]
+                    _write_json(pfp, pending)
+                return result
             ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
             used_slots = {}
             for ent in (ledger.get("entries") or []):
@@ -453,6 +587,7 @@ def execute_open_orders(context, now):
                     avail -= total_cost
             _write_json(sdir / "slot_ledger.json", ledger)
 
+    # 纯卖队列（或买腿已走完/卖腿+有效资金）→ 按既有语义消费 pending 并写 open_executed。
     pending["consumed_on"] = today
     pending["executed_at"] = str(now)
     pending["execution"] = {
@@ -466,7 +601,6 @@ def execute_open_orders(context, now):
     _log("[mw] open executed: sold=%s bought=%s skipped=%s" % (
         result["sold"], [(o["code"], o["slot"], o["qty"]) for o in result["bought"]], result["skipped"]))
     return result
-
 
 def run_daily_scan(context, now):
     today = str(now)[:10]
@@ -644,24 +778,24 @@ def init(context):
         _log("[mw] 订阅基准失败: %s" % e)
     try:
         snap = _account_snapshot(context)
+        pos = snap.get("positions") or {}
+        if snap.get("ok") and pos:
+            _subscribe_codes(list(pos.keys()))
+        _init_now = getattr(context, "now", None) or datetime.now()
+        _af = _account_status_fields(snap)
+        _write_json(_state_dir() / "live_status.json", {
+            "ts": str(_init_now), "date": str(_init_now)[:10], "version": VERSION,
+            "strategy_id": STRATEGY_ID, "phase": _phase_label(_init_now),
+            **_af,
+            "scan_done": None, "executed_today": None,
+        })
         if snap.get("ok"):
-            pos = snap.get("positions") or {}
-            if pos:
-                _subscribe_codes(list(pos.keys()))
-            _init_now = getattr(context, "now", None) or datetime.now()
-            _write_json(_state_dir() / "live_status.json", {
-                "ts": str(_init_now), "date": str(_init_now)[:10], "version": VERSION,
-                "strategy_id": STRATEGY_ID, "phase": _phase_label(_init_now), "account_ok": True,
-                "total_capital": round(float(snap.get("total_capital") or 0), 2),
-                "cash": snap.get("cash"),
-                "positions": {c: {"qty": p.get("qty"), "available": p.get("available")}
-                              for c, p in pos.items()},
-                "scan_done": None, "executed_today": None,
-            })
-            _log("[mw] 账户就绪: 总资金=%s 可用现金=%s 持仓=%d只 %s" % (
-                round(float(snap.get("total_capital") or 0), 2),
-                round(float((snap.get("cash") or {}).get("available") or 0), 2),
-                len(pos), list(pos.keys())))
+            _av = _num((snap.get("cash") or {}).get("available"))
+            _log("[mw] 账户就绪: 总资金=%s 可用现金=%s 持仓=%d只 %s 资金状态=%s(%s)" % (
+                _af.get("total_capital") if _af.get("total_capital") is not None else "未知",
+                _av if _av is not None else "未知",
+                len(pos), list(pos.keys()),
+                _af.get("capital_status"), _af.get("capital_reason")))
         else:
             _log("[mw] 账户读取失败(%s) - 开盘执行时会重试；期间不会下单" % snap.get("error"))
     except Exception as e:
@@ -711,10 +845,22 @@ def on_bar(context, bars):
         if t < dtime(9, 30):
             return
         if BUY_WINDOW[0] <= t <= BUY_WINDOW[1] and context._mw_executed_today != today:
+            # 进入执行前先标记，防异常/重入重复下单；仅当 execute_open_orders 明确返回
+            # 「未发起买入的安全中止」时复位，让同一买入窗口后续 bar 资金恢复后可重试。
             context._mw_executed_today = today
             try:
-                execute_open_orders(context, now)
+                _r = execute_open_orders(context, now)
+                if isinstance(_r, dict) and (
+                        _r.get("buy_aborted") is True
+                        or _r.get("error") == "account_snapshot_failed"):
+                    context._mw_executed_today = None
+                    _append_event({"event": "open_retry_allowed", "date": today,
+                                   "reason": _r.get("error") or "buy_aborted",
+                                   "capital_status": _r.get("capital_status"),
+                                   "capital_reason": _r.get("capital_reason"),
+                                   "now": str(now)})
             except Exception as e:
+                # 未知异常可能已部分下单：保持 _mw_executed_today=today（保守中止，不盲目复位）
                 _append_event({"event": "open_exec_error", "date": today, "error": str(e)[:200]})
                 _log("[mw] open exec error: %s" % e)
         if context._mw_scan_done_today != today and t >= dtime(15, 5):
@@ -736,23 +882,22 @@ def on_bar(context, bars):
             if last is None or (now - last).total_seconds() >= 60:
                 context._mw_last_status = now
                 snap = _account_snapshot(context)
+                _af = _account_status_fields(snap)
                 status = {
                     "ts": str(now), "date": today, "version": VERSION,
                     "strategy_id": STRATEGY_ID, "phase": _phase_label(now),
-                    "account_ok": snap.get("ok"),
-                    "total_capital": round(snap.get("total_capital", 0.0), 2) if snap.get("ok") else None,
-                    "cash": snap.get("cash") if snap.get("ok") else None,
-                    "positions": {c: {"qty": p.get("qty"), "available": p.get("available")}
-                                  for c, p in (snap.get("positions") or {}).items()},
+                    **_af,
                     "scan_done": context._mw_scan_done_today,
                     "executed_today": context._mw_executed_today,
                 }
                 _write_json(_state_dir() / "live_status.json", status)
                 b = _state_brief()
-                _log("[mw] RUN %s 运行中 | 阶段=%s | 总资金=%s 可用=%s 持仓=%d/%d %s | scan_today=%s exec_today=%s | 待买=%d 待卖=%d" % (
+                _av = _num((status.get("cash") or {}).get("available"))
+                _log("[mw] RUN %s 运行中 | 阶段=%s | 总资金=%s 可用=%s 资金=%s(%s) 持仓=%d/%d %s | scan_today=%s exec_today=%s | 待买=%d 待卖=%d" % (
                     now.strftime("%H:%M:%S"), status["phase"],
                     status["total_capital"] if status["total_capital"] is not None else "-",
-                    round(float((status["cash"] or {}).get("available") or 0), 2) if status["cash"] else "-",
+                    _av if _av is not None else "-",
+                    status.get("capital_status"), status.get("capital_reason"),
                     len(status["positions"]), MAX_SLOTS, list(status["positions"].keys()),
                     status["scan_done"] or "-", status["executed_today"] or "-",
                     b["pending_buy"], b["pending_sell"]))

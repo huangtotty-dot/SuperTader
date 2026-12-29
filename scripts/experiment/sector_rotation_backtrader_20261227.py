@@ -102,6 +102,8 @@ class _SectorRotationStrategy(bt.Strategy):
         self.rejects: list[dict] = []
         self.closed_trades: list[dict] = []
         self.order_log: list[dict] = []
+        # 2026-12-29：被 --max-per-board 单板块上限挡下的主策略候选（研究“是否错失其它板块大牛股”）
+        self.board_blocked: list[dict] = []
 
     def _is_weak_candle(self, data):
         """高开 + 收阴 + 长上影 + 收在日内下沿（研究用走弱确认）。"""
@@ -255,6 +257,22 @@ class _SectorRotationStrategy(bt.Strategy):
                 for sig in main_buys:
                     b = str(sig.get("board") or "")
                     if bc.get(b, 0) >= cap_b:
+                        self.board_blocked.append({
+                            "signal_date": today, "exec_date": next_date,
+                            "code": str(sig.get("code", "")).split("_")[0],
+                            "board": b,
+                            "board_rank": sig.get("board_rank"),
+                            "board_score": sig.get("board_score"),
+                            "ret1": sig.get("ret1"),
+                            "rank_ret1_in_board": sig.get("rank_ret1_in_board"),
+                            "pct_ret60_in_board": sig.get("pct_ret60_in_board"),
+                            "pct_ret20_in_board": sig.get("pct_ret20_in_board"),
+                            "dd60": sig.get("dd60"), "close": sig.get("close"),
+                            "exec_open": sig.get("exec_open"),
+                            "core": sig.get("core"), "relaxed_only": sig.get("relaxed_only"),
+                            "reason": "max_per_board",
+                            "cap": cap_b, "board_count_at_skip": int(bc.get(b, 0)),
+                        })
                         continue
                     filtered.append(sig)
                     bc[b] = bc.get(b, 0) + 1
@@ -550,6 +568,10 @@ def main(argv=None):
     ap.add_argument("--weak-range-pct-min", type=float, default=1.0)
     ap.add_argument("--feed-cap", type=int, default=10,
                     help="每个信号日只保留前 N 个不同候选代码建 Backtrader feed（默认10；5槽最多同时买5只，前10足够覆盖）")
+    ap.add_argument("--feed-union-caps", default="",
+                    help="研究（2026-12-29 单板块上限对照）：逗号分隔 cap 列表（如 0,1,2,3,4）；"
+                         "按与策略相同的板块上限过滤模拟各 cap 前5只占槽候选 + 每板块前3候选 + 全部防御候选，"
+                         "取并集建 feed，保证各 cap 变体同一 feed 口径且不因 feed 截断丢槽（空串=旧 feed-cap 行为）")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args(argv)
 
@@ -557,8 +579,45 @@ def main(argv=None):
     start_date, end_date = str(a.start)[:10], str(a.end)[:10]
     # 区间内所有买入候选代码（含被槽位/现金跳过的候选，便于数据完整）
     needed = set()
+    union_caps = [int(x) for x in str(a.feed_union_caps or "").split(",") if str(x).strip()]
     for d, arr in (sched.get("buy_by_date") or {}).items():
-        if start_date <= str(d)[:10] <= end_date:
+        if not (start_date <= str(d)[:10] <= end_date):
+            continue
+        if union_caps:
+            mains = [x for x in arr if x.get("strategy") != "defense_weak"]
+            for sig in arr:
+                if sig.get("strategy") == "defense_weak":
+                    c = str(sig.get("code", "")).split("_")[0]
+                    if c:
+                        needed.add(c)
+            # 每板块前 3 只候选（兼容持仓已占部分槽位的情况）
+            bc = {}
+            for sig in mains:
+                c = str(sig.get("code", "")).split("_")[0]
+                b = str(sig.get("board") or "")
+                if c and bc.get(b, 0) < 3:
+                    needed.add(c)
+                    bc[b] = bc.get(b, 0) + 1
+            # 与策略一致的 max_per_board 过滤下，各 cap 前 5 只占槽候选
+            for cap in union_caps:
+                bc2 = {}
+                used = set()
+                n_pick = 0
+                for sig in mains:
+                    b = str(sig.get("board") or "")
+                    if cap > 0 and bc2.get(b, 0) >= cap:
+                        continue
+                    c = str(sig.get("code", "")).split("_")[0]
+                    if not c or c in used:
+                        continue
+                    used.add(c)
+                    needed.add(c)
+                    n_pick += 1
+                    if cap > 0:
+                        bc2[b] = bc2.get(b, 0) + 1
+                    if n_pick >= max(1, int(a.feed_cap)):
+                        break
+        else:
             seen = []
             for sig in arr:
                 c = str(sig.get("code", "")).split("_")[0]
@@ -650,11 +709,14 @@ def main(argv=None):
         "weak_range_pct_min": float(a.weak_range_pct_min),
         "intraday_ma5_exit": bool(a.intraday_ma5_exit),
         "max_per_board": int(a.max_per_board),
+        "board_cap_blocked_n": len(strat.board_blocked),
+        "feed_union_caps": str(a.feed_union_caps or ""),
     })
     out_dir = Path(a.out_dir) if a.out_dir else (ROOT / ".agent_tmp" / ("bt_sector_rotation_%s_%s" % (start_date.replace("-", ""), end_date.replace("-", ""))))
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, rows in (("fills.csv", strat.fills), ("closed_trades.csv", strat.closed_trades),
-                       ("orders.csv", strat.order_log), ("rejects.csv", strat.rejects)):
+                       ("orders.csv", strat.order_log), ("rejects.csv", strat.rejects),
+                       ("board_blocked.csv", strat.board_blocked)):
         pd.DataFrame(rows).to_csv(out_dir / name, index=False, encoding="utf-8-sig")
     pd.DataFrame([{"date": d["date"], "equity": d["equity"], "cash": d["cash"],
                    "n_pos": d["n_pos"], "n_def_pos": d.get("n_def_pos", 0),

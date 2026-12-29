@@ -364,6 +364,137 @@ class TestRunDailyScanResults(unittest.TestCase):
         self.assertEqual(ok[0].get("cache_as_of"), "2026-12-28")
         self.assertEqual(ok[0].get("diagnostics"), {"n_final": 1})
 
+    def test_scan_latest_persists_reference_fields_without_mixing_orders(self):
+        """2026-12-29 回归：scan_latest 必须原样持久化 launch/offensive/fail_reasons；
+        pending.buy 只能来自防御正式 signals，参考候选不得混入下单队列。"""
+        res = {
+            "as_of": "2026-12-28", "version": "sector-rotation-ma5-v1.12",
+            "signals": [{"code": "601398", "strategy": "defense_weak", "defense": True}],
+            "offensive_signals": [{"code": "600019", "ret1": 9.5, "board_rank": 1}],
+            "launch_signals": [{
+                "code": "600019", "ret1": 6.0, "board_rank": 1, "stage": "launch",
+                "fail_reasons": ["触发: 板块当日涨幅 1.51% < 2%",
+                                 "精选: 个股当日涨幅 6.00% < 8%"],
+            }],
+            "top_boards": [{"board": "医药"}],
+            "diagnostics": {"n_final": 1, "weak_paused": True,
+                            "n_offensive": 1, "n_launch": 1},
+            "sentiment": {"comp": 25.0, "zone": "weak", "weak_paused": True},
+        }
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", return_value=res):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertTrue(out.get("ok"))
+        sdir = self.root / M.STATE_REL
+        latest = json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8"))
+        self.assertEqual(latest.get("offensive_signals"), res["offensive_signals"])
+        self.assertEqual(latest.get("launch_signals"), res["launch_signals"])
+        self.assertEqual(latest["launch_signals"][0]["fail_reasons"],
+                         res["launch_signals"][0]["fail_reasons"])
+        self.assertNotIn("config", latest)
+        pending = json.loads((sdir / "pending.json").read_text(encoding="utf-8"))
+        self.assertEqual([x["code"] for x in pending["buy"]], ["601398"],
+                         "pending.buy 只能取正式 signals，不能混入 offensive/launch")
+        self.assertEqual(pending["buy"][0]["strategy"], "defense_weak")
+
+    def test_scan_ok_writes_history_archive_and_index(self):
+        """2026-12-29：每次收盘扫描按日期归档 history/{date}.json + index.json（供 UI 选日期复盘）。"""
+        res = {"as_of": "2026-12-28", "signals": [{"code": "600001"}],
+               "top_boards": [{"board": "医药"}], "diagnostics": {"n_final": 1},
+               "sentiment": {"comp": 50.0, "zone": "stable"}, "version": "test-v",
+               "offensive_signals": [], "launch_signals": [],
+               "sentiment_blocked_signals": []}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", return_value=res):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertTrue(out.get("ok"))
+        hdir = self.root / M.STATE_REL / "history"
+        day = json.loads((hdir / "2026-12-28.json").read_text(encoding="utf-8"))
+        self.assertEqual(day.get("schema"), "sector-rotation-history.v1")
+        self.assertEqual(day.get("date"), "2026-12-28")
+        self.assertEqual(day["scan"]["top_boards"], [{"board": "医药"}])
+        self.assertNotIn("config", day["scan"])
+        self.assertEqual([x["code"] for x in day["pending"]["buy"]], ["600001"])
+        idx = json.loads((hdir / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual(idx.get("dates"), ["2026-12-28"])
+        self.assertEqual(idx.get("latest"), "2026-12-28")
+
+    def test_scan_slot_plan_preview_marks_selected_and_unfilled(self):
+        """2026-12-29：扫描时用账户快照预测 5 槽分配，标注哪几只占槽、其余为什么没占上。"""
+        res = {"as_of": "2026-12-28",
+               "signals": [{"code": f"60000{i}", "board": f"B{i}"} for i in range(1, 7)],
+               "top_boards": [{"board": "医药"}], "diagnostics": {"n_final": 6},
+               "sentiment": {"comp": 50.0, "zone": "stable"}, "version": "test-v",
+               "offensive_signals": [], "launch_signals": [],
+               "sentiment_blocked_signals": []}
+        snap = {"ok": True, "positions": {},
+                "cash": {"available": 1_000_000.0, "nav": 1_000_000.0}}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value=snap), \
+             mock.patch.object(M, "_last_close_for_plan", return_value=10.0), \
+             mock.patch.object(M, "run_scan", return_value=res):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertTrue(out.get("ok"))
+        sdir = self.root / M.STATE_REL
+        pending = json.loads((sdir / "pending.json").read_text(encoding="utf-8"))
+        sp = pending.get("slot_plan") or {}
+        self.assertTrue(sp.get("available"))
+        self.assertEqual([o["code"] for o in sp["orders"]],
+                         ["600001", "600002", "600003", "600004", "600005"])
+        self.assertEqual([o["slot"] for o in sp["orders"]], [1, 2, 3, 4, 5])
+        audit = sp["audit"]
+        self.assertTrue(audit["600001"]["selected"])
+        self.assertEqual(audit["600001"]["slot"], 1)
+        self.assertFalse(audit["600006"]["selected"])
+        self.assertEqual(audit["600006"]["status"], "slots_full")
+        self.assertIn("槽位已满", audit["600006"]["reason"])
+        buys = pending["buy"]
+        self.assertTrue(buys[0]["slot_selected"])
+        self.assertEqual(buys[0]["slot_no"], 1)
+        self.assertEqual(buys[0]["slot_plan_scope"], "actual")
+        self.assertFalse(buys[5]["slot_selected"])
+        self.assertIn("槽位已满", buys[5]["slot_reason"])
+        latest = json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8"))
+        self.assertTrue((latest.get("slot_plan") or {}).get("available"))
+        hist = json.loads((sdir / "history" / "2026-12-28.json").read_text(encoding="utf-8"))
+        self.assertTrue((hist["scan"].get("slot_plan") or {}).get("available"))
+
+    def test_scan_slot_plan_hypothetical_for_sentiment_blocked(self):
+        """弱势区仅情绪不过的候选：按 comp>=40 口径预测若情绪通过时的占槽标签。"""
+        res = {"as_of": "2026-12-28", "signals": [],
+               "top_boards": [{"board": "光通信"}], "diagnostics": {"n_final": 0, "weak_paused": True},
+               "sentiment": {"comp": 25.0, "zone": "weak", "weak_paused": True},
+               "version": "test-v", "offensive_signals": [], "launch_signals": [],
+               "sentiment_blocked_signals": [
+                   {"code": "301165", "ret1": 12.34, "board_rank": 1,
+                    "pct_ret60_in_board": 0.38, "pct_ret20_in_board": 0.22,
+                    "blocked_by_sentiment": True, "selected": False},
+                   {"code": "688618", "ret1": 9.1, "board_rank": 1,
+                    "pct_ret60_in_board": 0.37, "pct_ret20_in_board": 0.45,
+                    "blocked_by_sentiment": True, "selected": False},
+               ]}
+        snap = {"ok": True, "positions": {},
+                "cash": {"available": 500_000.0, "nav": 500_000.0}}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value=snap), \
+             mock.patch.object(M, "_last_close_for_plan", return_value=10.0), \
+             mock.patch.object(M, "run_scan", return_value=res):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertTrue(out.get("ok"))
+        sdir = self.root / M.STATE_REL
+        latest = json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8"))
+        hyp = latest.get("slot_plan_hypothetical") or {}
+        self.assertTrue(hyp.get("available"))
+        self.assertEqual(hyp.get("scope"), "hypothetical_comp_ok")
+        self.assertEqual([o["code"] for o in hyp.get("orders") or []], ["301165", "688618"])
+        rows = {s["code"]: s for s in latest["sentiment_blocked_signals"]}
+        self.assertTrue(rows["301165"]["slot_selected"])
+        self.assertEqual(rows["301165"]["slot_no"], 1)
+        self.assertEqual(rows["301165"]["slot_plan_scope"], "hypothetical_comp_ok")
+        self.assertEqual(rows["688618"]["slot_no"], 2)
+
     def test_scan_business_failure_no_pending(self):
         with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
              mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \

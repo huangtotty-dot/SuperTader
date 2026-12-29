@@ -1254,3 +1254,52 @@ tr.mark-red td:first-child { color: var(--red); font-weight: 700; }
 .srot-kpi .v { font-size: 18px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
 .srot-slot-free { opacity: .55; }
 .srot-slot-badge { display: inline-block; min-width: 22px; text-align: center; font-weight: 700; font-family: var(--mono); }
+
+/* 2026-12-29 owner：「5日乖离率和ATR用框框出来」——两列并排成一个风险框组：
+   5日乖离列左边框 + ATR列右边框 + 浅橙底；表头加顶边、表体末行加底边，形成完整框。 */
+table th.riskbox-l, table td.riskbox-l {
+  border-left: 2px solid var(--accent);
+}
+table th.riskbox-r, table td.riskbox-r {
+  border-right: 2px solid var(--accent);
+}
+table thead th.riskbox-l, table thead th.riskbox-r {
+  background: #fff4ef;
+  border-top: 2px solid var(--accent);
+}
+table tbody tr:last-child td.riskbox-l, table tbody tr:last-child td.riskbox-r {
+  border-bottom: 2px solid var(--accent);
+}
+table td.riskbox-l, table td.riskbox-r { background-color: rgba(232, 83, 31, .055); }
+tr:hover td.riskbox-l, tr:hover td.riskbox-r { background-color: rgba(232, 83, 31, .10); }
+
+/* 2026-12-29 持仓组合风险警报（ATR波动率 + |5日乖离率| ≥ 10）：
+   常驻血红闪框 + 行内脉动 + 独立低沉四连报警音（HOLDINGS_RISK），与其他告警区分。 */
+.ob-risk-banner {
+  border: 2px solid #e8531f; border-radius: 8px; padding: 8px 12px; margin: 6px 0 10px;
+  background: rgba(248, 81, 73, .10);
+  animation: obRiskBannerPulse 1.1s ease-in-out infinite;
+}
+@keyframes obRiskBannerPulse {
+  0%, 100% { background: rgba(248, 81, 73, .08); box-shadow: 0 0 0 rgba(248, 81, 73, 0); }
+  50% { background: rgba(248, 81, 73, .22); box-shadow: 0 0 14px rgba(248, 81, 73, .45); }
+}
+.ob-risk-banner-title { font-weight: 800; color: #b91c1c; font-size: 13px; letter-spacing: .3px; }
+.ob-risk-banner-body { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.ob-risk-chip {
+  background: #fff; border: 1px solid rgba(232, 83, 31, .55); border-radius: 6px;
+  padding: 4px 8px; font-size: 12px; color: #991b1b;
+}
+.ob-risk-banner-note { margin-top: 6px; font-size: 11px; line-height: 1.7; color: #7f1d1d; }
+.ob-risk-badge {
+  background: #b91c1c; color: #fff; font-weight: 800; letter-spacing: .2px;
+  animation: obRiskBadgePulse 1.1s ease-in-out infinite;
+}
+@keyframes obRiskBadgePulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
+tr.ob-risk-row td { animation: obRiskRowPulse 1.1s ease-in-out infinite; }
+@keyframes obRiskRowPulse {
+  0%, 100% { background-color: rgba(248, 81, 73, .06); }
+  50% { background-color: rgba(248, 81, 73, .20); }
+}
+tr.ob-risk-row td:first-child { border-left: 3px solid #f85149; }
+tr.ob-risk-row td:last-child { border-right: 3px solid #f85149; }

@@ -31,6 +31,7 @@
 """
 import json
 import os
+from collections import Counter
 import re
 import calendar
 from datetime import date as _py_date
@@ -1158,6 +1159,20 @@ def _merge_key(t):
             t["price"], t["amount"], t["occur"])
 
 
+def _loose_key(t):
+    """同一笔成交的「业务身份」（不含可变的费用/发生金额）：用来识别券商重导时修正了费用的行。"""
+    try:
+        q = int(t.get("qty") or 0)
+    except Exception:
+        q = 0
+    try:
+        pr = round(float(t.get("price") or 0.0), 4)
+    except Exception:
+        pr = 0.0
+    return (str(t.get("account") or ""), str(t.get("date") or ""),
+            str(t.get("code") or ""), str(t.get("op") or ""), q, pr)
+
+
 def merge_trades(trade_lists):
     """多份文件在**成交行**层面合并：同键保留「各文件出现次数的**最大值**」。
 
@@ -1341,6 +1356,7 @@ def build_from_files(paths, prev_trades=None, account=None, source="history",
     `prev_source` 给旧台账（没有 `_src` 的行）补标记——旧台账就是「历史成交」导的。
     """
     lists, sources, errors, diag = [], [], [], []
+    file_summaries = []
     prev_trades = [dict(t) for t in (prev_trades or [])]
     for t in prev_trades:
         t.setdefault("_src", prev_source)
@@ -1376,34 +1392,77 @@ def build_from_files(paths, prev_trades=None, account=None, source="history",
             lists.append(rows)
             sources.append(name)
             new_files.append(rows)
+            _ds = [str(t.get("date") or "") for t in rows if t.get("date")]
+            file_summaries.append({
+                "name": name, "n_rows": len(rows),
+                "start": min(_ds) if _ds else "", "end": max(_ds) if _ds else "",
+                "accounts": sorted({str(t.get("account") or "").strip()
+                                    for t in rows} - {""}),
+            })
         else:
             errors.append(f"{name}: 未解析到成交记录")
-    # 全量重导：新数据的**日期区间覆盖**同账户同来源的旧区间 ⇒ 替换**那一份**旧流水。
-    # 关键：只动同来源；历史成交 / 交割单互为补充，另一份必须原样保留。
-    if prev_trades and new_files:
-        def _rng(rows):
-            rng = {}
-            for t in rows:
-                a = str(t.get("account") or "").strip()
-                d = str(t.get("date") or "")
-                if not d:
-                    continue
-                lo, hi, n = rng.get(a, (d, d, 0))
-                rng[a] = (min(lo, d), max(hi, d), n + 1)
-            return rng
+    # 长期记忆合并（2026-12-29 owner：反复上传「近一年交割单」，只要更新变化信息）：
+    #   · 按 (账户, 来源) 的**日期窗口**更新：新文件窗口内的旧行由新文件窗口内的行替换
+    #     （同键 = 未变；业务键同、费用变 = 更新；只在新文件 = 新增；只在旧窗口 = 移除）；
+    #   · 新文件窗口**之外**的旧行原样保留（旧年份永远不会因为只传近一年而被冲掉）；
+    #   · 另一来源（历史成交 / 交割单互为补充）原样保留；
+    #   · 返回 import_diff 供 UI 显示「本次新增/更新/未变/移除/保留历史」。
+    import_diff = {"added": 0, "updated": 0, "unchanged": 0, "removed": 0, "retained": 0}
+    if new_files:
+        new_rows = [t for rows in new_files for t in rows]
+        new_by_acc = {}
+        for t in new_rows:
+            new_by_acc.setdefault(str(t.get("account") or "").strip(), []).append(t)
+        prev_by_acc = {}
+        for t in prev_trades:
+            if t.get("_src") == source:
+                prev_by_acc.setdefault(str(t.get("account") or "").strip(), []).append(t)
+        keep_prev = []
+        for t in prev_trades:
+            _acc_t = str(t.get("account") or "").strip()
+            if t.get("_src") == source and _acc_t in new_by_acc:
+                continue                      # 该 (账户, 来源) 下面按日期窗口处理
+            keep_prev.append(t)
 
-        new_rng = _rng([t for rows in new_files for t in rows])
-        old_rng = _rng([t for t in prev_trades if t.get("_src") == source])
-        # 覆盖旧区间 **且** 新行数不少于旧行数才算「全量重导」——防止一份子集文件
-        # （例如只含最近几天的交割单）把同来源的历史整段抹掉。
-        replace_accs = {a for a, (lo, hi, n) in new_rng.items()
-                        if a in old_rng and lo <= old_rng[a][0] and hi >= old_rng[a][1]
-                        and n >= old_rng[a][2]}
-        if replace_accs:
-            prev_trades = [
-                t for t in prev_trades
-                if not (t.get("_src") == source
-                        and str(t.get("account") or "").strip() in replace_accs)]
+        def _unmatched(rows, other_counter):
+            left = dict(other_counter)
+            out = []
+            for t in rows:
+                k = _merge_key(t)
+                if left.get(k, 0) > 0:
+                    left[k] -= 1
+                else:
+                    out.append(t)
+            return out
+
+        for a, nrows in new_by_acc.items():
+            old_a = prev_by_acc.get(a, [])
+            dates = [str(t.get("date") or "") for t in nrows if t.get("date")]
+            lo, hi = (min(dates), max(dates)) if dates else ("", "")
+            old_win, old_out = [], []
+            for t in old_a:
+                d = str(t.get("date") or "")
+                if lo and lo <= d <= hi:
+                    old_win.append(t)
+                else:
+                    old_out.append(t)
+            keep_prev.extend(old_out)
+            old_c = Counter(_merge_key(t) for t in old_win)
+            new_c = Counter(_merge_key(t) for t in nrows)
+            unchanged = sum(min(old_c[k], new_c[k]) for k in new_c)
+            old_rem = _unmatched(old_win, new_c)
+            new_rem = _unmatched(nrows, old_c)
+            old_loose = Counter(_loose_key(t) for t in old_rem)
+            new_loose = Counter(_loose_key(t) for t in new_rem)
+            updated = sum(min(old_loose[k], new_loose[k]) for k in new_loose)
+            import_diff["unchanged"] += unchanged
+            import_diff["updated"] += updated
+            import_diff["removed"] += len(old_rem) - updated
+            import_diff["added"] += len(new_rem) - updated
+        import_diff["retained"] = len(keep_prev)
+        prev_trades = keep_prev
+    else:
+        import_diff["retained"] = len(prev_trades)
     if prev_trades:
         lists.insert(0, prev_trades)
     trades, dup = merge_trades(lists)
@@ -1411,6 +1470,8 @@ def build_from_files(paths, prev_trades=None, account=None, source="history",
     led["trades"] = trades
     led["sources"] = sources
     led["dup_dropped"] = dup
+    led["import_diff"] = import_diff
+    led["file_summaries"] = file_summaries
     if errors:
         led["parse_warnings"] = (led.get("parse_warnings") or []) + errors
     return led
