@@ -507,6 +507,37 @@ class TestWeakDefense(unittest.TestCase):
             self.assertFalse(res2["sentiment"]["weak_defense_active"])
 
 
+    def test_weak_defense_candidate_full_list_keeps_all_six(self):
+        """任务书 C：6 条防御候选完整保留，正式 signals 仍只截取 Top1。"""
+        core = list(S.DEFENSE_CORE33[:6])
+        feats = {}
+        for i, code in enumerate(core):
+            feats[code] = {"reclaim": True, "ret1": 3.0 - i * 0.1, "vol20": 10.0 + i,
+                           "close": 10.0, "ret5": 1.0, "ret20": 2.0, "ret60": 3.0,
+                           "below_streak_prev": 4, "dd60": -12.0}
+        bmap = {c: "金融" for c in core}
+        names = {c: f"防御{i+1}" for i, c in enumerate(core)}
+        with tempfile.TemporaryDirectory() as td:
+            comp_fp = Path(td) / "comp.json"
+            comp_fp.write_text(json.dumps({"2026-12-25": {"comp": 22.2}}), encoding="utf-8")
+            with mock.patch.object(S, "load_features_asof",
+                                   return_value=(feats, bmap, names, "2026-12-25")):
+                res = S.run_scan("2026-12-25", daily_dir=td, watchlist_path=Path(td) / "wl.json",
+                                 composite_temp_path=comp_fp)
+        self.assertEqual(len(res["signals"]), 1)
+        self.assertEqual(res["signals"][0]["code"], core[0])
+        self.assertEqual(res["diagnostics"]["n_defense_candidates"], 6)
+        full = res["weak_defense_candidate_list"]
+        self.assertEqual(len(full), 6)
+        self.assertEqual([x["code"] for x in full], core)
+        self.assertEqual([x["rank"] for x in full], [1, 2, 3, 4, 5, 6])
+        self.assertTrue(full[0]["selected"])
+        self.assertIsNone(full[0]["not_selected_reason"])
+        for x in full[1:]:
+            self.assertFalse(x["selected"])
+            self.assertIn("未进 Top1", x["not_selected_reason"])
+        self.assertEqual(res["sentiment"]["weak_defense_candidates"], 6)
+
 class TestSentimentBlockedMarking(unittest.TestCase):
     """2026-12-29：除综合情绪条件外全部满足、本应入选但被情绪条件拦下的股票标注。"""
 
@@ -714,6 +745,95 @@ class TestEndToEndScan(unittest.TestCase):
         fp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
         res = S.run_scan(self.days[-1], daily_dir=self.daily, watchlist_path=self.wl, min_history_bars=60)
         self.assertNotIn("600019", [s["code"] for s in res["signals"]])
+
+
+class TestFormingNotReady(unittest.TestCase):
+    """F5：当日 forming 行不得进入板块收盘特征，run_scan 明确 not_ready。"""
+
+    def test_forming_today_excluded_and_scan_not_ready(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td); daily = root / "daily"; daily.mkdir()
+            day = date(2026, 12, 30)
+            rows = []
+            for i in range(250):
+                dt = day - timedelta(days=249 - i)
+                rows.append({"date": dt.isoformat(), "close": 10.0 + i * 0.01,
+                             "volume": 10000, "amount": 10000000.0})
+            (daily / "600001.json").write_text(json.dumps(
+                {"rows": rows, "forming": [day.isoformat()]}, ensure_ascii=False), encoding="utf-8")
+            wl = root / "wl.json"
+            wl.write_text(json.dumps({"600001": {"category": "银行", "name": "测试银行"}},
+                                     ensure_ascii=False), encoding="utf-8")
+            diag = {}
+            feats, _b, _n, used = S.load_features_asof(
+                day.isoformat(), daily_dir=daily, watchlist_path=wl, diagnostics=diag)
+            self.assertEqual(used, day.isoformat())
+            self.assertEqual(feats, {}, "forming 当日行不得进入特征")
+            self.assertTrue(diag.get("not_ready"))
+            self.assertIn("600001", diag.get("forming_codes") or [])
+            # run_scan 公开返回明确 not_ready/forming，不输出信号
+            res = S.run_scan(day.isoformat(), daily_dir=daily, watchlist_path=wl,
+                             composite_temp_path=root / "comp.json")
+            self.assertFalse(res.get("input_ready"))
+            self.assertEqual(res.get("input_status"), "not_ready_forming")
+            self.assertEqual(res.get("forming_codes"), ["600001"])
+            self.assertEqual(res.get("signals"), [])
+            self.assertEqual(res.get("weak_defense_candidate_list"), [])
+
+    def test_partial_forming_blocks_entire_section_publish(self):
+        """部分股票 forming 时不得用其余股票发布貌似完整的当日截面。"""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td); daily = root / "daily"; daily.mkdir()
+            day = date(2026, 12, 30)
+            rows_f = []
+            for i in range(250):
+                dt = day - timedelta(days=249 - i)
+                close = 10.0 + i * 0.01
+                rows_f.append({"date": dt.isoformat(), "close": close,
+                               "volume": 10000, "amount": 10000000.0})
+            rows_ok = [dict(r, close=r["close"] * 1.1) for r in rows_f]
+            (daily / "600001.json").write_text(json.dumps(
+                {"rows": rows_f, "forming": [day.isoformat()]}, ensure_ascii=False), encoding="utf-8")
+            (daily / "600002.json").write_text(json.dumps(
+                {"rows": rows_ok, "forming": []}, ensure_ascii=False), encoding="utf-8")
+            wl = root / "wl.json"
+            wl.write_text(json.dumps({"600001": {"category": "银行", "name": "A"},
+                                      "600002": {"category": "银行", "name": "B"}},
+                                     ensure_ascii=False), encoding="utf-8")
+            diag = {}
+            feats, _b, _n, used = S.load_features_asof(
+                day.isoformat(), daily_dir=daily, watchlist_path=wl, diagnostics=diag)
+            self.assertEqual(used, day.isoformat())
+            self.assertIn("600002", feats)
+            self.assertNotIn("600001", feats)
+            self.assertTrue(diag.get("not_ready"))
+            res = S.run_scan(day.isoformat(), daily_dir=daily, watchlist_path=wl,
+                             composite_temp_path=root / "comp.json")
+            self.assertFalse(res.get("input_ready"))
+            self.assertEqual(res.get("input_status"), "not_ready_forming")
+            self.assertIn("600001", res.get("forming_codes") or [])
+            self.assertEqual(res.get("signals"), [])
+
+    def test_forming_cleared_allows_normal_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td); daily = root / "daily"; daily.mkdir()
+            day = date(2026, 12, 30)
+            rows = []
+            for i in range(250):
+                dt = day - timedelta(days=249 - i)
+                rows.append({"date": dt.isoformat(), "close": 10.0 + i * 0.01,
+                             "volume": 10000, "amount": 10000000.0})
+            (daily / "600001.json").write_text(json.dumps(
+                {"rows": rows, "forming": []}, ensure_ascii=False), encoding="utf-8")
+            wl = root / "wl.json"
+            wl.write_text(json.dumps({"600001": {"category": "银行", "name": "测试银行"}},
+                                     ensure_ascii=False), encoding="utf-8")
+            diag = {}
+            feats, _b, _n, used = S.load_features_asof(
+                day.isoformat(), daily_dir=daily, watchlist_path=wl, diagnostics=diag)
+            self.assertEqual(used, day.isoformat())
+            self.assertIn("600001", feats)
+            self.assertFalse(diag.get("not_ready"))
 
 
 if __name__ == "__main__":

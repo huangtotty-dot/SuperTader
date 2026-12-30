@@ -151,7 +151,8 @@ def _amount_of_row(row: dict, code: str, close: float):
     return close * v * scale
 
 
-def load_stock_rows(code: str, as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT):
+def load_stock_rows(code: str, as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
+                    diagnostics: dict | None = None):
     """读取单只股票截至 as_of 的日线序列（只读 JSON）。"""
     fp = Path(daily_dir) / f"{str(code).zfill(6)}.json"
     try:
@@ -160,6 +161,8 @@ def load_stock_rows(code: str, as_of: str, daily_dir: str | Path = DAILY_DIR_DEF
         return None
     rows = raw.get("rows") or []
     forming = {str(x)[:10] for x in (raw.get("forming") or []) if x}
+    if diagnostics is not None and str(as_of)[:10] in forming:
+        diagnostics.setdefault("forming_codes", []).append(str(code).zfill(6))
     dates, opens, highs, lows, closes, vols, amounts = [], [], [], [], [], [], []
     for r in rows:
         dt = str(r.get("date", ""))[:10]
@@ -244,7 +247,8 @@ def _spread_at(closes, ma5, ma10, ma20, ma60, idx):
 
 def build_followup(as_of: str, target_dates: list[str] | None = None,
                    daily_dir: str | Path = DAILY_DIR_DEFAULT,
-                   watchlist_path: str | Path = WATCHLIST_DEFAULT) -> dict[str, Any]:
+                   watchlist_path: str | Path = WATCHLIST_DEFAULT,
+                   diagnostics: dict | None = None) -> dict[str, Any]:
     """构建截至 as_of 的每日后续股（可一次生成多个 target_dates 的历史快照）。
 
     返回 {"date": as_of, "universe_n":..., "stocks_by_date": {date: [record,...]}}。
@@ -263,7 +267,7 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
         code = fp.stem
         if not (len(code) == 6 and code.isdigit() and code.startswith(ALLOWED_PREFIXES)):
             continue
-        data = load_stock_rows(code, as_of, daily_dir)
+        data = load_stock_rows(code, as_of, daily_dir, diagnostics=diagnostics)
         if data is None:
             continue
         dates = data["dates"]; closes = data["close"]; vols = data["volume"]; amounts = data["amount"]
@@ -377,8 +381,14 @@ def build_followup(as_of: str, target_dates: list[str] | None = None,
     # 不再按买点/粘合度把历史日期打散。
     for td in targets:
         stocks_by_date[td].sort(key=lambda r: (int(r["days_since_trig"]), r["code"]))
+    forming_codes = sorted(set((diagnostics or {}).get("forming_codes") or []))
+    if diagnostics is not None:
+        diagnostics["forming_codes"] = forming_codes
+        diagnostics["not_ready"] = bool(forming_codes)
     return {"as_of": as_of, "universe_n": universe, "stocks_by_date": stocks_by_date,
-            "triggers_by_date": trig_by_date}
+            "triggers_by_date": trig_by_date,
+            "input_ready": not bool(forming_codes),
+            "forming_codes": forming_codes}
 
 
 def diagnose_buy_point(rec: dict, comp_ok=None) -> dict:
@@ -563,12 +573,33 @@ def run_scan(as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
              comp_path: str | Path = COMPOSITE_TEMP_DEFAULT) -> dict:
     """收盘后扫描单日：返回 followup payload + signals（供 GM 实盘/模拟盘使用）。"""
     as_of = str(as_of)[:10]
-    fix = build_followup(as_of, [as_of], daily_dir=daily_dir, watchlist_path=watchlist_path)
+    input_diag: dict = {}
+    fix = build_followup(as_of, [as_of], daily_dir=daily_dir, watchlist_path=watchlist_path,
+                         diagnostics=input_diag)
+    if input_diag.get("not_ready") or fix.get("input_ready") is False:
+        # F5：当日存在 forming 未清除 → 明确 not_ready，拒绝用残缺截面冒充终值
+        fc = sorted(set(input_diag.get("forming_codes") or fix.get("forming_codes") or []))
+        return {
+            "version": VERSION, "as_of": as_of,
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "not_ready", "input_ready": False,
+            "input_status": "not_ready_forming", "forming_codes": fc,
+            "error": "forming_not_cleared",
+            "universe_n": int(fix.get("universe_n") or 0),
+            "comp": None, "comp_ok": False,
+            "comp_gate_enabled": bool(COMP_GATE_ENABLED),
+            "gate": "当日 forming 未清除，暂停信号",
+            "diagnostics": {"not_ready": True, "reason": "forming_not_cleared",
+                            "forming_codes": fc, "universe_n": int(fix.get("universe_n") or 0)},
+            "signals": [],
+            "followup": make_followup_payload(as_of, [], comp=None, universe_n=0, trigger_n_today=0),
+        }
     if int(fix.get("universe_n") or 0) < 3000:
         # 日线缓存未更新到 as_of / 覆盖严重不足：不得当成“无信号”，由调用方按 stale 重试
         return {
             "version": VERSION, "as_of": "", "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "error": "cache_stale_or_universe_too_small",
+            "input_ready": False, "input_status": "cache_stale",
             "universe_n": int(fix.get("universe_n") or 0),
             "comp": None, "comp_ok": False,
             "comp_gate_enabled": bool(COMP_GATE_ENABLED),
@@ -601,6 +632,8 @@ def run_scan(as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
     out = {
         "version": VERSION, "as_of": as_of,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "input_ready": True, "input_status": "ready",
+        "forming_codes": list(input_diag.get("forming_codes") or []),
         "comp": comp, "comp_ok": bool(comp_ok),
         "comp_gate_enabled": bool(COMP_GATE_ENABLED),
         "gate": payload["gate"],

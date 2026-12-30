@@ -904,6 +904,136 @@ def run_after_breadth(as_of: str, breadth_result=None, root=ROOT,
     return finish("partial_na" if has_na else "succeeded")
 
 
+EOD_RETRYABLE_ERRORS = ("inputs_changed_during_run", "final_input_fingerprint_unavailable")
+
+
+def _eod_retryable(report: dict) -> bool:
+    if not isinstance(report, dict):
+        return False
+    return (report.get("status") == "failed"
+            and str(report.get("error") or "") in EOD_RETRYABLE_ERRORS)
+
+
+def wait_for_inputs_quiet(as_of: str, root=ROOT, *, quiet_sec: float = 30.0,
+                          poll_sec: float = 2.0, max_wait_sec: float = 600.0,
+                          now_fn=None, sleep_fn=None, fingerprint_fn=None,
+                          waiting_fn=None) -> dict:
+    """等待 EOD 输入写入静默：无 running 依赖任务，且输入指纹连续 quiet_sec 不变。"""
+    root = Path(root)
+    day = str(as_of or "")[:10]
+    now_fn = now_fn or time.monotonic
+    sleep_fn = sleep_fn or time.sleep
+    fp_fn = fingerprint_fn or eod_input_fingerprint
+    wait_fn = waiting_fn or waiting_state
+    t0 = now_fn()
+    last_hash = None
+    quiet_since = None
+    last_wait = None
+    # F3 保守冷却：运行中依赖出现后，须连续 2 个干净轮询确认依赖消失，才允许重新取证；
+    # 之后仍必须从第一张有效指纹起完整累计 quiet_sec（不放宽 running/quiet 语义）。
+    settle_polls = 0
+    while True:
+        wait = wait_fn(day, root)
+        if wait is not None:
+            # F3：running 依赖出现即作废本轮全部静默证据（哈希与起点都清空）
+            last_wait = wait
+            last_hash = None
+            quiet_since = None
+            settle_polls = 2
+        elif settle_polls > 0:
+            settle_polls -= 1
+        else:
+            h = None
+            fp_error = None
+            try:
+                snap = fp_fn(day, root, extra_paths=())
+                if isinstance(snap, dict):
+                    _h = snap.get("sha256")
+                    if isinstance(_h, str) and _h:
+                        h = _h
+                    else:
+                        fp_error = "fingerprint_missing_sha256"
+                else:
+                    fp_error = "fingerprint_result_not_dict"
+            except Exception as exc:
+                fp_error = f"{type(exc).__name__}: {str(exc)[:120]}"
+            if h is None:
+                # F4：任何无有效指纹（异常/非 dict/缺 sha256）都让旧静默窗口失效
+                last_hash = None
+                quiet_since = None
+                last_wait = {"reason": fp_error or "fingerprint_unavailable"}
+            else:
+                t = now_fn()
+                if quiet_since is None or h != last_hash:
+                    last_hash = h
+                    quiet_since = t
+                elif (t - quiet_since) >= float(quiet_sec):
+                    return {"quiet": True, "as_of": day, "elapsed_sec": round(t - t0, 3),
+                            "sha256": h, "wait_sec": float(quiet_sec)}
+        now_t = now_fn()
+        if now_t - t0 >= float(max_wait_sec):
+            return {"quiet": False, "as_of": day, "reason": "max_wait_exceeded",
+                    "elapsed_sec": round(now_t - t0, 3), "last_wait": last_wait,
+                    "sha256": last_hash}
+        sleep_fn(float(poll_sec))
+
+
+def retry_after_failure(as_of: str, failed_report: dict, *, breadth_result=None,
+                        root=ROOT, max_retries: int = 3, quiet_sec: float = 30.0,
+                        poll_sec: float = 2.0, max_wait_sec: float = 600.0,
+                        now_fn=None, sleep_fn=None, fingerprint_fn=None,
+                        waiting_fn=None, **kwargs) -> dict:
+    """失败（仅输入未稳定类）后等待写入静默并自然重试；重试必产生新 run_id。"""
+    report = failed_report if isinstance(failed_report, dict) else {}
+    attempts = [{"run_id": report.get("run_id"), "status": report.get("status"),
+                 "error": report.get("error")}]
+    retries = 0
+    while _eod_retryable(report) and retries < int(max_retries):
+        wait = wait_for_inputs_quiet(as_of, root, quiet_sec=quiet_sec, poll_sec=poll_sec,
+                                     max_wait_sec=max_wait_sec, now_fn=now_fn,
+                                     sleep_fn=sleep_fn, fingerprint_fn=fingerprint_fn,
+                                     waiting_fn=waiting_fn)
+        attempts.append({"wait": wait})
+        if not wait.get("quiet"):
+            break
+        retries += 1
+        trig = str(kwargs.pop("trigger", None) or report.get("trigger") or "manual_cache_validation")
+        report = run_after_breadth(
+            as_of, breadth_result=breadth_result, root=root,
+            trigger=trig + ":quiet_retry_%d" % retries, **kwargs)
+        attempts.append({"run_id": report.get("run_id"), "status": report.get("status"),
+                         "data_status": report.get("data_status"),
+                         "error": report.get("error")})
+    out = dict(report)
+    run_ids = [a.get("run_id") for a in attempts if isinstance(a, dict) and a.get("run_id")]
+    out["retry_audit"] = {"attempts": attempts, "retries": retries,
+                          "previous_failed_run_ids": run_ids[:-1] if len(run_ids) > 1 else []}
+    return out
+
+
+def run_after_breadth_with_quiet_retry(as_of: str, breadth_result=None, root=ROOT, *,
+                                       max_retries: int = 3, quiet_sec: float = 30.0,
+                                       poll_sec: float = 2.0, max_wait_sec: float = 600.0,
+                                       now_fn=None, sleep_fn=None, fingerprint_fn=None,
+                                       waiting_fn=None, **kwargs) -> dict:
+    """自然回调/人工重试入口：先跑一次，若输入运行中变化则等静默后重试。"""
+    report = run_after_breadth(as_of, breadth_result=breadth_result, root=root, **kwargs)
+    if not _eod_retryable(report):
+        if isinstance(report, dict):
+            report = dict(report)
+            report.setdefault("retry_audit", {"attempts": [
+                {"run_id": report.get("run_id"), "status": report.get("status"),
+                 "error": report.get("error")}], "retries": 0, "previous_failed_run_ids": []})
+        return report
+    retry_kwargs = dict(kwargs)
+    retry_kwargs.pop("trigger", None)
+    return retry_after_failure(
+        as_of, report, breadth_result=breadth_result, root=root, max_retries=max_retries,
+        quiet_sec=quiet_sec, poll_sec=poll_sec, max_wait_sec=max_wait_sec,
+        now_fn=now_fn, sleep_fn=sleep_fn, fingerprint_fn=fingerprint_fn,
+        waiting_fn=waiting_fn, trigger=kwargs.get("trigger"), **retry_kwargs)
+
+
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)

@@ -206,13 +206,41 @@ def _refresh_breadth_after_repair(date_str: str) -> dict:
 
         def _after_breadth(result):
             try:
-                from core.eod_research_chain import run_after_breadth
+                from core.eod_research_chain import (run_after_breadth, _eod_retryable,
+                                                     retry_after_failure)
                 report = run_after_breadth(date_str, breadth_result=result,
                                            trigger="auto_breadth_callback")
                 _today_bar_repair_state["research_eod"] = {
                     "status": report.get("status"), "data_status": report.get("data_status"),
+                    "run_id": report.get("run_id"), "error": report.get("error"),
+                    "inputs_stable": report.get("inputs_stable"),
                     "as_of": date_str, "finished_at": report.get("finished_at")}
                 log.info("EOD 研究数据链完成：%s", _today_bar_repair_state["research_eod"])
+                if _eod_retryable(report):
+                    # 2026-12-30（任务书 D）：输入写入中变化失败 → 等写入静默后自然重试，
+                    # 失败旧 run 保留；重试产生新 run_id；不自动放宽输入一致闸门。
+                    def _quiet_retry_worker(first=report):
+                        try:
+                            final = retry_after_failure(
+                                date_str, first, breadth_result=result,
+                                trigger="auto_breadth_callback")
+                            _today_bar_repair_state["research_eod"] = {
+                                "status": final.get("status"),
+                                "data_status": final.get("data_status"),
+                                "run_id": final.get("run_id"),
+                                "error": final.get("error"),
+                                "inputs_stable": final.get("inputs_stable"),
+                                "retry_audit": final.get("retry_audit"),
+                                "as_of": date_str, "finished_at": final.get("finished_at")}
+                            log.info("EOD 研究数据链静默重试完成：%s",
+                                     _today_bar_repair_state["research_eod"])
+                        except Exception as e2:
+                            _today_bar_repair_state["research_eod"] = {
+                                "status": "failed", "as_of": date_str,
+                                "error": "quiet_retry:%s" % str(e2)[:260]}
+                            log.warning("EOD 研究数据链静默重试异常：%s", e2)
+                    _threading.Thread(target=_quiet_retry_worker, daemon=True,
+                                      name="eod-quiet-retry").start()
             except Exception as e:
                 _today_bar_repair_state["research_eod"] = {
                     "status": "failed", "as_of": date_str, "error": str(e)[:300]}

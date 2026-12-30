@@ -236,10 +236,10 @@ class TestScheduling(unittest.TestCase):
              mock.patch.object(M, "schedule", side_effect=lambda **kw: calls.append(kw)):
             M.init(ctx)
         self.assertEqual([c.get("time_rule") for c in calls],
-                         ["15:35:00", "16:05:00", "16:35:00", "17:05:00"])
+                         ["15:15:00", "16:05:00", "16:35:00", "17:05:00"])
         evs = _read_events(self.root)
         regs = [e for e in evs if e.get("event") == "schedule_registered"]
-        self.assertEqual([e.get("slot") for e in regs], ["15:35", "16:05", "16:35", "17:05"])
+        self.assertEqual([e.get("slot") for e in regs], ["15:15", "16:05", "16:35", "17:05"])
         self.assertEqual([e.get("event") for e in evs].count("schedule_error"), 0)
         self.assertTrue(all(e.get("strategy_id") == M.STRATEGY_ID for e in regs))
 
@@ -264,7 +264,7 @@ class TestScheduling(unittest.TestCase):
         evs = _read_events(self.root)
         regs = [e for e in evs if e.get("event") == "schedule_registered"]
         errs = [e for e in evs if e.get("event") == "schedule_error"]
-        self.assertEqual([e.get("slot") for e in regs], ["15:35", "16:35", "17:05"])
+        self.assertEqual([e.get("slot") for e in regs], ["15:15", "16:35", "17:05"])
         self.assertEqual(len(errs), 1)
         self.assertEqual(errs[0].get("slot"), "16:05")
         self.assertEqual(errs[0].get("time_rule"), "16:05:00")
@@ -291,7 +291,7 @@ class TestScheduling(unittest.TestCase):
              mock.patch.object(M, "run_daily_scan",
                                side_effect=lambda c, now: calls.append(now) or {"ok": True}):
             M.init(ctx)
-        self.assertEqual(calls, [datetime(2026, 12, 28, 15, 35)])
+        self.assertEqual(calls, [datetime(2026, 12, 28, 15, 15)])
         evs = _read_events(self.root)
         rep = [e for e in evs if e.get("event") == "startup_pending_repair"]
         self.assertEqual(len(rep), 1)
@@ -318,6 +318,166 @@ class TestScheduling(unittest.TestCase):
                                    side_effect=lambda c, n: calls.append(n) or {"ok": True}):
                 M.init(ctx2)
             self.assertEqual(calls, [], "now=%s consumed=%s 不应触发修复" % (now, consumed))
+
+
+class TestSchedule1515Boundary(unittest.TestCase):
+    """2026-12-30 任务书 A3：15:14:59 / 15:15:00 / 15:15:01 启动路径与 stale 重试去重。"""
+
+    def setUp(self):
+        self.root = Path(TMP) / ("boundary_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_init_boundary_paths(self):
+        for now, exp_repair, exp_scan in (
+                (datetime(2026, 12, 28, 15, 14, 59), 1, 0),
+                (datetime(2026, 12, 28, 15, 15, 0), 0, 1),
+                (datetime(2026, 12, 28, 15, 15, 1), 0, 1)):
+            with self.subTest(now=now):
+                ctx = _FakeCtx(now)
+                rep_calls, scan_calls = [], []
+                with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+                     mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+                     mock.patch.object(M, "subscribe"), \
+                     mock.patch.object(M, "_start_heartbeat"), \
+                     mock.patch.object(M, "schedule"), \
+                     mock.patch.object(M, "_repair_pending_for_open",
+                                       side_effect=lambda c, n: rep_calls.append(n) or {"ok": True}), \
+                     mock.patch.object(M, "run_daily_scan",
+                                       side_effect=lambda c, n: scan_calls.append(n) or {"ok": True}):
+                    M.init(ctx)
+                self.assertEqual(len(rep_calls), exp_repair, (now, rep_calls, scan_calls))
+                self.assertEqual(len(scan_calls), exp_scan, (now, rep_calls, scan_calls))
+
+    def test_sched_scan_1515_stale_then_1605_retry_no_repeat(self):
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15))
+        outs = [{"ok": False, "reason": "cache_stale", "cache_as_of": "2026-12-25"},
+                {"ok": True, "signals": 1, "pending_sell": [], "cache_as_of": "2026-12-28"}]
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "run_daily_scan", side_effect=outs) as scan:
+            M._sched_scan(ctx)
+            # 同槽（15:15）再次触发：slot_already_tried，不再扫描
+            M._sched_scan(ctx)
+            ctx.now = datetime(2026, 12, 28, 16, 5)
+            M._sched_scan(ctx)
+            # 成功后 16:35/17:05 不再扫描
+            ctx.now = datetime(2026, 12, 28, 16, 35)
+            M._sched_scan(ctx)
+            ctx.now = datetime(2026, 12, 28, 17, 5)
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 2)
+        evs = _read_events(self.root)
+        enters = [e for e in evs if e.get("event") == "sched_scan_enter"]
+        self.assertEqual([e.get("slot") for e in enters], ["15:15", "15:15", "16:05", "16:35", "17:05"])
+        finishes = [e for e in evs if e.get("event") == "sched_scan_finish"]
+        self.assertEqual([e.get("ok") for e in finishes], [False, True])
+        self.assertEqual(finishes[0].get("reason"), "cache_stale")
+        self.assertEqual(finishes[1].get("cache_as_of"), "2026-12-28")
+        skips = [e for e in evs if e.get("event") == "sched_scan_skip"]
+        self.assertEqual([e.get("reason") for e in skips],
+                         ["slot_already_tried", "already_done", "already_done"])
+
+
+class TestScanInputGate(unittest.TestCase):
+    """F5/D5：forming 或写入中/扫描期间输入变化拒绝发布；后续槽位稳定后成功。"""
+
+    def setUp(self):
+        self.root = Path(TMP) / ("gate_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        (self.root / M.STATE_REL).mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _good(self, today="2026-12-28"):
+        return {"as_of": today, "version": "sector-rotation-ma5-v1.13",
+                "signals": [], "top_boards": [], "diagnostics": {"n_final": 0},
+                "sentiment": {"comp": 50.0, "zone": "stable", "weak_paused": False},
+                "offensive_signals": [], "launch_signals": [],
+                "sentiment_blocked_signals": [], "weak_defense_candidate_list": [],
+                "weak_offense_signals": [], "input_ready": True, "input_status": "ready"}
+
+    def test_forming_refuse_no_publish_then_1605_success_then_already_done(self):
+        state = self.root / M.STATE_REL
+        (state / "pending.json").write_bytes(b'{"old":"pending"}')
+        (state / "scan_latest.json").write_bytes(b'{"old":"scan"}')
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15))
+        bad = dict(self._good(), input_ready=False, input_status="not_ready_forming",
+                   forming_codes=["600001"], signals=[{"code": "600001"}],
+                   diagnostics={"not_ready": True, "reason": "forming_not_cleared"})
+        good = self._good()
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", side_effect=[bad, good]) as scan, \
+             mock.patch("core.scan_stability_gate.begin_scan_gate",
+                        return_value={"ok": True, "sha256": "a"}), \
+             mock.patch("core.scan_stability_gate.end_scan_gate",
+                        return_value={"ok": True, "sha256": "a"}):
+            r1 = M._sched_scan(ctx)
+            self.assertFalse(r1.get("ok"))
+            self.assertEqual(r1.get("reason"), "not_ready_forming")
+            self.assertIsNone(ctx._srot_scan_done_today)
+            self.assertEqual((state / "pending.json").read_bytes(), b'{"old":"pending"}')
+            self.assertEqual((state / "scan_latest.json").read_bytes(), b'{"old":"scan"}')
+            self.assertFalse((state / "history" / "2026-12-28.json").exists())
+            evs = _read_events(self.root)
+            nr = [e for e in evs if e.get("event") == "scan_input_not_ready"]
+            self.assertEqual(nr[-1].get("reason"), "not_ready_forming")
+            self.assertEqual(nr[-1].get("stage"), "forming")
+            ctx.now = datetime(2026, 12, 28, 16, 5)
+            r2 = M._sched_scan(ctx)
+            self.assertTrue(r2.get("ok"))
+            self.assertEqual(ctx._srot_scan_done_today, "2026-12-28")
+            self.assertTrue((state / "history" / "2026-12-28.json").exists())
+            ctx.now = datetime(2026, 12, 28, 16, 35)
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 2, "15:15失败后16:05重试成功，16:35不再扫描")
+
+    def test_writer_running_at_begin_refuses_without_scan_or_write(self):
+        state = self.root / M.STATE_REL
+        (state / "pending.json").write_bytes(b'{"old":"pending"}')
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15))
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan") as scan, \
+             mock.patch("core.scan_stability_gate.begin_scan_gate",
+                        return_value={"ok": False, "reason": "input_writer_running",
+                                      "waiting": {"reason": "today_bar_repair_running"}}):
+            out = M.run_daily_scan(ctx, ctx.now)
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("reason"), "input_writer_running")
+        self.assertEqual(scan.call_count, 0)
+        self.assertEqual((state / "pending.json").read_bytes(), b'{"old":"pending"}')
+        self.assertFalse((state / "scan_latest.json").exists())
+        nr = [e for e in _read_events(self.root) if e.get("event") == "scan_input_not_ready"]
+        self.assertEqual(nr[-1].get("reason"), "input_writer_running")
+        self.assertEqual(nr[-1].get("stage"), "begin")
+
+    def test_inputs_changed_during_scan_refuses_without_polluting_old_pending(self):
+        state = self.root / M.STATE_REL
+        (state / "pending.json").write_bytes(b'{"old":"pending"}')
+        (state / "scan_latest.json").write_bytes(b'{"old":"scan"}')
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15))
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "run_scan", return_value=self._good()), \
+             mock.patch("core.scan_stability_gate.begin_scan_gate",
+                        return_value={"ok": True, "sha256": "begin"}), \
+             mock.patch("core.scan_stability_gate.end_scan_gate",
+                        return_value={"ok": False, "reason": "inputs_changed_during_scan",
+                                      "begin_sha256": "begin", "end_sha256": "end"}):
+            out = M.run_daily_scan(ctx, ctx.now)
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("reason"), "inputs_changed_during_scan")
+        self.assertEqual((state / "pending.json").read_bytes(), b'{"old":"pending"}')
+        self.assertEqual((state / "scan_latest.json").read_bytes(), b'{"old":"scan"}')
+        self.assertFalse((state / "history" / "2026-12-28.json").exists())
+        nr = [e for e in _read_events(self.root) if e.get("event") == "scan_input_not_ready"]
+        self.assertEqual(nr[-1].get("reason"), "inputs_changed_during_scan")
+        self.assertEqual(nr[-1].get("stage"), "end")
 
 
 class TestTradeAlertHook(unittest.TestCase):
@@ -437,6 +597,46 @@ class TestWeakOffenseRuntime(unittest.TestCase):
         self.assertAlmostEqual(ent["budget_cap_20pct"], 50000.0, places=2)
         self.assertLessEqual(ent["total_cost"], 50000.0 + 0.01)
 
+    def test_execute_defense_slot_full_records_explicit_reason(self):
+        """B2：防御槽已被齐鲁银行占用时，中国移动 0 委托且记录 slots_full（非模糊 skipped）。"""
+        state = self.root / M.STATE_REL
+        (state / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-30", "consumed_on": None, "sell": [], "sell_reasons": {},
+            "buy": [{"code": "600941", "name": "中国移动", "board": "通信",
+                     "strategy": "defense_weak", "defense": True, "board_rank": 1}],
+        }, ensure_ascii=False), encoding="utf-8")
+        (state / "slot_ledger.json").write_text(json.dumps({"entries": [
+            {"date": "2026-12-30", "code": "601665", "slot": 1, "qty": 13800,
+             "strategy": "defense_weak", "board": "金融"}]}, ensure_ascii=False), encoding="utf-8")
+        calls = []
+        acct = mock.Mock()
+        acct.cash.return_value = {"available": 400000.0, "nav": 500000.0}
+        acct.positions.return_value = [{"symbol": "SHSE.601665", "volume": 13800,
+                                        "available": 13800, "vwap": 7.07}]
+
+        class Ctx:
+            now = datetime(2026, 12, 31, 9, 30, 59)
+            account = lambda self: acct
+
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "order_volume", side_effect=lambda **kw: calls.append(kw) or [{"id": "x"}]), \
+             mock.patch.object(M, "current", side_effect=lambda symbols=None: [
+                 {"symbol": s, "price": 10.0} for s in (symbols or [])]), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_notify_trade_alert", return_value={"sent": False}):
+            res = M.execute_open_orders(Ctx(), Ctx.now)
+        self.assertEqual(calls, [], "槽满时不得发出任何委托")
+        self.assertEqual(res.get("bought"), [])
+        self.assertEqual(res.get("sold"), [])
+        self.assertEqual(res.get("skipped"), ["600941"])
+        det = res.get("skipped_details") or []
+        self.assertEqual(det[0]["code"], "600941")
+        self.assertEqual(det[0]["reason"], "slots_full")
+        self.assertEqual(det[0]["strategy"], "defense_weak")
+        p = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        self.assertEqual(p["execution"]["skipped_details"][0]["reason"], "slots_full")
+        self.assertEqual(p.get("consumed_on"), "2026-12-31")
+
     def test_daily_scan_weak_offense_recover_sell_on_comp40(self):
         state = self.root / M.STATE_REL
         (state / "slot_ledger.json").write_text(json.dumps({"entries": [
@@ -451,13 +651,13 @@ class TestWeakOffenseRuntime(unittest.TestCase):
                "weak_offense_signals": []}
 
         class Ctx:
-            now = datetime(2026, 12, 28, 15, 35)
+            now = datetime(2026, 12, 28, 15, 15)
             account = lambda self: None
 
         with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
              mock.patch.object(M, "run_scan", return_value=res), \
              mock.patch.object(M, "_account_snapshot", return_value=snap):
-            out = M.run_daily_scan(Ctx(), datetime(2026, 12, 28, 15, 35))
+            out = M.run_daily_scan(Ctx(), datetime(2026, 12, 28, 15, 15))
         self.assertTrue(out.get("ok"))
         pending = json.loads((state / "pending.json").read_text(encoding="utf-8"))
         self.assertIn("600019", pending["sell"])
@@ -465,6 +665,236 @@ class TestWeakOffenseRuntime(unittest.TestCase):
         self.assertTrue(pending["weak_offense"]["enabled"])
         self.assertEqual(pending["weak_offense"]["max_positions"], 1)
         self.assertAlmostEqual(pending["weak_offense"]["slot_pct"], 0.05)
+
+
+class TestOrderFillLedgerIntegration(unittest.TestCase):
+    """任务书 B3：实际成交回报回写 ledger/pending，部分成交/重复/拒单/费用缺失/卖出费用。"""
+
+    def setUp(self):
+        self.root = Path(TMP) / ("fill_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        (self.root / M.STATE_REL).mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_partial_duplicate_reject_and_sell_fee_idempotent(self):
+        state = self.root / M.STATE_REL
+        pending = {"generated_on": "2026-12-29", "consumed_on": None, "sell": [], "sell_reasons": {},
+                   "buy": [{"code": "601665", "name": "齐鲁银行", "board": "金融",
+                            "strategy": "defense_weak", "board_rank": 1, "ret1": 1.14}]}
+        (state / "pending.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        calls = []
+
+        def fake_order_volume(**kw):
+            calls.append(kw)
+            return [{"id": "oid-buy", "status": 1, "volume": kw.get("volume")}]
+
+        acct = mock.Mock()
+        acct.cash.return_value = {"available": 500000.0, "nav": 500000.0}
+        acct.positions.return_value = []
+
+        class Ctx:
+            now = datetime(2026, 12, 30, 9, 30, 59)
+            account = lambda self: acct
+
+        ctx = Ctx()
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "order_volume", side_effect=fake_order_volume), \
+             mock.patch.object(M, "current", side_effect=lambda symbols=None: [
+                 {"symbol": s, "price": 10.0} for s in (symbols or [])]), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_notify_trade_alert", return_value={"sent": False}):
+            M.execute_open_orders(ctx, ctx.now)
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual(ent.get("order_id"), "oid-buy")
+        self.assertEqual(ent.get("fill_status"), "submitted")
+        self.assertEqual(ent.get("actual_fill_qty"), 0)
+        self.assertIsNone(ent.get("actual_fill_price"))
+        self.assertEqual(ent.get("actual_fee"), "NA")
+        self.assertEqual(ent.get("actual_total_cost"), "NA")
+        self.assertEqual(len(ledger["orders"]), 1)
+
+        def fire(order):
+            with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+                 mock.patch.object(M, "_notify_trade_alert", return_value={"sent": False}):
+                M.on_order_status(ctx, order)
+
+        # 两笔部分成交（累计 filled_volume），费用缺省 → NA，不伪造
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 2,
+              "volume": calls[0]["volume"], "filled_volume": 1000,
+              "filled_vwap": 7.00, "id": "oid-buy"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual(ent["fill_status"], "partial")
+        self.assertEqual(ent["actual_fill_qty"], 1000)
+        self.assertAlmostEqual(ent["actual_fill_price"], 7.0)
+        self.assertEqual(ent["actual_fee"], "NA")
+        self.assertEqual(ent["actual_total_cost"], "NA")
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 2,
+              "volume": calls[0]["volume"], "filled_volume": 2000,
+              "filled_vwap": 7.05, "id": "oid-buy"})
+        # 重复 status=3 + 乱序旧 status=1：幂等不累加，费用用券商字段
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 3,
+              "volume": calls[0]["volume"], "filled_volume": 2000,
+              "filled_vwap": 7.05, "commission": 20.49, "id": "oid-buy"})
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 3,
+              "volume": calls[0]["volume"], "filled_volume": 2000,
+              "filled_vwap": 7.05, "commission": 20.49, "id": "oid-buy"})
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 1,
+              "volume": calls[0]["volume"], "price": 0, "id": "oid-buy"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual(ent["fill_status"], "filled")
+        self.assertEqual(ent["actual_fill_qty"], 2000)
+        self.assertAlmostEqual(ent["actual_fill_price"], 7.05)
+        self.assertAlmostEqual(ent["actual_gross_amount"], 14100.0)
+        self.assertAlmostEqual(ent["actual_fee"], 20.49)
+        self.assertAlmostEqual(ent["actual_total_cost"], 14120.49)
+        p = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        pb = p["execution"]["bought"][0]
+        self.assertEqual(pb.get("order_id"), "oid-buy")
+        self.assertEqual(pb.get("fill_status"), "filled")
+        self.assertEqual(pb.get("actual_fill_qty"), 2000)
+
+        # 拒单：不伪装成交，actual 保持空/0/NA
+        fire({"symbol": "SHSE.600941", "side": M.OrderSide_Buy, "status": 8,
+              "volume": 1000, "filled_volume": 0, "id": "oid-rej"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        rej = next(x for x in ledger["orders"] if x.get("order_id") == "oid-rej")
+        self.assertEqual(rej["fill_status"], "rejected")
+        self.assertEqual(rej["actual_fill_qty"], 0)
+        self.assertIsNone(rej["actual_fill_price"])
+        self.assertEqual(rej["actual_fee"], "NA")
+        self.assertEqual(rej["actual_total_cost"], "NA")
+
+        # 卖出费用：total_cost = gross - fee
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Sell, "status": 3,
+              "volume": 1000, "filled_volume": 1000, "filled_vwap": 10.0,
+              "commission": 5.0, "id": "oid-sell"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        sell = next(x for x in ledger["orders"] if x.get("order_id") == "oid-sell")
+        self.assertEqual(sell["side"], "SELL")
+        self.assertEqual(sell["fill_status"], "filled")
+        self.assertAlmostEqual(sell["actual_fee"], 5.0)
+        self.assertAlmostEqual(sell["actual_total_cost"], 9995.0)
+
+
+    def test_late_lower_cumulative_partial_keeps_ledger_and_pending(self):
+        state = self.root / M.STATE_REL
+        pending = {"generated_on": "2026-12-29", "consumed_on": None, "sell": [], "sell_reasons": {},
+                   "buy": [{"code": "601665", "name": "齐鲁银行", "board": "金融",
+                            "strategy": "defense_weak", "board_rank": 1, "ret1": 1.14}]}
+        (state / "pending.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+
+        def fake_order_volume(**kw):
+            return [{"id": "oid-oos", "status": 1, "volume": kw.get("volume")}]
+
+        acct = mock.Mock()
+        acct.cash.return_value = {"available": 500000.0, "nav": 500000.0}
+        acct.positions.return_value = []
+
+        class Ctx:
+            now = datetime(2026, 12, 30, 9, 30, 59)
+            account = lambda self: acct
+
+        ctx = Ctx()
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "order_volume", side_effect=fake_order_volume), \
+             mock.patch.object(M, "current", side_effect=lambda symbols=None: [
+                 {"symbol": s, "price": 10.0} for s in (symbols or [])]), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_notify_trade_alert", return_value={"sent": False}):
+            M.execute_open_orders(ctx, ctx.now)
+
+        def fire(order):
+            with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+                 mock.patch.object(M, "_notify_trade_alert", return_value={"sent": False}):
+                M.on_order_status(ctx, order)
+
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 2,
+              "volume": 1000, "filled_volume": 600, "filled_vwap": 10.0,
+              "filled_turnover": 6000.0, "commission": 6.0, "id": "oid-oos"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        before = {k: ent.get(k) for k in ("actual_fill_qty", "actual_fill_price",
+                                          "actual_gross_amount", "actual_fee",
+                                          "actual_total_cost", "fill_status", "last_order_status")}
+        # 晚到低累计部成（300/9/2700/3）不得覆盖
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 2,
+              "volume": 1000, "filled_volume": 300, "filled_vwap": 9.0,
+              "filled_turnover": 2700.0, "commission": 3.0, "id": "oid-oos"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        after = {k: ent.get(k) for k in before}
+        self.assertEqual(after, before)
+        self.assertEqual(after["actual_fill_qty"], 600)
+        self.assertAlmostEqual(after["actual_total_cost"], 6006.0)
+        self.assertEqual(after["fill_status"], "partial")
+        # 晚到低累计 status=3 也不得升级/覆盖
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 3,
+              "volume": 1000, "filled_volume": 300, "filled_vwap": 9.0,
+              "filled_turnover": 2700.0, "commission": 3.0, "id": "oid-oos"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual({k: ent.get(k) for k in before}, before)
+        self.assertEqual(ent["fill_status"], "partial")
+        # orders / pending 同步同口径
+        orec = next(x for x in ledger["orders"] if x.get("order_id") == "oid-oos")
+        self.assertEqual(orec["actual_fill_qty"], 600)
+        self.assertAlmostEqual(orec["actual_total_cost"], 6006.0)
+        p = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        pb = p["execution"]["bought"][0]
+        self.assertEqual(pb.get("actual_fill_qty"), 600)
+        self.assertAlmostEqual(pb.get("actual_total_cost"), 6006.0)
+
+        # 新累计量缺费用：entries/orders/pending 同步 NA，不沿用旧累计费用
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 2,
+              "volume": 1000, "filled_volume": 800, "filled_vwap": 10.0,
+              "filled_turnover": 8000.0, "id": "oid-oos"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        orec = next(x for x in ledger["orders"] if x.get("order_id") == "oid-oos")
+        p = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        pb = p["execution"]["bought"][0]
+        for rec in (ent, orec, pb):
+            self.assertEqual(rec.get("actual_fill_qty"), 800)
+            self.assertAlmostEqual(rec.get("actual_gross_amount"), 8000.0)
+            self.assertEqual(rec.get("actual_fee"), "NA")
+            self.assertEqual(rec.get("actual_total_cost"), "NA")
+            self.assertEqual(rec.get("fee_basis"), "broker_not_provided")
+
+        # 正常全成后，晚到零量撤单不得改写任一同步视图
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 3,
+              "volume": 1000, "filled_volume": 1000, "filled_vwap": 10.0,
+              "filled_turnover": 10000.0, "commission": 10.0, "id": "oid-oos"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        terminal_at = ent.get("last_order_status_at")
+        terminal_keys = ("fill_status", "last_order_status", "actual_fill_qty",
+                         "actual_fill_price", "actual_gross_amount", "actual_fee",
+                         "actual_total_cost")
+        terminal_before = {k: ent.get(k) for k in terminal_keys}
+        self.assertEqual(terminal_before, {
+            "fill_status": "filled", "last_order_status": 3,
+            "actual_fill_qty": 1000, "actual_fill_price": 10.0,
+            "actual_gross_amount": 10000.0, "actual_fee": 10.0,
+            "actual_total_cost": 10010.0,
+        })
+        fire({"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 4,
+              "volume": 1000, "filled_volume": 0, "id": "oid-oos"})
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        orec = next(x for x in ledger["orders"] if x.get("order_id") == "oid-oos")
+        p = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        pb = p["execution"]["bought"][0]
+        for rec in (ent, orec, pb):
+            self.assertEqual({k: rec.get(k) for k in terminal_keys}, terminal_before)
+        self.assertEqual(ent.get("last_order_status_at"), terminal_at)
+        self.assertEqual(orec.get("last_order_status_at"), terminal_at)
+        self.assertTrue(ent.get("terminal_order_status_ignored"))
+        self.assertTrue(orec.get("terminal_order_status_ignored"))
 
 
 class TestSchedScanCallbacks(unittest.TestCase):
@@ -477,7 +907,7 @@ class TestSchedScanCallbacks(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def test_sched_scan_enters_calls_once_and_finishes(self):
-        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 35))
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15))
         with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
              mock.patch.object(M, "run_daily_scan", return_value={"ok": True, "signals": 2,
                                                                    "pending_sell": ["600001"]}) as scan:
@@ -488,7 +918,7 @@ class TestSchedScanCallbacks(unittest.TestCase):
         enter = [e for e in evs if e.get("event") == "sched_scan_enter"]
         finish = [e for e in evs if e.get("event") == "sched_scan_finish"]
         self.assertEqual(len(enter), 1)
-        self.assertEqual(enter[0].get("slot"), "15:35")
+        self.assertEqual(enter[0].get("slot"), "15:15")
         self.assertEqual(enter[0].get("today"), "2026-12-28")
         self.assertEqual(len(finish), 1)
         self.assertTrue(finish[0].get("ok"))
@@ -497,7 +927,7 @@ class TestSchedScanCallbacks(unittest.TestCase):
         self.assertIn("elapsed_ms", finish[0])
 
     def test_sched_scan_disabled_skip(self):
-        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 35), disabled=True)
+        ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15), disabled=True)
         with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
              mock.patch.object(M, "run_daily_scan") as scan:
             M._sched_scan(ctx)
@@ -540,7 +970,7 @@ class TestRunDailyScanResults(unittest.TestCase):
         self.root = Path(TMP) / ("scan_" + self._testMethodName)
         shutil.rmtree(self.root, ignore_errors=True)
         self.root.mkdir(parents=True, exist_ok=True)
-        self.ctx = _FakeCtx(datetime(2026, 12, 28, 15, 35))
+        self.ctx = _FakeCtx(datetime(2026, 12, 28, 15, 15))
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
@@ -658,6 +1088,14 @@ class TestRunDailyScanResults(unittest.TestCase):
         self.assertEqual(buys[0]["slot_plan_scope"], "actual")
         self.assertFalse(buys[5]["slot_selected"])
         self.assertIn("槽位已满", buys[5]["slot_reason"])
+        # 2026-12-30 B2：信号候选 vs 预计可执行 vs 槽满/受阻 明确分层
+        self.assertEqual(pending.get("buy_signal_n"), 6)
+        self.assertEqual(pending.get("executable_buy_n"), 5)
+        self.assertEqual([x["code"] for x in pending.get("executable_buy") or []],
+                         ["600001", "600002", "600003", "600004", "600005"])
+        self.assertEqual(pending.get("blocked_buy_n"), 1)
+        self.assertEqual(pending["blocked_buy"][0]["code"], "600006")
+        self.assertEqual(pending["blocked_buy"][0]["reason"], "slots_full")
         latest = json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8"))
         self.assertTrue((latest.get("slot_plan") or {}).get("available"))
         hist = json.loads((sdir / "history" / "2026-12-28.json").read_text(encoding="utf-8"))
@@ -696,6 +1134,59 @@ class TestRunDailyScanResults(unittest.TestCase):
         self.assertEqual(rows["301165"]["slot_no"], 1)
         self.assertEqual(rows["301165"]["slot_plan_scope"], "hypothetical_comp_ok")
         self.assertEqual(rows["688618"]["slot_no"], 2)
+
+    def test_scan_defense_candidate_full_list_and_slot_full(self):
+        """任务书 C/B2：6 条防御候选完整保留；Top1 因槽满不可执行，其余 5 条仍可复盘。"""
+        cands = []
+        for i, code in enumerate(("600941", "601398", "601939", "601088", "601988", "600900")):
+            cands.append({"code": code, "name": f"防御{i+1}", "board": "金融",
+                          "close": 10.0, "ret1": 5.0 - i * 0.1, "vol20": 10.0 + i,
+                          "strategy": "defense_weak", "rank": i + 1,
+                          "selected": i == 0, "not_selected_reason":
+                              None if i == 0 else "未进 Top1（防御候选排序第 %d；低波优先）" % (i + 1)})
+        res = {"as_of": "2026-12-28",
+               "signals": [cands[0]],
+               "weak_defense_candidate_list": cands,
+               "top_boards": [{"board": "金融"}], "diagnostics": {"n_final": 1, "weak_paused": True,
+                                                                  "n_defense_candidates": 6},
+               "sentiment": {"comp": 25.0, "zone": "weak", "weak_paused": True},
+               "version": "test-v", "offensive_signals": [], "launch_signals": [],
+               "sentiment_blocked_signals": []}
+        state = self.root / M.STATE_REL
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "slot_ledger.json").write_text(json.dumps({"entries": [
+            {"date": "2026-12-29", "code": "601665", "slot": 1, "qty": 13800,
+             "strategy": "defense_weak", "board": "金融"}]}, ensure_ascii=False), encoding="utf-8")
+        snap = {"ok": True, "positions": {"601665": {"qty": 13800, "available": 13800}},
+                "cash": {"available": 400000.0, "nav": 500000.0}}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value=snap), \
+             mock.patch.object(M, "_last_close_for_plan", return_value=10.0), \
+             mock.patch.object(M, "run_scan", return_value=res):
+            out = M.run_daily_scan(self.ctx, self.ctx.now)
+        self.assertTrue(out.get("ok"))
+        pending = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        self.assertEqual(pending.get("buy_signal_n"), 1)
+        self.assertEqual(pending.get("executable_buy_n"), 0)
+        self.assertEqual(pending.get("blocked_buy_n"), 1)
+        self.assertEqual(pending["blocked_buy"][0]["code"], "600941")
+        self.assertEqual(pending["blocked_buy"][0]["reason"], "slots_full")
+        latest = json.loads((state / "scan_latest.json").read_text(encoding="utf-8"))
+        full = latest.get("weak_defense_candidate_list") or []
+        self.assertEqual(len(full), 6)
+        self.assertEqual([x["rank"] for x in full], [1, 2, 3, 4, 5, 6])
+        self.assertTrue(full[0]["selected"])
+        self.assertEqual(full[0]["slot_status"], "slots_full")
+        self.assertFalse(full[0]["executable"])
+        self.assertEqual(full[0]["reason_category"], "top_signal_slot_blocked")
+        for x in full[1:]:
+            self.assertFalse(x["selected"])
+            self.assertEqual(x["slot_status"], "not_in_top_max_positions")
+            self.assertFalse(x["executable"])
+            self.assertEqual(x["reason_category"], "not_in_top_max_positions")
+            self.assertIn("未进 Top1", x["not_selected_reason"] or "")
+        hist = json.loads((state / "history" / "2026-12-28.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(hist["scan"].get("weak_defense_candidate_list") or []), 6)
 
     def test_scan_business_failure_no_pending(self):
         with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
@@ -786,8 +1277,8 @@ def main():
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
     for cls in (TestParsing, TestOpenExecution, TestScheduling,
-                TestTradeAlertHook, TestWeakOffenseRuntime,
-                TestSchedScanCallbacks, TestRunDailyScanResults):
+                TestSchedule1515Boundary, TestScanInputGate, TestTradeAlertHook, TestWeakOffenseRuntime,
+                TestOrderFillLedgerIntegration, TestSchedScanCallbacks, TestRunDailyScanResults):
         suite.addTests(loader.loadTestsFromTestCase(cls))
     result = _Result()
     buf = io.StringIO()

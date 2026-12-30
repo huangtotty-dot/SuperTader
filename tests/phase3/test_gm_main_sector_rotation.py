@@ -130,6 +130,9 @@ class TestWeakOffenseRuntime(_DriverCase):
     def test_daily_scan_weak_offense_recover_sell_on_comp40(self):
         self._assert_driver_case("TestWeakOffenseRuntime.test_daily_scan_weak_offense_recover_sell_on_comp40")
 
+    def test_execute_defense_slot_full_records_explicit_reason(self):
+        self._assert_driver_case("TestWeakOffenseRuntime.test_execute_defense_slot_full_records_explicit_reason")
+
 
 class TestScheduling(_DriverCase):
     def test_init_registers_all_four_schedule_slots(self):
@@ -140,6 +143,33 @@ class TestScheduling(_DriverCase):
 
     def test_init_repairs_stale_pending_before_open(self):
         self._assert_driver_case("TestScheduling.test_init_repairs_stale_pending_before_open")
+
+
+class TestSchedule1515Boundary(_DriverCase):
+    def test_init_boundary_paths(self):
+        self._assert_driver_case("TestSchedule1515Boundary.test_init_boundary_paths")
+
+    def test_sched_scan_1515_stale_then_1605_retry_no_repeat(self):
+        self._assert_driver_case("TestSchedule1515Boundary.test_sched_scan_1515_stale_then_1605_retry_no_repeat")
+
+
+class TestOrderFillLedgerIntegration(_DriverCase):
+    def test_partial_duplicate_reject_and_sell_fee_idempotent(self):
+        self._assert_driver_case("TestOrderFillLedgerIntegration.test_partial_duplicate_reject_and_sell_fee_idempotent")
+
+    def test_late_lower_cumulative_partial_keeps_ledger_and_pending(self):
+        self._assert_driver_case("TestOrderFillLedgerIntegration.test_late_lower_cumulative_partial_keeps_ledger_and_pending")
+
+
+class TestScanInputGate(_DriverCase):
+    def test_forming_refuse_no_publish_then_1605_success_then_already_done(self):
+        self._assert_driver_case("TestScanInputGate.test_forming_refuse_no_publish_then_1605_success_then_already_done")
+
+    def test_writer_running_at_begin_refuses_without_scan_or_write(self):
+        self._assert_driver_case("TestScanInputGate.test_writer_running_at_begin_refuses_without_scan_or_write")
+
+    def test_inputs_changed_during_scan_refuses_without_polluting_old_pending(self):
+        self._assert_driver_case("TestScanInputGate.test_inputs_changed_during_scan_refuses_without_polluting_old_pending")
 
 
 class TestSchedScanCallbacks(_DriverCase):
@@ -162,6 +192,9 @@ class TestRunDailyScanResults(_DriverCase):
 
     def test_scan_latest_persists_reference_fields_without_mixing_orders(self):
         self._assert_driver_case("TestRunDailyScanResults.test_scan_latest_persists_reference_fields_without_mixing_orders")
+
+    def test_scan_defense_candidate_full_list_and_slot_full(self):
+        self._assert_driver_case("TestRunDailyScanResults.test_scan_defense_candidate_full_list_and_slot_full")
 
     def test_scan_business_failure_no_pending(self):
         self._assert_driver_case("TestRunDailyScanResults.test_scan_business_failure_no_pending")
@@ -196,7 +229,7 @@ class TestDriverIsolation(_DriverCase):
                          "出现未授权真实 GM 调用: %r" % res.get("unauthorized_calls"))
         self.assertEqual(res.get("unauthorized_calls"), [])
         # 原业务断言真实执行（3 条原用例 + 全部通过）
-        self.assertEqual(res.get("tests_run"), 22)
+        self.assertEqual(res.get("tests_run"), 31)
         self.assertTrue(res.get("all_passed"), res.get("outcomes"))
         self.assertNotIn("execution.auto.gm_main_sector_rotation", sys.modules,
                          "父测试进程不得 import 策略模块（应只在子进程内）")

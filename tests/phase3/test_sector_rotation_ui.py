@@ -149,6 +149,42 @@ class TestSectorRotationView(unittest.TestCase):
         self.assertEqual(v["scan"]["offensive_n"], 0)
         self.assertEqual(v["scan"]["launch_n"], 0)
 
+    def test_defense_candidate_list_and_pending_executable_layers(self):
+        """任务书 C/B2：防御候选全集透传（缺字段/真实空/6条）与 pending 可执行分层字段。"""
+        fp = self.root / U.STATE_REL / "scan_latest.json"
+        d = json.loads(fp.read_text(encoding="utf-8"))
+        # legacy 缺字段
+        v0 = U.build_view(self.root, now=self.now)
+        self.assertFalse(v0["scan"]["weak_defense_candidate_list_present"])
+        self.assertEqual(v0["scan"]["weak_defense_candidate_list"], [])
+        # 存在且真实为 []
+        d["weak_defense_candidate_list"] = []
+        fp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        v1 = U.build_view(self.root, now=self.now)
+        self.assertTrue(v1["scan"]["weak_defense_candidate_list_present"])
+        self.assertEqual(v1["scan"]["weak_defense_candidate_list_n"], 0)
+        # 完整 6 条
+        d["weak_defense_candidate_list"] = [
+            {"code": f"60090{i}", "name": f"防御{i}", "board": "金融", "rank": i,
+             "selected": i == 1, "slot_status": "slots_full" if i == 1 else "not_in_top_max_positions",
+             "executable": False} for i in range(1, 7)
+        ]
+        fp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        pf = self.root / U.STATE_REL / "pending.json"
+        pd = json.loads(pf.read_text(encoding="utf-8"))
+        pd.update({"buy_signal_n": 1, "executable_buy": [], "executable_buy_n": 0,
+                   "blocked_buy": [{"code": "600941", "reason": "slots_full"}],
+                   "blocked_buy_n": 1})
+        pf.write_text(json.dumps(pd, ensure_ascii=False), encoding="utf-8")
+        v2 = U.build_view(self.root, now=self.now)
+        self.assertTrue(v2["scan"]["weak_defense_candidate_list_present"])
+        self.assertEqual(v2["scan"]["weak_defense_candidate_list_n"], 6)
+        self.assertEqual(v2["scan"]["weak_defense_candidate_list"][0]["name"], "防御1")
+        self.assertEqual(v2["pending"]["buy_signal_n"], 1)
+        self.assertEqual(v2["pending"]["executable_buy_n"], 0)
+        self.assertTrue(v2["pending"]["executable_buy_present"])
+        self.assertEqual(v2["pending"]["blocked_buy"][0]["reason"], "slots_full")
+
     def test_missing_state_graceful(self):
         d = U.build_view(self.root / "empty", now=self.now)
         self.assertFalse(d["available"])
@@ -182,8 +218,8 @@ class TestSectorRotationView(unittest.TestCase):
         hdir.mkdir(parents=True, exist_ok=True)
         (hdir / "2026-12-27.json").write_text(json.dumps({
             "schema": "sector-rotation-history.v1", "date": "2026-12-27",
-            "saved_at": "2026-12-27 15:35:10",
-            "scan": {"as_of": "2026-12-27", "generated_at": "2026-12-27 15:35:10",
+            "saved_at": "2026-12-27 15:15:10",
+            "scan": {"as_of": "2026-12-27", "generated_at": "2026-12-27 15:15:10",
                      "top_boards": [{"board": "军工", "rank": 1, "s_breakout2": 0.7,
                                      "n": 100, "b_ret1": 1.2, "b_pct5": 60.0,
                                      "b_pct20": 30.0, "b_ret20": -2.0, "b_reclaim_frac": 10.0}],

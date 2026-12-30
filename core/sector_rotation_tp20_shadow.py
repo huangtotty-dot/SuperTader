@@ -186,13 +186,19 @@ def _extract_main_entries(root, as_of, days):
             continue
         if strategy != "main":
             continue
-        qty = int(_f(ent.get("qty")) or 0)
+        # 2026-12-30 任务书 B3：优先使用实际成交数量/价格；未成交（submitted/rejected/canceled）不进自然样本
+        fs = str(ent.get("fill_status") or "")
+        if fs in ("submitted", "rejected", "canceled") and not (_f(ent.get("actual_fill_qty")) or 0) > 0:
+            continue
+        act_q = _f(ent.get("actual_fill_qty"))
+        act_p = _f(ent.get("actual_fill_price"))
+        qty = int((act_q if act_q and act_q > 0 else _f(ent.get("qty"))) or 0)
         if qty <= 0:
             continue
         key = f"{date}|{code}|{ent.get('slot')}|{qty}"
         out.append({"key": key, "code": code, "entry_date": date, "qty": qty,
-                    "ledger_price": _f(ent.get("price")),
-                    "slot": ent.get("slot"), "strategy": strategy})
+                    "ledger_price": act_p if act_p and act_p > 0 else _f(ent.get("price")),
+                    "fill_status": fs or "legacy", "slot": ent.get("slot"), "strategy": strategy})
     return out
 
 

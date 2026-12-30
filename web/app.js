@@ -9361,7 +9361,7 @@ function renderSectorRotationAuto(d) {
     kpi("可用现金", _srotMoney(acc.cash_available)),
     kpi("仓位", acc.exposure_pct == null ? "—" : _srotNum(acc.exposure_pct, 1) + "%"),
     kpi("持仓槽位", `${acc.slots_max || 5} 槽 · 已用 ${acc.slots_used != null ? acc.slots_used : "—"}`, ` <span class="cell-dim">/ 每槽≤${_srotNum(acc.slot_pct || 20, 0)}%</span>`),
-    kpi("待买信号", pd.buy_n != null ? pd.buy_n : "—"),
+    kpi("待买（信号候选 / 预计可执行）", `${pd.buy_signal_n != null ? pd.buy_signal_n : (pd.buy_n != null ? pd.buy_n : "—")} / ${pd.executable_buy_n != null ? pd.executable_buy_n : "—"}`, pd.blocked_buy_n ? ` <span class="cell-dim">受阻 ${pd.blocked_buy_n}</span>` : ""),
     kpi("待卖队列", pd.sell_n != null ? pd.sell_n : "—"),
     kpi("最新扫描", esc(sc.as_of || "—"), sc.generated_at ? ` <span class="cell-dim" style="font-size:11px">${esc(String(sc.generated_at).slice(11, 19))}</span>` : ""),
   ].join("");
@@ -9439,7 +9439,9 @@ function renderSectorRotationAuto(d) {
     const compTxt2 = sg.comp != null
       ? ` · 综合情绪 comp <b>${_srotNum(sg.comp, 1)}</b>（${esc(sg.zone || "—")}${sc.weak_paused ? " · 弱势区：实际执行防御子策略" : ""}）`
       : "";
-    const meta = `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">信号生成日 <b>${esc(pd.generated_on || "—")}</b> · 已执行日 <b>${esc(pd.consumed_on || "待执行")}</b> · 待买 <b>${buys.length}</b> · 待卖 <b>${(pd.sell || []).length}</b>${compTxt2}${spTxt}</div>`;
+    const execN = pd.executable_buy_n != null ? pd.executable_buy_n : null;
+    const blockN = pd.blocked_buy_n != null ? pd.blocked_buy_n : ((pd.blocked_buy || []).length);
+    const meta = `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">信号生成日 <b>${esc(pd.generated_on || "—")}</b> · 已执行日 <b>${esc(pd.consumed_on || "待执行")}</b> · 信号候选 <b>${buys.length}</b>${execN != null ? ` · 预计可执行 <b>${execN}</b> · 槽满/受阻 <b>${blockN}</b>` : ""} · 待卖 <b>${(pd.sell || []).length}</b>${compTxt2}${spTxt}</div>`;
     let html = meta;
     const ref = _srotRefHtml(sc, buys);
     const scanHasRef = sc.offensive_present !== false && sc.launch_present !== false;
@@ -9504,7 +9506,12 @@ function _srotBoardsTableHtml(boards) {
 }
 
 function _srotSelectBadge(s) {
-  if (s && s.selected) return '<span class="badge" style="background:#1f7a45;color:#fff">已选中</span><div style="font-size:11px" class="cell-dim">进入待买队列</div>';
+  if (s && s.selected) {
+    if (s.slot_selected === false) {
+      return '<span class="badge" style="background:#5a3a2a;color:#ffb454">信号已选中·预计不执行</span><div style="font-size:11px" class="cell-dim">槽位未占（非明日可执行买单）</div>';
+    }
+    return '<span class="badge" style="background:#1f7a45;color:#fff">已选中</span><div style="font-size:11px" class="cell-dim">预计进入可执行买单</div>';
+  }
   if (s && s.blocked_by_sentiment) return '<span class="badge" style="background:#1f7a45;color:#fff">未选中·仅综合情绪不过</span><div style="font-size:11px" class="cell-dim">其余条件已满足</div>';
   return '<span class="badge" style="background:#333;color:#aaa">未选中</span>';
 }
@@ -9575,8 +9582,40 @@ function _srotRefHtml(scan, extraSelected) {
   const legacyHint = (sc.sentiment_blocked_present === false)
     ? '<div class="cell-dim" style="font-size:12px;color:#ffb454;margin-bottom:6px">当前 scan 为旧版字段（未包含综合情绪闸门「仅情绪不过」与 5 槽分配标注）：重启板块轮动策略进程并重新扫描后，绿色行与「占槽 #n」标签才会出现。</div>'
     : "";
-  const meta = legacyHint + `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">综合情绪 comp <b>${esc(compVal)}</b>${sc.weak_paused ? "（弱势区，实际执行防御子策略）" : ""} · 已选中（进入待买）<b>${nSel}</b> 只 · 未选中·仅综合情绪条件未过 <b>${nBlocked}</b> 只 · launch 阶段/其他条件未过 <b>${nLaunch}</b> 只 · <span style="color:#3fb950">绿色行</span>=除综合情绪条件外均已满足（本应入选，被情绪闸门拦下） · 「占槽 #n」=按 5 槽规则预测会被选中填满槽位（依据：板块名次→核心口径优先→当日涨幅→代码，单板块≤4槽、每槽≤20%、现金不足半槽不碎仓） · <span class="badge" style="background:#5a3a2a;color:#ffb454">仅参考·不下单</span></div>`;
-  if (!refRows.length) return { meta: meta, tableHtml: "", nSelected: 0, nBlocked: 0, nLaunch: 0 };
+  const spOrders = ((sc.slot_plan || {}).orders) || [];
+  const execCodes = new Set(spOrders.map(o => String(o.code || "")));
+  const nExec = refRows.filter(r => r.stage === "selected" && execCodes.has(String(r.s.code || ""))).length;
+  const nSelBlocked = refRows.filter(r => r.stage === "selected" && !execCodes.has(String(r.s.code || ""))).length;
+  const meta = legacyHint + `<div class="cell-dim" style="font-size:12px;margin-bottom:6px">综合情绪 comp <b>${esc(compVal)}</b>${sc.weak_paused ? "（弱势区，实际执行防御子策略）" : ""} · 信号选中 <b>${nSel}</b> 只（预计可执行 <b>${nExec}</b> · 槽满/受阻 <b>${nSelBlocked}</b>） · 未选中·仅综合情绪条件未过 <b>${nBlocked}</b> 只 · launch 阶段/其他条件未过 <b>${nLaunch}</b> 只 · <span style="color:#3fb950">绿色行</span>=除综合情绪条件外均已满足（本应入选，被情绪闸门拦下） · 「占槽 #n」=按 5 槽规则预测会被选中填满槽位（依据：板块名次→核心口径优先→当日涨幅→代码，单板块≤4槽、每槽≤20%、现金不足半槽不碎仓） · <span class="badge" style="background:#5a3a2a;color:#ffb454">仅参考·不下单</span></div>`;
+  // 2026-12-30（任务书 C）：弱势防御候选全集（独立参考，不塞进 pending 下单队列）
+  const defPresent = sc.weak_defense_candidate_list_present === true;
+  const defList = Array.isArray(sc.weak_defense_candidate_list) ? sc.weak_defense_candidate_list : [];
+  let defenseHtml = '';
+  if (!defPresent) {
+    defenseHtml = `<div class="cell-dim" style="font-size:12px;margin-top:8px;color:#ffb454">防御候选全集：旧版缺字段／未知（需重启策略进程后重新扫描生成）</div>`;
+  } else if (!defList.length) {
+    defenseHtml = `<div class="cell-dim" style="font-size:12px;margin-top:8px">防御候选全集：<b>0</b> 条（真实为空）</div>`;
+  } else {
+    const dRows = defList.map(x => {
+      const sel = !!x.selected;
+      const slotSt = x.slot_status || (x.executable ? "slot_selected" : (x.slot_selected ? "slot_selected" : "—"));
+      const why = x.not_selected_reason || x.slot_reason || '';
+      return `<tr ondblclick="openStockChart('${esc(x.code || '')}','${esc(x.name || x.code || '')}')" style="cursor:pointer">
+        <td class="num">${x.rank != null ? x.rank : "—"}</td>
+        <td>${esc(x.name || "")} <span class="mono cell-dim">${esc(x.code || "")}</span></td>
+        <td>${esc(x.board || "")}</td>
+        <td class="num">${_srotNum(x.close, 3)}</td><td class="num">${_srotNum(x.ret1, 2)}%</td><td class="num">${_srotNum(x.vol20, 2)}</td>
+        <td>${sel ? '<span class="badge" style="background:#1f7a45;color:#fff">Top' + esc(String(x.rank || 1)) + ' 正式信号</span>' : '<span class="badge" style="background:#333;color:#aaa">参考未选</span>'}</td>
+        <td>${esc(slotSt === "slots_full" ? "槽满" : (slotSt || "—"))}${x.executable ? ' <span class="badge" style="background:#1f6feb;color:#fff">预计可执行</span>' : ''}</td>
+        <td style="max-width:320px;white-space:normal">${esc(why || "—")}</td>
+      </tr>`;
+    }).join("");
+    defenseHtml = `<div class="cell-dim" style="font-size:12px;margin-top:10px;margin-bottom:4px">防御候选全集 <b>${defList.length}</b> 条（低波优先排序；仅参考，未进 Top 者不进入下单队列）：</div>`
+      + `<table><thead><tr><th class="num">排序</th><th>股票</th><th>板块</th><th class="num">收盘</th><th class="num">当日涨幅</th><th class="num">vol20</th><th>是否进入正式信号</th><th>槽位预测</th><th>未选中原因 / 槽位说明</th></tr></thead><tbody>${dRows}</tbody></table>`;
+  }
+  if (!refRows.length) return { meta: meta, tableHtml: defenseHtml, refTableHtml: "", defenseHtml: defenseHtml,
+    nSelected: 0, nBlocked: 0, nLaunch: 0, nDefense: defList.length,
+    defensePresent: defPresent, nExec: 0, nSelBlocked: 0 };
   // 2026-12-29：相邻同一板块的“板块”单元格合并（rowspan），避免同一板块名逐行重复显示
   const boardSpan = new Array(refRows.length).fill(0);
   for (let i = 0; i < refRows.length;) {
@@ -9589,8 +9628,15 @@ function _srotRefHtml(scan, extraSelected) {
   const rows = refRows.map(({ s }, idx) => {
     let reasons;
     if (s.selected) {
-      reasons = '<span class="cell-dim">已通过全部条件，进入待买队列</span>'
-        + (s.strategy ? ` <span class="cell-dim">（策略 ${esc(s.strategy)}）</span>` : "");
+      const _ex = s.slot_selected === true;
+      if (s.slot_selected === false) {
+        reasons = '<span class="cell-dim">信号已通过全部条件；但按当前槽位预测<b>未占槽/预计不执行</b></span>'
+          + (s.strategy ? ` <span class="cell-dim">（策略 ${esc(s.strategy)}）</span>` : "")
+          + (s.slot_reason ? `<div style="font-size:11px" class="cell-dim">${esc(s.slot_reason)}</div>` : "");
+      } else {
+        reasons = '<span class="cell-dim">' + (_ex ? '已通过全部条件，预计进入可执行买单' : '已通过全部条件，进入待买信号') + '</span>'
+          + (s.strategy ? ` <span class="cell-dim">（策略 ${esc(s.strategy)}）</span>` : "");
+      }
     } else if (s.blocked_by_sentiment) {
       reasons = `<div style="font-size:11px;line-height:1.5;color:#3fb950">${esc(s.sentiment_reason || "综合情绪条件未过")}</div>`;
       if (Array.isArray(s.strict_fail_reasons) && s.strict_fail_reasons.length) {
@@ -9619,7 +9665,9 @@ function _srotRefHtml(scan, extraSelected) {
     </tr>`;
   }).join("");
   const tableHtml = `<table><thead><tr><th>是否被选中</th><th>5槽分配（预测）</th><th>参考股票</th><th>板块</th><th class="num">板块名次</th><th class="num">启动分</th><th class="num">当日涨幅</th><th class="num">板块当日</th><th class="num">收盘</th><th class="num">20日涨幅</th><th class="num">60日涨幅</th><th class="num">板块内涨幅名次</th><th class="num">60日分位</th><th class="num">20日分位</th><th class="num">额分位</th><th class="num">60日回撤</th><th>选中说明 / 未通过原因</th></tr></thead><tbody>${rows}</tbody></table>`;
-  return { meta: meta, tableHtml: tableHtml, nSelected: nSel, nBlocked: nBlocked, nLaunch: nLaunch };
+  return { meta: meta, tableHtml: tableHtml + defenseHtml, refTableHtml: tableHtml, defenseHtml: defenseHtml,
+           nSelected: nSel, nBlocked: nBlocked, nLaunch: nLaunch,
+           nDefense: defList.length, defensePresent: defPresent, nExec: nExec, nSelBlocked: nSelBlocked };
 }
 
 function _srotSyncHistoryDates(dates, latest) {
@@ -9724,7 +9772,7 @@ function renderSectorRotationHistory(d, requestedDate) {
       <span class="badge">综合情绪 comp ${esc(compTxt)}（${esc(zoneTxt)}）</span>
       ${sc.weak_paused ? '<span class="badge" style="background:#5a3a2a;color:#ffb454">弱势暂停主策略</span>' : ''}
       <span class="cell-dim">扫描 ${esc(sc.generated_at || d.saved_at || "—")}</span>
-      <span class="cell-dim">待买 ${buys.length} · 待卖 ${sells.length}${pd.consumed_on ? " · 已执行日 " + esc(pd.consumed_on) : " · 未执行"}</span>
+      <span class="cell-dim">信号候选 ${buys.length}${pd.executable_buy_n != null ? ` · 预计可执行 ${pd.executable_buy_n}` : ""}${pd.blocked_buy_n != null ? ` · 槽满/受阻 ${pd.blocked_buy_n}` : ""} · 待卖 ${sells.length}${pd.consumed_on ? " · 已执行日 " + esc(pd.consumed_on) : " · 未执行"}</span>
     </div>${funnel ? `<div class="cell-dim" style="font-size:12px;margin-top:4px">${esc(funnel)}</div>` : ""}</div>`;
   html += `<h3 style="font-size:13px;margin:8px 0 4px">当日 Top5 板块（启动分 s_breakout2）</h3>` + _srotBoardsTableHtml(sc.top_boards || []);
   const ref = _srotRefHtml(sc, buys);
@@ -19637,7 +19685,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261230b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261230c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

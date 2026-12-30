@@ -676,7 +676,7 @@ class TestStartupPendingRepair(_Base):
             return {"ok": True}
 
         self._init(datetime(2026, 12, 30, 9, 5), calls, fake_scan)
-        self.assertEqual(calls, [datetime(2026, 12, 29, 15, 35)])
+        self.assertEqual(calls, [datetime(2026, 12, 29, 15, 15)])
         p = self._read_pending()
         self.assertEqual([x["code"] for x in p["buy"]], ["002819"])
         evs = self._events()
@@ -706,3 +706,543 @@ class TestStartupPendingRepair(_Base):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestMainWaveScheduleAndPublish(_Base):
+    """2026-12-30 任务书 A/B1：15:15 调度留痕 + batch/run_id 原子发布。"""
+
+    def _ctx(self, now):
+        c = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []), now)
+        c.mode = M.MODE_LIVE
+        return c
+
+    def test_init_registers_1515_slots_and_logs_events(self):
+        calls = []
+        ctx = self._ctx(datetime(2026, 12, 29, 9, 5))
+        with mock.patch.object(M, "_start_heartbeat", lambda c: None), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "schedule", side_effect=lambda **kw: calls.append(kw)):
+            M.init(ctx)
+        self.assertEqual([c.get("time_rule") for c in calls],
+                         ["15:15:00", "16:05:00", "16:35:00", "17:05:00"])
+        regs = [e for e in self._events() if e.get("event") == "schedule_registered"]
+        self.assertEqual([e.get("slot") for e in regs], ["15:15", "16:05", "16:35", "17:05"])
+        self.assertEqual(regs[0].get("time_rule"), "15:15:00")
+
+    def test_sched_scan_events_and_slot_dedupe(self):
+        ctx = self._ctx(datetime(2026, 12, 29, 15, 15))
+        ctx._mw_disabled = False
+        ctx._mw_scan_done_today = None
+        ctx._mw_scan_tried = set()
+        with mock.patch.object(M, "run_daily_scan",
+                               return_value={"ok": True, "signals": 1, "pending_sell": [],
+                                             "cache_as_of": "2026-12-29", "run_id": "r1"}) as scan:
+            # 模拟 schedule 回调
+            with mock.patch.object(M, "datetime") as dtm:
+                dtm.now.return_value = datetime(2026, 12, 29, 15, 15)
+                M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 1)
+        evs = self._events()
+        enter = [e for e in evs if e.get("event") == "sched_scan_enter"]
+        finish = [e for e in evs if e.get("event") == "sched_scan_finish"]
+        self.assertEqual(enter[-1].get("slot"), "15:15")
+        self.assertEqual(finish[-1].get("slot"), "15:15")
+        self.assertEqual(finish[-1].get("cache_as_of"), "2026-12-29")
+        self.assertEqual(finish[-1].get("run_id"), "r1")
+        self.assertIn("elapsed_ms", finish[-1])
+        # 当日成功后重复回调 → already_done
+        with mock.patch.object(M, "run_daily_scan") as scan2:
+            M._sched_scan(ctx)
+        self.assertEqual(scan2.call_count, 0)
+        skips = [e for e in self._events() if e.get("event") == "sched_scan_skip"]
+        self.assertEqual(skips[-1].get("reason"), "already_done")
+        # 同槽 on_bar 与 schedule 去重：done 清空后同槽已 tried → slot_already_tried
+        ctx._mw_scan_done_today = None
+        with mock.patch.object(M, "run_daily_scan") as scan3:
+            M._sched_scan(ctx)
+        self.assertEqual(scan3.call_count, 0)
+        skips = [e for e in self._events() if e.get("event") == "sched_scan_skip"]
+        self.assertEqual(skips[-1].get("reason"), "slot_already_tried")
+
+    def test_sched_scan_1515_stale_then_1605_retry_no_repeat(self):
+        ctx = self._ctx(datetime(2026, 12, 29, 15, 15))
+        ctx._mw_disabled = False
+        ctx._mw_scan_done_today = None
+        ctx._mw_scan_tried = set()
+        outs = [{"ok": False, "reason": "cache_stale", "cache_as_of": "2026-12-25"},
+                {"ok": True, "signals": 1, "pending_sell": [], "cache_as_of": "2026-12-29",
+                 "run_id": "r-ok"}]
+        with mock.patch.object(M, "run_daily_scan", side_effect=outs) as scan:
+            M._sched_scan(ctx)
+            M._sched_scan(ctx)  # 同槽 15:15 不重复
+            ctx.now = datetime(2026, 12, 29, 16, 5)
+            M._sched_scan(ctx)
+            ctx.now = datetime(2026, 12, 29, 16, 35)
+            M._sched_scan(ctx)  # 已成功不重复
+        self.assertEqual(scan.call_count, 2)
+        evs = self._events()
+        fin = [e for e in evs if e.get("event") == "sched_scan_finish"]
+        self.assertEqual([e.get("ok") for e in fin], [False, True])
+        self.assertEqual(fin[0].get("cache_as_of"), "2026-12-25")
+        self.assertEqual(fin[1].get("run_id"), "r-ok")
+        skips = [e for e in evs if e.get("event") == "sched_scan_skip"]
+        self.assertEqual([e.get("reason") for e in skips], ["slot_already_tried", "already_done"])
+
+    def test_sched_scan_disabled_and_error_events(self):
+        ctx = self._ctx(datetime(2026, 12, 29, 15, 15))
+        ctx._mw_disabled = True
+        with mock.patch.object(M, "run_daily_scan") as scan:
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 0)
+        self.assertEqual([e for e in self._events() if e.get("event") == "sched_scan_skip"][-1].get("reason"), "disabled")
+        ctx2 = self._ctx(datetime(2026, 12, 29, 15, 15))
+        ctx2._mw_disabled = False
+        ctx2._mw_scan_done_today = None
+        ctx2._mw_scan_tried = set()
+        with mock.patch.object(M, "run_daily_scan", side_effect=RuntimeError("boom scan")):
+            M._sched_scan(ctx2)
+        err = [e for e in self._events() if e.get("event") == "sched_scan_error"]
+        self.assertEqual(err[-1].get("slot"), "15:15")
+        self.assertEqual(err[-1].get("error_type"), "RuntimeError")
+        self.assertIn("boom scan", err[-1].get("error", ""))
+
+    def test_init_boundary_151459_and_151500_paths(self):
+        for now, expect_repair, expect_scan in (
+                (datetime(2026, 12, 29, 15, 14, 59), 1, 0),
+                (datetime(2026, 12, 29, 15, 15, 0), 0, 1),
+                (datetime(2026, 12, 29, 15, 15, 1), 0, 1)):
+            with self.subTest(now=now):
+                ctx = self._ctx(now)
+                rep_calls, scan_calls = [], []
+                with mock.patch.object(M, "_start_heartbeat", lambda c: None), \
+                     mock.patch.object(M, "subscribe"), \
+                     mock.patch.object(M, "schedule"), \
+                     mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+                     mock.patch.object(M, "_repair_pending_for_open",
+                                       side_effect=lambda c, n: rep_calls.append(n) or {"ok": True}), \
+                     mock.patch.object(M, "run_daily_scan",
+                                       side_effect=lambda c, n: scan_calls.append(n) or {"ok": True}):
+                    M.init(ctx)
+                self.assertEqual(len(rep_calls), expect_repair, (now, rep_calls, scan_calls))
+                self.assertEqual(len(scan_calls), expect_scan, (now, rep_calls, scan_calls))
+
+    def test_scan_batch_run_id_consistent_and_failure_rollback(self):
+        sdir = self.root / M.STATE_REL
+        fdir = sdir / "followup"; fdir.mkdir(parents=True, exist_ok=True)
+        old_pending = {"generated_on": "2026-12-28", "run_id": "old", "buy": [{"code": "OLD001"}]}
+        old_scan = {"as_of": "2026-12-28", "run_id": "old"}
+        old_fu = {"date": "2026-12-28", "run_id": "old", "stocks": []}
+        (sdir / "pending.json").write_text(json.dumps(old_pending), encoding="utf-8")
+        (sdir / "scan_latest.json").write_text(json.dumps(old_scan), encoding="utf-8")
+        (fdir / "2026-12-28.json").write_text(json.dumps(old_fu), encoding="utf-8")
+        (fdir / "latest.json").write_text(json.dumps(old_fu), encoding="utf-8")
+        (fdir / "index.json").write_text(json.dumps({"dates": ["2026-12-28"]}), encoding="utf-8")
+
+        def fake_scan(today, daily_dir=None):
+            return {"as_of": today, "version": "main-wave-ma5-v0.2", "comp": 50.0,
+                    "comp_ok": True, "comp_gate_enabled": True, "gate": "comp>=45 允许新开仓",
+                    "signals": [{"code": "600313", "name": "农发种业"}],
+                    "diagnostics": {"signal_n": 1},
+                    "followup": {"date": today, "stocks": [{"code": "600313", "buy_signal": True}],
+                                 "pool_stocks": 1, "signal_n": 1}}
+
+        now = datetime(2026, 12, 29, 15, 15)
+        with mock.patch.object(M, "run_scan", side_effect=fake_scan), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch("core.main_wave_alert.push_buy_signals",
+                        return_value={"sent": False, "reason": "dry"}):
+            out = M.run_daily_scan(self._ctx(now), now)
+        self.assertTrue(out.get("ok"))
+        rid = out.get("run_id")
+        pend = json.loads((sdir / "pending.json").read_text(encoding="utf-8"))
+        scan = json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8"))
+        fu = json.loads((fdir / "2026-12-29.json").read_text(encoding="utf-8"))
+        latest = json.loads((fdir / "latest.json").read_text(encoding="utf-8"))
+        self.assertTrue(rid)
+        for obj in (pend, scan, fu, latest):
+            self.assertEqual(obj.get("run_id"), rid)
+        evs = self._events()
+        ok_ev = [e for e in evs if e.get("event") == "scan_ok"]
+        self.assertEqual(ok_ev[-1].get("run_id"), rid)
+
+        # 写失败回滚：scan_latest 写失败时，旧 pending/scan/followup 全部保持
+        def fail_scan_write(fp, payload):
+            if str(fp).endswith("scan_latest.json"):
+                raise OSError("disk full scan")
+            return real_write(fp, payload)
+        real_write = M._write_json
+        with mock.patch.object(M, "run_scan", side_effect=fake_scan), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "_write_json", side_effect=fail_scan_write):
+            out2 = M.run_daily_scan(self._ctx(now), now)
+        self.assertFalse(out2.get("ok"))
+        self.assertEqual(out2.get("reason"), "publish_failed")
+        self.assertEqual(json.loads((sdir / "pending.json").read_text(encoding="utf-8")).get("run_id"), rid)
+        self.assertEqual(json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8")).get("run_id"), rid)
+        self.assertEqual(json.loads((fdir / "2026-12-29.json").read_text(encoding="utf-8")).get("run_id"), rid)
+
+        # 事件写失败回滚：新文件全部回滚到旧批（含 pending）
+        with mock.patch.object(M, "run_scan", side_effect=fake_scan), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "_append_event", side_effect=OSError("event disk full")):
+            out3 = M.run_daily_scan(self._ctx(now), now)
+        self.assertFalse(out3.get("ok"))
+        self.assertEqual(json.loads((sdir / "pending.json").read_text(encoding="utf-8")).get("run_id"), rid)
+
+
+class TestMainWaveFillLedger(_Base):
+    """任务书 B3：主升浪实际成交回报回写 ledger/pending（部分/重复/拒单）。"""
+
+    def test_order_status_fills_ledger_and_pending_idempotent(self):
+        sdir = self.root / M.STATE_REL
+        (sdir / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-29", "consumed_on": None,
+            "buy": [{"code": "600313", "name": "农发种业", "board": "农业"}],
+            "sell": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        calls = []
+        self._patch(M, "order_volume", lambda **kw: (calls.append(kw) or
+                                                     [{"id": "mw-oid-1", "status": 1, "volume": kw.get("volume")}]))
+        self._patch(M, "_get_prices", lambda codes: {c: 10.0 for c in codes})
+        self._patch(M, "subscribe", lambda **kw: None)
+        ctx = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []),
+                   datetime(2026, 12, 30, 9, 31))
+        r = M.execute_open_orders(ctx, ctx.now)
+        self.assertEqual(len(r.get("bought") or []), 1)
+        self.assertEqual(r["bought"][0].get("order_id"), "mw-oid-1")
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual(ent.get("order_id"), "mw-oid-1")
+        self.assertEqual(ent.get("fill_status"), "submitted")
+        self.assertEqual(ent.get("actual_fee"), "NA")
+        self.assertEqual(ent.get("actual_total_cost"), "NA")
+
+        def fire(order):
+            ctx2 = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []),
+                        datetime(2026, 12, 30, 9, 31))
+            M.on_order_status(ctx2, order)
+
+        qty_order = calls[0]["volume"]
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 2,
+              "volume": qty_order, "filled_volume": 1000, "filled_vwap": 9.50, "id": "mw-oid-1"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual(ent["fill_status"], "partial")
+        self.assertEqual(ent["actual_fill_qty"], 1000)
+        self.assertEqual(ent["actual_fee"], "NA")
+        # 重复 status=3 + 乱序 status=1 幂等，券商费用写入
+        for st in (3, 3, 1):
+            fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": st,
+                  "volume": qty_order, "filled_volume": 2000, "filled_vwap": 9.60,
+                  "commission": 12.5, "id": "mw-oid-1"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual(ent["fill_status"], "filled")
+        self.assertEqual(ent["actual_fill_qty"], 2000)
+        self.assertAlmostEqual(ent["actual_fill_price"], 9.60)
+        self.assertAlmostEqual(ent["actual_gross_amount"], 19200.0)
+        self.assertAlmostEqual(ent["actual_fee"], 12.5)
+        self.assertAlmostEqual(ent["actual_total_cost"], 19212.5)
+        p = self._read_pending()
+        item = p["execution"]["bought"][0]
+        self.assertEqual(item.get("order_id"), "mw-oid-1")
+        self.assertEqual(item.get("fill_status"), "filled")
+        self.assertEqual(item.get("actual_fill_qty"), 2000)
+
+    def test_late_lower_cumulative_partial_keeps_ledger_and_pending(self):
+        sdir = self.root / M.STATE_REL
+        (sdir / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-29", "consumed_on": None,
+            "buy": [{"code": "600313", "name": "农发种业"}], "sell": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        self._patch(M, "order_volume", lambda **kw: [{"id": "mw-oos", "status": 1,
+                                                      "volume": kw.get("volume")}])
+        self._patch(M, "_get_prices", lambda codes: {c: 10.0 for c in codes})
+        self._patch(M, "subscribe", lambda **kw: None)
+        ctx = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []),
+                   datetime(2026, 12, 30, 9, 31))
+        M.execute_open_orders(ctx, ctx.now)
+
+        def fire(order):
+            M.on_order_status(_Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []),
+                                   datetime(2026, 12, 30, 9, 31)), order)
+
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 2,
+              "volume": 1000, "filled_volume": 600, "filled_vwap": 10.0,
+              "filled_turnover": 6000.0, "commission": 6.0, "id": "mw-oos"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        keys = ("actual_fill_qty", "actual_fill_price", "actual_gross_amount",
+                "actual_fee", "actual_total_cost", "fill_status", "last_order_status")
+        before = {k: ent.get(k) for k in keys}
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 2,
+              "volume": 1000, "filled_volume": 300, "filled_vwap": 9.0,
+              "filled_turnover": 2700.0, "commission": 3.0, "id": "mw-oos"})
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 3,
+              "volume": 1000, "filled_volume": 300, "filled_vwap": 9.0,
+              "filled_turnover": 2700.0, "commission": 3.0, "id": "mw-oos"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        self.assertEqual({k: ent.get(k) for k in keys}, before)
+        self.assertEqual(ent["fill_status"], "partial")
+        orec = next(x for x in ledger["orders"] if x.get("order_id") == "mw-oos")
+        self.assertEqual(orec["actual_fill_qty"], 600)
+        self.assertAlmostEqual(orec["actual_total_cost"], 6006.0)
+        p = self._read_pending()
+        pb = p["execution"]["bought"][0]
+        self.assertEqual(pb.get("actual_fill_qty"), 600)
+        self.assertAlmostEqual(pb.get("actual_total_cost"), 6006.0)
+
+        # 新累计量缺费用：entries/orders/pending 同步 NA，不沿用旧累计费用
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 2,
+              "volume": 1000, "filled_volume": 800, "filled_vwap": 10.0,
+              "filled_turnover": 8000.0, "id": "mw-oos"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        orec = next(x for x in ledger["orders"] if x.get("order_id") == "mw-oos")
+        p = self._read_pending()
+        pb = p["execution"]["bought"][0]
+        for rec in (ent, orec, pb):
+            self.assertEqual(rec.get("actual_fill_qty"), 800)
+            self.assertAlmostEqual(rec.get("actual_gross_amount"), 8000.0)
+            self.assertEqual(rec.get("actual_fee"), "NA")
+            self.assertEqual(rec.get("actual_total_cost"), "NA")
+            self.assertEqual(rec.get("fee_basis"), "broker_not_provided")
+
+        # 正常全成后，晚到零量撤单不得改写任一同步视图
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 3,
+              "volume": 1000, "filled_volume": 1000, "filled_vwap": 10.0,
+              "filled_turnover": 10000.0, "commission": 10.0, "id": "mw-oos"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        terminal_at = ent.get("last_order_status_at")
+        terminal_keys = ("fill_status", "last_order_status", "actual_fill_qty",
+                         "actual_fill_price", "actual_gross_amount", "actual_fee",
+                         "actual_total_cost")
+        terminal_before = {k: ent.get(k) for k in terminal_keys}
+        self.assertEqual(terminal_before, {
+            "fill_status": "filled", "last_order_status": 3,
+            "actual_fill_qty": 1000, "actual_fill_price": 10.0,
+            "actual_gross_amount": 10000.0, "actual_fee": 10.0,
+            "actual_total_cost": 10010.0,
+        })
+        fire({"symbol": "SHSE.600313", "side": M.OrderSide_Buy, "status": 4,
+              "volume": 1000, "filled_volume": 0, "id": "mw-oos"})
+        ledger = json.loads((sdir / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = ledger["entries"][0]
+        orec = next(x for x in ledger["orders"] if x.get("order_id") == "mw-oos")
+        p = self._read_pending()
+        pb = p["execution"]["bought"][0]
+        for rec in (ent, orec, pb):
+            self.assertEqual({k: rec.get(k) for k in terminal_keys}, terminal_before)
+        self.assertEqual(ent.get("last_order_status_at"), terminal_at)
+        self.assertEqual(orec.get("last_order_status_at"), terminal_at)
+        self.assertTrue(ent.get("terminal_order_status_ignored"))
+        self.assertTrue(orec.get("terminal_order_status_ignored"))
+
+    def test_backup_read_failure_aborts_before_write_or_post_publish(self):
+        for target in ("pending.json", "scan_latest.json", "2026-12-29.json"):
+            with self.subTest(target=target):
+                d = self.root / ("bk_" + target.replace(".", "_"))
+                d.mkdir(parents=True, exist_ok=True)
+                first = d / target
+                second = d / "other.json"
+                old_bytes = b'{"run_id":"old","buy":[{"code":"OLD"}]}'
+                first.write_bytes(old_bytes)
+                second.write_bytes(b'{"run_id":"other"}')
+                real_read = Path.read_bytes
+
+                def broken(path_obj, *args, _t=first, **kwargs):
+                    if path_obj == _t:
+                        raise OSError("simulated backup read failure")
+                    return real_read(path_obj, *args, **kwargs)
+
+                writes, post = [], []
+                with mock.patch.object(Path, "read_bytes", broken), \
+                     mock.patch.object(M, "_write_json", side_effect=lambda fp, body: writes.append(fp)):
+                    with self.assertRaises(RuntimeError) as cm:
+                        M._publish_main_wave_batch(
+                            [(first, {"run_id": "new"}), (second, {"run_id": "new"})],
+                            post_publish=lambda: post.append(1))
+                exc = cm.exception
+                self.assertEqual(writes, [], "备份失败不得进行任何正式写入")
+                self.assertEqual(post, [], "备份失败不得执行 post_publish")
+                self.assertEqual(first.read_bytes(), old_bytes, "旧文件字节不得改变")
+                self.assertEqual(second.read_bytes(), b'{"run_id":"other"}')
+                self.assertEqual(getattr(exc, "failed_stage", None), "backup")
+                self.assertEqual(getattr(exc, "failed_file", None), target)
+                self.assertFalse(getattr(exc, "rollback_attempted", True))
+
+    def test_missing_original_only_deletes_newly_created_file_on_rollback(self):
+        d = self.root / "bk_missing"
+        d.mkdir(parents=True, exist_ok=True)
+        new_fp = d / "new.json"       # 确认为不存在：回滚应删除
+        old_fp = d / "old.json"       # 旧文件：回滚应恢复原字节
+        old_fp.write_bytes(b'{"old":true}')
+        real_write = M._write_json
+
+        def fail_second(fp, payload):
+            if Path(fp).name == "old.json":
+                raise OSError("second write failure")
+            return real_write(fp, payload)
+
+        with mock.patch.object(M, "_write_json", side_effect=fail_second):
+            with self.assertRaises(RuntimeError):
+                M._publish_main_wave_batch([(new_fp, {"new": 1}), (old_fp, {"new": 1})],
+                                           post_publish=lambda: None)
+        self.assertFalse(new_fp.exists(), "本次新建文件应清理")
+        self.assertEqual(old_fp.read_bytes(), b'{"old":true}', "旧文件必须恢复原字节")
+
+    def test_scan_write_failure_restores_old_pending_and_followup(self):
+        sdir = self.root / M.STATE_REL
+        fdir = sdir / "followup"; fdir.mkdir(parents=True, exist_ok=True)
+        old_p = {"generated_on": "2026-12-28", "run_id": "old", "buy": [{"code": "OLD001"}]}
+        old_s = {"as_of": "2026-12-28", "run_id": "old"}
+        old_f = {"date": "2026-12-28", "run_id": "old", "stocks": []}
+        (sdir / "pending.json").write_text(json.dumps(old_p), encoding="utf-8")
+        (sdir / "scan_latest.json").write_text(json.dumps(old_s), encoding="utf-8")
+        (fdir / "2026-12-28.json").write_text(json.dumps(old_f), encoding="utf-8")
+        (fdir / "latest.json").write_text(json.dumps(old_f), encoding="utf-8")
+        (fdir / "index.json").write_text(json.dumps({"dates": ["2026-12-28"]}), encoding="utf-8")
+
+        def fake_scan(today, daily_dir=None):
+            return {"as_of": today, "version": "main-wave-ma5-v0.2", "comp": 50.0,
+                    "comp_ok": True, "comp_gate_enabled": True, "gate": "g",
+                    "signals": [{"code": "600313"}], "diagnostics": {},
+                    "followup": {"date": today, "stocks": [], "pool_stocks": 0}}
+
+        now = datetime(2026, 12, 29, 15, 15)
+        ctx = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []), now)
+        ctx.mode = M.MODE_LIVE
+        real_write = M._write_json
+        for fail_name in ("pending.json", "scan_latest.json", "2026-12-29.json"):
+            def fail(fp, payload, _fn=fail_name):
+                if Path(fp).name == _fn:
+                    raise OSError("disk full " + _fn)
+                return real_write(fp, payload)
+            with mock.patch.object(M, "run_scan", side_effect=fake_scan), \
+                 mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+                 mock.patch.object(M, "_write_json", side_effect=fail):
+                out = M.run_daily_scan(ctx, now)
+            self.assertFalse(out.get("ok"), fail_name)
+            self.assertEqual(out.get("reason"), "publish_failed")
+            self.assertEqual(json.loads((sdir / "pending.json").read_text(encoding="utf-8")).get("run_id"), "old")
+            self.assertEqual(json.loads((sdir / "scan_latest.json").read_text(encoding="utf-8")).get("run_id"), "old")
+            self.assertEqual(json.loads((fdir / "2026-12-28.json").read_text(encoding="utf-8")).get("run_id"), "old")
+            self.assertFalse((fdir / "2026-12-29.json").exists())
+
+        # stale 扫描不得覆盖既有 pending/scan
+        stale = {"as_of": "2026-12-25", "signals": [], "diagnostics": {}}
+        with mock.patch.object(M, "run_scan", return_value=stale), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}):
+            out_stale = M.run_daily_scan(ctx, now)
+        self.assertFalse(out_stale.get("ok"))
+        self.assertEqual(out_stale.get("reason"), "cache_stale")
+        self.assertEqual(json.loads((sdir / "pending.json").read_text(encoding="utf-8")).get("run_id"), "old")
+
+
+class TestMainWaveStabilityGate(_Base):
+    """F5/D5：主升浪 forming / 写入依赖运行 / 扫描期间输入变化拒绝发布。"""
+
+    def _ctx(self, now):
+        c = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []), now)
+        c.mode = M.MODE_LIVE
+        c._mw_disabled = False
+        c._mw_scan_done_today = None
+        c._mw_scan_tried = set()
+        return c
+
+    def _res(self, today, **extra):
+        r = {"as_of": today, "version": M.VERSION, "comp": 50.0, "comp_ok": True,
+             "comp_gate_enabled": True, "gate": "comp>=45 允许新开仓",
+             "signals": [{"code": "600313"}], "diagnostics": {"signal_n": 1},
+             "input_ready": True, "input_status": "ready",
+             "followup": {"date": today, "stocks": [], "pool_stocks": 0, "signal_n": 1}}
+        r.update(extra)
+        return r
+
+    def test_forming_refuse_no_publish_then_1605_success_then_already_done(self):
+        sdir = self.root / M.STATE_REL
+        fdir = sdir / "followup"; fdir.mkdir(parents=True, exist_ok=True)
+        old_p = b'{"run_id":"old","buy":[]}'
+        old_s = b'{"run_id":"old"}'
+        old_f = b'{"date":"2026-12-28","run_id":"old","stocks":[]}'
+        (sdir / "pending.json").write_bytes(old_p)
+        (sdir / "scan_latest.json").write_bytes(old_s)
+        (fdir / "2026-12-28.json").write_bytes(old_f)
+        (fdir / "latest.json").write_bytes(old_f)
+        (fdir / "index.json").write_bytes(b'{"dates":["2026-12-28"]}')
+        ctx = self._ctx(datetime(2026, 12, 29, 15, 15))
+        bad = self._res("2026-12-29", input_ready=False,
+                        input_status="not_ready_forming", forming_codes=["600001"])
+        good = self._res("2026-12-29")
+        with mock.patch.object(M, "run_scan", side_effect=[bad, good]) as scan, \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch("core.scan_stability_gate.begin_scan_gate",
+                        return_value={"ok": True, "sha256": "a"}), \
+             mock.patch("core.scan_stability_gate.end_scan_gate",
+                        return_value={"ok": True, "sha256": "a"}), \
+             mock.patch("core.main_wave_alert.push_buy_signals",
+                        return_value={"sent": False, "reason": "dry"}):
+            r1 = M._sched_scan(ctx)
+            self.assertFalse(r1.get("ok"))
+            self.assertEqual(r1.get("reason"), "not_ready_forming")
+            self.assertIsNone(ctx._mw_scan_done_today)
+            self.assertEqual((sdir / "pending.json").read_bytes(), old_p)
+            self.assertEqual((sdir / "scan_latest.json").read_bytes(), old_s)
+            self.assertEqual((fdir / "2026-12-29.json").exists(), False)
+            nr = [e for e in self._events() if e.get("event") == "scan_input_not_ready"]
+            self.assertEqual(nr[-1].get("stage"), "forming")
+            ctx.now = datetime(2026, 12, 29, 16, 5)
+            r2 = M._sched_scan(ctx)
+            self.assertTrue(r2.get("ok"))
+            self.assertEqual(ctx._mw_scan_done_today, "2026-12-29")
+            self.assertTrue((fdir / "2026-12-29.json").exists())
+            pend = self._read_pending()
+            self.assertEqual(pend.get("run_id"), r2.get("run_id"))
+            ctx.now = datetime(2026, 12, 29, 16, 35)
+            M._sched_scan(ctx)
+        self.assertEqual(scan.call_count, 2, "15:15失败后16:05成功，16:35 already_done")
+
+    def test_gate_begin_writer_running_refuses_without_scan_or_write(self):
+        sdir = self.root / M.STATE_REL
+        old_p = b'{"run_id":"old","buy":[]}'
+        (sdir / "pending.json").write_bytes(old_p)
+        ctx = self._ctx(datetime(2026, 12, 29, 15, 15))
+        with mock.patch.object(M, "run_scan") as scan, \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch("core.scan_stability_gate.begin_scan_gate",
+                        return_value={"ok": False, "reason": "input_writer_running",
+                                      "waiting": {"reason": "breadth_eod_running"}}):
+            out = M.run_daily_scan(ctx, ctx.now)
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("reason"), "input_writer_running")
+        self.assertEqual(scan.call_count, 0)
+        self.assertEqual((sdir / "pending.json").read_bytes(), old_p)
+        self.assertFalse((sdir / "scan_latest.json").exists())
+        nr = [e for e in self._events() if e.get("event") == "scan_input_not_ready"]
+        self.assertEqual(nr[-1].get("stage"), "begin")
+
+    def test_gate_end_inputs_changed_refuses_and_preserves_old(self):
+        sdir = self.root / M.STATE_REL
+        fdir = sdir / "followup"; fdir.mkdir(parents=True, exist_ok=True)
+        old_p = b'{"run_id":"old","buy":[]}'
+        old_s = b'{"run_id":"old"}'
+        (sdir / "pending.json").write_bytes(old_p)
+        (sdir / "scan_latest.json").write_bytes(old_s)
+        ctx = self._ctx(datetime(2026, 12, 29, 15, 15))
+        with mock.patch.object(M, "run_scan", return_value=self._res("2026-12-29")), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch("core.scan_stability_gate.begin_scan_gate",
+                        return_value={"ok": True, "sha256": "begin"}), \
+             mock.patch("core.scan_stability_gate.end_scan_gate",
+                        return_value={"ok": False, "reason": "inputs_changed_during_scan",
+                                      "begin_sha256": "begin", "end_sha256": "end"}):
+            out = M.run_daily_scan(ctx, ctx.now)
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("reason"), "inputs_changed_during_scan")
+        self.assertEqual((sdir / "pending.json").read_bytes(), old_p)
+        self.assertEqual((sdir / "scan_latest.json").read_bytes(), old_s)
+        self.assertFalse((fdir / "2026-12-29.json").exists())
+        nr = [e for e in self._events() if e.get("event") == "scan_input_not_ready"]
+        self.assertEqual(nr[-1].get("stage"), "end")

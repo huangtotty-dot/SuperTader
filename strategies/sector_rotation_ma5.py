@@ -746,20 +746,27 @@ def load_features_asof(
     daily_dir: str | Path = DAILY_DIR_DEFAULT,
     watchlist_path: str | Path = WATCHLIST_DEFAULT,
     min_history_bars: int = MIN_HISTORY_BARS,
+    diagnostics: dict | None = None,
 ):
     """从本地日线缓存读取截至 as_of 的个股特征。
 
     只纳入 watchlist 有主板块、且日线缓存最后一行日期 == as_of 的股票（停牌/陈旧缓存不参与）。
     as_of=None 时取 watchlist 成分股日线缓存里的最新日期。
-    返回 (features, board_map, names, as_of)。
+    2026-12-30 F5：明确排除 `forming` 当日行（未完工盘中根不得当收盘特征），并把
+    “存在当日 forming 的股票”写入 diagnostics（not_ready=True）供驱动拒绝发布。
+    返回 (features, board_map, names, as_of)；diagnostics 可选字典（不改变返回元组）。
     """
     board_map, names = load_watchlist(watchlist_path)
     d = Path(daily_dir)
+    if diagnostics is not None:
+        diagnostics.clear()
+        diagnostics.update({"forming_codes": [], "forming_dates": [], "not_ready": False})
     if not board_map or not d.is_dir():
         return {}, board_map, names, as_of
     wanted = set(board_map)
     raw: dict[str, tuple[list[str], list[float], list[float | None]]] = {}
     last_dates: list[str] = []
+    forming_map: dict[str, set[str]] = {}
     for fp in sorted(d.glob("*.json")):
         code = fp.stem
         if code not in wanted or not (len(code) == 6 and code.isdigit()):
@@ -767,13 +774,19 @@ def load_features_asof(
         if not code.startswith(ALLOWED_CODE_PREFIXES):
             continue  # 剔除北交所/B股
         try:
-            rows = (json.loads(fp.read_text(encoding="utf-8")).get("rows") or [])
+            payload = json.loads(fp.read_text(encoding="utf-8"))
+            rows = (payload.get("rows") or [])
+            forming = {str(x)[:10] for x in (payload.get("forming") or []) if str(x).strip()}
         except Exception:
             continue
+        forming_map[code] = forming
         dates, closes, amounts = [], [], []
         for r in rows:
             dt = str(r.get("date", ""))[:10]
             if not dt or (as_of and dt > str(as_of)[:10]):
+                continue
+            if dt in forming:
+                # F5：forming 当日行不是收盘终值，排除出特征计算
                 continue
             c = _num(r.get("close"))
             if c is None:
@@ -795,11 +808,17 @@ def load_features_asof(
     features: dict[str, dict] = {}
     for code, (dates, closes, amounts) in raw.items():
         if dates[-1] != as_of:
-            continue  # 停牌/缓存未更新
+            continue  # 停牌/缓存未更新（含当日 forming 被排除后最后有效日 < as_of）
         f = stock_features(closes, amount=amounts[-1])
         if f is not None:
             f["date"] = as_of
             features[code] = f
+    forming_today = sorted(c for c, fd in forming_map.items() if as_of in fd)
+    forming_dates = sorted({d0 for fd in forming_map.values() for d0 in fd if d0 == as_of})
+    if diagnostics is not None:
+        diagnostics.update({"forming_codes": forming_today,
+                            "forming_dates": forming_dates,
+                            "not_ready": bool(forming_today)})
     return features, board_map, names, as_of
 
 
@@ -870,9 +889,32 @@ def run_scan(
     composite_temp_path: str | Path = COMPOSITE_TEMP_DEFAULT,
 ) -> dict[str, Any]:
     """执行一次收盘后扫描，返回可落盘的信号结果。"""
+    input_diag: dict = {}
     features, board_map, names, used_asof = load_features_asof(
         as_of, daily_dir=daily_dir, watchlist_path=watchlist_path,
-        min_history_bars=min_history_bars)
+        min_history_bars=min_history_bars, diagnostics=input_diag)
+    if input_diag.get("not_ready"):
+        # F5：当日 forming 未清除 → 明确 not_ready，不用残缺截面冒充收盘终值
+        return {
+            "version": VERSION, "as_of": used_asof,
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "not_ready", "input_ready": False,
+            "input_status": "not_ready_forming",
+            "forming_codes": list(input_diag.get("forming_codes") or []),
+            "error": "forming_not_cleared",
+            "entry": "t+1 开盘价买入（次日开盘一字/涨停买不进则放弃）",
+            "exit_rule": "收盘跌破 MA5 → 次日开盘卖；盘中可按 前4日收盘均值 阈值触发",
+            "top_boards": [], "signals": [], "offensive_signals": [], "launch_signals": [],
+            "sentiment_blocked_signals": [], "weak_defense_candidate_list": [],
+            "weak_offense_signals": [],
+            "diagnostics": {"not_ready": True, "reason": "forming_not_cleared",
+                            "forming_codes": list(input_diag.get("forming_codes") or [])},
+            "sentiment": {"comp": None, "zone": "missing", "weak_paused": False,
+                          "weak_defense_enabled": bool(cfg.weak_defense_enabled),
+                          "weak_defense_active": False, "weak_offense_enabled": bool(cfg.weak_offense_enabled),
+                          "weak_offense_active": False},
+            "config": cfg.__dict__,
+        }
     comp_map = load_composite_temp(composite_temp_path)
     comp = comp_map.get(str(used_asof or "")[:10])
     eff_cfg = config_for_sentiment(comp, cfg)
@@ -930,6 +972,7 @@ def run_scan(
     offensive_signals = list(res.get("signals") or [])
     n_def_cands = 0
     weak_defense_active = False
+    weak_defense_candidate_list = []
     if weak_paused:
         res.setdefault("diagnostics", {})["weak_paused"] = True
         res["diagnostics"]["n_core"] = 0
@@ -940,6 +983,16 @@ def run_scan(
                 max_pos = max(1, int(cfg.weak_defense_max_positions))
             except Exception:
                 max_pos = 1
+            # 2026-12-30（任务书 C）：保存排序/截取前的完整防御候选全集，供 UI 复盘；
+            # 不等于下单队列，正式 signals 仍只截取前 max_pos（默认 1）只。
+            for _i, _c in enumerate(cands):
+                _sel = _i < max_pos
+                _item = dict(_c)
+                _item["rank"] = _i + 1
+                _item["selected"] = bool(_sel)
+                _item["not_selected_reason"] = (None if _sel else
+                    "未进 Top%d（防御候选排序第 %d；低波优先）" % (max_pos, _i + 1))
+                weak_defense_candidate_list.append(_item)
             res["signals"] = cands[:max_pos]
             weak_defense_active = True
             res["diagnostics"]["n_final"] = len(res["signals"])
@@ -1042,6 +1095,7 @@ def run_scan(
     res["diagnostics"]["n_offensive"] = int(len(offensive_signals))
     res["offensive_signals"] = offensive_signals
     res["weak_offense_signals"] = weak_offense_taken
+    res["weak_defense_candidate_list"] = weak_defense_candidate_list
     # 2026-12-29：统一标注每只候选的“是否被选中”：
     #   selected=True  → 正式进入 signals / pending.buy（会被下单）；
     #   blocked_by_sentiment=True → 除综合情绪条件外已满足、本应入选但被拦下（不下单）；
@@ -1088,6 +1142,8 @@ def run_scan(
         "version": VERSION,
         "as_of": used_asof,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "input_ready": True, "input_status": "ready",
+        "forming_codes": list(input_diag.get("forming_codes") or []),
         "entry": ("t+1 开盘价买入（次日开盘一字/涨停买不进则放弃）；"
                   "弱势区 comp<40：防御核心33 + 仅情绪未过(relaxed_only) 进攻保守仓 1只×5%"),
         "exit_rule": ("收盘跌破 MA5 → 次日开盘卖；盘中可按 前4日收盘均值 阈值触发；"

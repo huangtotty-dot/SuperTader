@@ -120,7 +120,7 @@ function dayPayload(date, extra) {
     schema: 'sector-rotation-history.v1', available: true, date: date,
     dates: ['2026-12-27', '2026-12-28'],
     scan: {
-      as_of: date, generated_at: date + ' 15:35:10', weak_paused: true,
+      as_of: date, generated_at: date + ' 15:15:10', weak_paused: true,
       top_boards: [{ board: '光通信', rank: 1, s_breakout2: 0.8757, n: 73,
                      b_ret1: 2.52, b_pct5: 61.64, b_pct20: 9.59, b_ret20: -11.55,
                      b_reclaim_frac: 52.05 }],
@@ -283,6 +283,57 @@ async function main() {
     assert.strictEqual(env.calls.length, 1);
     await env.mod.load(true, '2026-12-28');
     assert.strictEqual(env.calls.length, 2);
+  }
+
+  // 6) 2026-12-30 任务书 C：防御候选全集（新旧字段/真实空数组/完整 6 条 + 槽满区分）
+  {
+    const env = makeEnv(() => dayPayload('2026-12-28'));
+    const scanLegacy = dayPayload('2026-12-28').scan;
+    delete scanLegacy.weak_defense_candidate_list;
+    delete scanLegacy.weak_defense_candidate_list_present;
+    const refLegacy = env.mod.refHtml(scanLegacy);
+    assert.ok(refLegacy.tableHtml.includes('旧版缺字段'), 'legacy 缺字段应显示旧版缺字段/未知');
+    const scanEmpty = Object.assign({}, dayPayload('2026-12-28').scan, {
+      weak_defense_candidate_list: [], weak_defense_candidate_list_present: true,
+    });
+    const refEmpty = env.mod.refHtml(scanEmpty);
+    assert.ok(refEmpty.tableHtml.includes('真实为空'), '存在空数组时显示真实 0');
+    const cands = ['600941', '601398', '601939', '601088', '601988', '600900'].map((c, i) => ({
+      code: c, name: '防御' + (i + 1), board: '金融', close: 10.0, ret1: 5 - i * 0.1,
+      vol20: 10 + i, rank: i + 1, selected: i === 0,
+      not_selected_reason: i === 0 ? null : '未进 Top1（防御候选排序第 ' + (i + 1) + '；低波优先）',
+      slot_status: i === 0 ? 'slots_full' : 'not_in_top_max_positions',
+      executable: false, slot_reason: i === 0 ? '槽位已满（1/1 个槽已被现有持仓占用）' : '',
+    }));
+    const scanFull = Object.assign({}, dayPayload('2026-12-28').scan, {
+      weak_defense_candidate_list: cands, weak_defense_candidate_list_present: true,
+      slot_plan: { available: true, orders: [], audit: { '600941': { selected: false, status: 'slots_full' } } },
+    });
+    const refFull = env.mod.refHtml(scanFull);
+    assert.ok(refFull.tableHtml.includes('防御候选全集 <b>6</b> 条'), '完整 6 条防御候选应展示');
+    for (const c of ['600941', '601398', '601939', '601088', '601988', '600900']) {
+      assert.ok(refFull.tableHtml.includes(c), '防御候选全集应含 ' + c);
+    }
+    assert.ok(refFull.tableHtml.includes('Top1 正式信号') && refFull.tableHtml.includes('槽满'),
+              'Top1 但槽满应与未进 Top1 区分展示');
+    assert.ok(refFull.tableHtml.includes('未进 Top1'), '未进 Top1 原因应展示');
+
+    // 7) 2026-12-30 任务书 B2：信号已选中但槽满 → 不得写成可执行买单
+    const scanSel = Object.assign({}, dayPayload('2026-12-28').scan, {
+      signals: [{ code: '600941', name: '中国移动', board: '金融', selected: true,
+                  slot_selected: false, slot_plan_scope: 'actual',
+                  slot_reason: '槽位已满（1/1 个槽已被现有持仓占用）',
+                  strategy: 'defense_weak', board_rank: 1, ret1: 1.0, close: 10.0,
+                  slot_plan_audit: {} }],
+      offensive_signals: [], launch_signals: [], sentiment_blocked_signals: [],
+      slot_plan: { available: true, orders: [], audit: {} },
+      weak_defense_candidate_list: [], weak_defense_candidate_list_present: true,
+    });
+    const refSel = env.mod.refHtml(scanSel, scanSel.signals);
+    assert.ok(refSel.tableHtml.includes('信号已选中·预计不执行'), '槽满时不能显示进入待买队列');
+    assert.ok(refSel.tableHtml.includes('未占槽/预计不执行'), '应说明槽位未占/预计不执行');
+    assert.ok(refSel.meta.includes('预计可执行 <b>0</b>'), 'meta 应显示预计可执行 0');
+    assert.ok(!refSel.tableHtml.includes('进入待买队列'), '不得误写为进入待买队列');
   }
 
   console.log('OK sector rotation history UI tests passed');

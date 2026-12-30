@@ -170,11 +170,13 @@ def load_history(root=None, date=None) -> dict:
                 "date": d, "dates": dates, "error": f"{d} 无板块轮动扫描记录"}
     names, boards = _load_watchlist(root)
     scan = dict(raw_scan)
-    for key in ("signals", "offensive_signals", "launch_signals", "sentiment_blocked_signals"):
+    for key in ("signals", "offensive_signals", "launch_signals", "sentiment_blocked_signals",
+                "weak_defense_candidate_list"):
         scan[key] = [_enrich_sig(x, names, boards) for x in (raw_scan.get(key) or [])]
     scan["offensive_present"] = ("offensive_signals" in raw_scan)
     scan["launch_present"] = ("launch_signals" in raw_scan)
     scan["sentiment_blocked_present"] = ("sentiment_blocked_signals" in raw_scan)
+    scan["weak_defense_candidate_list_present"] = ("weak_defense_candidate_list" in raw_scan)
     diag = scan.get("diagnostics") or pending.get("diagnostics") or {}
     sent = scan.get("sentiment") or pending.get("sentiment") or {}
     scan["diagnostics"] = diag
@@ -183,6 +185,11 @@ def load_history(root=None, date=None) -> dict:
     pending = dict(pending)
     pending["buy"] = [_enrich_sig(x, names, boards) for x in (pending.get("buy") or [])]
     pending["sell"] = [str(x).split("_")[0] for x in (pending.get("sell") or [])]
+    for _k in ("executable_buy", "blocked_buy"):
+        if isinstance(pending.get(_k), list):
+            pending[_k] = [_enrich_sig(x, names, boards) for x in pending[_k]]
+    pending["executable_buy_present"] = ("executable_buy" in pending)
+    pending["blocked_buy_present"] = ("blocked_buy" in pending)
     try:
         i = dates.index(d)
     except ValueError:
@@ -240,8 +247,17 @@ def build_view(root=None, now=None) -> dict:
             continue
         ent = by_code.get(code) or {}
         slot = int(_num(ent.get("slot")) or 0) or None
-        entry_px = _num(ent.get("price"))
-        total_cost = _num(ent.get("total_cost"))
+        _fs = str(ent.get("fill_status") or "")
+        _aq = _num(ent.get("actual_fill_qty")) or 0
+        entry_px = (_num(ent.get("actual_fill_price"))
+                    if (_fs in ("filled", "partial", "partially_canceled", "partial_rejected") or _aq > 0)
+                    else None)
+        if entry_px is None:
+            entry_px = _num(ent.get("price"))
+        actual_tc = (_num(ent.get("actual_total_cost"))
+                     if (_fs in ("filled", "partial", "partially_canceled", "partial_rejected") or _aq > 0)
+                     else None)
+        total_cost = actual_tc if actual_tc is not None else _num(ent.get("total_cost"))
         last_px = _last_close(root, code)
         if last_px is None:
             last_px = entry_px
@@ -312,6 +328,8 @@ def build_view(root=None, now=None) -> dict:
     launch_signals = [_enrich_sig(x, names, boards) for x in (scan.get("launch_signals") or [])]
     sentiment_blocked_signals = [_enrich_sig(x, names, boards)
                                  for x in (scan.get("sentiment_blocked_signals") or [])]
+    weak_defense_candidates = [_enrich_sig(x, names, boards)
+                               for x in (scan.get("weak_defense_candidate_list") or [])]
     scan_diag = scan.get("diagnostics") or pending.get("diagnostics") or {}
     scan_sentiment = scan.get("sentiment") or pending.get("sentiment") or {}
 
@@ -348,6 +366,15 @@ def build_view(root=None, now=None) -> dict:
             "buy": pending_buy,
             "sell": pending_sell,
             "buy_n": len(pending_buy),
+            "buy_signal_n": pending.get("buy_signal_n", len(pending_buy)),
+            "executable_buy": [_enrich_sig(x, names, boards)
+                               for x in (pending.get("executable_buy") or [])],
+            "executable_buy_n": pending.get("executable_buy_n"),
+            "executable_buy_present": ("executable_buy" in pending),
+            "blocked_buy": [_enrich_sig(x, names, boards)
+                            for x in (pending.get("blocked_buy") or [])],
+            "blocked_buy_n": pending.get("blocked_buy_n"),
+            "blocked_buy_present": ("blocked_buy" in pending),
             "sell_n": len(pending_sell),
             # 2026-12-29：T+1 开盘 5 槽分配预测（扫描时点快照，仅展示）
             "slot_plan": pending.get("slot_plan"),
@@ -369,6 +396,9 @@ def build_view(root=None, now=None) -> dict:
             "sentiment_blocked_signals": sentiment_blocked_signals,
             "sentiment_blocked_n": len(sentiment_blocked_signals),
             "sentiment_blocked_present": ("sentiment_blocked_signals" in scan),
+            "weak_defense_candidate_list": weak_defense_candidates,
+            "weak_defense_candidate_list_n": len(weak_defense_candidates),
+            "weak_defense_candidate_list_present": ("weak_defense_candidate_list" in scan),
             "weak_paused": bool(scan_diag.get("weak_paused")),
             "sentiment": scan_sentiment,
             "diagnostics": scan_diag,

@@ -5,7 +5,7 @@
         → importlib 加载本文件（业务代码唯一真源在 E:\\superTrader）。
 
 流程（仅 MODE_LIVE 模拟盘；不下真实单）：
-  T 日收盘（15:05 起按 15:05/15:35/16:05/16:35 重试，直到本地日线缓存更新到当日）:
+  T 日收盘（15:15/16:05/16:35/17:05 重试，直到本地日线缓存更新到当日）:
     · run_scan(as_of=T) 产出 Top5 板块 + 信号（10:00 之外不追）；
     · 持仓收盘跌破 MA5 的加入次日开盘卖出队列；
     · 信号与卖出队列写入 t_io/state/sector_rotation_ma5/pending.json。
@@ -63,7 +63,7 @@ STATE_REL = Path("t_io") / "state" / "sector_rotation_ma5"
 BENCH_SYMBOL = "SHSE.000001"
 MAX_SLOTS = 5
 SLOT_PCT = 0.20
-SCAN_SLOTS = ((15, 35), (16, 5), (16, 35), (17, 5))
+SCAN_SLOTS = ((15, 15), (16, 5), (16, 35), (17, 5))
 BUY_WINDOW = (dtime(9, 30), dtime(9, 45))
 PRICE_PROTECT_PCT = 0.02   # 买入限价 = 现价×1.02；据此算股数，保证成交成本(含费)严格 <= 槽预算
 HEARTBEAT_SEC = 60          # 非交易时段也每 60s 打印一次存活心跳
@@ -392,7 +392,12 @@ def _place_order(context, code: str, side: str, qty: int, now, reason: str = "",
     )
     try:
         raw = _sdk_call("order_volume", _partial(order_volume, **kwargs))
-        _append_event({"event": "order", "strategy_id": STRATEGY_ID, "code": code,
+        try:
+            from core import order_ledger as _OL
+            _oid = _OL.extract_order_id(raw)
+        except Exception:
+            _oid = ""
+        _append_event({"event": "order", "order_id": _oid, "strategy_id": STRATEGY_ID, "code": code,
                        "symbol": sym, "side": side, "qty": int(qty),
                        "order_type": otype, "limit_price": limit_price, "reason": reason,
                        "now": str(now), "raw": raw})
@@ -572,6 +577,54 @@ def _slot_plan_preview(sdir, snap, pending, today, buys=None, scope="actual"):
     return out
 
 
+def _annotate_defense_candidates(cands, audit):
+    """给防御候选全集叠加槽位预测：区分 未进 TopN / TopN 但槽满 / 预计可执行。"""
+    audit = audit if isinstance(audit, dict) else {}
+    out = []
+    try:
+        max_pos = max(1, int(DEFAULT_CONFIG.weak_defense_max_positions))
+    except Exception:
+        max_pos = 1
+    for c in cands or []:
+        if not isinstance(c, dict):
+            continue
+        item = dict(c)
+        code = str(item.get("code") or "").split("_")[0]
+        a = audit.get(code) if isinstance(audit.get(code), dict) else None
+        top_sel = bool(item.get("selected"))
+        if a is not None:
+            slot_status = str(a.get("status") or "unknown")
+            slot_reason = str(a.get("reason") or "")
+            executable = bool(a.get("selected"))
+            if executable:
+                cat = "executable"
+                item["not_selected_reason"] = None
+            elif top_sel:
+                cat = "top_signal_slot_blocked"
+                item["not_selected_reason"] = ("Top%d 正式信号但槽位未占（%s）：%s"
+                                               % (max_pos, slot_status, slot_reason))
+            else:
+                cat = ("not_in_top_max_positions" if slot_status == "not_in_top_max_positions"
+                       else slot_status)
+        else:
+            slot_status = "not_in_top_max_positions" if not top_sel else "slot_plan_unavailable"
+            slot_reason = (("未进 Top%d（防御候选排序第 %s；低波优先）"
+                            % (max_pos, item.get("rank") or "?"))
+                           if not top_sel else "槽位预测不可用")
+            executable = False
+            cat = slot_status
+            if top_sel and not item.get("not_selected_reason"):
+                item["not_selected_reason"] = slot_reason
+        item["selection_status"] = "selected_signal" if top_sel else "reference_not_selected"
+        item["slot_status"] = slot_status
+        item["slot_reason"] = slot_reason
+        item["slot_selected"] = executable
+        item["executable"] = executable
+        item["reason_category"] = cat
+        out.append(item)
+    return out
+
+
 def _annotate_slot_plan(signals, audit, scope="actual", note=None):
     """给候选列表写 slot_selected / slot_no / slot_reason / slot_plan_scope（供 UI 标签）。"""
     for s in signals or []:
@@ -713,6 +766,13 @@ def execute_open_orders(context, now):
         _append_event({"event": "open_abort_cash", "date": today})
         return {"ok": False, "error": "cash_unavailable"}
 
+    from core import order_ledger as _OL
+    ts_str = str(now)
+    ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
+    strat_map = _ledger_strategy_by_code(sdir)
+    ledger_changed = False
+    sold_order_ids = []
+
     # ── 1) 卖出队列 ──
     sold_codes = set()
     for code in [str(x).split("_")[0] for x in (pending.get("sell") or [])]:
@@ -721,137 +781,197 @@ def execute_open_orders(context, now):
             _append_event({"event": "sell_skip_no_available", "date": today, "code": code,
                            "held": bool(pos)})
             continue
-        ok, raw, err = _place_order(context, code, "SELL", int(pos["available"]), now,
+        qty_sell = int(pos["available"])
+        ok, raw, err = _place_order(context, code, "SELL", qty_sell, now,
                                     reason="pending_sell")
         if ok:
             sold_codes.add(code)
+            oid = _OL.extract_order_id(raw)
+            sold_order_ids.append(oid)
+            _OL.record_order_submitted(
+                ledger, order_id=oid, code=code, side="SELL", date=today,
+                strategy=str(strat_map.get(code) or ""), slot=None, reason="pending_sell",
+                order_limit_price=None, planned_qty=qty_sell, planned_amount=None,
+                planned_fee=None, planned_total_cost=None, submitted_at=ts_str)
+            ledger_changed = True
 
-    # ── 2) 买入（主策略 5 槽 × 每槽 <= 20%；弱势区防御子策略单独 20% 小预算/最多 1 只）──
-    result = {"ok": True, "sold": sorted(sold_codes), "bought": [], "skipped": []}
+    # ── 2) 买入（主策略 5 槽 × 每槽 <= 20%；弱势区防御/保守进攻各自小预算）──
+    result = {"ok": True, "sold": sorted(sold_codes), "bought": [], "skipped": [],
+              "skipped_details": [], "sold_order_ids": sold_order_ids}
+
+    def _skip(code, reason, detail="", strategy=""):
+        result["skipped"].append(code)
+        result["skipped_details"].append({
+            "code": str(code), "reason": str(reason or "not_planned"),
+            "detail": str(detail or ""), "strategy": str(strategy or "")})
+
     buys = pending.get("buy") or []
     held_after_sell = {c: p for c, p in positions.items() if c not in sold_codes}
     prices = {}
-    if buys and len(held_after_sell) < MAX_SLOTS:
-        codes = [str(s.get("code", "")).split("_")[0] for s in buys]
-        prices = _get_prices(codes)
-        # 用真实账户 + 现价重算总资金
-        total_cap = compute_total_capital(cash, held_after_sell, prices)
-        if total_cap <= 0:
-            _append_event({"event": "buy_abort_capital", "date": today, "total_capital": total_cap})
-            result["skipped"].append("total_capital<=0")
-        else:
-            used_slots = {}
-            ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
-            for ent in (ledger.get("entries") or []):
-                c = str(ent.get("code", ""))
-                if c in held_after_sell and ent.get("slot"):
-                    used_slots[c] = int(ent["slot"])
-            strat_map = _ledger_strategy_by_code(sdir)
-            board_map = _board_map_for_orders(sdir, ledger, buys)
-            # 限价保护价 = 现价 × (1+2%)；按限价算股数 → 成交成本(含费)严格 <= 槽预算
-            plan_prices = {c: px * (1.0 + PRICE_PROTECT_PCT) for c, px in (prices or {}).items()}
-            def_buys = [s for s in buys if str(s.get("strategy") or "") == "defense_weak"]
-            weak_buys = [s for s in buys if str(s.get("strategy") or "") == "weak_offense"]
-            main_buys = [s for s in buys if str(s.get("strategy") or "") not in ("defense_weak", "weak_offense")]
-            plans = []   # [(order_dict, strategy_kind)]
-            if main_buys:
-                mplan = plan_slot_orders(
-                    main_buys,
-                    total_capital=total_cap,
-                    available_cash=float(avail),
-                    held_codes=list(held_after_sell.keys()),
-                    prices=plan_prices,
-                    max_slots=MAX_SLOTS,
-                    slot_pct=SLOT_PCT,
-                    used_slots=used_slots,
-                    max_per_board=int(getattr(DEFAULT_CONFIG, "max_per_board", 4)),
-                    board_map=board_map,
-                )
-                plans += [(o, "main") for o in mplan]
-            if def_buys and bool(DEFAULT_CONFIG.weak_defense_enabled):
-                held_def = [c for c in held_after_sell.keys()
-                            if strat_map.get(c) == "defense_weak"]
-                dplan = plan_slot_orders(
-                    def_buys,
-                    total_capital=total_cap,
-                    available_cash=float(avail),
-                    held_codes=held_def,
-                    prices=plan_prices,
-                    max_slots=max(1, int(DEFAULT_CONFIG.weak_defense_max_positions)),
-                    slot_pct=float(DEFAULT_CONFIG.weak_defense_slot_pct),
-                )
-                plans += [(o, "defense_weak") for o in dplan]
-            if weak_buys and bool(DEFAULT_CONFIG.weak_offense_enabled):
-                held_weak = [c for c in held_after_sell.keys()
-                             if strat_map.get(c) == "weak_offense"]
-                wplan = plan_slot_orders(
-                    weak_buys,
-                    total_capital=total_cap,
-                    available_cash=float(avail),
-                    held_codes=held_weak,
-                    prices=plan_prices,
-                    max_slots=max(1, int(DEFAULT_CONFIG.weak_offense_max_positions)),
-                    slot_pct=float(DEFAULT_CONFIG.weak_offense_slot_pct),
-                )
-                plans += [(o, "weak_offense") for o in wplan]
-            planned_codes = {o["code"] for o, _kind in plans}
+    if buys:
+        if len(held_after_sell) >= MAX_SLOTS:
             for s in buys:
-                c = str(s.get("code", ""))
-                if c not in planned_codes:
-                    result["skipped"].append(c)
-            placed_codes = set(held_after_sell.keys())
-            for o, kind in plans:
-                if o["code"] in placed_codes:
-                    result["skipped"].append(o["code"])
-                    continue
-                ok, raw, err = _place_order(
-                    context, o["code"], "BUY", int(o["qty"]), now,
-                    reason="slot=%d %s rank_board=%s ret1=%s" % (
-                        o["slot"], kind,
-                        (next((x.get("board_rank") for x in buys
-                               if str(x.get("code")) == o["code"]), "")),
-                        (next((x.get("ret1") for x in buys
-                               if str(x.get("code")) == o["code"]), ""))),
-                    limit_price=o["price"])
-                if not ok:
-                    result["skipped"].append(o["code"])
-                    continue
-                placed_codes.add(o["code"])
-                result["bought"].append(o)
-                _subscribe_codes([o["code"]])
-                board_name = (next((str(x.get("board") or "") for x in buys
-                                    if str(x.get("code") or "") == o["code"]), "")
-                              or board_map.get(o["code"], ""))
-                cap_pct = (float(DEFAULT_CONFIG.weak_offense_slot_pct) if kind == "weak_offense"
-                           else (float(DEFAULT_CONFIG.weak_defense_slot_pct) if kind == "defense_weak"
-                                 else SLOT_PCT))
-                ledger.setdefault("entries", []).append({
-                    "date": today, "code": o["code"], "slot": o["slot"], "board": board_name,
-                    "qty": o["qty"], "price": o["price"], "amount": o["amount"],
-                    "fee": o["fee"], "total_cost": o["total_cost"],
-                    "total_capital": round(total_cap, 2),
-                    "budget_cap_20pct": round(total_cap * cap_pct, 2),
-                    "pct_of_total": o["pct_of_total"],
-                    "strategy": kind,
-                    "strategy_id": STRATEGY_ID,
-                })
-            _write_json(sdir / "slot_ledger.json", ledger)
+                c = str(s.get("code", "")).split("_")[0]
+                _skip(c, "slots_full",
+                      "主策略槽位已满（%d/%d），不新增买入" % (len(held_after_sell), MAX_SLOTS),
+                      str(s.get("strategy") or "main"))
+        else:
+            codes = [str(s.get("code", "")).split("_")[0] for s in buys]
+            prices = _get_prices(codes)
+            # 用真实账户 + 现价重算总资金
+            total_cap = compute_total_capital(cash, held_after_sell, prices)
+            if total_cap <= 0:
+                _append_event({"event": "buy_abort_capital", "date": today, "total_capital": total_cap})
+                result["skipped"].append("total_capital<=0")
+                result["skipped_details"].append({
+                    "code": "*", "reason": "no_capital",
+                    "detail": "total_capital<=0", "strategy": ""})
+            else:
+                used_slots = {}
+                for ent in (ledger.get("entries") or []):
+                    c = str(ent.get("code", ""))
+                    if c in held_after_sell and ent.get("slot"):
+                        used_slots[c] = int(ent["slot"])
+                board_map = _board_map_for_orders(sdir, ledger, buys)
+                # 限价保护价 = 现价 × (1+2%)；按限价算股数 → 成交成本(含费)严格 <= 槽预算
+                plan_prices = {c: px * (1.0 + PRICE_PROTECT_PCT) for c, px in (prices or {}).items()}
+                def_buys = [s for s in buys if str(s.get("strategy") or "") == "defense_weak"]
+                weak_buys = [s for s in buys if str(s.get("strategy") or "") == "weak_offense"]
+                main_buys = [s for s in buys if str(s.get("strategy") or "") not in ("defense_weak", "weak_offense")]
+                plans = []   # [(order_dict, strategy_kind)]
+                exec_audit = {}
+                if main_buys:
+                    mplan = plan_slot_orders(
+                        main_buys,
+                        total_capital=total_cap,
+                        available_cash=float(avail),
+                        held_codes=list(held_after_sell.keys()),
+                        prices=plan_prices,
+                        max_slots=MAX_SLOTS,
+                        slot_pct=SLOT_PCT,
+                        used_slots=used_slots,
+                        max_per_board=int(getattr(DEFAULT_CONFIG, "max_per_board", 4)),
+                        board_map=board_map,
+                        audit=exec_audit,
+                    )
+                    plans += [(o, "main") for o in mplan]
+                if def_buys and bool(DEFAULT_CONFIG.weak_defense_enabled):
+                    held_def = [c for c in held_after_sell.keys()
+                                if strat_map.get(c) == "defense_weak"]
+                    dplan = plan_slot_orders(
+                        def_buys,
+                        total_capital=total_cap,
+                        available_cash=float(avail),
+                        held_codes=held_def,
+                        prices=plan_prices,
+                        max_slots=max(1, int(DEFAULT_CONFIG.weak_defense_max_positions)),
+                        slot_pct=float(DEFAULT_CONFIG.weak_defense_slot_pct),
+                        audit=exec_audit,
+                    )
+                    plans += [(o, "defense_weak") for o in dplan]
+                if weak_buys and bool(DEFAULT_CONFIG.weak_offense_enabled):
+                    held_weak = [c for c in held_after_sell.keys()
+                                 if strat_map.get(c) == "weak_offense"]
+                    wplan = plan_slot_orders(
+                        weak_buys,
+                        total_capital=total_cap,
+                        available_cash=float(avail),
+                        held_codes=held_weak,
+                        prices=plan_prices,
+                        max_slots=max(1, int(DEFAULT_CONFIG.weak_offense_max_positions)),
+                        slot_pct=float(DEFAULT_CONFIG.weak_offense_slot_pct),
+                        audit=exec_audit,
+                    )
+                    plans += [(o, "weak_offense") for o in wplan]
+                planned_codes = {o["code"] for o, _kind in plans}
+                for s in buys:
+                    c = str(s.get("code", ""))
+                    if c not in planned_codes:
+                        a = exec_audit.get(c) or {}
+                        _skip(c, a.get("status") or "not_planned",
+                              a.get("reason") or "未进入执行计划",
+                              str(s.get("strategy") or "main"))
+                placed_codes = set(held_after_sell.keys())
+                for o, kind in plans:
+                    if o["code"] in placed_codes:
+                        _skip(o["code"], "already_held", "已持有该股，不重复买入", kind)
+                        continue
+                    ok, raw, err = _place_order(
+                        context, o["code"], "BUY", int(o["qty"]), now,
+                        reason="slot=%d %s rank_board=%s ret1=%s" % (
+                            o["slot"], kind,
+                            (next((x.get("board_rank") for x in buys
+                                   if str(x.get("code")) == o["code"]), "")),
+                            (next((x.get("ret1") for x in buys
+                                   if str(x.get("code")) == o["code"]), ""))),
+                        limit_price=o["price"])
+                    if not ok:
+                        _skip(o["code"], "order_failed", err, kind)
+                        continue
+                    oid = _OL.extract_order_id(raw)
+                    o["order_id"] = oid
+                    o["strategy"] = kind
+                    placed_codes.add(o["code"])
+                    result["bought"].append(o)
+                    _subscribe_codes([o["code"]])
+                    board_name = (next((str(x.get("board") or "") for x in buys
+                                        if str(x.get("code") or "") == o["code"]), "")
+                                  or board_map.get(o["code"], ""))
+                    cap_pct = (float(DEFAULT_CONFIG.weak_offense_slot_pct) if kind == "weak_offense"
+                               else (float(DEFAULT_CONFIG.weak_defense_slot_pct) if kind == "defense_weak"
+                                     else SLOT_PCT))
+                    limit_round = round(float(o["price"]), 2)
+                    entry = {
+                        "date": today, "code": o["code"], "slot": o["slot"], "board": board_name,
+                        "qty": o["qty"], "price": o["price"], "amount": o["amount"],
+                        "fee": o["fee"], "total_cost": o["total_cost"],
+                        "total_capital": round(total_cap, 2),
+                        "budget_cap_20pct": round(total_cap * cap_pct, 2),
+                        "pct_of_total": o["pct_of_total"],
+                        "strategy": kind,
+                        "strategy_id": STRATEGY_ID,
+                    }
+                    entry.update(_OL.planned_fields(
+                        order_id=oid, order_limit_price=limit_round, planned_qty=o["qty"],
+                        planned_amount=o["amount"], planned_fee=o["fee"],
+                        planned_total_cost=o["total_cost"], submitted_at=ts_str))
+                    ledger.setdefault("entries", []).append(entry)
+                    _OL.record_order_submitted(
+                        ledger, order_id=oid, code=o["code"], side="BUY", date=today,
+                        strategy=kind, slot=o["slot"],
+                        reason="slot=%d rank_board=%s ret1=%s" % (
+                            o["slot"],
+                            next((x.get("board_rank") for x in buys
+                                  if str(x.get("code")) == o["code"]), ""),
+                            next((x.get("ret1") for x in buys
+                                  if str(x.get("code")) == o["code"]), "")),
+                        order_limit_price=limit_round, planned_qty=o["qty"],
+                        planned_amount=o["amount"], planned_fee=o["fee"],
+                        planned_total_cost=o["total_cost"], submitted_at=ts_str)
+                    ledger_changed = True
+    if ledger_changed:
+        _write_json(sdir / "slot_ledger.json", ledger)
 
     pending["consumed_on"] = today
     pending["executed_at"] = str(now)
     result["execution"] = {
         "sold": result["sold"],
+        "sold_order_ids": sold_order_ids,
         "bought": [{"code": o["code"], "slot": o["slot"], "qty": o["qty"],
-                    "amount": o["amount"], "pct_of_total": o["pct_of_total"]} for o in result["bought"]],
+                    "amount": o["amount"], "pct_of_total": o["pct_of_total"],
+                    "order_id": o.get("order_id", ""), "strategy": o.get("strategy", ""),
+                    "order_limit_price": round(float(o["price"]), 2),
+                    "fill_status": "submitted"} for o in result["bought"]],
         "skipped": result["skipped"],
+        "skipped_details": result["skipped_details"],
         "total_capital": round(compute_total_capital(cash, held_after_sell, prices), 2) if buys else None,
     }
     pending["execution"] = result["execution"]
     _write_json(pfp, pending)
     _append_event({"event": "open_executed", "date": today, "result": result["execution"]})
-    _log("[srot] open executed: sold=%s bought=%s skipped=%s" % (
+    _log("[srot] open executed: sold=%s bought=%s skipped=%s details=%s" % (
         result["sold"], [(o["code"], o["slot"], o["qty"]) for o in result["bought"]],
-        result["skipped"]))
+        result["skipped"], result["skipped_details"]))
     return result
 
 
@@ -886,7 +1006,7 @@ def _repair_pending_for_open(context, now):
     last = _last_closed_scan_date(today)
     if not last:
         return {"ok": False, "reason": "no_prev_scan"}
-    prev_dt = datetime.strptime(last, "%Y-%m-%d").replace(hour=15, minute=35, second=0, microsecond=0)
+    prev_dt = datetime.strptime(last, "%Y-%m-%d").replace(hour=15, minute=15, second=0, microsecond=0)
     _log("[srot] 启动修复：按当前代码重扫 %s 收盘并重建 pending（旧队列 %s buy=%d）" % (
         last, pending.get("generated_on"), len(pending.get("buy") or [])))
     r = run_daily_scan(context, prev_dt)
@@ -898,9 +1018,21 @@ def _repair_pending_for_open(context, now):
 
 
 def run_daily_scan(context, now):
-    """收盘后扫描（只在本地缓存 as_of==today 时有效），写 pending.json。"""
+    """收盘后扫描（只在本地缓存 as_of==today 且输入稳定时有效），写 pending.json。"""
     today = str(now)[:10]
     sdir = _state_dir()
+    # F5/D5：扫描开始前确认写入依赖（今日行修复/breadth EOD）不在运行且可取得输入指纹
+    from core.scan_stability_gate import begin_scan_gate, end_scan_gate
+    gate0 = begin_scan_gate(today, root=DEFAULT_ROOT)
+    if not gate0.get("ok"):
+        _append_event({"event": "scan_input_not_ready", "date": today,
+                       "reason": gate0.get("reason"), "waiting": gate0.get("waiting"),
+                       "error": gate0.get("error"), "stage": "begin"})
+        _log("[srot] scan input not ready(begin): reason=%s waiting=%s err=%s" % (
+            gate0.get("reason"), gate0.get("waiting"), gate0.get("error")))
+        return {"ok": False, "reason": gate0.get("reason") or "input_not_ready",
+                "input_not_ready": True, "waiting": gate0.get("waiting"),
+                "error": gate0.get("error")}
     try:
         res = run_scan(today, daily_dir=DAILY_DIR_DEFAULT, watchlist_path=WATCHLIST_DEFAULT)
     except Exception as e:
@@ -910,6 +1042,28 @@ def run_daily_scan(context, now):
                        "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
         _log("[srot] scan error: %s" % e)
         return {"ok": False, "reason": "scan_error"}
+    # F5/D5：扫描结束后确认依赖不在运行且输入指纹与开始前一致
+    gate1 = end_scan_gate(today, gate0, root=DEFAULT_ROOT)
+    if not gate1.get("ok"):
+        _append_event({"event": "scan_input_not_ready", "date": today,
+                       "reason": gate1.get("reason"), "waiting": gate1.get("waiting"),
+                       "error": gate1.get("error"), "stage": "end",
+                       "begin_sha256": gate0.get("sha256"),
+                       "end_sha256": gate1.get("end_sha256")})
+        _log("[srot] scan input changed/unstable(end): reason=%s begin=%s end=%s" % (
+            gate1.get("reason"), str(gate0.get("sha256") or "")[:12],
+            str(gate1.get("end_sha256") or "")[:12]))
+        return {"ok": False, "reason": gate1.get("reason") or "inputs_changed_during_scan",
+                "input_not_ready": True, "waiting": gate1.get("waiting"),
+                "error": gate1.get("error")}
+    if res.get("input_ready") is False:
+        reason = str(res.get("input_status") or "not_ready_forming")
+        fc = list(res.get("forming_codes") or [])
+        _append_event({"event": "scan_input_not_ready", "date": today,
+                       "reason": reason, "forming_codes": fc, "stage": "forming"})
+        _log("[srot] scan input not ready(forming): %s codes=%s" % (reason, fc[:10]))
+        return {"ok": False, "reason": reason, "input_not_ready": True,
+                "forming_codes": fc, "cache_as_of": str(res.get("as_of") or "")}
     used = str(res.get("as_of") or "")
     if used != today:
         _append_event({"event": "scan_stale", "date": today, "reason": "cache_stale",
@@ -1016,9 +1170,57 @@ def run_daily_scan(context, now):
             _annotate_slot_plan(blocked, slot_plan_hyp.get("audit"),
                                 scope="hypothetical_comp_ok",
                                 note="若 comp≥40 本应入选，但无法预测槽位")
+        res["weak_defense_candidate_list"] = _annotate_defense_candidates(
+            res.get("weak_defense_candidate_list") or [],
+            (slot_plan or {}).get("audit") or {})
         pending["slot_plan"] = slot_plan
     except Exception as e:
         _log("[srot] slot plan preview error: %s" % e)
+        res["weak_defense_candidate_list"] = _annotate_defense_candidates(
+            res.get("weak_defense_candidate_list") or [], {})
+    # 2026-12-30（任务书 B2）：明确分层 pending.buy 信号候选 vs 预计可执行 vs 槽满/受阻。
+    try:
+        sp = slot_plan or {}
+        sp_available = bool(sp.get("available"))
+        sp_orders = sp.get("orders") or []
+        sp_audit = sp.get("audit") or {}
+        order_by_code = {str(o.get("code") or "").split("_")[0]: o for o in sp_orders
+                         if isinstance(o, dict)}
+        executable_buy = []
+        blocked_buy = []
+        for s0 in pending.get("buy") or []:
+            if not isinstance(s0, dict):
+                continue
+            code = str(s0.get("code") or "").split("_")[0]
+            a = sp_audit.get(code) if isinstance(sp_audit.get(code), dict) else {}
+            if code in order_by_code:
+                o = order_by_code[code]
+                executable_buy.append({
+                    "code": code, "name": s0.get("name") or "",
+                    "strategy": s0.get("strategy") or "", "slot": o.get("slot"),
+                    "slot_reason": a.get("reason") or "",
+                    "order_qty": o.get("qty"), "order_price": o.get("price"),
+                    "order_cost": o.get("total_cost"),
+                })
+            else:
+                reason = (a.get("status") if a else
+                          ("slot_plan_unavailable" if not sp_available else "not_planned"))
+                detail = (a.get("reason") if a else
+                          ("槽位预测不可用" if not sp_available else "未进入槽位预测"))
+                blocked_buy.append({
+                    "code": code, "name": s0.get("name") or "",
+                    "strategy": s0.get("strategy") or "",
+                    "slot_selected": False,
+                    "reason": str(reason or "not_planned"),
+                    "reason_text": str(detail or ""),
+                })
+        pending["buy_signal_n"] = len(pending.get("buy") or [])
+        pending["executable_buy"] = executable_buy
+        pending["executable_buy_n"] = len(executable_buy)
+        pending["blocked_buy"] = blocked_buy
+        pending["blocked_buy_n"] = len(blocked_buy)
+    except Exception as e:
+        _log("[srot] executable/blocked buy classify error: %s" % str(e)[:160])
     _write_json(sdir / "pending.json", pending)
     scan_payload = {k: v for k, v in res.items() if k != "config"}
     if slot_plan is not None:
@@ -1034,6 +1236,8 @@ def run_daily_scan(context, now):
                    "cache_as_of": used,
                    "top_boards": [b["board"] for b in pending["top_boards"]],
                    "signals": [s["code"] for s in pending["buy"]],
+                   "executable_buy": [o["code"] for o in (pending.get("executable_buy") or [])],
+                   "blocked_buy_n": len(pending.get("blocked_buy") or []),
                    "pending_sell": sell_codes,
                    "sell_reasons": sell_reasons,
                    "sentiment": pending["sentiment"],
@@ -1106,6 +1310,19 @@ def check_intraday_exits(context, bars, now):
             if ok:
                 sold_today.add(code)
                 acted.append(code)
+                try:
+                    from core import order_ledger as _OL
+                    _sdir = _state_dir()
+                    _ledger = _read_json(_sdir / "slot_ledger.json") or {"entries": []}
+                    _OL.record_order_submitted(
+                        _ledger, order_id=_OL.extract_order_id(raw), code=code, side="SELL",
+                        date=today, strategy=str(strat_map.get(code) or ""), slot=None,
+                        reason="intraday_break_ma5 px=%.3f<th=%.3f" % (px, level),
+                        order_limit_price=None, planned_qty=avail, planned_amount=None,
+                        planned_fee=None, planned_total_cost=None, submitted_at=str(now))
+                    _write_json(_sdir / "slot_ledger.json", _ledger)
+                except Exception as _le:
+                    _log("[srot] intraday ledger record error: %s" % str(_le)[:120])
                 _append_event({"event": "intraday_exit", "date": today, "time": str(now)[11:19],
                                "code": code, "price": px, "threshold": round(level, 4),
                                "qty": avail})
@@ -1136,9 +1353,9 @@ def _phase_label(now) -> str:
         return "盘中监控(破MA5离场)"
     if dtime(11, 30) < t < dtime(13, 0):
         return "午间休市"
-    if dtime(14, 57) < t < dtime(15, 35):
-        return "收盘确认/等待15:35扫描"
-    if dtime(15, 35) <= t <= dtime(17, 5):
+    if dtime(14, 57) < t < dtime(15, 15):
+        return "收盘确认/等待15:15扫描"
+    if dtime(15, 15) <= t <= dtime(17, 5):
         return "收盘扫描窗口"
     return "已收盘(等待下一交易日)"
 
@@ -1151,8 +1368,14 @@ def _state_brief() -> dict:
         live = _read_json(sdir / "live_status.json") or {}
     except Exception:
         live = {}
+    if "executable_buy" in pending:
+        _pb_exec = len(pending.get("executable_buy") or [])
+    else:
+        _pb_exec = len(pending.get("buy") or [])
     return {
-        "pending_buy": len(pending.get("buy") or []),
+        "pending_buy": _pb_exec,
+        "pending_buy_signals": len(pending.get("buy") or []),
+        "pending_buy_blocked": len(pending.get("blocked_buy") or []),
         "pending_sell": len(pending.get("sell") or []),
         "pending_generated_on": pending.get("generated_on"),
         "pending_consumed_on": pending.get("consumed_on"),
@@ -1170,20 +1393,23 @@ def _heartbeat_loop(stop_event, context):
             try:
                 now = datetime.now()
                 b = _state_brief()
-                nxt = "15:35 收盘扫描" if now.weekday() < 5 else "下一交易日"
+                nxt = "15:15 收盘扫描" if now.weekday() < 5 else "下一交易日"
                 try:
                     _write_json(_state_dir() / "heartbeat.json", {
                         "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
                         "phase": _phase_label(now), "version": VERSION,
                         "strategy_id": STRATEGY_ID, "running": True,
                         "pending_buy": b["pending_buy"], "pending_sell": b["pending_sell"],
+                        "pending_buy_signals": b.get("pending_buy_signals"),
+                        "pending_buy_blocked": b.get("pending_buy_blocked"),
                         "last_scan_as_of": b["last_scan_as_of"],
                     })
                 except Exception:
                     pass
-                _log("[srot] HB %s 运行中 | 阶段=%s | 待买=%d 待卖=%d | last_scan=%s | 持仓=%s | 资金=%s | 下次动作=%s" % (
+                _log("[srot] HB %s 运行中 | 阶段=%s | 待买可执行=%d 信号候选=%d 受阻=%d 待卖=%d | last_scan=%s | 持仓=%s | 资金=%s | 下次动作=%s" % (
                     now.strftime("%H:%M:%S"), _phase_label(now),
-                    b["pending_buy"], b["pending_sell"], b["last_scan_as_of"] or "-",
+                    b["pending_buy"], b.get("pending_buy_signals", b["pending_buy"]),
+                    b.get("pending_buy_blocked", 0), b["pending_sell"], b["last_scan_as_of"] or "-",
                     b["positions_n"], b["total_capital"] if b["total_capital"] is not None else "-", nxt))
             except Exception as e:
                 try:
@@ -1211,25 +1437,35 @@ def _start_heartbeat(context):
     _log("[srot] 心跳线程已启动（每 %ds 打印一次存活心跳，非交易时段也打印）" % HEARTBEAT_SEC)
 
 
-def _sched_scan(context):
-    """定时任务：收盘后 15:35/16:05/16:35/17:05 尝试扫描；直到缓存更新到当日。"""
+def _run_scan_slot(context, now, slot, source="schedule"):
+    """执行一个收盘扫描槽：统一 enter/skip/finish/error 留痕 + 同槽去重（schedule 与 on_bar 共用）。"""
     t0 = _time.monotonic()
+    today = str(now)[:10]
     ctx_now = getattr(context, "now", None)
     local_now = datetime.now()
-    now = ctx_now or local_now
-    today = str(now)[:10]
-    slot = now.strftime("%H:%M")
     _append_event({"event": "sched_scan_enter", "local_now": local_now.strftime("%Y-%m-%d %H:%M:%S"),
                    "context_now": str(ctx_now) if ctx_now is not None else None,
-                   "today": today, "slot": slot})
+                   "today": today, "slot": slot, "source": source})
     try:
         if getattr(context, "_srot_disabled", False):
-            _append_event({"event": "sched_scan_skip", "reason": "disabled", "today": today, "slot": slot})
-            return
+            _append_event({"event": "sched_scan_skip", "reason": "disabled",
+                           "today": today, "slot": slot, "source": source})
+            return {"ok": False, "reason": "disabled"}
         if getattr(context, "_srot_scan_done_today", None) == today:
-            _append_event({"event": "sched_scan_skip", "reason": "already_done", "today": today, "slot": slot})
-            return
-        _log("[srot] SCHED_SCAN 触发 %s（当日缓存扫描，可能耗时约 25s）" % now.strftime("%H:%M:%S"))
+            _append_event({"event": "sched_scan_skip", "reason": "already_done",
+                           "today": today, "slot": slot, "source": source})
+            return {"ok": False, "reason": "already_done"}
+        tried = getattr(context, "_srot_scan_tried", None)
+        if tried is None:
+            tried = set()
+            context._srot_scan_tried = tried
+        if slot in tried:
+            _append_event({"event": "sched_scan_skip", "reason": "slot_already_tried",
+                           "today": today, "slot": slot, "source": source})
+            return {"ok": False, "reason": "slot_already_tried"}
+        tried.add(slot)
+        _log("[srot] SCHED_SCAN 触发 %s slot=%s source=%s（当日缓存扫描，可能耗时约 25s）" % (
+            now.strftime("%H:%M:%S"), slot, source))
         r = run_daily_scan(context, now)
         ok = bool(r.get("ok"))
         if ok:
@@ -1238,14 +1474,24 @@ def _sched_scan(context):
                        "reason": r.get("reason") or ("ok" if ok else "unknown"),
                        "cache_as_of": r.get("cache_as_of") or (today if ok else None),
                        "signals": r.get("signals"), "pending_sell": r.get("pending_sell"),
-                       "today": today, "slot": slot,
+                       "today": today, "slot": slot, "source": source,
                        "elapsed_ms": int(round((_time.monotonic() - t0) * 1000))})
+        return r
     except Exception as e:
-        _append_event({"event": "sched_scan_error", "today": today, "slot": slot,
+        _append_event({"event": "sched_scan_error", "today": today, "slot": slot, "source": source,
                        "error_type": type(e).__name__,
                        "error": "%s:%s" % (type(e).__name__, str(e)[:160]),
                        "elapsed_ms": int(round((_time.monotonic() - t0) * 1000))})
         _log("[srot] SCHED_SCAN 异常: %s" % str(e)[:160])
+        return {"ok": False, "reason": "scan_exception", "error": str(e)[:160]}
+
+
+def _sched_scan(context):
+    """定时任务：收盘后 15:15/16:05/16:35/17:05 尝试扫描；直到缓存更新到当日。"""
+    ctx_now = getattr(context, "now", None)
+    now = ctx_now or datetime.now()
+    slot = now.strftime("%H:%M")
+    return _run_scan_slot(context, now, slot, source="schedule")
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -1276,7 +1522,7 @@ def init(context):
         os.makedirs(_state_dir(), exist_ok=True)
     except Exception:
         pass
-    _log("[srot] 配置: Top5板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱>=0.4; 不回避大额) + 综合情绪分区放宽v1.13(comp>=40: launch>=2日/dd<=-10%; 平稳弱>=0.2/0.2; 强势恢复R2弱>=0.4/0.4; 板块仍要求绝对b_ret1>=2%; 放宽信号需全市场mkt>0; 板块内核心pct>=0.4优先占槽; 单板块最多占4/5槽) | 弱势comp<40: 主策略停新开仓, 防御子策略买避风港核心33(站上5日买, 20日波动最低优先, 20%小预算/最多1只, 仅comp>=40次日开盘清仓, 不做破5日止损) + 进攻保守仓: 仅情绪未过(relaxed_only+mkt_up)信号每日1只, 5%小预算/最多1只, 破MA5或comp>=40次日清仓 | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场(防御除外) 09:31-14:57 | 收盘扫描 15:35/16:05/16:35/17:05")
+    _log("[srot] 配置: Top5板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱>=0.4; 不回避大额) + 综合情绪分区放宽v1.13(comp>=40: launch>=2日/dd<=-10%; 平稳弱>=0.2/0.2; 强势恢复R2弱>=0.4/0.4; 板块仍要求绝对b_ret1>=2%; 放宽信号需全市场mkt>0; 板块内核心pct>=0.4优先占槽; 单板块最多占4/5槽) | 弱势comp<40: 主策略停新开仓, 防御子策略买避风港核心33(站上5日买, 20日波动最低优先, 20%小预算/最多1只, 仅comp>=40次日开盘清仓, 不做破5日止损) + 进攻保守仓: 仅情绪未过(relaxed_only+mkt_up)信号每日1只, 5%小预算/最多1只, 破MA5或comp>=40次日清仓 | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场(防御除外) 09:31-14:57 | 收盘扫描 15:15/16:05/16:35/17:05")
     # 订阅基准指数 60s：即使空仓也有每分钟节拍驱动 on_bar
     try:
         subscribe(symbols=[BENCH_SYMBOL], frequency="60s", count=1,
@@ -1346,14 +1592,14 @@ def init(context):
     # 2026-12-30 owner：重启时处于开盘前/买入窗口内 → 用当前代码重扫上一收盘日重建 pending
     try:
         _now_rep = getattr(context, "now", None) or datetime.now()
-        if hasattr(_now_rep, "time") and dtime(15, 35) > _now_rep.time():
+        if hasattr(_now_rep, "time") and dtime(15, 15) > _now_rep.time():
             _repair_pending_for_open(context, _now_rep)
     except Exception as e:
         _log("[srot] startup pending repair skipped: %s" % str(e)[:160])
     # 若在收盘数据就绪后启动，立即补做一次当日扫描（给次日开盘用；失败则等下一交易日）
     try:
         _now = getattr(context, "now", None) or datetime.now()
-        if hasattr(_now, "time") and _now.time() >= dtime(15, 35) and _now.weekday() < 5:
+        if hasattr(_now, "time") and _now.time() >= dtime(15, 15) and _now.weekday() < 5:
             _log("[srot] 启动时间在收盘后，立即补扫当日数据 ...")
             r = run_daily_scan(context, _now)
             if r.get("ok"):
@@ -1412,21 +1658,14 @@ def on_bar(context, bars):
                 check_intraday_exits(context, bars, now)
             except Exception as e:
                 _append_event({"event": "intraday_exit_error", "date": today, "error": str(e)[:200]})
-        # 3) 收盘后扫描（多时点重试，直到缓存更新到 today）
-        if context._srot_scan_done_today != today and t >= dtime(15, 5):
+        # 3) 收盘后扫描（多时点重试，直到缓存更新到 today；同槽已由 schedule 执行则跳过）
+        if context._srot_scan_done_today != today and t >= dtime(*SCAN_SLOTS[0]):
             for hh, mm in SCAN_SLOTS:
                 slot = "%02d:%02d" % (hh, mm)
                 if t < dtime(hh, mm) or slot in context._srot_scan_tried:
                     continue
-                context._srot_scan_tried.add(slot)
-                try:
-                    r = run_daily_scan(context, now)
-                    if r.get("ok"):
-                        context._srot_scan_done_today = today
-                    break
-                except Exception as e:
-                    _append_event({"event": "scan_slot_error", "date": today, "slot": slot,
-                                   "error": str(e)[:200]})
+                _run_scan_slot(context, now, slot, source="on_bar")
+                break
         # 4) 状态心跳（最多 60s 一次）+ 运行日志（证明策略在跑）
         try:
             last = getattr(context, "_srot_last_status", None)
@@ -1460,6 +1699,28 @@ def on_bar(context, bars):
         _log("[srot] on_bar error: %s: %s" % (type(e).__name__, str(e)[:160]))
 
 
+def _sync_pending_execution_fill(sdir, rec):
+    """把实际成交字段回写 pending.execution.bought 对应 order_id（仅未来自然回报）。"""
+    if not isinstance(rec, dict) or not rec.get("order_id"):
+        return
+    fp = Path(sdir) / "pending.json"
+    pending = _read_json(fp) or {}
+    bought = (pending.get("execution") or {}).get("bought") or []
+    changed = False
+    for item in bought:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("order_id") or "") == str(rec.get("order_id")):
+            for k in ("fill_status", "last_order_status", "actual_fill_qty",
+                      "actual_fill_price", "actual_fill_vwap", "actual_gross_amount",
+                      "actual_amount", "actual_fee", "fee_basis", "actual_total_cost"):
+                if k in rec:
+                    item[k] = rec.get(k)
+            changed = True
+    if changed:
+        _write_json(fp, pending)
+
+
 def on_order_status(context, order):
     try:
         sym = _field(order, "symbol")
@@ -1469,16 +1730,37 @@ def on_order_status(context, order):
         vol = _field(order, "volume")
         price = _field(order, "filled_vwap") or _field(order, "vwap") or 0
         side_s = "BUY" if side == 1 else ("SELL" if side == 2 else str(side))
-        _append_event({"event": "order_status", "code": code, "symbol": sym,
-                       "side": side_s, "status": status, "volume": vol,
-                       "price": price, "order_id": _field(order, "id") or _field(order, "order_id")})
+        _now = getattr(context, "now", None) or datetime.now()
+        ts_str = str(_now)
+        order_id = _field(order, "id") or _field(order, "order_id") or ""
+        rec = None
+        try:
+            from core import order_ledger as _OL
+            sdir = _state_dir()
+            ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
+            order_id = order_id or _OL.extract_order_id(order)
+            rec = _OL.apply_order_status(ledger, order, code=code, side=side_s, now_str=ts_str)
+            if rec is not None:
+                _write_json(sdir / "slot_ledger.json", ledger)
+                _sync_pending_execution_fill(sdir, rec)
+        except Exception as _le:
+            _log("[srot] order ledger update error: %s" % str(_le)[:160])
+        ev = {"event": "order_status", "code": code, "symbol": sym,
+              "side": side_s, "status": status, "volume": vol,
+              "price": price, "order_id": order_id, "ts": ts_str}
+        if isinstance(rec, dict):
+            ev.update({"fill_status": rec.get("fill_status"),
+                       "actual_fill_qty": rec.get("actual_fill_qty"),
+                       "actual_fill_price": rec.get("actual_fill_price"),
+                       "actual_fee": rec.get("actual_fee"),
+                       "actual_total_cost": rec.get("actual_total_cost")})
+        _append_event(ev)
         # 2026-12-30 owner：实际成交（status=3）立即推飞书成交通知（含实际成交量/成交价）
         if status == 3 and side_s in ("BUY", "SELL") and code:
             try:
-                _now = getattr(context, "now", None) or datetime.now()
                 row, _today = _trade_alert_row_for_order(context, order, side_s, code, status, vol, price)
                 _notify_trade_alert([row], date=_today,
-                                    executed_at=_now.strftime("%H:%M:%S") if hasattr(_now, "strftime") else str(_now)[11:19],
+                                    executed_at=(_now.strftime("%H:%M:%S") if hasattr(_now, "strftime") else str(_now)[11:19]),
                                     source="订单成交")
             except Exception as e:
                 _log("[srot] order status alert error: %s" % str(e)[:160])
@@ -1487,7 +1769,11 @@ def on_order_status(context, order):
                 context._srot_intraday_pending.discard(code)
             except Exception:
                 pass
-        _log("[srot] ORDER_STATUS %s %s status=%s vol=%s px=%s" % (code, side_s, status, vol, price))
+        _log("[srot] ORDER_STATUS %s %s status=%s vol=%s px=%s fill_status=%s actual_qty=%s fee=%s" % (
+            code, side_s, status, vol, price,
+            (rec or {}).get("fill_status") if isinstance(rec, dict) else None,
+            (rec or {}).get("actual_fill_qty") if isinstance(rec, dict) else None,
+            (rec or {}).get("actual_fee") if isinstance(rec, dict) else None))
     except Exception as e:
         _log("[srot] on_order_status error: %s" % e)
 

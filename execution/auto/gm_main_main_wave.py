@@ -5,7 +5,7 @@
         → importlib 加载本文件（业务核心在 E:\\superTrader\\strategies\\main_wave.py）。
 
 流程（仅 MODE_LIVE 模拟盘；不下真实单）：
-  T 日收盘（15:35/16:05/16:35/17:05 重试，直到本地日线缓存更新到当日）:
+  T 日收盘（15:15/16:05/16:35/17:05 重试，直到本地日线缓存更新到当日）:
     · strategies.main_wave.run_scan(T) 更新备选池 / 每日后续股 / 买点信号；
     · 写 t_io/state/main_wave/followup/{T}.json + index.json + latest.json；
     · 买点信号按 comp_gate_ok 放入 pending.buy（2026-12-29 起前向验证期间
@@ -29,6 +29,7 @@ import os
 import sys
 import threading
 import time as _time
+import uuid
 from datetime import datetime, time as dtime
 from functools import partial as _partial
 from pathlib import Path
@@ -47,7 +48,7 @@ STRATEGY_ID = "f07270e0-0286-11f2-8941-98fa9b8df5e7"
 DEFAULT_ROOT = Path(os.environ.get("SUPERTRADER_ROOT", r"E:\superTrader"))
 STATE_REL = Path("t_io") / "state" / "main_wave"
 BENCH_SYMBOL = "SHSE.000001"
-SCAN_SLOTS = ((15, 35), (16, 5), (16, 35), (17, 5))
+SCAN_SLOTS = ((15, 15), (16, 5), (16, 35), (17, 5))
 BUY_WINDOW = (dtime(9, 30), dtime(9, 45))
 PRICE_PROTECT_PCT = 0.02
 FEE_BUY = 0.0000954
@@ -118,7 +119,7 @@ def _write_json(fp, payload):
     raise last
 
 
-def _append_event(rec, root=None):
+def _append_event(rec, root=None, strict=False):
     try:
         p = _state_dir(root) / "events.jsonl"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -126,8 +127,11 @@ def _append_event(rec, root=None):
         rec.setdefault("ts", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         with open(p, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        return True
     except Exception:
-        pass
+        if strict:
+            raise
+        return False
 
 
 def _code_to_gm(code: str) -> str:
@@ -340,7 +344,12 @@ def _place_order(context, code: str, side: str, qty: int, now, reason: str = "",
                   **extra)
     try:
         raw = _sdk_call("order_volume", _partial(order_volume, **kwargs))
-        _append_event({"event": "order", "strategy_id": STRATEGY_ID, "code": code,
+        try:
+            from core import order_ledger as _OL
+            _oid = _OL.extract_order_id(raw)
+        except Exception:
+            _oid = ""
+        _append_event({"event": "order", "order_id": _oid, "strategy_id": STRATEGY_ID, "code": code,
                        "symbol": sym, "side": side, "qty": int(qty),
                        "order_type": otype, "limit_price": limit_price, "reason": reason,
                        "now": str(now), "raw": raw})
@@ -381,15 +390,13 @@ def _closes_through(code, today):
     return out or None
 
 
-def _update_followup_store(payload: dict):
+def _build_followup_store_writes(payload: dict):
+    """构造 followup 落盘 (path, payload) 列表（不写盘，供事务发布使用）。"""
     sdir = _state_dir()
     fdir = sdir / "followup"
-    fdir.mkdir(parents=True, exist_ok=True)
     date = str(payload.get("date") or "")[:10]
     if not date:
-        return
-    _write_json(fdir / f"{date}.json", payload)
-    _write_json(fdir / "latest.json", payload)
+        return []
     idx = _read_json(fdir / "index.json", None)
     if isinstance(idx, dict):
         dates = [str(x) for x in (idx.get("dates") or [])]
@@ -400,12 +407,106 @@ def _update_followup_store(payload: dict):
     if date not in dates:
         dates.append(date)
     dates = sorted(set(dates))
-    _write_json(fdir / "index.json", {
+    idx_payload = {
         "schema": "main-wave-followup-index.v1",
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "dates": dates,
         "latest": dates[-1] if dates else None,
-    })
+        "latest_run_id": payload.get("run_id"),
+    }
+    return [(fdir / f"{date}.json", payload),
+            (fdir / "latest.json", payload),
+            (fdir / "index.json", idx_payload)]
+
+
+def _update_followup_store(payload: dict):
+    for fp, body in _build_followup_store_writes(payload):
+        _write_json(fp, body)
+
+
+def _new_run_id(today: str, now=None) -> str:
+    t = now if isinstance(now, datetime) else datetime.now()
+    return "%sT%s_%s" % (str(today)[:10].replace("-", ""), t.strftime("%H%M%S"),
+                         uuid.uuid4().hex[:8])
+
+
+def _publish_main_wave_batch(files, post_publish=None):
+    """事务发布 pending/scan/followup（可选 post_publish 事件）：任一失败回滚旧文件。
+
+    F2：备份阶段使用独立哨兵区分“确认不存在”和“读取失败”；任一文件存在性检查/备份读取
+    失败必须在任何正式写入及 post_publish 之前中止；只有确认不存在（None）才允许回滚 unlink。
+    """
+    backups = {}
+    for f0, _body in files:
+        f0 = Path(f0)
+        try:
+            exists = f0.exists()
+        except Exception as err:
+            exc = RuntimeError("main_wave_publish_failed")
+            exc.failed_stage = "backup"
+            exc.failed_file = f0.name
+            exc.rollback_errors = []
+            exc.rollback_attempted = False
+            exc.original_error = "exists:%s:%s" % (type(err).__name__, str(err)[:160])
+            raise exc
+        if not exists:
+            backups[f0] = None       # 确认不存在：后续回滚允许删除本次新建文件
+            continue
+        try:
+            backups[f0] = f0.read_bytes()
+        except Exception as err:
+            exc = RuntimeError("main_wave_publish_failed")
+            exc.failed_stage = "backup"
+            exc.failed_file = f0.name
+            exc.rollback_errors = []
+            exc.rollback_attempted = False
+            exc.original_error = "backup_read:%s:%s" % (type(err).__name__, str(err)[:160])
+            raise exc
+        if backups[f0] is None:      # 存在但读到 None 不是“不存在”
+            exc = RuntimeError("main_wave_publish_failed")
+            exc.failed_stage = "backup"
+            exc.failed_file = f0.name
+            exc.rollback_errors = []
+            exc.rollback_attempted = False
+            exc.original_error = "backup_read_returned_none"
+            raise exc
+
+    written = []
+    failed_file = "unknown"
+    failed_stage = "write"
+    try:
+        for fp, body in files:
+            fp = Path(fp)
+            failed_file = fp.name
+            failed_stage = "write"
+            _write_json(fp, body)
+            written.append(fp)
+        if post_publish is not None:
+            failed_file = "events.jsonl"
+            failed_stage = "event"
+            post_publish()
+    except Exception as err:
+        rollback_errors = []
+        for fp0 in reversed(written):
+            try:
+                old = backups.get(fp0)
+                if old is None:
+                    try:
+                        fp0.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    fp0.parent.mkdir(parents=True, exist_ok=True)
+                    fp0.write_bytes(old)
+            except Exception as re:
+                rollback_errors.append("%s:%s" % (fp0.name, type(re).__name__))
+        exc = RuntimeError("main_wave_publish_failed")
+        exc.failed_stage = failed_stage
+        exc.failed_file = getattr(err, "failed_file", "") or failed_file
+        exc.rollback_errors = rollback_errors
+        exc.rollback_attempted = bool(written)
+        exc.original_error = "%s:%s" % (type(err).__name__, str(err)[:160])
+        raise exc
 
 
 def execute_open_orders(context, now):
@@ -461,6 +562,10 @@ def execute_open_orders(context, now):
 
     # 先卖后买：纯卖/卖腿不受买入资金状态影响（2026-12-29 修复：原实现在
     # avail is None 时提前 return，连卖出都跳过）。
+    from core import order_ledger as _OL
+    ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
+    ledger_changed = False
+    sold_order_ids = []
     sold_codes = set()
     for code in [str(x).split("_")[0] for x in (pending.get("sell") or [])]:
         pos = positions.get(code)
@@ -468,13 +573,30 @@ def execute_open_orders(context, now):
             _append_event({"event": "sell_skip_no_available", "date": today, "code": code,
                            "held": bool(pos)})
             continue
-        ok, raw, err = _place_order(context, code, "SELL", int(pos["available"]), now, reason="pending_sell")
+        qty_sell = int(pos["available"])
+        ok, raw, err = _place_order(context, code, "SELL", qty_sell, now, reason="pending_sell")
         if ok:
             sold_codes.add(code)
+            oid = _OL.extract_order_id(raw)
+            sold_order_ids.append(oid)
+            _OL.record_order_submitted(
+                ledger, order_id=oid, code=code, side="SELL", date=today,
+                strategy="main", slot=None, reason="pending_sell",
+                order_limit_price=None, planned_qty=qty_sell, planned_amount=None,
+                planned_fee=None, planned_total_cost=None, submitted_at=str(now))
+            ledger_changed = True
+    if ledger_changed:
+        _write_json(sdir / "slot_ledger.json", ledger)
 
     result = {"ok": True, "sold": sorted(sold_codes), "bought": [], "skipped": [],
+              "skipped_details": [], "sold_order_ids": sold_order_ids,
               "capital_status": cap_status, "capital_reason": cap_reason,
               "capital_ok": cap_ok}
+
+    def _skip(code, reason, detail=""):
+        result["skipped"].append(code)
+        result["skipped_details"].append({"code": str(code), "reason": str(reason),
+                                          "detail": str(detail or "")})
     buys = pending.get("buy") or []
     held_after_sell = {c: p for c, p in positions.items() if c not in sold_codes}
 
@@ -522,7 +644,6 @@ def execute_open_orders(context, now):
                                        if str(c).split("_")[0] not in sold_codes]
                     _write_json(pfp, pending)
                 return result
-            ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
             used_slots = {}
             for ent in (ledger.get("entries") or []):
                 c = str(ent.get("code", "")).split("_")[0]
@@ -537,18 +658,18 @@ def execute_open_orders(context, now):
                     break
                 code = str(s.get("code", "")).split("_")[0]
                 if not code or code in placed:
-                    result["skipped"].append(code)
+                    _skip(code, "already_held", "已持有该股，不重复买入")
                     continue
                 px = _num(prices.get(code))
                 if not px or px <= 0:
-                    result["skipped"].append(code)
+                    _skip(code, "no_price", "价格缺失，无法计算股数")
                     continue
                 slot = free_slots[0]
                 limit_price = round(px * (1.0 + PRICE_PROTECT_PCT), 2)
                 budget = min(budget_cap, avail if avail is not None else budget_cap)
                 qty = int(math.floor(budget / (limit_price * (1.0 + FEE_BUY)) / 100.0)) * 100
                 if qty <= 0:
-                    result["skipped"].append(code)
+                    _skip(code, "cannot_afford", "槽预算买不起 1 手")
                     continue
                 amount = qty * limit_price
                 fee = amount * FEE_BUY
@@ -559,23 +680,26 @@ def execute_open_orders(context, now):
                     fee = amount * FEE_BUY
                     total_cost = amount + fee
                 if qty <= 0:
-                    result["skipped"].append(code)
+                    _skip(code, "cannot_afford", "含费成本超出槽预算")
                     continue
                 ok, raw, err = _place_order(
                     context, code, "BUY", qty, now,
                     reason="slot=%d spread=%s dd=%s" % (slot, s.get("pre_spread_min5_pct"), s.get("dd_from_peak_pct")),
                     limit_price=limit_price)
                 if not ok:
-                    result["skipped"].append(code)
+                    _skip(code, "order_failed", err)
                     continue
+                oid = _OL.extract_order_id(raw)
                 free_slots.pop(0)
                 placed.add(code)
-                result["bought"].append({"code": code, "slot": slot, "qty": qty, "price": limit_price,
-                                         "amount": round(amount, 2), "fee": round(fee, 2),
-                                         "total_cost": round(total_cost, 2),
-                                         "pct_of_total": round(total_cost / total_cap * 100.0, 2)})
+                bought_item = {"code": code, "slot": slot, "qty": qty, "price": limit_price,
+                               "amount": round(amount, 2), "fee": round(fee, 2),
+                               "total_cost": round(total_cost, 2),
+                               "pct_of_total": round(total_cost / total_cap * 100.0, 2),
+                               "order_id": oid, "strategy": "main"}
+                result["bought"].append(bought_item)
                 _subscribe_codes([code])
-                ledger.setdefault("entries", []).append({
+                entry = {
                     "date": today, "code": code, "slot": slot, "board": s.get("board", ""),
                     "name": s.get("name", ""), "qty": qty, "price": limit_price,
                     "amount": round(amount, 2), "fee": round(fee, 2),
@@ -583,19 +707,39 @@ def execute_open_orders(context, now):
                     "budget_cap_20pct": round(budget_cap, 2),
                     "pct_of_total": round(total_cost / total_cap * 100.0, 2),
                     "strategy": "main", "strategy_id": STRATEGY_ID,
-                })
+                }
+                entry.update(_OL.planned_fields(
+                    order_id=oid, order_limit_price=limit_price, planned_qty=qty,
+                    planned_amount=round(amount, 2), planned_fee=round(fee, 2),
+                    planned_total_cost=round(total_cost, 2), submitted_at=str(now)))
+                ledger.setdefault("entries", []).append(entry)
+                _OL.record_order_submitted(
+                    ledger, order_id=oid, code=code, side="BUY", date=today,
+                    strategy="main", slot=slot,
+                    reason="slot=%d spread=%s dd=%s" % (slot, s.get("pre_spread_min5_pct"), s.get("dd_from_peak_pct")),
+                    order_limit_price=limit_price, planned_qty=qty,
+                    planned_amount=round(amount, 2), planned_fee=round(fee, 2),
+                    planned_total_cost=round(total_cost, 2), submitted_at=str(now))
+                ledger_changed = True
                 if avail is not None:
                     avail -= total_cost
-            _write_json(sdir / "slot_ledger.json", ledger)
+    # 无买入但卖出委托已登记时也必须写回 ledger.orders
+    if ledger_changed:
+        _write_json(sdir / "slot_ledger.json", ledger)
 
     # 纯卖队列（或买腿已走完/卖腿+有效资金）→ 按既有语义消费 pending 并写 open_executed。
     pending["consumed_on"] = today
     pending["executed_at"] = str(now)
     pending["execution"] = {
         "sold": result["sold"],
+        "sold_order_ids": sold_order_ids,
         "bought": [{"code": o["code"], "slot": o["slot"], "qty": o["qty"],
-                    "amount": o["amount"], "pct_of_total": o["pct_of_total"]} for o in result["bought"]],
+                    "amount": o["amount"], "pct_of_total": o["pct_of_total"],
+                    "order_id": o.get("order_id", ""), "strategy": "main",
+                    "order_limit_price": o.get("price"), "fill_status": "submitted"}
+                   for o in result["bought"]],
         "skipped": result["skipped"],
+        "skipped_details": result["skipped_details"],
     }
     _write_json(pfp, pending)
     _append_event({"event": "open_executed", "date": today, "result": pending["execution"]})
@@ -632,7 +776,7 @@ def _repair_pending_for_open(context, now):
     last = _last_closed_scan_date(today)
     if not last:
         return {"ok": False, "reason": "no_prev_scan"}
-    prev_dt = datetime.strptime(last, "%Y-%m-%d").replace(hour=15, minute=35, second=0, microsecond=0)
+    prev_dt = datetime.strptime(last, "%Y-%m-%d").replace(hour=15, minute=15, second=0, microsecond=0)
     _log("[mw] 启动修复：按当前代码重扫 %s 收盘并重建 pending（旧队列 %s buy=%d）" % (
         last, pending.get("generated_on"), len(pending.get("buy") or [])))
     r = run_daily_scan(context, prev_dt)
@@ -645,20 +789,56 @@ def _repair_pending_for_open(context, now):
 
 def run_daily_scan(context, now):
     today = str(now)[:10]
+    run_id = _new_run_id(today, now)
     sdir = _state_dir()
+    # F5/D5：扫描开始前确认写入依赖（今日行修复/breadth EOD）不在运行且可取得输入指纹
+    from core.scan_stability_gate import begin_scan_gate, end_scan_gate
+    gate0 = begin_scan_gate(today, root=DEFAULT_ROOT)
+    if not gate0.get("ok"):
+        _append_event({"event": "scan_input_not_ready", "date": today, "run_id": run_id,
+                       "reason": gate0.get("reason"), "waiting": gate0.get("waiting"),
+                       "error": gate0.get("error"), "stage": "begin"})
+        _log("[mw] scan input not ready(begin): reason=%s waiting=%s err=%s" % (
+            gate0.get("reason"), gate0.get("waiting"), gate0.get("error")))
+        return {"ok": False, "reason": gate0.get("reason") or "input_not_ready",
+                "input_not_ready": True, "waiting": gate0.get("waiting"),
+                "error": gate0.get("error"), "run_id": run_id}
     try:
         res = run_scan(today, daily_dir=DAILY_DIR_DEFAULT)
     except Exception as e:
-        _append_event({"event": "scan_error", "date": today, "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _append_event({"event": "scan_error", "date": today, "run_id": run_id,
+                       "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
         _log("[mw] scan error: %s" % e)
-        return {"ok": False, "reason": "scan_error"}
+        return {"ok": False, "reason": "scan_error", "run_id": run_id}
+    # F5/D5：扫描结束后确认依赖不在运行且输入指纹与开始前一致
+    gate1 = end_scan_gate(today, gate0, root=DEFAULT_ROOT)
+    if not gate1.get("ok"):
+        _append_event({"event": "scan_input_not_ready", "date": today, "run_id": run_id,
+                       "reason": gate1.get("reason"), "waiting": gate1.get("waiting"),
+                       "error": gate1.get("error"), "stage": "end",
+                       "begin_sha256": gate0.get("sha256"),
+                       "end_sha256": gate1.get("end_sha256")})
+        _log("[mw] scan input changed/unstable(end): reason=%s begin=%s end=%s" % (
+            gate1.get("reason"), str(gate0.get("sha256") or "")[:12],
+            str(gate1.get("end_sha256") or "")[:12]))
+        return {"ok": False, "reason": gate1.get("reason") or "inputs_changed_during_scan",
+                "input_not_ready": True, "waiting": gate1.get("waiting"),
+                "error": gate1.get("error"), "run_id": run_id}
+    if res.get("input_ready") is False:
+        reason = str(res.get("input_status") or "not_ready_forming")
+        fc = list(res.get("forming_codes") or [])
+        _append_event({"event": "scan_input_not_ready", "date": today, "run_id": run_id,
+                       "reason": reason, "forming_codes": fc, "stage": "forming"})
+        _log("[mw] scan input not ready(forming): %s codes=%s" % (reason, fc[:10]))
+        return {"ok": False, "reason": reason, "input_not_ready": True,
+                "forming_codes": fc, "cache_as_of": str(res.get("as_of") or ""),
+                "run_id": run_id}
     used = str(res.get("as_of") or "")
     if used != today:
-        _append_event({"event": "scan_stale", "date": today, "cache_as_of": used,
-                       "diagnostics": res.get("diagnostics")})
+        _append_event({"event": "scan_stale", "date": today, "run_id": run_id,
+                       "cache_as_of": used, "diagnostics": res.get("diagnostics")})
         _log("[mw] scan stale: cache_as_of=%s != today=%s" % (used, today))
-        return {"ok": False, "reason": "cache_stale", "cache_as_of": used}
-    _update_followup_store(res.get("followup") or {})
+        return {"ok": False, "reason": "cache_stale", "cache_as_of": used, "run_id": run_id}
     comp = _num(res.get("comp"))
     comp_ok = bool(res.get("comp_ok"))
     gate_enabled = bool(res.get("comp_gate_enabled", COMP_GATE_ENABLED))
@@ -681,6 +861,7 @@ def run_daily_scan(context, now):
     pending = {
         "generated_on": today,
         "generated_at": str(now),
+        "run_id": run_id,
         "consumed_on": None,
         "buy": res.get("signals") or [],
         "sell": sell_codes,
@@ -692,13 +873,47 @@ def run_daily_scan(context, now):
         "diagnostics": res.get("diagnostics") or {},
         "strategy_version": res.get("version") or VERSION,
     }
-    _write_json(sdir / "pending.json", pending)
+    followup_payload = dict(res.get("followup") or {})
+    followup_payload["run_id"] = run_id
     scan_latest = {k: v for k, v in res.items() if k != "followup"}
-    scan_latest["followup_summary"] = {k: (res.get("followup") or {}).get(k) for k in (
+    scan_latest["run_id"] = run_id
+    scan_latest["followup_summary"] = {k: followup_payload.get(k) for k in (
         "date", "pool_stocks", "signal_n", "comp", "comp_ok", "comp_gate_enabled",
         "gate", "universe_n", "trigger_n_today")}
+    scan_latest["followup_summary"]["run_id"] = run_id
     scan_latest["strategy_id"] = STRATEGY_ID
-    _write_json(sdir / "scan_latest.json", scan_latest)
+    files = _build_followup_store_writes(followup_payload) + [
+        (sdir / "pending.json", pending),
+        (sdir / "scan_latest.json", scan_latest),
+    ]
+    try:
+        _publish_main_wave_batch(files, post_publish=lambda: _append_event(
+            {"event": "scan_ok", "date": today, "run_id": run_id,
+             "signals": [s.get("code") for s in pending["buy"]],
+             "pending_sell": sell_codes, "sell_reasons": sell_reasons,
+             "comp": comp, "comp_ok": comp_ok,
+             "diagnostics": pending["diagnostics"]}, strict=True))
+    except Exception as e:
+        rb = getattr(e, "rollback_errors", [])
+        failed_file = getattr(e, "failed_file", "") or "events.jsonl"
+        failed_stage = getattr(e, "failed_stage", "unknown")
+        rollback_attempted = bool(getattr(e, "rollback_attempted", False))
+        orig = getattr(e, "original_error", None) or ("%s:%s" % (type(e).__name__, str(e)[:160]))
+        try:
+            _append_event({"event": "scan_publish_failed", "date": today, "run_id": run_id,
+                           "failed_stage": failed_stage, "failed_file": failed_file,
+                           "rollback_attempted": rollback_attempted,
+                           "rollback_errors": rb,
+                           "rollback_ok": bool(rollback_attempted and not rb),
+                           "error": orig})
+        except Exception:
+            pass
+        _log("[mw] scan publish failed %s run_id=%s stage=%s file=%s: %s" % (
+            today, run_id, failed_stage, failed_file, orig))
+        return {"ok": False, "reason": "publish_failed", "run_id": run_id,
+                "failed_stage": failed_stage, "failed_file": failed_file,
+                "rollback_attempted": rollback_attempted,
+                "rollback_errors": rb, "error": orig}
     # 2026-12-29 owner：买点满足第一时间推飞书（闸门关闭期间按可买推送；开启时 comp<45 也推送并标注）
     try:
         from core.main_wave_alert import push_buy_signals
@@ -708,25 +923,22 @@ def run_daily_scan(context, now):
             pending_codes=[str(x.get("code") or "") for x in (pending.get("buy") or [])],
             generated_at=str(res.get("generated_at") or ""), gate_enabled=gate_enabled)
         if _push.get("sent"):
-            _append_event({"event": "feishu_buy_pushed", "date": today,
+            _append_event({"event": "feishu_buy_pushed", "date": today, "run_id": run_id,
                            "codes": _push.get("new_codes") or _push.get("codes")})
         elif _push.get("reason") not in ("no_buy_signal", "already_pushed", None):
-            _append_event({"event": "feishu_buy_push_error", "date": today,
+            _append_event({"event": "feishu_buy_push_error", "date": today, "run_id": run_id,
                            "codes": _push.get("new_codes") or [],
                            "error": str(_push.get("error") or _push.get("reason") or "")[:200]})
     except Exception as _fe:
         try:
-            _append_event({"event": "feishu_buy_push_error", "date": today,
+            _append_event({"event": "feishu_buy_push_error", "date": today, "run_id": run_id,
                            "error": "%s:%s" % (type(_fe).__name__, str(_fe)[:160])})
         except Exception:
             pass
-    _append_event({"event": "scan_ok", "date": today, "signals": [s.get("code") for s in pending["buy"]],
-                   "pending_sell": sell_codes, "sell_reasons": sell_reasons,
-                   "comp": comp, "comp_ok": comp_ok, "diagnostics": pending["diagnostics"]})
-    _log("[mw] scan ok %s: signals=%s pending_sell=%s comp=%s gate=%s diag=%s" % (
-        today, [s.get("code") for s in pending["buy"]], sell_codes, comp, pending["gate"],
+    _log("[mw] scan ok %s run_id=%s: signals=%s pending_sell=%s comp=%s gate=%s diag=%s" % (
+        today, run_id, [s.get("code") for s in pending["buy"]], sell_codes, comp, pending["gate"],
         pending["diagnostics"]))
-    return {"ok": True, "signals": len(pending["buy"]), "pending_sell": sell_codes}
+    return {"ok": True, "signals": len(pending["buy"]), "pending_sell": sell_codes, "run_id": run_id}
 
 
 def _phase_label(now) -> str:
@@ -740,9 +952,9 @@ def _phase_label(now) -> str:
         return "盘前等待开盘"
     if dtime(9, 30) <= t <= dtime(9, 45):
         return "开盘执行窗口(先卖后买)"
-    if dtime(9, 45) < t < dtime(15, 35):
+    if dtime(9, 45) < t < dtime(15, 15):
         return "盘中持有/等待收盘确认"
-    if dtime(15, 35) <= t <= dtime(17, 5):
+    if dtime(15, 15) <= t <= dtime(17, 5):
         return "收盘扫描窗口"
     return "已收盘(等待下一交易日)"
 
@@ -798,21 +1010,60 @@ def _start_heartbeat(context):
         _HB_STOP, _HB_THREAD = stop, th
 
 
-def _sched_scan(context):
+def _run_scan_slot(context, now, slot, source="schedule"):
+    """执行一个收盘扫描槽：统一 enter/skip/finish/error 留痕 + 同槽去重（schedule 与 on_bar 共用）。"""
+    t0 = _time.monotonic()
+    today = str(now)[:10]
+    ctx_now = getattr(context, "now", None)
+    local_now = datetime.now()
+    _append_event({"event": "sched_scan_enter", "local_now": local_now.strftime("%Y-%m-%d %H:%M:%S"),
+                   "context_now": str(ctx_now) if ctx_now is not None else None,
+                   "today": today, "slot": slot, "source": source})
     try:
         if getattr(context, "_mw_disabled", False):
-            return
-        now = getattr(context, "now", None) or datetime.now()
-        today = str(now)[:10]
+            _append_event({"event": "sched_scan_skip", "reason": "disabled",
+                           "today": today, "slot": slot, "source": source})
+            return {"ok": False, "reason": "disabled"}
         if getattr(context, "_mw_scan_done_today", None) == today:
-            return
-        _log("[mw] SCHED_SCAN 触发 %s（主升浪全市场扫描，约 50s）" % now.strftime("%H:%M:%S"))
+            _append_event({"event": "sched_scan_skip", "reason": "already_done",
+                           "today": today, "slot": slot, "source": source})
+            return {"ok": False, "reason": "already_done"}
+        tried = getattr(context, "_mw_scan_tried", None)
+        if tried is None:
+            tried = set()
+            context._mw_scan_tried = tried
+        if slot in tried:
+            _append_event({"event": "sched_scan_skip", "reason": "slot_already_tried",
+                           "today": today, "slot": slot, "source": source})
+            return {"ok": False, "reason": "slot_already_tried"}
+        tried.add(slot)
+        _log("[mw] SCHED_SCAN 触发 %s slot=%s source=%s（主升浪全市场扫描，约 50s）" % (
+            now.strftime("%H:%M:%S"), slot, source))
         r = run_daily_scan(context, now)
-        if r.get("ok"):
+        ok = bool(r.get("ok"))
+        if ok:
             context._mw_scan_done_today = today
+        _append_event({"event": "sched_scan_finish", "ok": ok,
+                       "reason": r.get("reason") or ("ok" if ok else "unknown"),
+                       "cache_as_of": r.get("cache_as_of") or (today if ok else None),
+                       "signals": r.get("signals"), "pending_sell": r.get("pending_sell"),
+                       "run_id": r.get("run_id"), "today": today, "slot": slot, "source": source,
+                       "elapsed_ms": int(round((_time.monotonic() - t0) * 1000))})
+        return r
     except Exception as e:
-        _append_event({"event": "sched_scan_error", "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _append_event({"event": "sched_scan_error", "today": today, "slot": slot, "source": source,
+                       "error_type": type(e).__name__,
+                       "error": "%s:%s" % (type(e).__name__, str(e)[:160]),
+                       "elapsed_ms": int(round((_time.monotonic() - t0) * 1000))})
         _log("[mw] SCHED_SCAN 异常: %s" % str(e)[:160])
+        return {"ok": False, "reason": "scan_exception", "error": str(e)[:160]}
+
+
+def _sched_scan(context):
+    ctx_now = getattr(context, "now", None)
+    now = ctx_now or datetime.now()
+    slot = now.strftime("%H:%M")
+    return _run_scan_slot(context, now, slot, source="schedule")
 
 
 def init(context):
@@ -835,7 +1086,7 @@ def init(context):
         os.makedirs(_state_dir(), exist_ok=True)
     except Exception:
         pass
-    _log("[mw] 配置: 主升浪V0.8式放量突破→缩量回踩→站上MA5/10 + 质量(粘合<=6%%,回撤-8~-25%%) + comp闸门=%s | 5槽x20%% | 买 09:30-09:45 | 收盘扫描 15:35/16:05/16:35/17:05 | 卖: 收盘破MA10%s次日开盘" % (
+    _log("[mw] 配置: 主升浪V0.8式放量突破→缩量回踩→站上MA5/10 + 质量(粘合<=6%%,回撤-8~-25%%) + comp闸门=%s | 5槽x20%% | 买 09:30-09:45 | 收盘扫描 15:15/16:05/16:35/17:05 | 卖: 收盘破MA10%s次日开盘" % (
         "开启(comp>=45)" if COMP_GATE_ENABLED else "临时关闭(前向验证)",
         " 或 comp<45" if COMP_GATE_ENABLED else ""))
     try:
@@ -868,22 +1119,37 @@ def init(context):
     except Exception as e:
         _log("[mw] 账户初始化异常: %s" % str(e)[:160])
     _append_event({"event": "init", "version": VERSION, "strategy_id": STRATEGY_ID})
-    try:
-        for hh, mm in SCAN_SLOTS:
-            schedule(schedule_func=_sched_scan, date_rule="1d", time_rule="%02d:%02d:00" % (hh, mm))
-    except Exception as e:
-        _append_event({"event": "schedule_error", "error": str(e)[:160]})
-        _log("[mw] 注册定时扫描失败(on_bar 收盘兜底): %s" % str(e)[:160])
+    registered_slots = []
+    failed_slots = []
+    for hh, mm in SCAN_SLOTS:
+        slot = "%02d:%02d" % (hh, mm)
+        time_rule = "%02d:%02d:00" % (hh, mm)
+        try:
+            schedule(schedule_func=_sched_scan, date_rule="1d", time_rule=time_rule)
+            registered_slots.append(slot)
+            _append_event({"event": "schedule_registered", "strategy_id": STRATEGY_ID,
+                           "slot": slot, "time_rule": time_rule})
+        except Exception as e:
+            failed_slots.append(slot)
+            _append_event({"event": "schedule_error", "strategy_id": STRATEGY_ID,
+                           "slot": slot, "time_rule": time_rule,
+                           "error_type": type(e).__name__,
+                           "error": str(e)[:160]})
+    if registered_slots:
+        _log("[mw] 已注册收盘定时扫描: %s" % ", ".join(registered_slots))
+    if failed_slots:
+        _log("[mw] 注册定时扫描失败(on_bar 收盘兜底): failed=%s registered=%s" % (
+            ", ".join(failed_slots), ", ".join(registered_slots)))
     # 2026-12-30 owner：重启时处于开盘前/买入窗口内 → 用当前代码重扫上一收盘日重建 pending
     try:
         _now_rep = getattr(context, "now", None) or datetime.now()
-        if hasattr(_now_rep, "time") and dtime(15, 35) > _now_rep.time():
+        if hasattr(_now_rep, "time") and dtime(15, 15) > _now_rep.time():
             _repair_pending_for_open(context, _now_rep)
     except Exception as e:
         _log("[mw] startup pending repair skipped: %s" % str(e)[:160])
     try:
         _now = getattr(context, "now", None) or datetime.now()
-        if hasattr(_now, "time") and _now.time() >= dtime(15, 35) and _now.weekday() < 5:
+        if hasattr(_now, "time") and _now.time() >= dtime(15, 15) and _now.weekday() < 5:
             _log("[mw] 启动时间在收盘后，立即补扫当日数据 ...")
             r = run_daily_scan(context, _now)
             if r.get("ok"):
@@ -937,20 +1203,13 @@ def on_bar(context, bars):
                 # 未知异常可能已部分下单：保持 _mw_executed_today=today（保守中止，不盲目复位）
                 _append_event({"event": "open_exec_error", "date": today, "error": str(e)[:200]})
                 _log("[mw] open exec error: %s" % e)
-        if context._mw_scan_done_today != today and t >= dtime(15, 5):
+        if context._mw_scan_done_today != today and t >= dtime(*SCAN_SLOTS[0]):
             for hh, mm in SCAN_SLOTS:
                 slot = "%02d:%02d" % (hh, mm)
                 if t < dtime(hh, mm) or slot in context._mw_scan_tried:
                     continue
-                context._mw_scan_tried.add(slot)
-                try:
-                    r = run_daily_scan(context, now)
-                    if r.get("ok"):
-                        context._mw_scan_done_today = today
-                    break
-                except Exception as e:
-                    _append_event({"event": "scan_slot_error", "date": today, "slot": slot,
-                                   "error": str(e)[:200]})
+                _run_scan_slot(context, now, slot, source="on_bar")
+                break
         try:
             last = getattr(context, "_mw_last_status", None)
             if last is None or (now - last).total_seconds() >= 60:
@@ -981,6 +1240,28 @@ def on_bar(context, bars):
         _log("[mw] on_bar error: %s: %s" % (type(e).__name__, str(e)[:160]))
 
 
+def _sync_pending_execution_fill(sdir, rec):
+    """把实际成交字段回写 pending.execution.bought 对应 order_id（仅未来自然回报）。"""
+    if not isinstance(rec, dict) or not rec.get("order_id"):
+        return
+    fp = Path(sdir) / "pending.json"
+    pending = _read_json(fp) or {}
+    bought = (pending.get("execution") or {}).get("bought") or []
+    changed = False
+    for item in bought:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("order_id") or "") == str(rec.get("order_id")):
+            for k in ("fill_status", "last_order_status", "actual_fill_qty",
+                      "actual_fill_price", "actual_fill_vwap", "actual_gross_amount",
+                      "actual_amount", "actual_fee", "fee_basis", "actual_total_cost"):
+                if k in rec:
+                    item[k] = rec.get(k)
+            changed = True
+    if changed:
+        _write_json(fp, pending)
+
+
 def on_order_status(context, order):
     try:
         sym = _field(order, "symbol")
@@ -990,10 +1271,36 @@ def on_order_status(context, order):
         vol = _field(order, "volume")
         price = _field(order, "filled_vwap") or _field(order, "vwap") or 0
         side_s = "BUY" if side == 1 else ("SELL" if side == 2 else str(side))
-        _append_event({"event": "order_status", "code": code, "symbol": sym, "side": side_s,
-                       "status": status, "volume": vol, "price": price,
-                       "order_id": _field(order, "id") or _field(order, "order_id")})
-        _log("[mw] ORDER_STATUS %s %s status=%s vol=%s px=%s" % (code, side_s, status, vol, price))
+        _now = getattr(context, "now", None) or datetime.now()
+        ts_str = str(_now)
+        order_id = _field(order, "id") or _field(order, "order_id") or ""
+        rec = None
+        try:
+            from core import order_ledger as _OL
+            sdir = _state_dir()
+            ledger = _read_json(sdir / "slot_ledger.json") or {"entries": []}
+            order_id = order_id or _OL.extract_order_id(order)
+            rec = _OL.apply_order_status(ledger, order, code=code, side=side_s, now_str=ts_str)
+            if rec is not None:
+                _write_json(sdir / "slot_ledger.json", ledger)
+                _sync_pending_execution_fill(sdir, rec)
+        except Exception as _le:
+            _log("[mw] order ledger update error: %s" % str(_le)[:160])
+        ev = {"event": "order_status", "code": code, "symbol": sym, "side": side_s,
+              "status": status, "volume": vol, "price": price,
+              "order_id": order_id, "ts": ts_str}
+        if isinstance(rec, dict):
+            ev.update({"fill_status": rec.get("fill_status"),
+                       "actual_fill_qty": rec.get("actual_fill_qty"),
+                       "actual_fill_price": rec.get("actual_fill_price"),
+                       "actual_fee": rec.get("actual_fee"),
+                       "actual_total_cost": rec.get("actual_total_cost")})
+        _append_event(ev)
+        _log("[mw] ORDER_STATUS %s %s status=%s vol=%s px=%s fill_status=%s actual_qty=%s fee=%s" % (
+            code, side_s, status, vol, price,
+            (rec or {}).get("fill_status") if isinstance(rec, dict) else None,
+            (rec or {}).get("actual_fill_qty") if isinstance(rec, dict) else None,
+            (rec or {}).get("actual_fee") if isinstance(rec, dict) else None))
     except Exception as e:
         _log("[mw] on_order_status error: %s" % e)
 

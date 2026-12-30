@@ -385,5 +385,61 @@ class TestMainWaveAlert(unittest.TestCase):
             self.assertTrue(r6["sent"])
 
 
+class TestMainWaveFormingNotReady(unittest.TestCase):
+    """F5：主升浪 forming 日行排除并向上传递 not_ready/forming。"""
+
+    def _make_daily(self, root, forming_day):
+        root.mkdir(parents=True, exist_ok=True)
+        daily = root / "daily"; daily.mkdir()
+        dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2026-06-01", periods=130)]
+        rows = [{"date": dt, "open": 10.0, "high": 10.1, "low": 9.9, "close": 10.0,
+                 "volume": 100000, "amount": 100000000.0} for dt in dates]
+        (daily / "600001.json").write_text(json.dumps(
+            {"rows": rows, "forming": [forming_day] if forming_day else []},
+            ensure_ascii=False), encoding="utf-8")
+        wl = root / "wl.json"
+        wl.write_text(json.dumps({"600001": {"name": "测试", "category1": "医药"}},
+                                 ensure_ascii=False), encoding="utf-8")
+        return daily, wl, dates[-1]
+
+    def test_forming_row_excluded_and_build_followup_not_ready(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            day = "2026-11-27"
+            # 用 bdate_range 末尾日期做 forming 日
+            daily0, wl0, last_day = self._make_daily(root / "a", None)
+            daily, wl, last_day = self._make_daily(root / "b", None)
+            # 重建：将最后一行标记为 forming
+            payload = json.loads((daily / "600001.json").read_text(encoding="utf-8"))
+            payload["forming"] = [last_day]
+            (daily / "600001.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            self.assertIsNone(MW.load_stock_rows("600001", last_day, daily))
+            diag = {}
+            fix = MW.build_followup(last_day, [last_day], daily_dir=daily,
+                                    watchlist_path=wl, diagnostics=diag)
+            self.assertFalse(fix.get("input_ready"))
+            self.assertIn("600001", fix.get("forming_codes") or [])
+            self.assertTrue(diag.get("not_ready"))
+            res = MW.run_scan(last_day, daily_dir=daily, watchlist_path=wl,
+                              comp_path=root / "comp.json")
+            self.assertFalse(res.get("input_ready"))
+            self.assertEqual(res.get("input_status"), "not_ready_forming")
+            self.assertEqual(res.get("signals"), [])
+            self.assertEqual(res.get("followup", {}).get("stocks"), [])
+
+    def test_forming_cleared_returns_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            daily, wl, last_day = self._make_daily(root, None)
+            data = MW.load_stock_rows("600001", last_day, daily)
+            self.assertIsNotNone(data)
+            self.assertEqual(data["dates"][-1], last_day)
+            diag = {}
+            fix = MW.build_followup(last_day, [last_day], daily_dir=daily,
+                                    watchlist_path=wl, diagnostics=diag)
+            self.assertTrue(fix.get("input_ready"))
+            self.assertFalse(diag.get("not_ready"))
+
+
 if __name__ == "__main__":
     unittest.main()
