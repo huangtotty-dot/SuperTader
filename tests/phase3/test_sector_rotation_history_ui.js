@@ -185,6 +185,10 @@ async function main() {
     assert.ok(refBuy.tableHtml.includes('防御小预算·占槽 #1'), '待买候选应显示槽位标签');
     assert.ok(refBuy.tableHtml.includes('策略 defense_weak'), '已选中行应注明策略');
     assert.ok(refBuy.meta.includes('绿色行'), 'meta 应有绿行图例');
+    // 2026-12-30：候选行双击打开 K 线（与其它表一致）
+    assert.ok(refBuy.tableHtml.includes(`ondblclick="openStockChart('601665'`), '已选中候选行应支持双击看K线');
+    assert.ok(ref.tableHtml.includes(`ondblclick="openStockChart('301165'`), '参考候选行应支持双击看K线');
+    assert.ok(ref.tableHtml.includes(`ondblclick="openStockChart('600019'`), 'launch 候选行应支持双击看K线');
     // 旧版 scan（无情绪闸门字段）给出明确提示
     const refLegacy = env.mod.refHtml({
       sentiment: { comp: 26.5, zone: 'weak' }, weak_paused: true,

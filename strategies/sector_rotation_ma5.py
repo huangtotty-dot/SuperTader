@@ -49,7 +49,7 @@ BASE = Path(__file__).resolve().parents[1]
 DAILY_DIR_DEFAULT = BASE / "t_io" / "cache" / "daily_kline"
 WATCHLIST_DEFAULT = BASE / "stock_hunter" / "watchlist_concept.json"
 COMPOSITE_TEMP_DEFAULT = BASE / "t_io" / "index_regime" / "composite_temp.json"
-VERSION = "sector-rotation-ma5-v1.12"
+VERSION = "sector-rotation-ma5-v1.13"
 ALLOWED_CODE_PREFIXES = ("00", "30", "60", "68")   # 仅 A 股（剔北交所/ B 股）
 MIN_HISTORY_BARS = 250                             # 与扩展样本面板口径一致（剔除次新/历史不足）
 
@@ -117,6 +117,19 @@ class StrategyConfig:
     weak_defense_slot_pct: float = 0.20
     weak_defense_exit_on_comp_recovery: bool = True
     weak_defense_ignore_ma5_exit: bool = True
+    # 2026-12-30 v1.13：弱势区(comp<40)进攻侧「保守姿态买入」（owner 拍板，2026-12-31 起执行）
+    #   · 只买「仅情绪未过」的平稳区放宽信号（relaxed_only=True）且满足全市场 mkt_ret1>0；
+    #     严格 R2 弱势信号（均益 −2.33%/笔）不买；
+    #   · 每日最多 1 只（生产排序：板块名次→core 优先→当日涨幅→代码）；
+    #   · 单独小预算 5% 总资金、最多 1 只（与主策略 5 槽/防御 20% 预算隔离）；
+    #   · 离场：收盘破 MA5 → 次日开盘卖（同主策略）；comp≥40 次日开盘清仓（情绪恢复交还主策略）。
+    #   · Backtrader 2023-10~2026-12 检验：默认口径 3 年 +165.90% vs 基线 +159.63%，
+    #     Sharpe 1.334 vs 1.299，最大回撤 −23.68% vs −23.17%（1槽×5% 最接近中性）。
+    weak_offense_enabled: bool = True
+    weak_offense_relaxed_only: bool = True
+    weak_offense_max_positions: int = 1
+    weak_offense_slot_pct: float = 0.05
+    weak_offense_exit_on_comp_recovery: bool = True
     board_trigger_rel: bool = False       # True 时触发条件用 板块涨幅>=全市场均涨幅（而非绝对2%）
     max_slots: int = 5                   # 资金分成 5 个槽
     slot_pct: float = 0.20               # 每槽资金 <= 总资金的 20%
@@ -872,6 +885,8 @@ def run_scan(
     mkt_ok = bool(mkt is not None and float(mkt) > float(cfg.sentiment_relax_mkt_min))
     # 2026-12-29：除综合情绪条件外全部满足、本应入选但被情绪条件拦下的候选（只做标注，不进下单）
     sentiment_blocked: list[dict[str, Any]] = []
+    weak_offense_cands: list[dict[str, Any]] = []
+    weak_offense_taken: list[dict[str, Any]] = []
     if eff_cfg != cfg:
         strict_res = generate_signals(features, board_map, names=names, cfg=cfg)
         strict_codes = {str(s.get("code")) for s in (strict_res.get("signals") or [])}
@@ -980,20 +995,62 @@ def run_scan(
                 "sentiment_reason": reason,
                 "strict_fail_reasons": strict_fail,
             })
+            # 2026-12-30 v1.13：弱势区进攻保守仓位候选——仅 relaxed_only 且 mkt_ok 的平稳区放宽信号
+            if (bool(cfg.weak_offense_enabled)
+                    and (not bool(cfg.weak_offense_relaxed_only) or relaxed_only)
+                    and (not mkt_up_guard or mkt_ok)):
+                p60 = _num(sig.get("pct_ret60_in_board"))
+                p20 = _num(sig.get("pct_ret20_in_board"))
+                core_ok = bool(p60 is not None and p20 is not None
+                               and p60 >= float(cfg.weak_ret60_pct)
+                               and p20 >= float(cfg.weak_ret20_pct))
+                weak_offense_cands.append({
+                    **sig, "stage": "weak_offense", "strategy": "weak_offense",
+                    "defense": False, "weak_offense": True,
+                    "relaxed_only": True, "core": core_ok,
+                })
+        weak_offense_cands.sort(key=lambda x: (
+            int(x.get("board_rank") or 99), 0 if x.get("core") else 1,
+            -float(x.get("ret1") or 0.0), str(x.get("code") or "")))
     else:
         res.setdefault("diagnostics", {})["weak_paused"] = False
         res["diagnostics"]["n_defense_candidates"] = 0
         res["diagnostics"]["defense_signals"] = 0
+    # 2026-12-30 v1.13：弱势区进攻保守仓位（defense_weak + weak_offense 一并进入 signals/pending.buy）
+    if weak_paused and bool(cfg.weak_offense_enabled) and weak_offense_cands:
+        try:
+            max_w = max(1, int(cfg.weak_offense_max_positions))
+        except Exception:
+            max_w = 1
+        existing_codes = {str(s.get("code")) for s in (res.get("signals") or [])}
+        for s in weak_offense_cands:
+            c = str(s.get("code"))
+            if c in existing_codes:
+                continue
+            weak_offense_taken.append(s)
+            existing_codes.add(c)
+            if len(weak_offense_taken) >= max_w:
+                break
+        res["signals"] = list(res.get("signals") or []) + weak_offense_taken
+        res["diagnostics"]["n_final"] = len(res["signals"])
     res["diagnostics"]["weak_defense_active"] = bool(weak_defense_active)
     res["diagnostics"]["weak_defense_enabled"] = bool(cfg.weak_defense_enabled)
+    res["diagnostics"]["weak_offense_enabled"] = bool(cfg.weak_offense_enabled)
+    res["diagnostics"]["weak_offense_active"] = bool(weak_offense_taken)
+    res["diagnostics"]["weak_offense_candidates"] = int(len(weak_offense_cands))
+    res["diagnostics"]["weak_offense_signals"] = int(len(weak_offense_taken))
     res["diagnostics"]["n_offensive"] = int(len(offensive_signals))
     res["offensive_signals"] = offensive_signals
+    res["weak_offense_signals"] = weak_offense_taken
     # 2026-12-29：统一标注每只候选的“是否被选中”：
     #   selected=True  → 正式进入 signals / pending.buy（会被下单）；
     #   blocked_by_sentiment=True → 除综合情绪条件外已满足、本应入选但被拦下（不下单）；
     #   not_qualified → 其余条件未过（见 fail_reasons）。
-    main_selected_codes = set() if weak_paused else {
-        str(s.get("code")) for s in (res.get("signals") or [])}
+    if weak_paused:
+        # 弱势区：防御 + 选中的弱区进攻保守仓位（weak_offense）才是正式 selected
+        main_selected_codes = {str(s.get("code")) for s in weak_offense_taken}
+    else:
+        main_selected_codes = {str(s.get("code")) for s in (res.get("signals") or [])}
     blocked_reason: dict[str, str] = {}
     for sig in sentiment_blocked:
         c = str(sig.get("code"))
@@ -1031,8 +1088,10 @@ def run_scan(
         "version": VERSION,
         "as_of": used_asof,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "entry": "t+1 开盘价买入（次日开盘一字/涨停买不进则放弃）",
-        "exit_rule": "收盘跌破 MA5 → 次日开盘卖；盘中可按 前4日收盘均值 阈值触发",
+        "entry": ("t+1 开盘价买入（次日开盘一字/涨停买不进则放弃）；"
+                  "弱势区 comp<40：防御核心33 + 仅情绪未过(relaxed_only) 进攻保守仓 1只×5%"),
+        "exit_rule": ("收盘跌破 MA5 → 次日开盘卖；盘中可按 前4日收盘均值 阈值触发；"
+                      "weak_offense 另在 comp≥40 次日开盘清仓"),
         "sentiment": {
             "comp": comp, "zone": sentiment_zone(comp, cfg),
             "relax_applied": eff_cfg != cfg,
@@ -1052,6 +1111,14 @@ def run_scan(
             "weak_defense_max_positions": int(cfg.weak_defense_max_positions),
             "weak_defense_slot_pct": float(cfg.weak_defense_slot_pct),
             "weak_defense_ignore_ma5_exit": bool(cfg.weak_defense_ignore_ma5_exit),
+            "weak_offense_enabled": bool(cfg.weak_offense_enabled),
+            "weak_offense_active": bool(weak_offense_taken),
+            "weak_offense_candidates": int(len(weak_offense_cands)),
+            "weak_offense_signals": int(len(weak_offense_taken)),
+            "weak_offense_relaxed_only": bool(cfg.weak_offense_relaxed_only),
+            "weak_offense_max_positions": int(cfg.weak_offense_max_positions),
+            "weak_offense_slot_pct": float(cfg.weak_offense_slot_pct),
+            "weak_offense_exit_on_comp_recovery": bool(cfg.weak_offense_exit_on_comp_recovery),
         },
         "config": eff_cfg.__dict__,
         **res,

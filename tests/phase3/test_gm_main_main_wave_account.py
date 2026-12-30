@@ -638,5 +638,71 @@ class TestCompGateSwitch(_Base):
         self.assertEqual(p["buy"], [])
 
 
+class TestStartupPendingRepair(_Base):
+    """2026-12-30 owner：重启策略（开盘前/买入窗口内）按当前代码重扫上一收盘日重建 pending。"""
+
+    def _ctx(self, now):
+        c = _Ctx(_FakeAcct({"available": 500000.0, "nav": 500000.0}, []), now)
+        c.mode = M.MODE_LIVE
+        return c
+
+    def _init(self, now, scan_calls, scan_impl=None):
+        ctx = self._ctx(now)
+        with mock.patch.object(M, "_start_heartbeat", lambda c: None), \
+             mock.patch.object(M, "schedule"), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "run_daily_scan",
+                               side_effect=scan_impl or (lambda c, n: scan_calls.append(n) or {"ok": True})):
+            M.init(ctx)
+        return ctx
+
+    def test_开盘前重启按当前代码重扫上一收盘日重建pending(self):
+        sdir = self.root / M.STATE_REL
+        (sdir / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-29", "consumed_on": None, "buy": [], "sell": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        (sdir / "scan_latest.json").write_text(json.dumps({
+            "as_of": "2026-12-29", "generated_at": "2026-12-29 22:07:56",
+        }, ensure_ascii=False), encoding="utf-8")
+        calls = []
+
+        def fake_scan(c, n):
+            calls.append(n)
+            (sdir / "pending.json").write_text(json.dumps({
+                "generated_on": "2026-12-29", "consumed_on": None,
+                "buy": [{"code": "002819", "name": "东方中科"}], "sell": [],
+                "comp_gate_enabled": False,
+            }, ensure_ascii=False), encoding="utf-8")
+            return {"ok": True}
+
+        self._init(datetime(2026, 12, 30, 9, 5), calls, fake_scan)
+        self.assertEqual(calls, [datetime(2026, 12, 29, 15, 35)])
+        p = self._read_pending()
+        self.assertEqual([x["code"] for x in p["buy"]], ["002819"])
+        evs = self._events()
+        rep = [e for e in evs if e.get("event") == "startup_pending_repair"]
+        self.assertEqual(len(rep), 1)
+        self.assertEqual(rep[0].get("scan_as_of"), "2026-12-29")
+        self.assertEqual(rep[0].get("old_buy_n"), 0)
+        self.assertTrue(rep[0].get("ok"))
+
+    def test_已消费或过买入窗口或周末不修复(self):
+        sdir = self.root / M.STATE_REL
+        (sdir / "scan_latest.json").write_text(json.dumps({"as_of": "2026-12-29"}), encoding="utf-8")
+        cases = [
+            (datetime(2026, 12, 30, 9, 5), "2026-12-30"),   # 当日已消费
+            (datetime(2026, 12, 30, 9, 5), "2026-12-29"),   # 历史已消费（不得重复生成次日买单）
+            (datetime(2026, 12, 30, 9, 50), None),          # 已过 09:45 买入窗口
+            (datetime(2026, 12, 27, 9, 5), None),           # 周六
+        ]
+        for now, consumed in cases:
+            calls = []
+            (sdir / "pending.json").write_text(json.dumps({
+                "generated_on": "2026-12-29", "consumed_on": consumed, "buy": [], "sell": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            self._init(now, calls)
+            self.assertEqual(calls, [], "now=%s consumed=%s 不应修复" % (now, consumed))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

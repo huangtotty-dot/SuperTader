@@ -603,6 +603,46 @@ def execute_open_orders(context, now):
         result["sold"], [(o["code"], o["slot"], o["qty"]) for o in result["bought"]], result["skipped"]))
     return result
 
+def _last_closed_scan_date(today: str) -> str:
+    """取最近一个已收盘交易日（优先 scan_latest.as_of，其次 pending.generated_on）。"""
+    sdir = _state_dir()
+    scan = _read_json(sdir / "scan_latest.json") or {}
+    pending = _read_json(sdir / "pending.json") or {}
+    for d in (str(scan.get("as_of") or "")[:10], str(pending.get("generated_on") or "")[:10]):
+        if d and d < str(today)[:10]:
+            return d
+    return ""
+
+
+def _repair_pending_for_open(context, now):
+    """2026-12-30 owner：重启策略时若处于开盘前/买入窗口内且昨日 pending 尚未消费，
+    按当前代码重新扫描上一收盘日并重建 pending（避免新代码改动不生效、沿旧口径空队列开盘）。"""
+    today = str(now)[:10]
+    try:
+        if now.weekday() >= 5:
+            return {"ok": False, "reason": "weekend"}
+        if now.time() > BUY_WINDOW[1]:
+            return {"ok": False, "reason": "after_buy_window"}
+    except Exception:
+        return {"ok": False, "reason": "bad_now"}
+    sdir = _state_dir()
+    pending = _read_json(sdir / "pending.json") or {}
+    if pending.get("consumed_on"):
+        return {"ok": False, "reason": "already_consumed"}
+    last = _last_closed_scan_date(today)
+    if not last:
+        return {"ok": False, "reason": "no_prev_scan"}
+    prev_dt = datetime.strptime(last, "%Y-%m-%d").replace(hour=15, minute=35, second=0, microsecond=0)
+    _log("[mw] 启动修复：按当前代码重扫 %s 收盘并重建 pending（旧队列 %s buy=%d）" % (
+        last, pending.get("generated_on"), len(pending.get("buy") or [])))
+    r = run_daily_scan(context, prev_dt)
+    _append_event({"event": "startup_pending_repair", "date": today, "scan_as_of": last,
+                   "ok": bool(r.get("ok")), "reason": r.get("reason"),
+                   "old_pending_on": pending.get("generated_on"),
+                   "old_buy_n": len(pending.get("buy") or [])})
+    return r
+
+
 def run_daily_scan(context, now):
     today = str(now)[:10]
     sdir = _state_dir()
@@ -834,6 +874,13 @@ def init(context):
     except Exception as e:
         _append_event({"event": "schedule_error", "error": str(e)[:160]})
         _log("[mw] 注册定时扫描失败(on_bar 收盘兜底): %s" % str(e)[:160])
+    # 2026-12-30 owner：重启时处于开盘前/买入窗口内 → 用当前代码重扫上一收盘日重建 pending
+    try:
+        _now_rep = getattr(context, "now", None) or datetime.now()
+        if hasattr(_now_rep, "time") and dtime(15, 35) > _now_rep.time():
+            _repair_pending_for_open(context, _now_rep)
+    except Exception as e:
+        _log("[mw] startup pending repair skipped: %s" % str(e)[:160])
     try:
         _now = getattr(context, "now", None) or datetime.now()
         if hasattr(_now, "time") and _now.time() >= dtime(15, 35) and _now.weekday() < 5:

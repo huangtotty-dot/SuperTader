@@ -9393,7 +9393,7 @@ function renderSectorRotationAuto(d) {
       if (!s.occupied) {
         return `<tr class="srot-slot-free"><td class="srot-slot-badge">${s.slot}</td><td>空闲</td><td>—</td><td>—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>`;
       }
-      return `<tr>
+      return `<tr style="cursor:pointer" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code || '')}')" title="双击看K线">
         <td class="srot-slot-badge">${s.slot}</td><td><span class="badge" style="background:#1f7a45;color:#fff">持仓</span></td>
         <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
         <td>${esc(s.board || "")}</td>
@@ -9413,7 +9413,7 @@ function renderSectorRotationAuto(d) {
     if (!positions.length) {
       posEl.innerHTML = '<div class="empty">当前空仓（无持仓）</div>';
     } else {
-      const rows = positions.map(p => `<tr>
+      const rows = positions.map(p => `<tr style="cursor:pointer" ondblclick="openStockChart('${esc(p.code)}','${esc(p.name || p.code || '')}')" title="双击看K线">
         <td>${esc(p.name || "")} <span class="mono cell-dim">${esc(p.code || "")}</span></td>
         <td>${esc(p.board || "")}</td><td class="num">${p.slot != null ? p.slot : "—"}</td>
         <td class="num">${fmt(p.qty, 0)}${p.available != null && p.available < p.qty ? ` <span class="cell-dim">(可用${fmt(p.available, 0)})</span>` : ""}</td>
@@ -9514,6 +9514,7 @@ function _srotSlotCell(s) {
   if (!s) return '<span class="cell-dim">—</span>';
   const hyp = s.slot_plan_scope === "hypothetical_comp_ok";
   const isDef = String(s.strategy || "") === "defense_weak";
+  const isWeakOff = String(s.strategy || "") === "weak_offense";
   let reasonTxt = String(s.slot_reason || "");
   if (s.slot_selected) {
     // 标签已写“占槽 #n”；旧版 scan 的 reason 前缀会重复，这里归一化为“每槽预算…”等细节
@@ -9525,7 +9526,8 @@ function _srotSlotCell(s) {
   let badge;
   if (s.slot_selected) {
     const no = s.slot_no != null ? " #" + s.slot_no : "";
-    const label = hyp ? "若情绪通过·占槽" + no : (isDef ? "防御小预算·占槽" + no : "占槽" + no);
+    const label = hyp ? "若情绪通过·占槽" + no : (isDef ? "防御小预算·占槽" + no
+      : (isWeakOff ? "弱区进攻·占槽" + no : "占槽" + no));
     badge = `<span class="badge" style="background:${hyp ? '#2d5a3d' : '#1f6feb'};color:#fff" title="${esc(reasonTxt || label)}">${esc(label)}</span>`;
   } else if (s.slot_reason) {
     badge = `<span class="badge" style="background:#333;color:#bbb" title="${esc(reasonTxt)}">未占槽</span>`;
@@ -9600,7 +9602,7 @@ function _srotRefHtml(scan, extraSelected) {
     const boardCell = boardSpan[idx] > 0
       ? `<td rowspan="${boardSpan[idx]}" style="white-space:nowrap;vertical-align:middle">${esc(s.board || "")}</td>`
       : "";
-    return `<tr${greenRow ? ' style="background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"' : ''}>
+    return `<tr${greenRow ? ' style="cursor:pointer;background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"' : ' style="cursor:pointer"'} ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code || '')}')" title="双击看K线">
       <td>${_srotSelectBadge(s)}</td>
       <td>${_srotSlotCell(s)}</td>
       <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
@@ -19635,7 +19637,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261229u", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261230b", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

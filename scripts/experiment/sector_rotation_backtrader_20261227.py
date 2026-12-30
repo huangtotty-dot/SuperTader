@@ -71,6 +71,8 @@ class _SectorRotationStrategy(bt.Strategy):
         recover_exit=False,     # True: comp>=40 时清仓全部防御持仓（次日开盘卖）
         defense_max_pos=0,      # >0: 防御子策略单独预算/最多并行只数（与主策略分离）
         defense_slot_pct=0.0,   # >0: 防御单票预算占比（默认沿用 slot_pct）
+        weak_offense_max_pos=0,    # 2026-12-30 研究：弱势区进攻侧保守仓位单独预算/最多并行只数
+        weak_offense_slot_pct=0.0, # 2026-12-30 研究：弱势区进攻单票预算占比
         use_sale_proceeds=False,
         ignore_defense_ma5_exit=False,
         main_take_profit_pct=0.0,   # >0: 主策略持仓收盘浮盈达到该% → 次日开盘卖（研究用）
@@ -89,6 +91,7 @@ class _SectorRotationStrategy(bt.Strategy):
         self.code_to_data = {str(d._name): d for d in self.datas}
         self.held: dict[str, int] = {}
         self.held_defense: set[str] = set()      # 当前防御子策略持仓代码
+        self.held_weak_offense: set[str] = set() # 弱势区进攻保守仓位持仓代码
         self.held_board: dict[str, str] = {}     # 主策略持仓代码→板块（单板块持仓上限用）
         self.entry_cost: dict[str, float] = {}   # 主策略持仓成本（研究止盈用）
         self.order_meta: dict[int, dict] = {}
@@ -159,7 +162,8 @@ class _SectorRotationStrategy(bt.Strategy):
             positions[code] = {"qty": int(qty), "close": px}
         self.daily.append({"date": today, "equity": equity, "cash": cash,
                            "positions": positions, "n_pos": len(positions),
-                           "n_def_pos": len(self.held_defense)})
+                           "n_def_pos": len(self.held_defense),
+                           "n_weak_offense_pos": len(self.held_weak_offense)})
 
         next_date = self.next_map.get(today)
         if not next_date:
@@ -173,8 +177,8 @@ class _SectorRotationStrategy(bt.Strategy):
             # 防御子策略只按“情绪恢复/其它显式规则”退出，忽略日历里的破MA5止损
             exits -= set(self.held_defense)
         if (self.p.recover_exit and comp_today is not None
-                and float(comp_today) >= 40.0 and self.held_defense):
-            exits |= set(self.held_defense)
+                and float(comp_today) >= 40.0 and (self.held_defense or self.held_weak_offense)):
+            exits |= set(self.held_defense) | set(self.held_weak_offense)
         # 2026-12-27 研究：主策略收盘止盈
         tp = float(self.p.main_take_profit_pct or 0.0)
         if tp > 0:
@@ -203,7 +207,8 @@ class _SectorRotationStrategy(bt.Strategy):
         # 1) 卖出（T 日收盘破 MA5 / 情绪恢复 / 走弱K线 → 次日开盘卖）
         held_after_sell = set(self.held.keys()) - exits
         held_def_after = {c for c in held_after_sell if c in self.held_defense}
-        held_main_after = held_after_sell - held_def_after
+        held_weak_after = {c for c in held_after_sell if c in self.held_weak_offense}
+        held_main_after = held_after_sell - held_def_after - held_weak_after
         proceeds_est = 0.0
         exit_open_map = (self.sched.get("exit_open_by_date") or {}).get(next_date) or {}
         for code in sorted(exits):
@@ -224,7 +229,8 @@ class _SectorRotationStrategy(bt.Strategy):
             self.sell(data=data, size=qty)
             self.pending_sell.add(code)
             is_recover = bool(self.p.recover_exit and comp_today is not None
-                              and float(comp_today) >= 40.0 and code in self.held_defense)
+                              and float(comp_today) >= 40.0
+                              and (code in self.held_defense or code in self.held_weak_offense))
             if is_recover:
                 reason = "recover_comp40"
             elif code in weak_codes:
@@ -246,8 +252,14 @@ class _SectorRotationStrategy(bt.Strategy):
                 px = _num(sig.get("exec_open"))
                 if px and px > 0:
                     plan_prices[c] = px * (1.0 + float(self.p.price_protect))
+            weak_sep_enabled = bool(int(self.p.weak_offense_max_pos) > 0 or float(self.p.weak_offense_slot_pct) > 0)
             def_buys = [x for x in buys if x.get("strategy") == "defense_weak"]
-            main_buys = [x for x in buys if x.get("strategy") != "defense_weak"]
+            if weak_sep_enabled:
+                weak_buys = [x for x in buys if x.get("strategy") == "weak_offense"]
+                main_buys = [x for x in buys if x.get("strategy") not in ("defense_weak", "weak_offense")]
+            else:
+                weak_buys = []
+                main_buys = [x for x in buys if x.get("strategy") != "defense_weak"]
             if int(self.p.max_per_board or 0) > 0 and main_buys:
                 cap_b = int(self.p.max_per_board)
                 from collections import Counter
@@ -277,20 +289,33 @@ class _SectorRotationStrategy(bt.Strategy):
                     filtered.append(sig)
                     bc[b] = bc.get(b, 0) + 1
                 main_buys = filtered
-            plans = []   # [(order_plan, is_def)]
-            sep_def = (def_buys and (int(self.p.defense_max_pos) > 0 or float(self.p.defense_slot_pct) > 0))
-            if sep_def:
-                # 防御子策略单独小预算：只按防御自身持仓占用/槽数，且与主策略槽位隔离
-                held_def = [c for c in self.held.keys() if c in self.held_defense]
-                dmax = int(self.p.defense_max_pos) if int(self.p.defense_max_pos) > 0 else int(self.p.max_slots)
-                dspct = float(self.p.defense_slot_pct) if float(self.p.defense_slot_pct) > 0 else float(self.p.slot_pct)
-                dplan = plan_slot_orders(
-                    def_buys, total_capital=total_capital, available_cash=available_cash,
-                    held_codes=held_def, prices=plan_prices, max_slots=dmax, slot_pct=dspct,
-                    lot_size=100, fee_buy=float(self.p.fee_buy),
-                    min_fill_ratio=float(self.p.min_fill_ratio),
-                )
-                plans += [(o, True) for o in dplan]
+            plans = []   # [(order_plan, is_def, is_weak)]
+            sep_def = bool(def_buys and (int(self.p.defense_max_pos) > 0 or float(self.p.defense_slot_pct) > 0))
+            sep_weak = bool(weak_buys and weak_sep_enabled)
+            if sep_def or sep_weak:
+                if sep_def:
+                    # 防御子策略单独小预算：只按防御自身持仓占用/槽数，且与主策略槽位隔离
+                    held_def = [c for c in self.held.keys() if c in self.held_defense]
+                    dmax = int(self.p.defense_max_pos) if int(self.p.defense_max_pos) > 0 else int(self.p.max_slots)
+                    dspct = float(self.p.defense_slot_pct) if float(self.p.defense_slot_pct) > 0 else float(self.p.slot_pct)
+                    dplan = plan_slot_orders(
+                        def_buys, total_capital=total_capital, available_cash=available_cash,
+                        held_codes=held_def, prices=plan_prices, max_slots=dmax, slot_pct=dspct,
+                        lot_size=100, fee_buy=float(self.p.fee_buy),
+                        min_fill_ratio=float(self.p.min_fill_ratio),
+                    )
+                    plans += [(o, True, False) for o in dplan]
+                if sep_weak:
+                    # 2026-12-30：弱势区进攻保守仓位单独小预算，与主策略/防御隔离
+                    wmax = int(self.p.weak_offense_max_pos) if int(self.p.weak_offense_max_pos) > 0 else 1
+                    wspct = float(self.p.weak_offense_slot_pct) if float(self.p.weak_offense_slot_pct) > 0 else 0.10
+                    wplan = plan_slot_orders(
+                        weak_buys, total_capital=total_capital, available_cash=available_cash,
+                        held_codes=sorted(held_weak_after), prices=plan_prices, max_slots=wmax,
+                        slot_pct=wspct, lot_size=100, fee_buy=float(self.p.fee_buy),
+                        min_fill_ratio=float(self.p.min_fill_ratio),
+                    )
+                    plans += [(o, False, True) for o in wplan]
                 if main_buys:
                     mplan = plan_slot_orders(
                         main_buys, total_capital=total_capital, available_cash=available_cash,
@@ -300,19 +325,20 @@ class _SectorRotationStrategy(bt.Strategy):
                         lot_size=100, fee_buy=float(self.p.fee_buy),
                         min_fill_ratio=float(self.p.min_fill_ratio),
                     )
-                    plans += [(o, False) for o in mplan]
+                    plans += [(o, False, False) for o in mplan]
             else:
                 plan = plan_slot_orders(
-                    main_buys + def_buys, total_capital=total_capital, available_cash=available_cash,
+                    main_buys + def_buys + weak_buys, total_capital=total_capital, available_cash=available_cash,
                     held_codes=sorted(held_main_after), prices=plan_prices,
                     max_slots=int(self.p.max_slots), slot_pct=float(self.p.slot_pct),
                     lot_size=100, fee_buy=float(self.p.fee_buy),
                     min_fill_ratio=float(self.p.min_fill_ratio),
                 )
                 def_code_set = {str(x.get("code", "")).split("_")[0] for x in def_buys}
-                # 无防御分支时主策略同样仅按主策略持仓占槽
-                plans += [(o, str(o.get("code", "")) in def_code_set) for o in plan]
-            for o, is_def in plans:
+                weak_code_set = {str(x.get("code", "")).split("_")[0] for x in weak_buys}
+                # 无隔离分支时主策略同样仅按主策略持仓占槽
+                plans += [(o, str(o.get("code", "")) in def_code_set, str(o.get("code", "")) in weak_code_set) for o in plan]
+            for o, is_def, is_weak in plans:
                 code = str(o.get("code", ""))
                 data = self.code_to_data.get(code)
                 if data is None or code in held_after_sell or code in self.pending_buy or code in self.pending_sell:
@@ -323,12 +349,14 @@ class _SectorRotationStrategy(bt.Strategy):
                 ordr = self.buy(data=data, size=qty)
                 board_name = next((str(x.get("board") or "") for x in buys
                                    if str(x.get("code", "")).split("_")[0] == code), "")
-                self.order_meta[int(ordr.ref)] = {"defense": bool(is_def),
-                                                   "strategy": "defense_weak" if is_def else "main",
+                self.order_meta[int(ordr.ref)] = {"defense": bool(is_def), "weak_offense": bool(is_weak),
+                                                   "strategy": ("defense_weak" if is_def else
+                                                                ("weak_offense" if is_weak else "main")),
                                                    "board": board_name}
                 self.pending_buy.add(code)
                 self.order_log.append({"signal_date": today, "exec_date": next_date, "code": code,
                                        "side": "BUY", "qty": qty, "defense": bool(is_def),
+                                       "weak_offense": bool(is_weak),
                                        "slot": o.get("slot"), "plan_price": o.get("price")})
 
         # 3) 盘中破 MA5（现价 < 前4日收盘均值）→ 当日止损失效前挂 Stop 单，次日重挂
@@ -372,6 +400,8 @@ class _SectorRotationStrategy(bt.Strategy):
                 self.entry_cost[code] = price
                 if meta.get("defense"):
                     self.held_defense.add(code)
+                elif meta.get("weak_offense"):
+                    self.held_weak_offense.add(code)
                 else:
                     if meta.get("board"):
                         self.held_board[code] = str(meta.get("board"))
@@ -382,6 +412,7 @@ class _SectorRotationStrategy(bt.Strategy):
                 if self.held[code] <= 0:
                     self.held.pop(code, None)
                     self.held_defense.discard(code)
+                    self.held_weak_offense.discard(code)
                     self.held_board.pop(code, None)
                     self.entry_cost.pop(code, None)
                 if self.stop_orders.get(code) is order:
@@ -395,7 +426,8 @@ class _SectorRotationStrategy(bt.Strategy):
                         "reason": "intraday_ma5"})
             self.fills.append({"date": dt, "code": code, "side": side, "qty": size,
                                "price": round(price, 4), "commission": round(comm, 2),
-                               "is_defense": bool(meta.get("defense")) if side == "BUY" else code in self.held_defense})
+                               "is_defense": bool(meta.get("defense")) if side == "BUY" else code in self.held_defense,
+                               "is_weak_offense": bool(meta.get("weak_offense")) if side == "BUY" else code in self.held_weak_offense})
         elif order.status in (order.Canceled, order.Margin, order.Rejected, order.Expired):
             meta = self.order_meta.pop(int(order.ref), {}) or {}
             if order.isbuy():
@@ -554,6 +586,10 @@ def main(argv=None):
                     help=">0: 防御子策略单独预算，最多并行只数（与主策略槽位隔离）")
     ap.add_argument("--defense-slot-pct", type=float, default=0.0,
                     help=">0: 防御单票占用的总资金比例（小预算；默认沿用 slot_pct）")
+    ap.add_argument("--weak-offense-max-pos", type=int, default=0,
+                    help="2026-12-30 研究：弱势区进攻侧保守仓位最多并行只数（>0 启用单独小预算）")
+    ap.add_argument("--weak-offense-slot-pct", type=float, default=0.0,
+                    help="2026-12-30 研究：弱势区进攻单票预算占比（如 0.10）")
     ap.add_argument("--max-per-board", type=int, default=0,
                     help="研究：主策略单板块最多持仓只数（0=不限）")
     ap.add_argument("--intraday-ma5-exit", action="store_true",
@@ -586,7 +622,7 @@ def main(argv=None):
         if union_caps:
             mains = [x for x in arr if x.get("strategy") != "defense_weak"]
             for sig in arr:
-                if sig.get("strategy") == "defense_weak":
+                if sig.get("strategy") in ("defense_weak", "weak_offense"):
                     c = str(sig.get("code", "")).split("_")[0]
                     if c:
                         needed.add(c)
@@ -619,6 +655,12 @@ def main(argv=None):
                         break
         else:
             seen = []
+            # 2026-12-30：防御/弱势进攻保守仓位候选必须全部进 feed，不受 feed_cap 截断
+            for sig in arr:
+                if sig.get("strategy") in ("defense_weak", "weak_offense"):
+                    c = str(sig.get("code", "")).split("_")[0]
+                    if c:
+                        needed.add(c)
             for sig in arr:
                 c = str(sig.get("code", "")).split("_")[0]
                 if c and c not in seen:
@@ -666,6 +708,8 @@ def main(argv=None):
                         recover_exit=bool(a.recover_exit),
                         defense_max_pos=int(a.defense_max_pos),
                         defense_slot_pct=float(a.defense_slot_pct),
+                        weak_offense_max_pos=int(a.weak_offense_max_pos),
+                        weak_offense_slot_pct=float(a.weak_offense_slot_pct),
                         use_sale_proceeds=bool(a.use_sale_proceeds),
                         ignore_defense_ma5_exit=bool(a.ignore_defense_ma5_exit),
                         main_take_profit_pct=float(a.main_take_profit),
@@ -697,6 +741,8 @@ def main(argv=None):
         "recover_exit": bool(a.recover_exit),
         "defense_max_pos": int(a.defense_max_pos),
         "defense_slot_pct": float(a.defense_slot_pct),
+        "weak_offense_max_pos": int(a.weak_offense_max_pos),
+        "weak_offense_slot_pct": float(a.weak_offense_slot_pct),
         "use_sale_proceeds": bool(a.use_sale_proceeds),
         "ignore_defense_ma5_exit": bool(a.ignore_defense_ma5_exit),
         "main_take_profit_pct": float(a.main_take_profit),

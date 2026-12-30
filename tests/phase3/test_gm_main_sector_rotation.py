@@ -115,12 +115,31 @@ class TestOpenExecution(_DriverCase):
         self._assert_driver_case("TestOpenExecution.test_open_orders_5_slots_and_20pct_cap")
 
 
+class TestTradeAlertHook(_DriverCase):
+    def test_order_filled_pushes_trade_alert_with_actual_price(self):
+        self._assert_driver_case("TestTradeAlertHook.test_order_filled_pushes_trade_alert_with_actual_price")
+
+    def test_partial_or_pending_status_no_alert(self):
+        self._assert_driver_case("TestTradeAlertHook.test_partial_or_pending_status_no_alert")
+
+
+class TestWeakOffenseRuntime(_DriverCase):
+    def test_execute_weak_offense_separate_5pct_budget(self):
+        self._assert_driver_case("TestWeakOffenseRuntime.test_execute_weak_offense_separate_5pct_budget")
+
+    def test_daily_scan_weak_offense_recover_sell_on_comp40(self):
+        self._assert_driver_case("TestWeakOffenseRuntime.test_daily_scan_weak_offense_recover_sell_on_comp40")
+
+
 class TestScheduling(_DriverCase):
     def test_init_registers_all_four_schedule_slots(self):
         self._assert_driver_case("TestScheduling.test_init_registers_all_four_schedule_slots")
 
     def test_init_partial_schedule_failure_records_registered_and_failed(self):
         self._assert_driver_case("TestScheduling.test_init_partial_schedule_failure_records_registered_and_failed")
+
+    def test_init_repairs_stale_pending_before_open(self):
+        self._assert_driver_case("TestScheduling.test_init_repairs_stale_pending_before_open")
 
 
 class TestSchedScanCallbacks(_DriverCase):
@@ -177,7 +196,7 @@ class TestDriverIsolation(_DriverCase):
                          "出现未授权真实 GM 调用: %r" % res.get("unauthorized_calls"))
         self.assertEqual(res.get("unauthorized_calls"), [])
         # 原业务断言真实执行（3 条原用例 + 全部通过）
-        self.assertEqual(res.get("tests_run"), 17)
+        self.assertEqual(res.get("tests_run"), 22)
         self.assertTrue(res.get("all_passed"), res.get("outcomes"))
         self.assertNotIn("execution.auto.gm_main_sector_rotation", sys.modules,
                          "父测试进程不得 import 策略模块（应只在子进程内）")

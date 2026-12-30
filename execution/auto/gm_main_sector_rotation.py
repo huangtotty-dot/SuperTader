@@ -56,7 +56,7 @@ from strategies.sector_rotation_ma5 import (  # noqa: E402
     exit_on_close, intraday_exit_level, load_watchlist, plan_slot_orders, run_scan,
 )
 
-VERSION = "sector-rotation-gm-v1.12"
+VERSION = "sector-rotation-gm-v1.13"
 STRATEGY_ID = "842bcd59-013d-11f2-a35e-98fa9b8df5e7"
 DEFAULT_ROOT = Path(os.environ.get("SUPERTRADER_ROOT", r"E:\superTrader"))
 STATE_REL = Path("t_io") / "state" / "sector_rotation_ma5"
@@ -535,7 +535,8 @@ def _slot_plan_preview(sdir, snap, pending, today, buys=None, scope="actual"):
         board_map = _board_map_for_orders(sdir, ledger, buy_list)
         plan_prices = {c: px * (1.0 + PRICE_PROTECT_PCT) for c, px in prices.items()}
         def_buys = [s for s in buy_list if str(s.get("strategy") or "") == "defense_weak"]
-        main_buys = [s for s in buy_list if str(s.get("strategy") or "") != "defense_weak"]
+        weak_buys = [s for s in buy_list if str(s.get("strategy") or "") == "weak_offense"]
+        main_buys = [s for s in buy_list if str(s.get("strategy") or "") not in ("defense_weak", "weak_offense")]
         if main_buys:
             all_orders += plan_slot_orders(
                 main_buys, total_capital=total_cap, available_cash=float(avail),
@@ -550,6 +551,14 @@ def _slot_plan_preview(sdir, snap, pending, today, buys=None, scope="actual"):
                 held_codes=held_def, prices=plan_prices,
                 max_slots=max(1, int(DEFAULT_CONFIG.weak_defense_max_positions)),
                 slot_pct=float(DEFAULT_CONFIG.weak_defense_slot_pct),
+                audit=audit)
+        if weak_buys and bool(DEFAULT_CONFIG.weak_offense_enabled):
+            held_weak = [c for c in held_after.keys() if strat_map.get(c) == "weak_offense"]
+            all_orders += plan_slot_orders(
+                weak_buys, total_capital=total_cap, available_cash=float(avail),
+                held_codes=held_weak, prices=plan_prices,
+                max_slots=max(1, int(DEFAULT_CONFIG.weak_offense_max_positions)),
+                slot_pct=float(DEFAULT_CONFIG.weak_offense_slot_pct),
                 audit=audit)
     out = dict(base)
     out.update({
@@ -579,6 +588,86 @@ def _annotate_slot_plan(signals, audit, scope="actual", note=None):
             s["slot_no"] = None
             s["slot_reason"] = note or "未进入槽位分配（未入选待买队列）"
         s["slot_plan_scope"] = scope
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 成交通知（飞书）
+# ══════════════════════════════════════════════════════════════════════
+def _alert_meta(code, sdir=None, pending=None):
+    """取成交通知所需的名称/板块/策略/槽位（pending → ledger → watchlist 兜底）。"""
+    code = str(code)
+    board_map, names = load_watchlist(WATCHLIST_DEFAULT)
+    name = names.get(code, "")
+    board = board_map.get(code, "")
+    strategy, slot = "", None
+    for x in (pending or {}).get("buy") or []:
+        if str(x.get("code") or "") == code:
+            name = x.get("name") or name
+            board = x.get("board") or board
+            strategy = x.get("strategy") or strategy
+            if slot is None and x.get("slot_no") is not None:
+                slot = x.get("slot_no")
+            break
+    if sdir is not None:
+        try:
+            ledger = _read_json(Path(sdir) / "slot_ledger.json") or {}
+            for ent in reversed(ledger.get("entries") or []):
+                if str(ent.get("code") or "") == code:
+                    name = name or str(ent.get("name") or "")
+                    board = board or str(ent.get("board") or "")
+                    strategy = strategy or str(ent.get("strategy") or "")
+                    if slot is None and ent.get("slot") is not None:
+                        slot = ent.get("slot")
+                    break
+        except Exception:
+            pass
+    return name, board, strategy, slot
+
+
+def _notify_trade_alert(rows, *, date, executed_at="", source="开盘执行", dry_run=False):
+    """推送板块轮动成交通知（失败只记事件，不影响交易主流程）。"""
+    if not rows:
+        return {"sent": False, "reason": "no_trade"}
+    try:
+        from core.sector_rotation_alert import push_trades
+        r = push_trades(rows, date=date, executed_at=executed_at, source=source,
+                        root=DEFAULT_ROOT, dry_run=dry_run)
+        if r.get("sent"):
+            _append_event({"event": "trade_alert_pushed", "date": date,
+                           "source": source, "keys": r.get("new_keys")})
+        elif r.get("reason") not in ("no_trade", "already_pushed", "dry_run", None):
+            _append_event({"event": "trade_alert_error", "date": date, "source": source,
+                           "keys": r.get("new_keys") or [],
+                           "error": str(r.get("error") or r.get("reason") or "")[:200]})
+        return r
+    except Exception as e:
+        _append_event({"event": "trade_alert_error", "date": date, "source": source,
+                       "error": "%s:%s" % (type(e).__name__, str(e)[:160])})
+        _log("[srot] trade alert error: %s" % str(e)[:160])
+        return {"sent": False, "error": str(e)}
+
+
+def _trade_alert_row_for_order(context, order, side_s, code, status, vol, price):
+    """成交回调（status=3）时构造单行飞书通知（实际成交量/成交价）。"""
+    today = str(getattr(context, "now", None) or datetime.now())[:10]
+    sdir = _state_dir()
+    pending = _read_json(sdir / "pending.json") or {}
+    name, board, strat, slot = _alert_meta(code, sdir, pending)
+    q = _num(vol)
+    px = _num(price)
+    reason = ""
+    if side_s == "BUY":
+        reason = "开盘买入"
+    else:
+        reasons = pending.get("sell_reasons") or {}
+        if code in [str(x).split("_")[0] for x in (pending.get("sell") or [])]:
+            reason = reasons.get(code) or "开盘卖出"
+        else:
+            reason = reasons.get(code) or "盘中破MA5离场"
+    return {"side": side_s, "code": code, "name": name, "board": board,
+            "slot": slot, "strategy": strat, "qty": vol, "price": px,
+            "amount": (q * px) if (q is not None and px is not None) else None,
+            "reason": reason}, today
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -662,8 +751,9 @@ def execute_open_orders(context, now):
             # 限价保护价 = 现价 × (1+2%)；按限价算股数 → 成交成本(含费)严格 <= 槽预算
             plan_prices = {c: px * (1.0 + PRICE_PROTECT_PCT) for c, px in (prices or {}).items()}
             def_buys = [s for s in buys if str(s.get("strategy") or "") == "defense_weak"]
-            main_buys = [s for s in buys if str(s.get("strategy") or "") != "defense_weak"]
-            plans = []   # [(order_dict, is_defense)]
+            weak_buys = [s for s in buys if str(s.get("strategy") or "") == "weak_offense"]
+            main_buys = [s for s in buys if str(s.get("strategy") or "") not in ("defense_weak", "weak_offense")]
+            plans = []   # [(order_dict, strategy_kind)]
             if main_buys:
                 mplan = plan_slot_orders(
                     main_buys,
@@ -677,7 +767,7 @@ def execute_open_orders(context, now):
                     max_per_board=int(getattr(DEFAULT_CONFIG, "max_per_board", 4)),
                     board_map=board_map,
                 )
-                plans += [(o, False) for o in mplan]
+                plans += [(o, "main") for o in mplan]
             if def_buys and bool(DEFAULT_CONFIG.weak_defense_enabled):
                 held_def = [c for c in held_after_sell.keys()
                             if strat_map.get(c) == "defense_weak"]
@@ -690,21 +780,34 @@ def execute_open_orders(context, now):
                     max_slots=max(1, int(DEFAULT_CONFIG.weak_defense_max_positions)),
                     slot_pct=float(DEFAULT_CONFIG.weak_defense_slot_pct),
                 )
-                plans += [(o, True) for o in dplan]
-            planned_codes = {o["code"] for o, _ in plans}
+                plans += [(o, "defense_weak") for o in dplan]
+            if weak_buys and bool(DEFAULT_CONFIG.weak_offense_enabled):
+                held_weak = [c for c in held_after_sell.keys()
+                             if strat_map.get(c) == "weak_offense"]
+                wplan = plan_slot_orders(
+                    weak_buys,
+                    total_capital=total_cap,
+                    available_cash=float(avail),
+                    held_codes=held_weak,
+                    prices=plan_prices,
+                    max_slots=max(1, int(DEFAULT_CONFIG.weak_offense_max_positions)),
+                    slot_pct=float(DEFAULT_CONFIG.weak_offense_slot_pct),
+                )
+                plans += [(o, "weak_offense") for o in wplan]
+            planned_codes = {o["code"] for o, _kind in plans}
             for s in buys:
                 c = str(s.get("code", ""))
                 if c not in planned_codes:
                     result["skipped"].append(c)
             placed_codes = set(held_after_sell.keys())
-            for o, is_def in plans:
+            for o, kind in plans:
                 if o["code"] in placed_codes:
                     result["skipped"].append(o["code"])
                     continue
                 ok, raw, err = _place_order(
                     context, o["code"], "BUY", int(o["qty"]), now,
                     reason="slot=%d %s rank_board=%s ret1=%s" % (
-                        o["slot"], "defense_weak" if is_def else "main",
+                        o["slot"], kind,
                         (next((x.get("board_rank") for x in buys
                                if str(x.get("code")) == o["code"]), "")),
                         (next((x.get("ret1") for x in buys
@@ -719,15 +822,17 @@ def execute_open_orders(context, now):
                 board_name = (next((str(x.get("board") or "") for x in buys
                                     if str(x.get("code") or "") == o["code"]), "")
                               or board_map.get(o["code"], ""))
+                cap_pct = (float(DEFAULT_CONFIG.weak_offense_slot_pct) if kind == "weak_offense"
+                           else (float(DEFAULT_CONFIG.weak_defense_slot_pct) if kind == "defense_weak"
+                                 else SLOT_PCT))
                 ledger.setdefault("entries", []).append({
                     "date": today, "code": o["code"], "slot": o["slot"], "board": board_name,
                     "qty": o["qty"], "price": o["price"], "amount": o["amount"],
                     "fee": o["fee"], "total_cost": o["total_cost"],
                     "total_capital": round(total_cap, 2),
-                    "budget_cap_20pct": round(total_cap * float(
-                        DEFAULT_CONFIG.weak_defense_slot_pct if is_def else SLOT_PCT), 2),
+                    "budget_cap_20pct": round(total_cap * cap_pct, 2),
                     "pct_of_total": o["pct_of_total"],
-                    "strategy": "defense_weak" if is_def else "main",
+                    "strategy": kind,
                     "strategy_id": STRATEGY_ID,
                 })
             _write_json(sdir / "slot_ledger.json", ledger)
@@ -753,6 +858,45 @@ def execute_open_orders(context, now):
 # ══════════════════════════════════════════════════════════════════════
 # 收盘扫描 / 排队
 # ══════════════════════════════════════════════════════════════════════
+def _last_closed_scan_date(today: str) -> str:
+    sdir = _state_dir()
+    scan = _read_json(sdir / "scan_latest.json") or {}
+    pending = _read_json(sdir / "pending.json") or {}
+    for d in (str(scan.get("as_of") or "")[:10], str(pending.get("generated_on") or "")[:10]):
+        if d and d < str(today)[:10]:
+            return d
+    return ""
+
+
+def _repair_pending_for_open(context, now):
+    """2026-12-30 owner：重启策略时若处于开盘前/买入窗口内且昨日 pending 尚未消费，
+    按当前代码重新扫描上一收盘日并重建 pending，保证重跑策略后新逻辑立即生效。"""
+    today = str(now)[:10]
+    try:
+        if now.weekday() >= 5:
+            return {"ok": False, "reason": "weekend"}
+        if now.time() > BUY_WINDOW[1]:
+            return {"ok": False, "reason": "after_buy_window"}
+    except Exception:
+        return {"ok": False, "reason": "bad_now"}
+    sdir = _state_dir()
+    pending = _read_json(sdir / "pending.json") or {}
+    if pending.get("consumed_on"):
+        return {"ok": False, "reason": "already_consumed"}
+    last = _last_closed_scan_date(today)
+    if not last:
+        return {"ok": False, "reason": "no_prev_scan"}
+    prev_dt = datetime.strptime(last, "%Y-%m-%d").replace(hour=15, minute=35, second=0, microsecond=0)
+    _log("[srot] 启动修复：按当前代码重扫 %s 收盘并重建 pending（旧队列 %s buy=%d）" % (
+        last, pending.get("generated_on"), len(pending.get("buy") or [])))
+    r = run_daily_scan(context, prev_dt)
+    _append_event({"event": "startup_pending_repair", "date": today, "scan_as_of": last,
+                   "ok": bool(r.get("ok")), "reason": r.get("reason"),
+                   "old_pending_on": pending.get("generated_on"),
+                   "old_buy_n": len(pending.get("buy") or [])})
+    return r
+
+
 def run_daily_scan(context, now):
     """收盘后扫描（只在本地缓存 as_of==today 时有效），写 pending.json。"""
     today = str(now)[:10]
@@ -784,6 +928,11 @@ def run_daily_scan(context, now):
         and DEFAULT_CONFIG.weak_defense_exit_on_comp_recovery
         and comp_now is not None and comp_now >= float(DEFAULT_CONFIG.sentiment_stable_min)
     )
+    weak_offense_recover = bool(
+        DEFAULT_CONFIG.weak_offense_enabled
+        and DEFAULT_CONFIG.weak_offense_exit_on_comp_recovery
+        and comp_now is not None and comp_now >= float(DEFAULT_CONFIG.sentiment_stable_min)
+    )
     snap = {"ok": False}
     try:
         strat_map = _ledger_strategy_by_code(sdir)
@@ -801,6 +950,12 @@ def run_daily_scan(context, now):
                         pass  # fallthrough to MA5 exit below
                     else:
                         continue
+                is_weak_off = (strat_map.get(code) == "weak_offense")
+                if is_weak_off and DEFAULT_CONFIG.weak_offense_enabled and weak_offense_recover:
+                    sell_codes.append(code)
+                    sell_reasons[code] = "weak_offense_recover_comp_ge_40"
+                    continue
+                # weak_offense 否则与主策略一样走收盘破 MA5 → 次日开盘卖
                 try:
                     rows = (json.loads((Path(DAILY_DIR_DEFAULT) / f"{code}.json").read_text(encoding="utf-8"))
                             .get("rows") or [])
@@ -829,6 +984,15 @@ def run_daily_scan(context, now):
             "max_positions": int(DEFAULT_CONFIG.weak_defense_max_positions),
             "slot_pct": float(DEFAULT_CONFIG.weak_defense_slot_pct),
             "ignore_ma5_exit": bool(DEFAULT_CONFIG.weak_defense_ignore_ma5_exit),
+        },
+        "weak_offense": {
+            "enabled": bool(DEFAULT_CONFIG.weak_offense_enabled),
+            "active": bool((res.get("sentiment") or {}).get("weak_offense_active")
+                           or res.get("weak_offense_signals")),
+            "relaxed_only": bool(DEFAULT_CONFIG.weak_offense_relaxed_only),
+            "max_positions": int(DEFAULT_CONFIG.weak_offense_max_positions),
+            "slot_pct": float(DEFAULT_CONFIG.weak_offense_slot_pct),
+            "exit_on_comp_recovery": bool(DEFAULT_CONFIG.weak_offense_exit_on_comp_recovery),
         },
         "strategy_version": res.get("version"),
     }
@@ -1112,7 +1276,7 @@ def init(context):
         os.makedirs(_state_dir(), exist_ok=True)
     except Exception:
         pass
-    _log("[srot] 配置: Top5板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱>=0.4; 不回避大额) + 综合情绪分区放宽v1.12(comp>=40: launch>=2日/dd<=-10%; 平稳弱>=0.2/0.2; 强势恢复R2弱>=0.4/0.4; 板块仍要求绝对b_ret1>=2%; 放宽信号需全市场mkt>0; 板块内核心pct>=0.4优先占槽; 单板块最多占4/5槽) | 弱势comp<40: 主策略停新开仓, 防御子策略买避风港核心33(站上5日买, 20日波动最低优先, 20%小预算/最多1只, 仅comp>=40次日开盘清仓, 不做破5日止损) | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场(防御除外) 09:31-14:57 | 收盘扫描 15:35/16:05/16:35/17:05")
+    _log("[srot] 配置: Top5板块(s_breakout2) x 首次站上5日线 x 弱转强(非龙头/60&20日弱>=0.4; 不回避大额) + 综合情绪分区放宽v1.13(comp>=40: launch>=2日/dd<=-10%; 平稳弱>=0.2/0.2; 强势恢复R2弱>=0.4/0.4; 板块仍要求绝对b_ret1>=2%; 放宽信号需全市场mkt>0; 板块内核心pct>=0.4优先占槽; 单板块最多占4/5槽) | 弱势comp<40: 主策略停新开仓, 防御子策略买避风港核心33(站上5日买, 20日波动最低优先, 20%小预算/最多1只, 仅comp>=40次日开盘清仓, 不做破5日止损) + 进攻保守仓: 仅情绪未过(relaxed_only+mkt_up)信号每日1只, 5%小预算/最多1只, 破MA5或comp>=40次日清仓 | 资金 5 槽 x 每槽<=总资金20% | 买入 09:30-09:45 | 盘中破MA5离场(防御除外) 09:31-14:57 | 收盘扫描 15:35/16:05/16:35/17:05")
     # 订阅基准指数 60s：即使空仓也有每分钟节拍驱动 on_bar
     try:
         subscribe(symbols=[BENCH_SYMBOL], frequency="60s", count=1,
@@ -1179,6 +1343,13 @@ def init(context):
             ",".join(b["last_scan_top"]) or "-"))
     except Exception:
         pass
+    # 2026-12-30 owner：重启时处于开盘前/买入窗口内 → 用当前代码重扫上一收盘日重建 pending
+    try:
+        _now_rep = getattr(context, "now", None) or datetime.now()
+        if hasattr(_now_rep, "time") and dtime(15, 35) > _now_rep.time():
+            _repair_pending_for_open(context, _now_rep)
+    except Exception as e:
+        _log("[srot] startup pending repair skipped: %s" % str(e)[:160])
     # 若在收盘数据就绪后启动，立即补做一次当日扫描（给次日开盘用；失败则等下一交易日）
     try:
         _now = getattr(context, "now", None) or datetime.now()
@@ -1301,6 +1472,16 @@ def on_order_status(context, order):
         _append_event({"event": "order_status", "code": code, "symbol": sym,
                        "side": side_s, "status": status, "volume": vol,
                        "price": price, "order_id": _field(order, "id") or _field(order, "order_id")})
+        # 2026-12-30 owner：实际成交（status=3）立即推飞书成交通知（含实际成交量/成交价）
+        if status == 3 and side_s in ("BUY", "SELL") and code:
+            try:
+                _now = getattr(context, "now", None) or datetime.now()
+                row, _today = _trade_alert_row_for_order(context, order, side_s, code, status, vol, price)
+                _notify_trade_alert([row], date=_today,
+                                    executed_at=_now.strftime("%H:%M:%S") if hasattr(_now, "strftime") else str(_now)[11:19],
+                                    source="订单成交")
+            except Exception as e:
+                _log("[srot] order status alert error: %s" % str(e)[:160])
         if side_s == "SELL" and status in (3, 4, 5, 8, 12):
             try:
                 context._srot_intraday_pending.discard(code)

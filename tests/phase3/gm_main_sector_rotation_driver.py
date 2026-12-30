@@ -116,6 +116,13 @@ class TestOpenExecution(unittest.TestCase):
         state.mkdir(parents=True, exist_ok=True)
         (state / "pending.json").write_text(
             json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        # 交易主流程测试不推真实飞书：成交通知单独在 core.sector_rotation_alert 单测覆盖
+        self.alert_calls = []
+        self._alert_patch = mock.patch.object(
+            M, "_notify_trade_alert",
+            lambda rows, **kw: (self.alert_calls.append((rows, kw)), {"sent": False, "reason": "test_stub"})[1])
+        self._alert_patch.start()
+        self.addCleanup(self._alert_patch.stop)
 
     def test_open_orders_5_slots_and_20pct_cap(self):
         calls, subs = [], []
@@ -263,6 +270,201 @@ class TestScheduling(unittest.TestCase):
         self.assertEqual(errs[0].get("time_rule"), "16:05:00")
         self.assertEqual(errs[0].get("error_type"), "RuntimeError")
         self.assertIn("slot register boom", errs[0].get("error", ""))
+
+    def test_init_repairs_stale_pending_before_open(self):
+        """2026-12-30：开盘前重启策略 → 按当前代码重扫上一收盘日重建 pending。"""
+        state = self.root / M.STATE_REL
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-28", "consumed_on": None, "buy": [], "sell": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        (state / "scan_latest.json").write_text(json.dumps({
+            "as_of": "2026-12-28", "generated_at": "2026-12-28 16:05:00",
+        }, ensure_ascii=False), encoding="utf-8")
+        calls = []
+        ctx = _FakeCtx(datetime(2026, 12, 29, 9, 5))
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_start_heartbeat"), \
+             mock.patch.object(M, "schedule"), \
+             mock.patch.object(M, "run_daily_scan",
+                               side_effect=lambda c, now: calls.append(now) or {"ok": True}):
+            M.init(ctx)
+        self.assertEqual(calls, [datetime(2026, 12, 28, 15, 35)])
+        evs = _read_events(self.root)
+        rep = [e for e in evs if e.get("event") == "startup_pending_repair"]
+        self.assertEqual(len(rep), 1)
+        self.assertEqual(rep[0].get("scan_as_of"), "2026-12-28")
+        self.assertTrue(rep[0].get("ok"))
+
+        # 已消费当日 pending / 已过买入窗口 / 非交易日 → 不修复
+        for now, consumed in (
+                (datetime(2026, 12, 29, 9, 5), "2026-12-29"),
+                (datetime(2026, 12, 29, 9, 5), "2026-12-28"),
+                (datetime(2026, 12, 29, 9, 50), None),
+                (datetime(2026, 12, 27, 9, 5), None)):
+            calls.clear()
+            (state / "pending.json").write_text(json.dumps({
+                "generated_on": "2026-12-28", "consumed_on": consumed, "buy": [], "sell": [],
+            }, ensure_ascii=False), encoding="utf-8")
+            ctx2 = _FakeCtx(now)
+            with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+                 mock.patch.object(M, "_account_snapshot", return_value={"ok": False}), \
+                 mock.patch.object(M, "subscribe"), \
+                 mock.patch.object(M, "_start_heartbeat"), \
+                 mock.patch.object(M, "schedule"), \
+                 mock.patch.object(M, "run_daily_scan",
+                                   side_effect=lambda c, n: calls.append(n) or {"ok": True}):
+                M.init(ctx2)
+            self.assertEqual(calls, [], "now=%s consumed=%s 不应触发修复" % (now, consumed))
+
+
+class TestTradeAlertHook(unittest.TestCase):
+    """2026-12-30：实际成交回调（status=3）推飞书成交通知（实际量价）。"""
+
+    def setUp(self):
+        self.root = Path(TMP) / ("alert_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir(parents=True, exist_ok=True)
+        state = self.root / M.STATE_REL
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "pending.json").write_text(json.dumps({
+            "generated_on": "2026-12-29", "consumed_on": "2026-12-30",
+            "buy": [{"code": "601665", "name": "齐鲁银行", "board": "金融",
+                     "strategy": "defense_weak", "slot_no": 1}],
+            "sell": [], "sell_reasons": {},
+        }, ensure_ascii=False), encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_order_filled_pushes_trade_alert_with_actual_price(self):
+        calls = []
+
+        class Ctx:
+            now = datetime(2026, 12, 30, 9, 30, 59)
+
+        order = {"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 3,
+                 "volume": 13800, "filled_vwap": 7.07, "id": "oid-1"}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_notify_trade_alert",
+                               side_effect=lambda rows, **kw: calls.append((rows, kw)) or {"sent": True}):
+            M.on_order_status(Ctx(), order)
+        self.assertEqual(len(calls), 1)
+        rows, kw = calls[0]
+        self.assertEqual(rows[0]["code"], "601665")
+        self.assertEqual(rows[0]["name"], "齐鲁银行")
+        self.assertEqual(rows[0]["board"], "金融")
+        self.assertEqual(rows[0]["strategy"], "defense_weak")
+        self.assertEqual(rows[0]["side"], "BUY")
+        self.assertEqual(rows[0]["qty"], 13800)
+        self.assertEqual(rows[0]["price"], 7.07)
+        self.assertEqual(kw.get("date"), "2026-12-30")
+        self.assertEqual(kw.get("executed_at"), "09:30:59")
+        self.assertEqual(kw.get("source"), "订单成交")
+
+    def test_partial_or_pending_status_no_alert(self):
+        calls = []
+
+        class Ctx:
+            now = datetime(2026, 12, 30, 9, 30, 59)
+
+        order = {"symbol": "SHSE.601665", "side": M.OrderSide_Buy, "status": 1,
+                 "volume": 13800, "filled_vwap": 0, "id": "oid-1"}
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_notify_trade_alert",
+                               side_effect=lambda rows, **kw: calls.append((rows, kw)) or {"sent": True}):
+            M.on_order_status(Ctx(), order)
+        self.assertEqual(calls, [])
+
+
+class TestWeakOffenseRuntime(unittest.TestCase):
+    """2026-12-30 v1.13：弱势区进攻保守仓位（weak_offense）执行与恢复清仓。"""
+
+    def setUp(self):
+        self.root = Path(TMP) / ("weakoff_" + self._testMethodName)
+        shutil.rmtree(self.root, ignore_errors=True)
+        (self.root / M.STATE_REL).mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_execute_weak_offense_separate_5pct_budget(self):
+        state = self.root / M.STATE_REL
+        pending = {
+            "generated_on": "2026-12-25", "consumed_on": None, "sell": [], "sell_reasons": {},
+            "buy": [{"code": "600019", "name": "测试弱区进攻", "board": "A", "board_rank": 1,
+                     "ret1": 9.0, "strategy": "weak_offense", "weak_offense": True,
+                     "relaxed_only": True, "core": False}],
+        }
+        (state / "pending.json").write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+        calls = []
+
+        def fake_order_volume(**kw):
+            calls.append(kw)
+            return [{"id": "oid-1", "status": 3, "volume": kw.get("volume")}]
+
+        acct = mock.Mock()
+        acct.cash.return_value = {"available": 1_000_000.0, "nav": 1_000_000.0}
+        acct.positions.return_value = []
+
+        class Ctx:
+            now = datetime(2026, 12, 28, 9, 31)
+            account = lambda self: acct
+
+        ctx = Ctx()
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "order_volume", side_effect=fake_order_volume), \
+             mock.patch.object(M, "current", side_effect=lambda symbols=None: [
+                 {"symbol": s, "price": 10.0} for s in (symbols or [])]), \
+             mock.patch.object(M, "subscribe"), \
+             mock.patch.object(M, "_notify_trade_alert", return_value={"sent": False, "reason": "test"}):
+            res = M.execute_open_orders(ctx, ctx.now)
+        self.assertTrue(res.get("ok"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["symbol"], "SHSE.600019")
+        qty = int(calls[0]["volume"])
+        self.assertGreater(qty, 0)
+        self.assertEqual(qty % 100, 0)
+        # 5% 单独预算：含费成本 <= 总资金 * 5%
+        self.assertLessEqual(qty * round(10.0 * 1.02, 2) * (1 + 0.0000954), 50000.0 + 0.01)
+        ledger = json.loads((state / "slot_ledger.json").read_text(encoding="utf-8"))
+        ent = [e for e in ledger["entries"] if e["code"] == "600019"][0]
+        self.assertEqual(ent["strategy"], "weak_offense")
+        self.assertAlmostEqual(ent["budget_cap_20pct"], 50000.0, places=2)
+        self.assertLessEqual(ent["total_cost"], 50000.0 + 0.01)
+
+    def test_daily_scan_weak_offense_recover_sell_on_comp40(self):
+        state = self.root / M.STATE_REL
+        (state / "slot_ledger.json").write_text(json.dumps({"entries": [
+            {"date": "2026-12-25", "code": "600019", "slot": 1, "qty": 1000,
+             "strategy": "weak_offense", "board": "A"}]}, ensure_ascii=False), encoding="utf-8")
+        snap = {"ok": True, "positions": {"600019": {"qty": 1000, "available": 1000}},
+                "cash": {"available": 900000.0, "nav": 1000000.0}}
+        res = {"as_of": "2026-12-28", "version": "sector-rotation-ma5-v1.13",
+               "signals": [], "top_boards": [], "diagnostics": {"weak_paused": False},
+               "sentiment": {"comp": 50.0, "zone": "stable", "weak_paused": False},
+               "offensive_signals": [], "launch_signals": [], "sentiment_blocked_signals": [],
+               "weak_offense_signals": []}
+
+        class Ctx:
+            now = datetime(2026, 12, 28, 15, 35)
+            account = lambda self: None
+
+        with mock.patch.object(M, "DEFAULT_ROOT", self.root), \
+             mock.patch.object(M, "run_scan", return_value=res), \
+             mock.patch.object(M, "_account_snapshot", return_value=snap):
+            out = M.run_daily_scan(Ctx(), datetime(2026, 12, 28, 15, 35))
+        self.assertTrue(out.get("ok"))
+        pending = json.loads((state / "pending.json").read_text(encoding="utf-8"))
+        self.assertIn("600019", pending["sell"])
+        self.assertEqual(pending["sell_reasons"]["600019"], "weak_offense_recover_comp_ge_40")
+        self.assertTrue(pending["weak_offense"]["enabled"])
+        self.assertEqual(pending["weak_offense"]["max_positions"], 1)
+        self.assertAlmostEqual(pending["weak_offense"]["slot_pct"], 0.05)
 
 
 class TestSchedScanCallbacks(unittest.TestCase):
@@ -584,6 +786,7 @@ def main():
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
     for cls in (TestParsing, TestOpenExecution, TestScheduling,
+                TestTradeAlertHook, TestWeakOffenseRuntime,
                 TestSchedScanCallbacks, TestRunDailyScanResults):
         suite.addTests(loader.loadTestsFromTestCase(cls))
     result = _Result()

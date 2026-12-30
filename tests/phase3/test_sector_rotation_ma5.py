@@ -510,8 +510,10 @@ class TestWeakDefense(unittest.TestCase):
 class TestSentimentBlockedMarking(unittest.TestCase):
     """2026-12-29：除综合情绪条件外全部满足、本应入选但被情绪条件拦下的股票标注。"""
 
-    def _run(self, comp, cand_overrides):
-        feats, bmap, names, cfg, cand = TestGenerateSignals()._universe(cand_overrides)
+    def _run(self, comp, cand_overrides, cfg=None):
+        feats, bmap, names, _cfg, cand = TestGenerateSignals()._universe(cand_overrides)
+        if cfg is None:
+            cfg = S.DEFAULT_CONFIG
         with tempfile.TemporaryDirectory() as td:
             fp = Path(td) / "comp.json"
             fp.write_text(json.dumps({"2026-12-28": {"comp": comp}}), encoding="utf-8")
@@ -519,13 +521,15 @@ class TestSentimentBlockedMarking(unittest.TestCase):
                                    return_value=(feats, bmap, names, "2026-12-28")):
                 res = S.run_scan("2026-12-28", daily_dir=td,
                                  watchlist_path=Path(td) / "wl.json",
-                                 composite_temp_path=fp)
+                                 cfg=cfg, composite_temp_path=fp)
         return res, cand
 
     def test_weak_zone_marks_sentiment_only_blocked(self):
         # 线下仅 4 日（<严格 R2 的 5 日）但满足平稳区放宽（>=2 日）且回撤 <= -10%：
         # 严格口径不入选（不在 offensive_signals），但“除综合情绪外已满足”→ 标注 blocked_by_sentiment
-        res, cand = self._run(25.0, {"below_streak_prev": 4, "dd60": -20.0})
+        # 关闭 weak_offense 保持旧“只标注不买”口径对照
+        res, cand = self._run(25.0, {"below_streak_prev": 4, "dd60": -20.0},
+                              cfg=replace(S.DEFAULT_CONFIG, weak_offense_enabled=False))
         self.assertTrue(res["sentiment"]["weak_paused"])
         self.assertNotIn(cand, [s["code"] for s in res["offensive_signals"]])
         row = next(s for s in res["sentiment_blocked_signals"] if s["code"] == cand)
@@ -552,6 +556,44 @@ class TestSentimentBlockedMarking(unittest.TestCase):
         lrow = next(s for s in res["launch_signals"] if s["code"] == cand)
         self.assertTrue(lrow["blocked_by_sentiment"])
         self.assertFalse(lrow["selected"])
+
+    def test_weak_zone_relaxed_green_row_bought_as_weak_offense(self):
+        """2026-12-30 v1.13：弱势区仅放松宽(relaxed_only)+mkt_ok 信号，按保守仓 weak_offense 买入。"""
+        res, cand = self._run(25.0, {"below_streak_prev": 4, "dd60": -20.0})
+        self.assertTrue(res["sentiment"]["weak_paused"])
+        self.assertTrue(res["sentiment"]["weak_offense_enabled"])
+        self.assertTrue(res["sentiment"]["weak_offense_active"])
+        self.assertEqual(res["sentiment"]["weak_offense_max_positions"], 1)
+        self.assertAlmostEqual(res["sentiment"]["weak_offense_slot_pct"], 0.05)
+        self.assertEqual([s["code"] for s in res["weak_offense_signals"]], [cand])
+        sig = res["signals"][-1]
+        self.assertEqual(sig["code"], cand)
+        self.assertEqual(sig["strategy"], "weak_offense")
+        self.assertFalse(sig["defense"])
+        self.assertTrue(sig["relaxed_only"])
+        self.assertTrue(sig["selected"])
+        self.assertEqual(res["diagnostics"]["weak_offense_signals"], 1)
+        row = next(s for s in res["sentiment_blocked_signals"] if s["code"] == cand)
+        self.assertTrue(row["selected"])
+        self.assertFalse(row["blocked_by_sentiment"])
+        self.assertEqual(row["select_status"], "selected")
+
+    def test_weak_zone_strict_r2_not_bought_as_weak_offense(self):
+        """严格 R2 弱势信号（均益为负）即使严格通过也只标注，不进入 weak_offense。"""
+        res, cand = self._run(25.0, {"below_streak_prev": 8, "dd60": -25.0})
+        self.assertEqual(res["weak_offense_signals"], [])
+        self.assertFalse(res["sentiment"]["weak_offense_active"])
+        off = next(s for s in res["offensive_signals"] if s["code"] == cand)
+        self.assertEqual(off["select_status"], "blocked_by_sentiment")
+        self.assertNotIn(cand, [s["code"] for s in res["signals"]])
+
+    def test_weak_zone_weak_offense_requires_mkt_up_guard(self):
+        cfg = replace(S.DEFAULT_CONFIG, sentiment_relax_mkt_min=100.0)
+        res, cand = self._run(25.0, {"below_streak_prev": 4, "dd60": -20.0}, cfg=cfg)
+        self.assertEqual(res["weak_offense_signals"], [])
+        self.assertFalse(res["sentiment"]["weak_offense_active"])
+        row = next(s for s in res["sentiment_blocked_signals"] if s["code"] == cand)
+        self.assertEqual(row["select_status"], "blocked_by_sentiment")
 
     def test_stable_zone_marks_selected(self):
         res, cand = self._run(50.0, {"below_streak_prev": 4, "dd60": -20.0})
