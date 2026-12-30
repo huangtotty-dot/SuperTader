@@ -103,6 +103,28 @@ class TestMainWaveView(unittest.TestCase):
         none = U.load_followup(self.root, "2026-01-01")
         self.assertFalse(none["available"])
 
+    def test_actual_fill_gross_cost_when_fee_na(self):
+        """同板块轮动：手续费未知时持仓成本取 actual_gross_amount，不取计划限价 total_cost。"""
+        sd = self.root / U.STATE_REL
+        (sd / "live_status.json").write_text(json.dumps({
+            "ts": "2026-12-30 15:01:00", "total_capital": 500000.0,
+            "cash": {"available": 400000.0},
+            "positions": {"600001": {"qty": 1000, "available": 1000}},
+        }), encoding="utf-8")
+        (sd / "slot_ledger.json").write_text(json.dumps({"entries": [{
+            "date": "2026-12-30", "code": "600001", "slot": 1, "qty": 1000,
+            "price": 12.24, "amount": 12240.0, "total_cost": 12241.17,
+            "actual_fill_qty": 1000, "actual_fill_price": 12.0,
+            "actual_gross_amount": 12000.0, "actual_total_cost": "NA",
+            "fill_status": "filled",
+        }]}, ensure_ascii=False), encoding="utf-8")
+        v = U.build_view(self.root, now=self.now)
+        # setUp 日线 600001 最后收盘=11.0 → mv=11000；成本必须用 12000 而非计划 12241
+        p = v["positions"][0]
+        self.assertEqual(p["total_cost"], 12000.0)
+        self.assertEqual(p["market_value"], 11000.0)
+        self.assertEqual(p["unreal_pnl"], -1000.0)
+
     def test_core_helpers(self):
         self.assertTrue(MW.should_exit_ma10([10.0] * 10 + [9.0]))
         self.assertFalse(MW.should_exit_ma10([10.0] * 11))

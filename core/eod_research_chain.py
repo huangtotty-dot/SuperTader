@@ -133,12 +133,22 @@ def _eod_file_fingerprint(fp: Path, rel: str, bulk_index=None) -> dict:
     return result
 
 
-def eod_input_fingerprint(as_of: str, root=ROOT, extra_paths=()) -> dict:
-    """输入内容 + 代码版本的确定性指纹；trigger/run_id/回调状态均不参与。"""
+def eod_input_fingerprint(as_of: str, root=ROOT, extra_paths=(), exclude_paths=()) -> dict:
+    """输入内容 + 代码版本的确定性指纹；trigger/run_id/回调状态均不参与。
+
+    `exclude_paths`：可选相对路径/前缀排除（供双策略扫描门禁排除彼此的策略状态产物；
+    EOD 研究链本身默认不排除）。
+    """
     from core.data_kernel.contracts import canonical_json, sha256_bytes
     from core.data_kernel.fingerprint_cache import FileHashIndex
     root, day = Path(root).resolve(), str(as_of or "")[:10]
     paths = _eod_input_paths(day, root, extra_paths)
+    excl = tuple(str(x).replace("\\", "/").strip("/") for x in (exclude_paths or ()) if str(x).strip())
+    if excl:
+        def _excluded(rel):
+            return any(rel == e or rel.startswith(e + "/") for e in excl)
+        paths = [fp for fp in paths
+                 if not _excluded(fp.relative_to(root).as_posix())]
     # 性能索引损坏绝不影响真实数据判定；任何读取中的变化则 fail-closed。
     try:
         bulk_index = FileHashIndex(root)

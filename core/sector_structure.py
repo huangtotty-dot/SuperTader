@@ -8,7 +8,8 @@
 口径
   · 涨停：主板/中小板 ≥9.7%，创业板/科创板 ≥19.7%（ST 的 5% 档会漏计，方向性不受影响）
   · 连板高度：板块内最长连续涨停天数（截至该日）
-  · 成交额：`volume × close` 近似（缓存无 amount；科创板 688 的 volume 是股 ⇒ ×0.01 归一）；
+  · 成交额：`volume × close` 近似（缓存 `volume` 统一为手，沪深/科创同口径；缺公共 ×100 因子，
+    板块占比只用相对值不受影响）；
     占比变化 = 当日板块成交额占比 / 近 20 日占比均值 − 1
 缓存：`t_io/cache/sector_structure.json`（按自然日一份，后台单飞构建 ~10~20s）。
 """
@@ -60,7 +61,8 @@ def build() -> dict:
                 continue
             rows = rows[-int(_LOOKBACK) - 6:]
             lim = _limit(code)
-            unit = 0.01 if str(code).startswith(("68", "688")) else 1.0
+            # 2026-12-30：缓存成交量统一为手（含 688/689），不再按板块乘 0.01；全市场同口径近似。
+            unit = 1.0
             streak = 0
             prev = None
             for r in rows:

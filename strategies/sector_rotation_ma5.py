@@ -736,8 +736,8 @@ def _amount_of_row(row: dict, code: str, close: float) -> float | None:
     v = _num(row.get("volume"))
     if v is None or v <= 0:
         return None
-    scale = 1.0 if str(code).startswith(("688", "689")) else 100.0  # 生产缓存：主板/创业板=手，科创板=股
-    return close * v * scale
+    # 2026-12-30：缓存成交量统一为「手」（含科创板 688/689）⇒ 换算成交额一律 ×100。
+    return close * v * 100.0
 
 
 def load_features_asof(

@@ -221,14 +221,17 @@ def build_view(root=None, now=None) -> dict:
         slot = int(_num(ent.get("slot")) or 0) or None
         _fs = str(ent.get("fill_status") or "")
         _aq = _num(ent.get("actual_fill_qty")) or 0
-        entry_px = (_num(ent.get("actual_fill_price"))
-                    if (_fs in ("filled", "partial", "partially_canceled", "partial_rejected") or _aq > 0)
-                    else None)
+        _has_fill = (_fs in ("filled", "partial", "partially_canceled", "partial_rejected")
+                     or _aq > 0)
+        entry_px = _num(ent.get("actual_fill_price")) if _has_fill else None
         if entry_px is None:
             entry_px = _num(ent.get("price"))
-        actual_tc = (_num(ent.get("actual_total_cost"))
-                     if (_fs in ("filled", "partial", "partially_canceled", "partial_rejected") or _aq > 0)
-                     else None)
+        actual_tc = _num(ent.get("actual_total_cost")) if _has_fill else None
+        if actual_tc is None and _has_fill:
+            # 2026-12-30：手续费未知("NA")时用实际成交金额作为成本，不能回退计划限价 total_cost
+            actual_tc = _num(ent.get("actual_gross_amount")) or _num(ent.get("actual_amount"))
+            if actual_tc is None and entry_px is not None and qty > 0:
+                actual_tc = entry_px * qty
         total_cost = actual_tc if actual_tc is not None else _num(ent.get("total_cost"))
         last_px = _last_close(root, code) or entry_px
         mv = round(last_px * qty, 2) if last_px is not None else None

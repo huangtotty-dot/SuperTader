@@ -898,6 +898,72 @@ def alpha_beta_md():
     return "\n".join(L)
 
 
+def data_quality_section():
+    """盘后数据质量段（2026-12-30）：消费 core.data_quality 写入的当日状态文件。
+
+    重点保证主升浪/板块轮动输入：今日行成交额-成交量同量级、quote_bus 一致、
+    历史成交量单位修复结果、通达信活跃但缓存缺失股票、双策略扫描 universe/pool/signal。
+    状态缺失时返回 None（历史复盘/测试沙箱不应因此失败）。
+    """
+    fp = BASE / "t_io" / "state" / f"data_quality_{DATE}.json"
+    if not fp.exists():
+        return None, None
+    try:
+        raw = json.loads(fp.read_text(encoding="utf-8"))
+    except Exception:
+        return None, None
+    q = raw.get("post_tdx") or raw.get("prescan") or raw.get("latest")
+    if not isinstance(q, dict):
+        return None, None
+    status = str(q.get("status") or "unknown")
+    icon = {"ok": "✅", "warn": "⚠️", "fail": "❌"}.get(status, "⚪")
+    aud = q.get("today_audit") or {}
+    rep = q.get("volume_repair") or {}
+    cov = q.get("coverage") or {}
+    scans = q.get("scans") or {}
+    L = ["", "<!-- 数据质量:begin -->", "",
+         f"## 盘后数据质量（{DATE}，状态：{icon} {status}）", "",
+         f"- 今日行核验：{aud.get('today_rows_n', 0)} 只；行内量额异常 **{aud.get('unit_bad_n', 0)}**；"
+         f"报价不一致 **{aud.get('quote_mismatch_n', 0)}**；缺 amount {aud.get('amount_missing_n', 0)}",
+         f"- 量能单位修复（{q.get('mode') or '-'}）：修改文件 {rep.get('changed_files', 0)} / "
+         f"行 {rep.get('changed_rows', 0)}（{rep.get('by_reason') or {}}）；"
+         f"EOD 证明恢复 {rep.get('eod_restored', 0)}",
+         f"- 缓存缺口（通达信活跃无缓存）：**{cov.get('active_missing_n', 0)}** 只"
+         + (f"（样例 {', '.join(cov.get('active_missing_sample', [])[:8])}）" if cov.get('active_missing_sample') else "")]
+    mw = scans.get("main_wave") or {}
+    if mw:
+        d = mw.get("diagnostics") or {}
+        L.append(f"- 主升浪扫描：as_of {mw.get('as_of')} ｜ universe {d.get('universe_n')} ｜ "
+                 f"pool {d.get('pool_n')} ｜ signal {d.get('signal_n')}")
+    sr = scans.get("sector_rotation") or {}
+    if sr:
+        d = sr.get("diagnostics") or {}
+        L.append(f"- 板块轮动扫描：as_of {sr.get('as_of')} ｜ features {d.get('n_features')} ｜ "
+                 f"final {d.get('n_final')} ｜ selected {d.get('n_selected')}")
+    issues = q.get("issues") or []
+    if issues:
+        L.append("- 异常/告警：" + "；".join(
+            f"{x.get('code')}({x.get('n', x.get('date', ''))})" for x in issues[:8]))
+    L += ["", "<!-- 数据质量:end -->", ""]
+    summary = {
+        "status": status, "checked_at": q.get("checked_at"), "mode": q.get("mode"),
+        "today_rows_n": aud.get("today_rows_n", 0),
+        "unit_bad_n": aud.get("unit_bad_n", 0),
+        "quote_mismatch_n": aud.get("quote_mismatch_n", 0),
+        "amount_missing_n": aud.get("amount_missing_n", 0),
+        "volume_repair": {k: rep.get(k) for k in
+                          ("changed_files", "changed_rows", "by_reason", "eod_restored", "write_err")},
+        "coverage": {"active_missing_n": cov.get("active_missing_n", 0),
+                     "active_missing_sample": cov.get("active_missing_sample", [])},
+        "scans": scans,
+        "issues": issues,
+        "state_file": str(fp),
+    }
+    return "\n".join(L), summary
+
+
+dq_md, dq_summary = data_quality_section()
+
 if report_fp.exists():
     txt = report_fp.read_text(encoding="utf-8")
     if "<!-- KPI日快照:begin -->" in txt:
@@ -962,6 +1028,15 @@ if report_fp.exists():
                      txt, flags=re.S)
     else:
         txt = txt.rstrip() + "\n" + ab
+    # 2026-12-30：盘后数据质量段（量能单位/今日行/缺口/策略扫描摘要）
+    if dq_md:
+        if "<!-- 数据质量:begin -->" in txt:
+            txt = re.sub(r"<!-- 数据质量:begin -->.*?<!-- 数据质量:end -->",
+                         dq_md.strip().replace("\n\n<!-- 数据质量:end -->", "\n<!-- 数据质量:end -->")
+                         .replace("<!-- 数据质量:begin -->\n\n", "<!-- 数据质量:begin -->\n"),
+                         txt, flags=re.S)
+        else:
+            txt = txt.rstrip() + "\n" + dq_md
     report_fp.write_text(txt, encoding="utf-8")
 
 # ---------- 输出 ----------
@@ -979,6 +1054,7 @@ result = {"date": DATE, "holdings_source": str(_HOLDINGS_SOURCE_FP),
           "add_watch": add_watch,
           "watch": watch,
           "resonance": {"rows": resonance_rows, "groups": resonance_groups},
+          "data_quality": dq_summary,
           "alpha_beta_file": str(BASE / f"t_io/metrics/equity_daily_{DATE}.json")}
 with open(OUT / f"daily_review_{DATE}.json", "w", encoding="utf-8") as f:
     json.dump(result, f, ensure_ascii=False, indent=2, default=str)
@@ -1002,6 +1078,14 @@ print(f"K3 底仓漂移: total={_k3total} status={k3.get('status','ok')} ",
 print("KPI JSON:", OUT / f"kpi_{DATE}.json")
 print("settle_by_code:", json.dumps(settle_by_code, ensure_ascii=False))
 print("watch:", json.dumps(watch, ensure_ascii=False, default=str)[:600])
+if dq_summary:
+    print("data_quality:", dq_summary.get("status"),
+          "today_rows=", dq_summary.get("today_rows_n"),
+          "unit_bad=", dq_summary.get("unit_bad_n"),
+          "quote_mismatch=", dq_summary.get("quote_mismatch_n"),
+          "missing=", (dq_summary.get("coverage") or {}).get("active_missing_n"))
+else:
+    print("data_quality: 状态文件未生成（跳过）")
 print("JSON:", OUT / f"daily_review_{DATE}.json")
 
 # ---------- A-1: 每日结算信号前瞻（signal_outcomes.json），接入每日管线 ----------

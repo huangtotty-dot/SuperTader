@@ -209,6 +209,29 @@ def survey_minutes(now=None, sample=_SAMPLE_MINUTE) -> dict:
     return st
 
 
+def _data_quality_summary(day):
+    """读取 core.data_quality 当日状态（只读；缺文件返回 None）。"""
+    fp = _STATE_DIR / f"data_quality_{str(day)[:10]}.json"
+    raw = _safe_json(fp)
+    if not isinstance(raw, dict):
+        return None
+    q = raw.get("post_tdx") or raw.get("prescan") or raw.get("latest")
+    if not isinstance(q, dict):
+        return None
+    aud = q.get("today_audit") or {}
+    cov = q.get("coverage") or {}
+    return {
+        "status": q.get("status"),
+        "mode": q.get("mode"),
+        "checked_at": q.get("checked_at"),
+        "today_rows_n": aud.get("today_rows_n"),
+        "unit_bad_n": aud.get("unit_bad_n"),
+        "quote_mismatch_n": aud.get("quote_mismatch_n"),
+        "active_missing_n": cov.get("active_missing_n"),
+        "issue_codes": [x.get("code") for x in (q.get("fail_issues") or [])],
+    }
+
+
 def survey(now=None) -> dict:
     """一次完整巡检（**零网络**）。返回 {"ts","date","artifacts":[...],"newly_stale":[...]}"""
     now = _now(now)
@@ -222,12 +245,14 @@ def survey(now=None) -> dict:
         if a["stale"] > 0 and not a["was_stale"]:
             newly.append(a["name"])
         a["verdict"] = ("陈旧" if a["stale"] > 0 else "新鲜")
+    day = now.strftime("%Y-%m-%d")
     return {
         "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
-        "date": now.strftime("%Y-%m-%d"),
+        "date": day,
         "artifacts": arts,
         "stale_names": [a["name"] for a in arts if a["stale"] > 0],
         "newly_stale": newly,
+        "data_quality": _data_quality_summary(day),
     }
 
 
@@ -265,6 +290,14 @@ def format_card(rep: dict) -> dict:
                          f"（最差 {a['worst_gap']}d）{extra}{dorm}")
     if newly:
         lines.append(f"❌ 新出现陈旧: {', '.join(newly)}（上一轮还是新鲜的）")
+    dq = rep.get("data_quality")
+    if isinstance(dq, dict):
+        icon = {"ok": "✅", "warn": "⚠️", "fail": "❌"}.get(str(dq.get("status")), "⚪")
+        lines.append(
+            f"· 数据质量 {icon}{dq.get('status')}（{(dq.get('mode') or '-')}）：今日行 {dq.get('today_rows_n')}，"
+            f"量额异常 {dq.get('unit_bad_n')}，报价不一致 {dq.get('quote_mismatch_n')}，"
+            f"缓存缺口 {dq.get('active_missing_n')}"
+            + (f"，失败项 {','.join(dq.get('issue_codes') or [])}" if dq.get('issue_codes') else ""))
     lines.append(f"· 零网络巡检；「持续」=上轮也陈旧；休眠=停更>{_LONG_DEAD_DAYS}d(疑退市，不计告警)")
     return {"msg_type": "text", "content": {"text": "\n".join(lines)}}
 

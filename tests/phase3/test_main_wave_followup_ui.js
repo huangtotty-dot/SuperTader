@@ -326,6 +326,31 @@ function ok(name, cond, msg) {
     ok('9d2 闸门关闭：不再是绿色行', !html.includes('background:rgba(63,185,80,0.13)'));
   }
 
+  // 10. 2026-12-30：扫描日当天新触发入池的股票用橙黄色行 + 「今日新触发」标签标出
+  {
+    const env = makeEnv(() => Promise.resolve(doc('2026-12-30', [
+      { code: '002212', name: '天融信', board: '网络安全', trigger_date: '2026-12-30',
+        days_since_trig: 0, status: '站上MA5', buy_signal: false, buy_qualified: false,
+        buy_fail_reasons: ['回撤 0.00% > -8%（回踩不充分）'] },
+      { code: '002819', name: '老候选', board: '半导体', trigger_date: '2026-12-01',
+        days_since_trig: 29, status: '站上MA5', buy_signal: false, buy_qualified: false,
+        buy_fail_reasons: ['未缩量'] },
+    ])));
+    env.mod.auto({ followup_dates: ['2026-12-30'], followup_latest: { date: '2026-12-30' } });
+    await flush();
+    const html = env.body().innerHTML;
+    ok('10a 当日新触发有橙黄色行与标签',
+      html.includes('background:rgba(210,153,34,0.16)') && html.includes('今日新触发'),
+      html.slice(0, 500));
+    ok('10b 仅当日触发行有标签（老候选不加）',
+      (html.match(/今日新触发/g) || []).length >= 1 && html.indexOf('今日新触发') < html.indexOf('老候选') + 400);
+    env.els.mwFollowupFilter.value = 'new';
+    env.sel().value = '2026-12-30';
+    await env.mod.load(true, { date: '2026-12-30' }); await flush();
+    const h2 = env.body().innerHTML;
+    ok('10c 筛选 new 只保留当日新触发', h2.includes('天融信') && !h2.includes('老候选'), h2.slice(0, 300));
+  }
+
   console.log(`\n共通过 ${passed} 项`);
   if (process.exitCode) process.exit(process.exitCode);
 })();

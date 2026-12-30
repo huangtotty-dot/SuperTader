@@ -147,8 +147,8 @@ def _amount_of_row(row: dict, code: str, close: float):
     v = _num(row.get("volume"))
     if v is None or v <= 0:
         return None
-    scale = 1.0 if str(code).startswith(("688", "689")) else 100.0
-    return close * v * scale
+    # 2026-12-30：日线缓存成交量统一为「手」（含科创板 688/689），换算成交额一律 ×100。
+    return close * v * 100.0
 
 
 def load_stock_rows(code: str, as_of: str, daily_dir: str | Path = DAILY_DIR_DEFAULT,
@@ -178,8 +178,9 @@ def load_stock_rows(code: str, as_of: str, daily_dir: str | Path = DAILY_DIR_DEF
         h = _num(r.get("high"))
         l = _num(r.get("low"))
         v = _num(r.get("volume")) or 0.0
-        # 统一成股数：主板/创业板缓存=手，科创板=股
-        v_shares = v if str(code).startswith(("688", "689")) else v * 100.0
+        # 2026-12-30：缓存 volume 统一为「手」（含科创板 688/689；2026-10-22 迁移后即如此），
+        # 统一 ×100 换算成股数；旧注释「科创板=股」与缓存真实口径不符，曾使 688 量额少算 100 倍。
+        v_shares = v * 100.0
         a = _amount_of_row(r, code, c) or 0.0
         dates.append(dt); opens.append(o if o is not None else c)
         highs.append(h if h is not None else c); lows.append(l if l is not None else c)

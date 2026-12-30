@@ -34,22 +34,52 @@ _today_bar_repair_state = {"date": "", "status": "idle", "next_try": 0.0}
 
 
 def _run_today_bar_repair(now: datetime) -> dict:
-    """实际执行一次今日行修复并返回报告；调用方不得把“已启动”冒充“已成功”。"""
+    """实际执行一次今日行修复并返回报告；调用方不得把“已启动”冒充“已成功”。
+
+    2026-12-30：修复完今日行后立刻做一次**轻量数据质量门禁**（最近 12 行 + 今日
+    amount/quote 交叉校验），在策略 15:15 首扫之前把单位错/缺口状态落盘到
+    `t_io/state/data_quality_{date}.json`；失败由 `_today_bar_repair_ok` 判为未成功。
+    """
     from core import daily_repair as _dr
     _log_fp = os.path.join(_ROOT, "t_io", "logs",
                            f"repair_today_bar_{now.strftime('%Y%m%d')}.jsonl")
     _st = _dr.fix_today_rows(workers=6, log_fp=_log_fp)
     if _st.get("patched") or _st.get("fetch_err"):
         log.info("今日行校验修复：%s", _st)
+    try:
+        from core import data_quality as _dq
+        q = _dq.run_daily_quality(now.strftime("%Y-%m-%d"), mode="prescan",
+                                  repair=True, recent_rows=_dq.EOD_PRESCAN_ROWS)
+        _st["data_quality"] = q
+        if q.get("status") == "fail":
+            log.warning("盘前数据质量门禁未通过(%s)：%s",
+                        now.strftime("%Y-%m-%d"), q.get("fail_issues"))
+    except Exception as e:
+        _st["data_quality_error"] = "%s:%s" % (type(e).__name__, str(e)[:160])
+        log.warning("盘前数据质量门禁异常：%s", _st["data_quality_error"])
     return _st
 
 
 def _today_bar_repair_ok(report: dict) -> bool:
-    """只有完整跑完且无未解决错误才成功；停牌零量由修复器单独分类，不算错误。"""
+    """只有完整跑完且无未解决错误/数据质量失败才成功；停牌零量由修复器单独分类，不算错误。"""
     if not isinstance(report, dict):
         return False
     bad = ("fetch_err", "provider_no_bar", "provider_bad_bar", "patch_err", "race_skip")
-    return not any(int(report.get(k) or 0) > 0 for k in bad)
+    if any(int(report.get(k) or 0) > 0 for k in bad):
+        return False
+    if report.get("data_quality_error"):
+        return False
+    q = report.get("data_quality")
+    if isinstance(q, dict) and q.get("status") == "fail":
+        return False
+    return True
+
+
+def _run_post_tdx_data_quality(now: datetime) -> dict:
+    """15:40 通达信校准/deepen/forming 修复之后的深度数据质量核对（后台线程内调用）。"""
+    from core import data_quality as _dq
+    return _dq.run_daily_quality(now.strftime("%Y-%m-%d"), mode="post_tdx",
+                                 repair=True, recent_rows=_dq.EOD_POST_TDX_ROWS)
 
 
 def _launch_sentiment_subprocess(date_str: str, mode: str = "eod", tag: str = "sentiment_backfill"):
@@ -189,6 +219,17 @@ def _maybe_run_tdx_calibrate(now: datetime) -> None:
                     _maybe_run_today_bar_repair(now)
             except Exception as e:
                 log.warning("今日行校验修复失败：%s", e)
+            # 2026-12-30：所有盘后写入（TDX 校准/deepen/forming/今日行兜底）完成后，
+            # 做一次深度数据质量核对并落盘到 data_quality_{date}.json（供每日复盘/巡检）。
+            try:
+                q = _run_post_tdx_data_quality(now)
+                log.info("盘后数据质量核对（post_tdx）：status=%s 修复行=%s 今日行=%s 异常=%s",
+                         q.get("status"),
+                         (q.get("volume_repair") or {}).get("changed_rows"),
+                         (q.get("today_audit") or {}).get("today_rows_n"),
+                         [x.get("code") for x in (q.get("fail_issues") or [])])
+            except Exception as e:
+                log.warning("盘后数据质量核对失败：%s", e)
 
         _threading.Thread(target=_work, daemon=True, name="tdx-calibrate").start()
     except Exception:

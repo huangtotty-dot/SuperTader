@@ -803,6 +803,23 @@ def run_daily_scan(context, now):
         return {"ok": False, "reason": gate0.get("reason") or "input_not_ready",
                 "input_not_ready": True, "waiting": gate0.get("waiting"),
                 "error": gate0.get("error"), "run_id": run_id}
+    # 2026-12-30：策略进程内嵌只读数据质量门禁（等价 fix_daily_volume_units.py --dry）
+    try:
+        from core.data_quality import scan_data_quality_gate
+        dq = scan_data_quality_gate(today, root=DEFAULT_ROOT)
+    except Exception as e:
+        dq = {"ok": False, "reason": "data_quality_gate_error",
+              "issues": [{"code": "data_quality_gate_error",
+                          "error": "%s:%s" % (type(e).__name__, str(e)[:160])}],
+              "repair": None, "audit": None}
+    if not dq.get("ok"):
+        _append_event({"event": "scan_data_quality_fail", "date": today, "run_id": run_id,
+                       "reason": dq.get("reason"), "issues": dq.get("issues"),
+                       "repair": dq.get("repair"), "audit": dq.get("audit")})
+        _log("[mw] scan data quality not clean: reason=%s issues=%s" % (
+            dq.get("reason"), str(dq.get("issues"))[:300]))
+        return {"ok": False, "reason": dq.get("reason") or "data_quality_not_clean",
+                "data_quality": dq, "run_id": run_id}
     try:
         res = run_scan(today, daily_dir=DAILY_DIR_DEFAULT)
     except Exception as e:

@@ -260,6 +260,30 @@ class TestSectorRotationView(unittest.TestCase):
         miss = U.load_history(self.root, "2026-12-20")
         self.assertFalse(miss["available"])
 
+    def test_actual_fill_gross_cost_when_fee_na(self):
+        """2026-12-30 601665 实况：actual_total_cost=NA、计划 total_cost 按限价算高 2%。
+        持仓成本必须回退实际成交金额，浮盈与掘金一致（示例：+690 而非 -1271）。"""
+        sd = self.root / U.STATE_REL
+        (sd / "live_status.json").write_text(json.dumps({
+            "ts": "2026-12-30 15:01:00", "total_capital": 500669.51,
+            "cash": {"available": 402413.51},
+            "positions": {"600001": {"qty": 1000, "available": 1000}},
+        }), encoding="utf-8")
+        (sd / "slot_ledger.json").write_text(json.dumps({"entries": [{
+            "date": "2026-12-28", "code": "600001", "slot": 1, "qty": 1000,
+            "price": 12.24, "amount": 12240.0, "fee": 1.17, "total_cost": 12241.17,
+            "actual_fill_qty": 1000, "actual_fill_price": 12.0,
+            "actual_gross_amount": 12000.0, "actual_amount": 12000.0,
+            "actual_fee": "NA", "actual_total_cost": "NA", "fill_status": "filled",
+        }]}, ensure_ascii=False), encoding="utf-8")
+        v = U.build_view(self.root, now=self.now)
+        p = v["positions"][0]
+        self.assertEqual(p["entry_price"], 12.0)
+        self.assertEqual(p["total_cost"], 12000.0)
+        self.assertEqual(p["market_value"], 12500.0)   # 收盘 12.5 * 1000
+        self.assertEqual(p["unreal_pnl"], 500.0)
+        self.assertAlmostEqual(p["unreal_pct"], 4.17, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

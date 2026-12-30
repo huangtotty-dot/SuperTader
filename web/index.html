@@ -735,7 +735,7 @@
             <li><b>量能过滤（策略 v0.2，2026-12-29 起）</b>：触发后持续放量 <b>act_ratio ≥ 3.0</b>（触发日 T0 至 min(T, T0+9) 平均成交额 ÷ T0 前 20 日均额）；且触发以来 5日/20日均量比最低值 <b>vol_min_v520 ≤ 0.6</b>（出现过明显缩量）。</li>
             <li><b>环境闸门与交易规则</b>：<b>情绪打分卡点临时去掉（2026-12-29 前向验证）</b>——comp&lt;45 也正常开仓、不再因 comp&lt;45 次日清仓（恢复时改回 comp≥45 才开仓/comp&lt;45 清仓）；5 槽 × 每槽 ≤ 总资金 20%；收盘跌破 MA10 → 次日开盘卖。</li>
             <li><b>📣 买点飞书即时通知（2026-12-29 起）</b>：扫描到买点满足（buy_signal=True）立即推飞书；前向验证期间闸门关闭按「可买」推送；恢复闸门后 comp&lt;45 也推送并标注「仅情绪闸门未过」；同一日期同一代码只推一次，发送失败下次扫描自动重试。</li>
-            <li><b>表格标注</b>：<span style="color:#3fb950">绿色行</span> = 仅情绪闸门恢复后：除综合情绪（comp&lt;45）外其余买点条件已全部满足（本应入选）；未满足项在「买点判定 / 未满足原因」列逐条列出；买入排序：已满足买点（可买）→ 仅情绪不过 → 其它按「最新质量距离买点」排序（满足条件数越多越靠前，同数按质量缺口小→池内天数新→代码）；超过 5 槽仍全部显示（仅展示不截断，可手动买入）。</li>
+            <li><b>表格标注</b>：<span style="color:#d29922">橙黄色行 + 「今日新触发」标签</span> = 扫描日当天刚触发入池（放大成交/突破触发，只是入池不是买点）；<span style="color:#3fb950">绿色行</span> = 仅情绪闸门恢复后：除综合情绪（comp&lt;45）外其余买点条件已全部满足（本应入选）；未满足项在「买点判定 / 未满足原因」列逐条列出；买入排序：已满足买点（可买）→ 仅情绪不过 → 其它按「最新质量距离买点」排序（满足条件数越多越靠前，同数按质量缺口小→池内天数新→代码）；超过 5 槽仍全部显示（仅展示不截断，可手动买入）。</li>
           </ol>
         </div>
         <div id="mwFollowupSummary" class="cell-dim" style="font-size:12px;margin-bottom:8px"></div>
@@ -743,12 +743,14 @@
           <select id="mwFollowupFilter" class="mini-btn" style="font-size:11px" onchange="filterMainWaveFollowup()">
             <option value="">全部状态</option>
             <option value="buy">买点满足（含仅情绪未过）</option>
+            <option value="new">今日新触发（扫描日当天入池）</option>
             <option value="root">根信号（站上MA5/10）</option>
             <option value="watch">回踩/站上MA5</option>
             <option value="break">破MA10</option>
           </select>
           <input type="text" id="mwFollowupKeyword" class="mini-input" style="width:160px;font-size:11px" placeholder="筛选 代码/名称/板块" oninput="filterMainWaveFollowup()">
           <span id="mwFollowupCount" class="cell-dim" style="font-size:11px"></span>
+          <span class="cell-dim" style="font-size:11px"><span style="color:#d29922">■</span> 扫描日当天新触发入池</span>
         </div>
         <div id="mwFollowupBody"><div class="empty">选择日期后点「读取」</div></div>
       </div>
@@ -1133,6 +1135,6 @@
      `_ensureEcharts()` 在首次真正画图时动态注入（单飞 + 排队补画，见 app.js ECharts 辅助段）。 -->
 <!-- 2026-10-20：带版本号强制 WebView2 重新取 app.js（否则可能命中旧缓存，
      K 线提速/埋点改动不生效——表现为"改了跟没改一样"） -->
-<script src="app.js?v=20261230c"></script>
+<script src="app.js?v=20261230d"></script>
 </body>
 </html>

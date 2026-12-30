@@ -9235,6 +9235,7 @@ function _mwRenderFollowupRows() {
   const kw = ((document.getElementById("mwFollowupKeyword") || {}).value || "").trim().toLowerCase();
   if (f === "buy") rows = rows.filter(s => s.buy_signal);
   else if (f === "root") rows = rows.filter(s => s.root_signal);
+  else if (f === "new") rows = rows.filter(s => String(s.trigger_date || "").slice(0, 10) === String(d.date || "").slice(0, 10));
   else if (f === "watch") rows = rows.filter(s => !s.buy_signal && s.status !== "破MA10");
   else if (f === "break") rows = rows.filter(s => s.status === "破MA10");
   if (kw) rows = rows.filter(s => `${s.code || ""} ${s.name || ""} ${s.board || ""}`.toLowerCase().includes(kw));
@@ -9268,13 +9269,19 @@ function _mwRenderFollowupRows() {
   };
   const html = rows.map(s => {
     const compBlocked = !!(s.buy_qualified || s.buy_signal) && !d.comp_ok;
-    const rowStyle = compBlocked
-      ? "cursor:pointer;background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"
-      : "cursor:pointer";
-    return `<tr style="${rowStyle}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code)}')" title="双击看K线">
+    // 2026-12-30：扫描日当天刚触发入池的股票用橙黄色行 + 「今日新触发」badge 标出
+    const isNewToday = !!(d.date && String(s.trigger_date || "").slice(0, 10) === String(d.date).slice(0, 10));
+    const rowStyle = isNewToday
+      ? "cursor:pointer;background:rgba(210,153,34,0.16);border-left:3px solid #d29922"
+      : (compBlocked
+        ? "cursor:pointer;background:rgba(63,185,80,0.13);border-left:3px solid #3fb950"
+        : "cursor:pointer");
+    const newBadge = isNewToday
+      ? ' <span class="badge" style="background:#8a5a00;color:#ffe08a;font-size:10px">今日新触发</span>' : "";
+    return `<tr style="${rowStyle}" ondblclick="openStockChart('${esc(s.code)}','${esc(s.name || s.code)}')" title="双击看K线${isNewToday ? '｜扫描日当天新触发入池' : ''}">
     <td>${esc(s.name || "")} <span class="mono cell-dim">${esc(s.code || "")}</span></td>
     <td>${esc(s.board || "")}</td>
-    <td>${esc(s.trigger_date || "—")}</td>
+    <td>${esc(s.trigger_date || "—")}${newBadge}</td>
     <td class="num">${s.days_since_trig ?? "—"}</td>
     <td>${statusBadge(s)}</td>
     <td>${buyCell(s)}</td>
@@ -19685,7 +19692,7 @@ window.addEventListener("resize", () => {
 async function init() {
   // 首先获取 DOM 元素（此时 DOM 已完全加载）
   // 2026-10-20：启动标记（0ms）写进慢调用日志 ⇒ 能确认 WebView2 是否加载了新版 app.js
-  _reportSlow("app_boot_20261230c", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
+  _reportSlow("app_boot_20261230d", 0);   // 启动标记换日戳=P2-3/5/6 上线证据
   _initScrollPerf();                       // 2026-12-17：滚动期间延迟重绘（见 _deferHeavy）
   // 2026-11-23（P2-5）：echarts（~1MB）空闲预热。已是按需加载（首屏不阻塞），但首次开图
   // 要现场下载+解析 1MB（冷开图可感到顿挫）⇒ 启动后浏览器空闲期先拉下来编一遍，

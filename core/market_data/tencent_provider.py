@@ -795,7 +795,8 @@ def quote_daily_bar(symbol: str):
         open_ = float(f[5])
         high = float(f[33])
         low = float(f[34])
-        vol = float(f[6] or 0)                # 手
+        # 2026-12-30：f[6] 对科创板(688/689) 是「股」、其余是「手」；缓存统一为「手」⇒ 必须归一。
+        vol = float(f[6] or 0) / _vol_div(symbol)   # 手
         parts = str(f[35]).split("/")         # "43.93/128017/559459537"
         amount = float(parts[2]) if len(parts) == 3 else 0.0
     except (TypeError, ValueError, IndexError):
